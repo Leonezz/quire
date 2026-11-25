@@ -1,0 +1,28 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "quire-server",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "routes": [{ "pattern": "api.quire.zhuwenq.cc", "custom_domain": true }],
+  // Do NOT add an `addresses` field: Wrangler would treat it as the full set of
+  // Email Routing rules for this Worker and delete the per-user rules the API creates.
+  "vars": {
+    "PUBLIC_URL": "https://api.quire.zhuwenq.cc",
+    "MAIL_DOMAIN": "quire.zhuwenq.cc",
+    "WORKER_NAME": "quire-server",
+    // Routing rules this Worker may own on the subdomain (200 per domain, minus headroom).
+    "ROUTING_RULE_BUDGET": "150"
+    // CF_ZONE_ID is set per environment; secrets: GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET,
+    // JWT_PRIVATE_JWK, MAIL_MASTER_KEY, CF_API_TOKEN (wrangler secret put …).
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "quire", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+  ],
+  "r2_buckets": [{ "binding": "MAIL", "bucket_name": "quire-mail" }],
+  "ratelimits": [
+    { "name": "AUTH_LIMIT", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } },
+    { "name": "API_LIMIT", "namespace_id": "1002", "simple": { "limit": 120, "period": 60 } }
+  ],
+  "triggers": { "crons": ["17 * * * *"] },
+  "observability": { "enabled": true }
+}

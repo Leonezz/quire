@@ -7,3 +7,4 @@ onlyBuiltDependencies:
   - "@swc/core"
   - "@tailwindcss/oxide"
   - playwright
+  - workerd

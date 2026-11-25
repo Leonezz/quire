@@ -185,7 +185,7 @@ devices        (id, user_id, name, platform, app_version, created_at, last_seen_
 
 ### 地址与上限
 
-- 每个账号登录后自动得到一个**主地址**：`<词>-<词>.<6 位 base32>@quire.zhuwenq.cc`，如 `quiet-river.k7m2qa@quire.zhuwenq.cc`。好读、好口述，不可枚举。主地址对应 Cloudflare 上的 1 条路由规则（见"子域收信的限制"）。
+- 用户在 Settings › Account 点"获取收信地址"后（`POST /v1/addresses/enable`）才分配**主地址**——登录本身不占路由规则，规则只留给真正用邮件订阅的人：`<词>-<词>.<6 位 base32>@quire.zhuwenq.cc`，如 `quiet-river.k7m2qa@quire.zhuwenq.cc`。好读、好口述，不可枚举。主地址对应 Cloudflare 上的 1 条路由规则（见"子域收信的限制"）。
 - **别名 = 登记过的子地址**：`quiet-river.k7m2qa+stratechery@quire.zhuwenq.cc`。为单份刊物建别名；某发信方泄露地址后单独停用即可（Worker 拒收该 `+tag`）。别名不占 Cloudflare 规则，但占 Quire 的地址名额。
 - 未登记的 `+tag` 也照收，**不算名额**，投递时记下 tag 便于分组；Settings 提供"只接收已登记的别名"开关，打开后未登记 tag 一律拒收。
 
@@ -389,8 +389,10 @@ POST   /v1/auth/logout                                       → 204
 GET    /v1/me · DELETE /v1/me
 GET    /v1/devices · DELETE /v1/devices/:id
 PUT    /v1/devices/self/cursor   {seq}
-GET    /v1/addresses                                         → {addresses[], limits, usage}
-POST   /v1/addresses {label} · PATCH /v1/addresses/:id {disabled} · POST /v1/addresses/rotate-primary
+GET    /v1/addresses                                         → {addresses[], limits, usage, acceptOnlyRegisteredAliases}
+POST   /v1/addresses/enable                                  → 分配主地址（开通收信）
+POST   /v1/addresses {tag, label?} · PATCH /v1/addresses/:id {disabled|label} · POST /v1/addresses/rotate-primary
+PUT    /v1/addresses/settings {acceptOnlyRegisteredAliases}
 GET    /v1/mail?after=&limit=                                → {messages[], next}
 GET    /v1/senders · PATCH /v1/senders/:id {blocked}
 POST   /v1/senders/:id/unsubscribe                           → {method: "one-click"|"browser"|"unsupported", url?}
