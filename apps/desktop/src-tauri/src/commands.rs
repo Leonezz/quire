@@ -312,12 +312,13 @@ pub fn material_list(state: State<'_, AppState>) -> Result<Vec<MaterialSummary>,
 
 #[tauri::command]
 pub async fn source_detect(
+    app: AppHandle,
     state: State<'_, AppState>,
     input: String,
 ) -> Result<SourceDetection, String> {
     let text = bounded_str(&input, 4096, "IPC_INVALID_INPUT")?;
     let yt_cookies = if crate::youtube::looks_like_youtube_url(&text) {
-        state.settings.optional_secret("youtubeCookies").ok().flatten()
+        crate::youtube::active_youtube_cookies_json(&app, &state.settings)
     } else {
         None
     };
@@ -851,6 +852,7 @@ pub async fn youtube_sign_out(
     state: State<'_, AppState>,
 ) -> Result<Settings, String> {
     let updated = crate::youtube::disconnect_youtube_session(&app, &state.settings).await?;
+    let _ = app.emit("library:changed", ());
     Ok(updated)
 }
 

@@ -198,14 +198,16 @@ pub fn run() {
             let media_states = MediaStateStore::new(db.clone());
             let images = ImageCache::new(&data_dir);
             let settings_yt_media = settings.clone();
+            let handle_yt_media = handle.clone();
             let media_cache = MediaCache::new(&data_dir).with_youtube_cookies(Arc::new(move || {
-                settings_yt_media.optional_secret("youtubeCookies").ok().flatten()
+                crate::youtube::active_youtube_cookies_json(&handle_yt_media, &settings_yt_media)
             }));
             let annotations = AnnotationStore::new(&data_dir);
 
             let settings_keep = settings.clone();
             let settings_judge = settings.clone();
             let settings_yt_store = settings.clone();
+            let handle_yt_store = handle.clone();
             let store = Arc::new(
                 MaterialStore::new(
                     &data_dir,
@@ -224,7 +226,7 @@ pub fn run() {
                     }),
                 )
                 .with_youtube_cookies(Arc::new(move || {
-                    settings_yt_store.optional_secret("youtubeCookies").ok().flatten()
+                    crate::youtube::active_youtube_cookies_json(&handle_yt_store, &settings_yt_store)
                 })),
             );
 

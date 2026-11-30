@@ -19,7 +19,9 @@ use url::Url;
 const SAFARI_MACOS_UA: &str =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15";
 const YOUTUBE_AUTH_WINDOW_LABEL: &str = "youtube-auth";
-const YOUTUBE_LOGIN_URL: &str = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=false&continue=https%3A%2F%2Fwww.youtube.com%2F%3Fquire_auth_done%3D1";
+// Redirect `continue` to `/robots.txt` (official yt-dlp recommendation) so YouTube's SPA
+// JavaScript does not immediately rotate `__Secure-1PSIDTS` before the auth window closes.
+const YOUTUBE_LOGIN_URL: &str = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=false&continue=https%3A%2F%2Fwww.youtube.com%2Frobots.txt%3Fquire_auth_done%3D1";
 
 pub fn looks_like_youtube_url(raw: &str) -> bool {
     let trimmed = raw.trim().to_ascii_lowercase();
@@ -69,18 +71,45 @@ pub fn has_youtube_auth_cookies(cookies: &[StoredYoutubeCookie]) -> bool {
     has_primary && has_session
 }
 
-/// Stricter check used while polling an interactive `youtube-auth` WebView window:
-/// requires a primary `.youtube.com` auth cookie AND `LOGIN_INFO` (which YouTube sets
-/// exclusively on authenticated sessions, never on anonymous visits).
+/// Matches `yt-dlp`'s `YoutubeBaseInfoExtractor._has_auth_cookies` 1:1:
+/// requires `SAPISID` / `__Secure-1PAPISID` / `__Secure-3PAPISID` AND `LOGIN_INFO` on `.youtube.com`.
 pub fn has_completed_youtube_login(cookies: &[StoredYoutubeCookie]) -> bool {
-    if !has_youtube_auth_cookies(cookies) {
-        return false;
+    let yt_only: Vec<&StoredYoutubeCookie> = cookies
+        .iter()
+        .filter(|c| is_youtube_cookie_domain(&c.domain) && !c.value.trim().is_empty())
+        .collect();
+    let has_sapisid = yt_only.iter().any(|c| {
+        matches!(
+            c.name.as_str(),
+            "SAPISID" | "__Secure-1PAPISID" | "__Secure-3PAPISID"
+        )
+    });
+    let has_login_info = yt_only
+        .iter()
+        .any(|c| c.name == "LOGIN_INFO" && c.value.trim().len() >= 12);
+    has_sapisid && has_login_info
+}
+
+/// Reads the freshest live YouTube/Google cookies from `WKWebsiteDataStore` when available
+/// (preventing stale `__Secure-1PSIDTS` tokens if the embedded player rotated them), falling
+/// back to the Keychain-encrypted snapshot in `SettingsStore`.
+pub fn active_youtube_cookies_json(
+    app: &AppHandle,
+    settings: &SettingsStore,
+) -> Option<String> {
+    if !settings.get().youtube_connected {
+        return None;
     }
-    cookies.iter().any(|c| {
-        is_youtube_cookie_domain(&c.domain)
-            && c.name == "LOGIN_INFO"
-            && c.value.trim().len() >= 12
-    })
+    if let Some(main_win) = app.get_webview_window("main") {
+        if let Ok(live) = std::thread::spawn(move || collect_stored_cookies(&main_win)).join() {
+            if has_completed_youtube_login(&live) {
+                if let Ok(json) = serde_json::to_string(&live) {
+                    return Some(json);
+                }
+            }
+        }
+    }
+    settings.optional_secret("youtubeCookies").ok().flatten()
 }
 
 fn current_unix_seconds() -> i64 {
@@ -1662,6 +1691,7 @@ pub async fn resolve_ytdlp_stream_with_cookies(
     let watch_url = canonical_youtube_watch_url(video_id);
     let gui_path = augmented_gui_path();
     let mut ran_binary = false;
+    let mut authed_error: Option<String> = None;
     let mut last_error = String::new();
     let mut resolved_url: Option<String> = None;
 
@@ -1701,6 +1731,9 @@ pub async fn resolve_ytdlp_stream_with_cookies(
                     } else {
                         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
                         if !stderr.is_empty() {
+                            if cookie_opt.is_some() && authed_error.is_none() {
+                                authed_error = Some(stderr.clone());
+                            }
                             last_error = stderr;
                         }
                     }
@@ -1738,7 +1771,10 @@ pub async fn resolve_ytdlp_stream_with_cookies(
         );
     }
 
-    Err(format_ytdlp_error(&last_error, youtube_cookies_json.is_some()))
+    if let Some(auth_err) = authed_error {
+        return Err(format_ytdlp_error(&auth_err, true));
+    }
+    Err(format_ytdlp_error(&last_error, false))
 }
 
 fn find_downloaded_media_file(dest_dir: &Path, file_stem: &str) -> Option<(PathBuf, u64)> {
@@ -1826,6 +1862,7 @@ pub async fn download_ytdlp_media(
     passes.push((None, YTDLP_ANON_EXTRACTOR_ARGS));
 
     let mut ran_binary = false;
+    let mut authed_error: Option<String> = None;
     let mut last_error = String::new();
 
     'passes: for (cookie_opt, extractor_args) in passes {
@@ -1887,6 +1924,9 @@ pub async fn download_ytdlp_media(
                             let _ = stderr_pipe.read_to_end(&mut buf).await;
                             let err_txt = String::from_utf8_lossy(&buf).trim().to_string();
                             if !err_txt.is_empty() {
+                                if cookie_opt.is_some() && authed_error.is_none() {
+                                    authed_error = Some(err_txt.clone());
+                                }
                                 last_error = err_txt;
                             }
                         }
@@ -1926,7 +1966,10 @@ pub async fn download_ytdlp_media(
         );
     }
 
-    Err(format_ytdlp_error(&last_error, youtube_cookies_json.is_some()))
+    if let Some(auth_err) = authed_error {
+        return Err(format_ytdlp_error(&auth_err, true));
+    }
+    Err(format_ytdlp_error(&last_error, false))
 }
 
 fn is_likely_auto_subtitle(lower_filename: &str, content: &str) -> bool {

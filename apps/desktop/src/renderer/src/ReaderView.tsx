@@ -164,7 +164,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const [rebuildSession, setRebuildSession] = useState<string | undefined>(undefined);
   const [rebuildPhase, setRebuildPhase] = useState<{ kind: "idle" } | { kind: "starting" } | { kind: "failed"; error?: string | undefined }>({ kind: "idle" });
   const [cleanupError, setCleanupError] = useState<string | undefined>(undefined);
-  const [youtubeSignIn, setYoutubeSignIn] = useState<{ busy?: boolean; error?: string } | undefined>(undefined);
+  const [youtubeSignIn, setYoutubeSignIn] = useState<{ busy?: boolean; connected?: boolean; error?: string } | undefined>(undefined);
   const rebuildRun = useAgentRun(rebuildSession);
   useEffect(() => { setRebuildSession(undefined); setRebuildPhase({ kind: "idle" }); setCleanupError(undefined); setYoutubeSignIn(undefined); }, [material.id]);
   const rebuildOutcome = rebuildRun?.outcome;
@@ -173,19 +173,33 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const transcription = useTranscriptionJob(hasMedia ? material.id : undefined);
   const isYoutubeMaterial = material.media?.provider === "youtube";
   const isBotGatedYoutube = isYoutubeMaterial && material.media?.transcriptOrigin === "absent" && material.media?.durationSec === undefined;
-  const isYoutubeAuthError = Boolean(transcription.error && /(sign in to youtube|not a bot|youtube account)/i.test(transcription.error));
+  const isYoutubeAuthError = Boolean(transcription.error && /(sign in to youtube|not a bot|youtube account|stored session)/i.test(transcription.error));
   const signInAndRefreshYoutube = useCallback(async () => {
+    const retryTranscribe = isYoutubeAuthError;
     setYoutubeSignIn({ busy: true });
     try {
       await read.signInYoutube();
-      const rec = await read.getMaterial(material.id);
+      transcribeStore.dismissError(material.id);
+      let refreshed = undefined;
+      if (isYoutubeMaterial) {
+        const opened = await read.openUrl(material.finalUrl).catch(() => undefined);
+        if (opened?.ok) refreshed = opened.material;
+      }
+      const rec = refreshed ?? (await read.getMaterial(material.id));
       if (rec) {
         onMaterialSaved(rec);
-        if (rec.readyViews.includes("transcript") && views.view !== "transcript") {
-          views.select("transcript");
+        if (rec.readyViews.includes("transcript")) {
+          if (views.view !== "transcript") views.select("transcript");
+          setYoutubeSignIn(undefined);
+          return;
         }
       }
-      setYoutubeSignIn(undefined);
+      if (retryTranscribe) {
+        setYoutubeSignIn(undefined);
+        void transcribeStore.start(material.id);
+        return;
+      }
+      setYoutubeSignIn({ connected: true });
     } catch (cause: unknown) {
       const msg = cause instanceof Error ? cause.message : "Could not sign in to YouTube.";
       if (/cancelled/i.test(msg)) {
@@ -194,7 +208,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
         setYoutubeSignIn({ error: msg });
       }
     }
-  }, [material.id, onMaterialSaved, views]);
+  }, [isYoutubeAuthError, isYoutubeMaterial, material.finalUrl, material.id, onMaterialSaved, views]);
   const viewsRef = useRef(views);
   viewsRef.current = views;
   const prevCompleteRef = useRef<{ id: string; nonce: number | undefined; chunks: number }>({
@@ -605,6 +619,10 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
                     {youtubeSignIn?.busy ? (
                       <p className="m-0 text-[12px] text-label-3">
                         Finish signing in inside the YouTube window — it closes automatically once YouTube completes login. When macOS asks to access “Quire — Local Encryption Key” in your Keychain (used solely to encrypt your session locally), click Always Allow.
+                      </p>
+                    ) : youtubeSignIn?.connected ? (
+                      <p role="status" className="m-0 text-[12px] text-label-2">
+                        YouTube account connected — click Transcribe to start audio transcription.
                       </p>
                     ) : null}
                     {youtubeSignIn?.error ? (

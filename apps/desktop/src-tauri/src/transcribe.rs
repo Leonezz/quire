@@ -1492,7 +1492,7 @@ impl TranscriptionService {
                     .clone()
                     .or_else(|| crate::youtube::parse_youtube_video_id(&media.stream_url))
                     .ok_or_else(|| "Missing YouTube video id.".to_string())?;
-                let yt_cookies = self.settings.optional_secret("youtubeCookies").ok().flatten();
+                let yt_cookies = self.media_cache.youtube_cookies_json();
                 let stem = format!("src-{material_id}-{job_id}");
                 let (downloaded_path, _) = crate::youtube::download_ytdlp_media(
                     &vid,

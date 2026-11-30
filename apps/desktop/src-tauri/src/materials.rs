@@ -3106,10 +3106,19 @@ impl MaterialStore {
         let parsed_watch = Url::parse(&watch_url).map_err(|_| ("URL_INVALID".into(), "Invalid YouTube URL.".into()))?;
         let previous = self.find_by_url(&parsed_watch).map_err(|e| ("NORMALIZE_FAILED".into(), e))?;
         if let Some(ref existing) = previous {
+            let has_transcript = existing
+                .media
+                .as_ref()
+                .is_some_and(|m| m.transcript_origin != "absent");
             let possibly_bot_gated = existing.media.as_ref().is_some_and(|m| {
-                m.provider == "youtube" && m.transcript_origin == "absent" && m.duration_sec.is_none()
+                m.provider == "youtube"
+                    && m.transcript_origin == "absent"
+                    && (m.duration_sec.is_none() || origin == "web")
             });
-            if existing.media.is_some() && !is_legacy_collapsed_shownotes(existing) && !possibly_bot_gated {
+            if existing.media.is_some()
+                && !is_legacy_collapsed_shownotes(existing)
+                && (has_transcript || !possibly_bot_gated)
+            {
                 return self
                     .existing_result(existing.clone(), override_meta.as_ref(), &[requested_url.to_string(), watch_url])
                     .await
@@ -3125,7 +3134,7 @@ impl MaterialStore {
                 && existing.media.as_ref().is_some_and(|m| {
                     m.provider == "youtube"
                         && m.transcript_origin == "absent"
-                        && m.duration_sec.is_none()
+                        && (m.duration_sec.is_none() || origin == "web")
                 });
             if existing.media.is_some() && !is_legacy_collapsed_shownotes(existing) && !needs_cookie_upgrade {
                 return self
