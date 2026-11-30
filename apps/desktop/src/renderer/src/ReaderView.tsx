@@ -602,6 +602,11 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
                         {onOpenSettings ? <Button size="sm" variant="quiet" onPress={() => onOpenSettings(isYoutubeAuthError ? "sources" : "transcription")}>Settings…</Button> : null}
                       </div>
                     ) : null}
+                    {youtubeSignIn?.busy ? (
+                      <p className="m-0 text-[12px] text-label-3">
+                        Finish signing in inside the YouTube window — it closes automatically once YouTube completes login. When macOS asks to access “Quire — Local Encryption Key” in your Keychain (used solely to encrypt your session locally), click Always Allow.
+                      </p>
+                    ) : null}
                     {youtubeSignIn?.error ? (
                       <p role="alert" className="m-0 text-red-text">{youtubeSignIn.error}</p>
                     ) : null}

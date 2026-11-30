@@ -316,7 +316,11 @@ pub async fn source_detect(
     input: String,
 ) -> Result<SourceDetection, String> {
     let text = bounded_str(&input, 4096, "IPC_INVALID_INPUT")?;
-    let yt_cookies = state.settings.optional_secret("youtubeCookies").ok().flatten();
+    let yt_cookies = if crate::youtube::looks_like_youtube_url(&text) {
+        state.settings.optional_secret("youtubeCookies").ok().flatten()
+    } else {
+        None
+    };
     detect_source_with_cookies(&state.http, &text, yt_cookies.as_deref())
         .await
         .map_err(|e| e.message)

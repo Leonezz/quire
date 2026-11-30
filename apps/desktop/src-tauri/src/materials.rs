@@ -3104,11 +3104,22 @@ impl MaterialStore {
     ) -> Result<OpenUrlResult, (String, String)> {
         let watch_url = crate::youtube::canonical_youtube_watch_url(video_id);
         let parsed_watch = Url::parse(&watch_url).map_err(|_| ("URL_INVALID".into(), "Invalid YouTube URL.".into()))?;
+        let previous = self.find_by_url(&parsed_watch).map_err(|e| ("NORMALIZE_FAILED".into(), e))?;
+        if let Some(ref existing) = previous {
+            let possibly_bot_gated = existing.media.as_ref().is_some_and(|m| {
+                m.provider == "youtube" && m.transcript_origin == "absent" && m.duration_sec.is_none()
+            });
+            if existing.media.is_some() && !is_legacy_collapsed_shownotes(existing) && !possibly_bot_gated {
+                return self
+                    .existing_result(existing.clone(), override_meta.as_ref(), &[requested_url.to_string(), watch_url])
+                    .await
+                    .map_err(|e| ("NORMALIZE_FAILED".into(), e));
+            }
+        }
         let yt_cookies = (self.youtube_cookies)();
         let yt_cookie_hdr = yt_cookies
             .as_deref()
             .and_then(crate::youtube::cookie_header_for_youtube);
-        let previous = self.find_by_url(&parsed_watch).map_err(|e| ("NORMALIZE_FAILED".into(), e))?;
         if let Some(ref existing) = previous {
             let needs_cookie_upgrade = yt_cookie_hdr.is_some()
                 && existing.media.as_ref().is_some_and(|m| {

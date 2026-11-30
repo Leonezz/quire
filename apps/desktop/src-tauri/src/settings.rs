@@ -21,16 +21,39 @@ pub trait SecretEncryptor: Send + Sync {
     fn decrypt(&self, sealed: &str) -> Result<String, String>;
 }
 
+pub const KEYCHAIN_SERVICE_LABEL: &str = "Quire — Local Encryption Key (API Keys & YouTube)";
+const KEYCHAIN_ACCOUNT_NAME: &str = "quire-local-secrets";
+const LEGACY_KEYCHAIN_SERVICE: &str = "app.quire.desktop";
+const LEGACY_KEYCHAIN_ACCOUNT: &str = "settings-master-key";
+
 pub struct KeychainAesEncryptor {
     service: String,
     account: String,
     cached_key: Mutex<Option<[u8; 32]>>,
+    cached_legacy_key: Mutex<Option<[u8; 32]>>,
 }
 
 impl Default for KeychainAesEncryptor {
     fn default() -> Self {
-        Self::new("app.quire.desktop", "settings-master-key")
+        Self::new(KEYCHAIN_SERVICE_LABEL, KEYCHAIN_ACCOUNT_NAME)
     }
+}
+
+#[cfg(target_os = "macos")]
+fn explain_keychain_error(err: &impl std::fmt::Display) -> String {
+    let raw = err.to_string();
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("cancel")
+        || lower.contains("-128")
+        || lower.contains("auth")
+        || lower.contains("-25293")
+        || lower.contains("interaction")
+    {
+        return format!(
+            "macOS Keychain access was denied. Quire uses \"{KEYCHAIN_SERVICE_LABEL}\" in your Keychain solely to encrypt API keys and YouTube cookies on this Mac — try again and click Allow or Always Allow."
+        );
+    }
+    format!("macOS Keychain unavailable ({raw}).")
 }
 
 impl KeychainAesEncryptor {
@@ -39,6 +62,7 @@ impl KeychainAesEncryptor {
             service: service.into(),
             account: account.into(),
             cached_key: Mutex::new(None),
+            cached_legacy_key: Mutex::new(None),
         }
     }
 
@@ -49,25 +73,66 @@ impl KeychainAesEncryptor {
                 return Ok(k);
             }
         }
-        use security_framework::passwords::{get_generic_password, set_generic_password};
-        if let Ok(existing) = get_generic_password(&self.service, &self.account) {
-            if let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(&existing) {
-                if decoded.len() == 32 {
-                    let mut key = [0u8; 32];
-                    key.copy_from_slice(&decoded);
-                    if let Ok(mut guard) = self.cached_key.lock() {
-                        *guard = Some(key);
+        use security_framework::passwords::{
+            get_generic_password, set_generic_password_options, PasswordOptions,
+        };
+        match get_generic_password(&self.service, &self.account) {
+            Ok(existing) => {
+                if let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(&existing) {
+                    if decoded.len() == 32 {
+                        let mut key = [0u8; 32];
+                        key.copy_from_slice(&decoded);
+                        if let Ok(mut guard) = self.cached_key.lock() {
+                            *guard = Some(key);
+                        }
+                        return Ok(key);
                     }
-                    return Ok(key);
+                }
+            }
+            Err(e) => {
+                // Code -25300 (`errSecItemNotFound`) means we should create the item below;
+                // user cancel (`-128`) or auth failure (`-25293`) should return immediately with a clear explanation.
+                let msg = e.to_string();
+                if msg.contains("-128") || msg.to_ascii_lowercase().contains("cancel") || msg.contains("-25293") {
+                    return Err(explain_keychain_error(&e));
                 }
             }
         }
         let mut key = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut key);
         let encoded = base64::engine::general_purpose::STANDARD.encode(key);
-        set_generic_password(&self.service, &self.account, encoded.as_bytes())
-            .map_err(|e| format!("macOS Keychain unavailable: {e}"))?;
+        let mut opts = PasswordOptions::new_generic_password(&self.service, &self.account);
+        opts.set_description("Quire Local Encryption Key");
+        opts.set_comment(
+            "Encrypts your API keys and YouTube session cookies locally inside Quire on this Mac.",
+        );
+        set_generic_password_options(encoded.as_bytes(), opts)
+            .map_err(|e| explain_keychain_error(&e))?;
         if let Ok(mut guard) = self.cached_key.lock() {
+            *guard = Some(key);
+        }
+        Ok(key)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn get_legacy_v1_key(&self) -> Result<[u8; 32], String> {
+        if let Ok(guard) = self.cached_legacy_key.lock() {
+            if let Some(k) = *guard {
+                return Ok(k);
+            }
+        }
+        use security_framework::passwords::get_generic_password;
+        let existing = get_generic_password(LEGACY_KEYCHAIN_SERVICE, LEGACY_KEYCHAIN_ACCOUNT)
+            .map_err(|e| explain_keychain_error(&e))?;
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(&existing)
+            .map_err(|_| "Corrupted legacy Keychain master key".to_string())?;
+        if decoded.len() != 32 {
+            return Err("Invalid legacy Keychain master key length".into());
+        }
+        let mut key = [0u8; 32];
+        key.copy_from_slice(&decoded);
+        if let Ok(mut guard) = self.cached_legacy_key.lock() {
             *guard = Some(key);
         }
         Ok(key)
@@ -75,6 +140,11 @@ impl KeychainAesEncryptor {
 
     #[cfg(not(target_os = "macos"))]
     fn get_or_create_key(&self) -> Result<[u8; 32], String> {
+        Err("Keychain encryption is only configured on macOS.".into())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn get_legacy_v1_key(&self) -> Result<[u8; 32], String> {
         Err("Keychain encryption is only configured on macOS.".into())
     }
 }
@@ -96,22 +166,30 @@ impl SecretEncryptor for KeychainAesEncryptor {
         combined.extend_from_slice(&nonce_bytes);
         combined.extend_from_slice(&ciphertext);
         Ok(format!(
-            "v1:{}",
+            "v2:{}",
             base64::engine::general_purpose::STANDARD.encode(combined)
         ))
     }
 
     fn decrypt(&self, sealed: &str) -> Result<String, String> {
-        let b64 = sealed
-            .strip_prefix("v1:")
-            .ok_or_else(|| "Unsupported secret format (legacy Electron safeStorage blob)".to_string())?;
+        let (is_v2, b64) = if let Some(rest) = sealed.strip_prefix("v2:") {
+            (true, rest)
+        } else if let Some(rest) = sealed.strip_prefix("v1:") {
+            (false, rest)
+        } else {
+            return Err("Unsupported secret format (legacy Electron safeStorage blob)".to_string());
+        };
         let combined = base64::engine::general_purpose::STANDARD
             .decode(b64)
             .map_err(|_| "Corrupted base64 ciphertext".to_string())?;
         if combined.len() <= 12 {
             return Err("Ciphertext too short".into());
         }
-        let key = self.get_or_create_key()?;
+        let key = if is_v2 {
+            self.get_or_create_key()?
+        } else {
+            self.get_legacy_v1_key()?
+        };
         let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| e.to_string())?;
         let plain_bytes = cipher
             .decrypt(Nonce::from_slice(&combined[..12]), &combined[12..])

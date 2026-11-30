@@ -294,7 +294,7 @@ export function SettingsSheet({ open, onClose, section, onOpenLink }: { open: bo
               <NumberField aria-label="Sync interval in minutes" value={drafts.syncIntervalMinutes} onChange={(value) => { setDrafts((current) => ({ ...current, syncIntervalMinutes: value })); void save("syncIntervalMinutes", value); }}
                 formatOptions={{ maximumFractionDigits: 0 }} unit="min" isDisabled={!settings} errorMessage={errors.syncIntervalMinutes} description={savedNote("syncIntervalMinutes")} />
             </Row>
-            <Row label="YouTube account" hint="Optional sign-in when your network or proxy triggers YouTube bot checks; unlocks captions, keyframes and audio.">
+            <Row label="YouTube account" hint="Optional sign-in when your network or proxy triggers YouTube bot checks; encrypted locally via macOS Keychain (“Quire — Local Encryption Key” — click Always Allow if macOS asks).">
               <div className="flex flex-wrap items-center gap-2 pt-2 text-[13px] text-label">
                 {settings?.youtubeConnected ? (
                   <>
@@ -312,6 +312,11 @@ export function SettingsSheet({ open, onClose, section, onOpenLink }: { open: bo
                   </>
                 )}
               </div>
+              {youtubeAuth?.busy ? (
+                <p className="m-0 text-[11.5px] text-label-3">
+                  Finish signing in inside the YouTube window (it closes automatically afterward). macOS may prompt once for Keychain access (“Quire — Local Encryption Key”) to encrypt your session on disk — choose Always Allow.
+                </p>
+              ) : null}
               {youtubeAuth?.error ? <p role="alert" className="t-text-in m-0 text-[12px] text-red-text">{youtubeAuth.error}</p> : null}
             </Row>
           </Section>

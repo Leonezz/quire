@@ -19,7 +19,12 @@ use url::Url;
 const SAFARI_MACOS_UA: &str =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15";
 const YOUTUBE_AUTH_WINDOW_LABEL: &str = "youtube-auth";
-const YOUTUBE_LOGIN_URL: &str = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&hl=en&continue=https%3A%2F%2Fwww.youtube.com%2F";
+const YOUTUBE_LOGIN_URL: &str = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=false&continue=https%3A%2F%2Fwww.youtube.com%2F%3Fquire_auth_done%3D1";
+
+pub fn looks_like_youtube_url(raw: &str) -> bool {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    trimmed.contains("youtube.com") || trimmed.contains("youtu.be")
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -62,6 +67,20 @@ pub fn has_youtube_auth_cookies(cookies: &[StoredYoutubeCookie]) -> bool {
         )
     });
     has_primary && has_session
+}
+
+/// Stricter check used while polling an interactive `youtube-auth` WebView window:
+/// requires a primary `.youtube.com` auth cookie AND `LOGIN_INFO` (which YouTube sets
+/// exclusively on authenticated sessions, never on anonymous visits).
+pub fn has_completed_youtube_login(cookies: &[StoredYoutubeCookie]) -> bool {
+    if !has_youtube_auth_cookies(cookies) {
+        return false;
+    }
+    cookies.iter().any(|c| {
+        is_youtube_cookie_domain(&c.domain)
+            && c.name == "LOGIN_INFO"
+            && c.value.trim().len() >= 12
+    })
 }
 
 fn current_unix_seconds() -> i64 {
@@ -317,37 +336,56 @@ pub async fn sign_in_youtube_window(
     app: &AppHandle,
     settings: &SettingsStore,
 ) -> Result<Settings, String> {
-    let login_url = Url::parse(YOUTUBE_LOGIN_URL).map_err(|e| e.to_string())?;
-    let auth_win = if let Some(existing) = app.get_webview_window(YOUTUBE_AUTH_WINDOW_LABEL) {
+    if let Some(existing) = app.get_webview_window(YOUTUBE_AUTH_WINDOW_LABEL) {
         let _ = existing.show();
         let _ = existing.set_focus();
-        existing
-    } else {
-        WebviewWindowBuilder::new(app, YOUTUBE_AUTH_WINDOW_LABEL, WebviewUrl::External(login_url))
-            .title("Sign in to YouTube — Quire")
-            .inner_size(520.0, 680.0)
-            .min_inner_size(420.0, 520.0)
-            .resizable(true)
-            .center()
-            .build()
-            .map_err(|e| format!("Could not open YouTube sign-in window: {e}"))?
-    };
+        return Err("The YouTube sign-in window is already open — finish signing in there.".into());
+    }
+
+    // Clear stale `.youtube.com` cookies from the shared WKWebsiteDataStore BEFORE opening
+    // Google Sign-In (keeping `.google.com` intact so Google's account chooser still works),
+    // preventing leftover cookies from an expired session from closing the window immediately.
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(cookies) = main_win.cookies() {
+                for c in cookies {
+                    let dom = c.domain().unwrap_or("");
+                    if is_youtube_cookie_domain(dom) {
+                        let _ = main_win.delete_cookie(c);
+                    }
+                }
+            }
+        })
+        .await;
+    }
+
+    let login_url = Url::parse(YOUTUBE_LOGIN_URL).map_err(|e| e.to_string())?;
+    let auth_win = WebviewWindowBuilder::new(app, YOUTUBE_AUTH_WINDOW_LABEL, WebviewUrl::External(login_url))
+        .title("Sign in to YouTube — Quire (closes automatically after login)")
+        .user_agent(SAFARI_MACOS_UA)
+        .inner_size(520.0, 700.0)
+        .min_inner_size(420.0, 520.0)
+        .resizable(true)
+        .center()
+        .build()
+        .map_err(|e| format!("Could not open YouTube sign-in window: {e}"))?;
     let _ = auth_win.set_focus();
 
     let started = Instant::now();
     let timeout = Duration::from_secs(300);
+    let mut saw_login_host = false;
 
     while started.elapsed() < timeout {
-        tokio::time::sleep(Duration::from_millis(750)).await;
+        tokio::time::sleep(Duration::from_millis(800)).await;
 
         let Some(win) = app.get_webview_window(YOUTUBE_AUTH_WINDOW_LABEL) else {
             // Window was closed by the user — check shared WKWebsiteDataStore via main window once
-            // in case they closed right after finishing login.
+            // in case they closed manually right after finishing login.
             if let Some(main_win) = app.get_webview_window("main") {
                 let captured = tokio::task::spawn_blocking(move || collect_stored_cookies(&main_win))
                     .await
                     .unwrap_or_default();
-                if has_youtube_auth_cookies(&captured) {
+                if has_completed_youtube_login(&captured) {
                     let json = serde_json::to_string(&captured).map_err(|e| e.to_string())?;
                     return settings.set_youtube_cookies(Some(&json));
                 }
@@ -355,30 +393,43 @@ pub async fn sign_in_youtube_window(
             return Err("YouTube sign-in was cancelled.".into());
         };
 
-        let on_youtube_home = win
-            .url()
-            .ok()
-            .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
-            .is_some_and(|h| {
-                (h == "www.youtube.com" || h == "youtube.com" || h == "m.youtube.com")
-                    && h != "accounts.youtube.com"
-            });
+        let cur_url = win.url().ok();
+        let cur_host = cur_url
+            .as_ref()
+            .and_then(|u| u.host_str())
+            .map(|h| h.to_ascii_lowercase())
+            .unwrap_or_default();
+        if cur_host == "accounts.google.com" || cur_host == "accounts.youtube.com" {
+            saw_login_host = true;
+        }
+        let has_done_marker = cur_url
+            .as_ref()
+            .and_then(|u| u.query())
+            .is_some_and(|q| q.contains("quire_auth_done=1"));
+        let on_youtube_home = matches!(
+            cur_host.as_str(),
+            "www.youtube.com" | "youtube.com" | "m.youtube.com"
+        );
+
+        if started.elapsed() < Duration::from_secs(3) || !on_youtube_home || (!saw_login_host && !has_done_marker) {
+            continue;
+        }
 
         let win_probe = win.clone();
         let captured = tokio::task::spawn_blocking(move || collect_stored_cookies(&win_probe))
             .await
             .unwrap_or_default();
 
-        if has_youtube_auth_cookies(&captured) && on_youtube_home {
-            // Give YouTube 900ms to finish setting __Secure-1PSIDTS / LOGIN_INFO cookies after redirect.
-            tokio::time::sleep(Duration::from_millis(900)).await;
+        if has_completed_youtube_login(&captured) {
+            // Give YouTube 1.2s to finish setting __Secure-1PSIDTS / LOGIN_INFO cookies after redirect.
+            tokio::time::sleep(Duration::from_millis(1200)).await;
             let final_cookies = if let Some(w2) = app.get_webview_window(YOUTUBE_AUTH_WINDOW_LABEL) {
                 let w2_probe = w2.clone();
                 let latest = tokio::task::spawn_blocking(move || collect_stored_cookies(&w2_probe))
                     .await
                     .unwrap_or_default();
                 let _ = w2.close();
-                if has_youtube_auth_cookies(&latest) {
+                if has_completed_youtube_login(&latest) {
                     latest
                 } else {
                     captured
@@ -2348,5 +2399,53 @@ mod tests {
 
         cleanup_partial_stem_files(tmp.path(), "yt-job");
         assert!(find_downloaded_media_file(tmp.path(), "yt-job").is_none());
+    }
+
+    #[test]
+    fn validates_interactive_youtube_login_url_and_strict_cookie_gate() {
+        assert!(YOUTUBE_LOGIN_URL.contains("passive=false"));
+        assert!(!YOUTUBE_LOGIN_URL.contains("passive=true"));
+        assert!(YOUTUBE_LOGIN_URL.contains("quire_auth_done%3D1"));
+
+        assert!(looks_like_youtube_url("https://www.youtube.com/watch?v=zjkBMFhNj_g"));
+        assert!(looks_like_youtube_url("https://youtu.be/zjkBMFhNj_g"));
+        assert!(!looks_like_youtube_url("https://podcasts.apple.com/cn/podcast/id123"));
+        assert!(!looks_like_youtube_url("https://arxiv.org/abs/2401.00001"));
+
+        // Stale SAPISID + SID without LOGIN_INFO must NOT pass interactive login completion
+        let partial = vec![
+            StoredYoutubeCookie {
+                name: "SAPISID".into(),
+                value: "sapi_val".into(),
+                domain: ".youtube.com".into(),
+                path: "/".into(),
+                secure: true,
+                http_only: false,
+                expires_unix: Some(4_102_444_800),
+            },
+            StoredYoutubeCookie {
+                name: "SID".into(),
+                value: "sid_val".into(),
+                domain: ".youtube.com".into(),
+                path: "/".into(),
+                secure: true,
+                http_only: true,
+                expires_unix: Some(4_102_444_800),
+            },
+        ];
+        assert!(has_youtube_auth_cookies(&partial));
+        assert!(!has_completed_youtube_login(&partial));
+
+        let mut full = partial;
+        full.push(StoredYoutubeCookie {
+            name: "LOGIN_INFO".into(),
+            value: "AFmmF2swRQIhALongAuthenticatedTokenValue".into(),
+            domain: ".youtube.com".into(),
+            path: "/".into(),
+            secure: true,
+            http_only: true,
+            expires_unix: Some(4_102_444_800),
+        });
+        assert!(has_completed_youtube_login(&full));
     }
 }
