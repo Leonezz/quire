@@ -223,13 +223,14 @@ export function CompanionPlayer({
             isSelected={videoOpen}
             onChange={() => onToggleVideo()}
             className={cx(
-              "inline-flex h-7 min-w-7 items-center justify-center rounded-pill px-2 text-[11.5px] font-medium outline-none transition-colors duration-100",
+              "inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-pill px-2.5 text-[11.5px] font-medium outline-none transition-colors duration-100",
               "text-label-2 data-[hovered]:bg-fill data-[hovered]:text-label",
               "data-[selected]:bg-accent-soft data-[selected]:text-accent-text",
               "data-[focus-visible]:ring-[3px] data-[focus-visible]:ring-accent-ring",
             )}
           >
             <Icon of={MonitorPlay} size="sm" />
+            <span>Video</span>
           </ToggleButton>
         ) : null}
 
@@ -464,30 +465,32 @@ export interface VideoChapterItem {
 
 export interface VideoInlineHeroProps {
   slotRef?: React.Ref<HTMLDivElement> | undefined;
-  state: "cover" | "live" | "pip";
+  state: "cover" | "live" | "pip" | "pip-closed";
   posterSrc?: string | undefined;
   durationSec?: number | undefined;
+  audioPlaying?: boolean | undefined;
   onPlay: () => void;
+  onOpenPip?: (() => void) | undefined;
   onOpenSplit: () => void;
   onReturnInline?: (() => void) | undefined;
-  onHide: () => void;
   className?: string | undefined;
 }
 
 /**
  * Full reading-measure (`680px`, `16:9`) inline video hero placed directly beneath the article
  * byline. Preserves its `aspect-video` box even while the live player floats in a corner PiP so
- * scrolling across the fold never causes a layout shift.
+ * scrolling across the fold never causes a layout shift, and never vanishes from the article.
  */
 export function VideoInlineHero({
   slotRef,
   state,
   posterSrc,
   durationSec,
+  audioPlaying = false,
   onPlay,
+  onOpenPip,
   onOpenSplit,
   onReturnInline,
-  onHide,
   className,
 }: VideoInlineHeroProps) {
   return (
@@ -513,6 +516,18 @@ export function VideoInlineHero({
             className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/65 via-black/20 to-black/30"
           />
           <div className="absolute right-2.5 top-2.5 z-10 flex items-center gap-1 opacity-0 transition-opacity duration-(--duration-quick) group-hover:opacity-100 focus-within:opacity-100">
+            {onOpenPip ? (
+              <Button
+                size="sm"
+                variant="quiet"
+                aria-label="Float video in window"
+                onPress={onOpenPip}
+                className="bg-black/55 text-white/90 backdrop-blur-md data-[hovered]:bg-black/75 data-[hovered]:text-white"
+              >
+                <Icon of={PictureInPicture2} size="sm" />
+                Float
+              </Button>
+            ) : null}
             <Button
               size="sm"
               variant="quiet"
@@ -523,37 +538,36 @@ export function VideoInlineHero({
               <Icon of={Columns2} size="sm" />
               Split
             </Button>
-            <Button
-              size="sm"
-              variant="quiet"
-              aria-label="Hide video (m)"
-              onPress={onHide}
-              className="bg-black/55 text-white/90 backdrop-blur-md data-[hovered]:bg-black/75 data-[hovered]:text-white"
-            >
-              <Icon of={X} size="sm" />
-            </Button>
           </div>
           <Button
             variant="primary"
             size="md"
-            aria-label="Play video"
+            aria-label={audioPlaying ? "Show video" : "Play video"}
             onPress={onPlay}
             className="relative z-10 shadow-float"
           >
-            <Icon of={Play} size="md" />
-            <span>Play video</span>
-            {durationSec && durationSec > 0 ? (
+            <Icon of={audioPlaying ? MonitorPlay : Play} size="md" />
+            <span>{audioPlaying ? "Show video" : "Play video"}</span>
+            {!audioPlaying && durationSec && durationSec > 0 ? (
               <span className="tabular-nums opacity-85">· {formatMediaClock(durationSec)}</span>
             ) : null}
           </Button>
         </div>
-      ) : state === "pip" ? (
+      ) : state === "pip" || state === "pip-closed" ? (
         <div className="flex h-full w-full flex-col items-center justify-center gap-2 rounded-card bg-fill px-4 text-center shadow-[inset_0_0_0_1px_var(--separator-soft)]">
-          <span className="text-[12.5px] text-label-2">Playing in floating window</span>
+          <span className="text-[12.5px] text-label-2">
+            {state === "pip" ? "Playing in floating window" : "Floating window closed"}
+          </span>
           <div className="flex items-center gap-1.5">
-            {onReturnInline ? (
+            {state === "pip" && onReturnInline ? (
               <Button size="sm" variant="quiet" onPress={onReturnInline}>
                 Dock here
+              </Button>
+            ) : null}
+            {state === "pip-closed" && onOpenPip ? (
+              <Button size="sm" variant="quiet" onPress={onOpenPip}>
+                <Icon of={PictureInPicture2} size="sm" />
+                Reopen floating window
               </Button>
             ) : null}
             <Button size="sm" variant="quiet" onPress={onOpenSplit}>
@@ -784,11 +798,12 @@ export function VideoStageChrome({
           <Button
             size="sm"
             variant="quiet"
-            aria-label="Float video in corner"
+            aria-label="Float video in window"
             onPress={onPinPip}
             className="pointer-events-auto bg-black/55 text-white/90 backdrop-blur-md data-[hovered]:bg-black/75 data-[hovered]:text-white"
           >
             <Icon of={PictureInPicture2} size="sm" />
+            Float
           </Button>
         ) : null}
         <Button
@@ -800,15 +815,6 @@ export function VideoStageChrome({
         >
           <Icon of={Columns2} size="sm" />
           Split
-        </Button>
-        <Button
-          size="sm"
-          variant="quiet"
-          aria-label="Hide video (m)"
-          onPress={onClose}
-          className="pointer-events-auto bg-black/55 text-white/90 backdrop-blur-md data-[hovered]:bg-black/75 data-[hovered]:text-white"
-        >
-          <Icon of={X} size="sm" />
         </Button>
       </div>
 

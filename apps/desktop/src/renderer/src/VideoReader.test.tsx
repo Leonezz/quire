@@ -227,8 +227,30 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
     expect(mediaStore.getState().pipGeometry.width).toBeGreaterThan(420);
     expect(document.getElementById(VIDEO_DOCK_SLOT_ID)).toBe(initialSlot);
 
-    // Scrolling back up to the top returns smoothly to the inline hero slot
+    // Closing the floating PiP (`×`) while scrolled down hides ONLY the floating window — keeping audio playing,
+    // exposing a clear `Video` ("Show video (m)") button in CompanionPlayer, AND keeping the 680px Inline Hero intact at the top!
+    const playerRegion = screen.getByRole("region", { name: "Media player" });
     await act(async () => {
+      fireEvent.click(within(liveStage).getByRole("button", { name: "Hide video (m)" }));
+      await flush();
+    });
+    expect(screen.queryByRole("region", { name: "Companion video" })).toBeNull();
+    expect(mediaStore.getState().playing).toBe(true);
+    const reopenVideoBtn = within(playerRegion).getByRole("button", { name: "Show video (m)" });
+    expect(reopenVideoBtn.textContent).toContain("Video");
+    expect(screen.getByRole("button", { name: "Reopen floating window" })).toBeTruthy();
+
+    // Clicking `Video` in CompanionPlayer immediately re-opens the floating PiP right where it was parked
+    await act(async () => {
+      fireEvent.click(reopenVideoBtn);
+      await flush();
+    });
+    expect(liveStage.getAttribute("data-stage-mode")).toBe("pip");
+
+    // Closing the floating PiP again and scrolling back up to the top shows the 680px Inline Hero is NEVER lost
+    await act(async () => {
+      fireEvent.click(within(liveStage).getByRole("button", { name: "Hide video (m)" }));
+      await flush();
       viewport.scrollTop = 0;
       fireEvent.scroll(viewport);
       await flush();
@@ -236,7 +258,6 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
     expect(liveStage.getAttribute("data-stage-mode")).toBe("inline");
 
     // Switching to side-by-side split view opens the resizable Split video stage with chapters while keeping the exact same slot node
-    const playerRegion = screen.getByRole("region", { name: "Media player" });
     await act(async () => {
       fireEvent.click(within(playerRegion).getByRole("button", { name: "Split video beside transcript" }));
       await flush();
@@ -255,15 +276,19 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
     expect(mediaStore.getState().positionSec).toBeGreaterThanOrEqual(310);
     expect(mediaStore.getState().positionSec).toBeLessThan(312);
 
-    // Pressing `m` collapses the video stage into pure audio-only mode without interrupting audio playback
+    // Pressing `m` in split view exits split back to inline hero, and pressing `m` again collapses live video back to the inline `Show video` cover (never losing the entry point)
     await act(async () => {
       fireEvent.keyDown(document.body, { key: "m" });
       await flush();
     });
-    expect(mediaStore.getState().videoOpen).toBe(false);
-    expect(mediaStore.getState().videoDismissed).toBe(true);
+    expect(liveStage.getAttribute("data-stage-mode")).toBe("inline");
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: "m" });
+      await flush();
+    });
     expect(mediaStore.getState().playing).toBe(true);
     expect(screen.queryByRole("region", { name: "Companion video" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Show video" })).toBeTruthy();
     expect(document.getElementById(VIDEO_DOCK_SLOT_ID)).toBe(initialSlot);
   });
 

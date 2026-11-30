@@ -526,7 +526,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
         if (event.key === "]") { event.preventDefault(); mediaStore.stepPlaybackSpeed(0.25); return; }
         if (event.key === "m" && material.media?.kind === "video") {
           event.preventDefault();
-          void mediaStore.hydrateMaterial(material).then(() => mediaStore.toggleVideoOpen());
+          toggleVideoSurfaceRef.current();
           return;
         }
       }
@@ -578,7 +578,6 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
 
   const isVideo = material.media?.kind === "video";
   const videoOpen = isVideo && isCurrentMedia && playback.videoOpen;
-  const videoDismissed = isCurrentMedia ? playback.videoDismissed : false;
   const videoLayout = isCurrentMedia ? playback.videoLayout : "inline-pip";
   const pipGeometry = playback.pipGeometry;
   const videoSplitOpen = videoOpen && videoLayout === "split" && !prefs.focus;
@@ -588,8 +587,10 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const stageContainerRef = useRef<HTMLDivElement>(null);
   const pipInteractingRef = useRef(false);
   const scrolledPastRef = useRef(false);
+  const toggleVideoSurfaceRef = useRef<() => void>(() => undefined);
   const [scrolledPastInline, setScrolledPastInline] = useState(false);
   const [pipPinned, setPipPinned] = useState(false);
+  const [pipDismissed, setPipDismissed] = useState(false);
   const [pipPassthrough, setPipPassthrough] = useState(false);
   const [interactingCursor, setInteractingCursor] = useState<string | undefined>(undefined);
   const [posterSrc, setPosterSrc] = useState<string | undefined>(undefined);
@@ -600,6 +601,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     pipInteractingRef.current = false;
     setScrolledPastInline(false);
     setPipPinned(false);
+    setPipDismissed(false);
     setPipPassthrough(false);
     setInteractingCursor(undefined);
   }, [material.id]);
@@ -624,23 +626,27 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const showInlineHero =
     isVideo &&
     !isBotGatedYoutube &&
-    !videoDismissed &&
     !videoSplitOpen &&
     !artifactVersions.content.artifactBody;
 
+  const wantsPip = !showInlineHero || pipPinned || scrolledPastInline;
   const stageMode: VideoStageDisplayMode = !videoOpen
     ? "hidden"
     : videoSplitOpen
       ? "split"
-      : !showInlineHero || pipPinned || scrolledPastInline
-        ? "pip"
+      : wantsPip
+        ? pipDismissed
+          ? "hidden"
+          : "pip"
         : "inline";
 
-  const inlineHeroState: "cover" | "live" | "pip" = !videoOpen
+  const inlineHeroState: "cover" | "live" | "pip" | "pip-closed" = !videoOpen
     ? "cover"
     : stageMode === "pip"
       ? "pip"
-      : "live";
+      : wantsPip && pipDismissed
+        ? "pip-closed"
+        : "live";
 
   const computePipRect = useCallback(
     (areaRect: DOMRect, pageRect: DOMRect, geo = pipGeometry) => {
@@ -979,6 +985,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
 
   const openVideoAt = useCallback((seconds: number) => {
     setDrifted(false);
+    setPipDismissed(false);
     void mediaStore.hydrateMaterial(material).then(() => {
       mediaStore.setVideoOpen(true);
       void mediaStore.seekTo(seconds, material, true);
@@ -986,13 +993,26 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   }, [material]);
 
   const playFromHero = useCallback(() => {
+    setPipDismissed(false);
     void mediaStore.hydrateMaterial(material).then(() => {
       mediaStore.setVideoOpen(true);
-      void mediaStore.play(material);
+      if (!mediaStore.getState().playing) {
+        void mediaStore.play(material);
+      }
+    });
+  }, [material]);
+
+  const openFloatingVideo = useCallback(() => {
+    setPipDismissed(false);
+    setPipPinned(true);
+    void mediaStore.hydrateMaterial(material).then(() => {
+      mediaStore.setVideoLayout("inline-pip");
+      mediaStore.setVideoOpen(true);
     });
   }, [material]);
 
   const openSplitVideo = useCallback(() => {
+    setPipDismissed(false);
     void mediaStore.hydrateMaterial(material).then(() => {
       mediaStore.setVideoLayout("split");
     });
@@ -1002,18 +1022,49 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     void mediaStore.hydrateMaterial(material).then(() => {
       const cur = mediaStore.getState();
       const next = cur.videoOpen && cur.videoLayout === "split" ? "inline-pip" : "split";
+      if (next === "split") setPipDismissed(false);
       mediaStore.setVideoLayout(next);
     });
   }, [material]);
 
-  const hideVideo = useCallback(() => {
+  // Closing the floating PiP (`×`) dismisses ONLY the floating window while keeping the 680px Inline Hero at the top of the article intact.
+  const closeFloatingVideo = useCallback(() => {
+    setPipPinned(false);
+    if (scrolledPastRef.current || !showInlineHero) {
+      setPipDismissed(true);
+    }
+  }, [showInlineHero]);
+
+  const closeSplitVideo = useCallback(() => {
+    if (scrolledPastRef.current) setPipDismissed(true);
+    mediaStore.setVideoLayout("inline-pip");
+  }, []);
+
+  const toggleVideoSurface = useCallback(() => {
     void mediaStore.hydrateMaterial(material).then(() => {
-      mediaStore.setVideoOpen(false);
+      if (stageMode === "pip") {
+        setPipPinned(false);
+        setPipDismissed(true);
+        return;
+      }
+      if (stageMode === "split") {
+        if (scrolledPastRef.current) setPipDismissed(true);
+        mediaStore.setVideoLayout("inline-pip");
+        return;
+      }
+      if (stageMode === "inline") {
+        mediaStore.setVideoOpen(false);
+        return;
+      }
+      setPipDismissed(false);
+      mediaStore.setVideoOpen(true);
     });
-  }, [material]);
+  }, [material, stageMode]);
+  toggleVideoSurfaceRef.current = toggleVideoSurface;
 
   const returnVideoInline = useCallback(() => {
     setPipPinned(false);
+    setPipDismissed(false);
     viewportRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
 
@@ -1042,10 +1093,11 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
               state={inlineHeroState}
               posterSrc={posterSrc}
               durationSec={mediaDuration}
+              audioPlaying={isCurrentMedia && playback.playing}
               onPlay={playFromHero}
+              onOpenPip={openFloatingVideo}
               onOpenSplit={openSplitVideo}
               onReturnInline={returnVideoInline}
-              onHide={hideVideo}
             />
           ) : null}
           banner={content.view === "text" && content.report
@@ -1145,7 +1197,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
               following={isCurrentMedia ? playback.following : true}
               drifted={drifted}
               hasVideo={isVideo}
-              videoOpen={videoOpen}
+              videoOpen={stageMode !== "hidden"}
               videoSplit={videoSplitOpen}
               cacheState={cacheState}
               onTogglePlay={() => void mediaStore.togglePlay(material)}
@@ -1160,9 +1212,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
                 }
               } : undefined}
               onJumpToCurrent={transcriptContent?.timeAnchors?.length ? jumpToCurrentMedia : undefined}
-              onToggleVideo={isVideo ? () => {
-                void mediaStore.hydrateMaterial(material).then(() => mediaStore.toggleVideoOpen());
-              } : undefined}
+              onToggleVideo={isVideo ? toggleVideoSurface : undefined}
               onToggleVideoSplit={isVideo ? toggleSplitVideo : undefined}
               onToggleCache={toggleMediaCache}
             />
@@ -1188,7 +1238,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
               positionSec={mediaPosition}
               onSelectChapter={seekAndPlay}
               onExitSplit={() => mediaStore.setVideoLayout("inline-pip")}
-              onClose={hideVideo}
+              onClose={closeSplitVideo}
             />
           </SplitPanel>
         </>
@@ -1227,9 +1277,9 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
           onTogglePipZoom={() => mediaStore.togglePipZoom()}
           onTogglePipPassthrough={() => setPipPassthrough((v) => !v)}
           onToggleSplit={toggleSplitVideo}
-          onPinPip={() => setPipPinned(true)}
+          onPinPip={() => { setPipDismissed(false); setPipPinned(true); }}
           onUnpinPip={() => setPipPinned(false)}
-          onClose={hideVideo}
+          onClose={closeFloatingVideo}
         />
       ) : null}
       </div>
