@@ -1572,9 +1572,9 @@ pub async fn detect_youtube_target_with_cookies(
 }
 
 const YTDLP_AUTHED_EXTRACTOR_ARGS: &str =
-    "youtube:player_client=web_safari,mweb,tv,web_creator,web,-tv_downgraded";
+    "youtube:player_client=default,web_safari,mweb,-tv,-tv_downgraded";
 const YTDLP_ANON_EXTRACTOR_ARGS: &str =
-    "youtube:player_client=visionos,android_vr,web_safari,mweb,-tv_downgraded";
+    "youtube:player_client=default,ios_producer,web_safari,mweb,-tv,-tv_downgraded";
 
 fn push_unique_dir(parts: &mut Vec<String>, candidate: &Path) {
     if candidate.is_dir() {
@@ -1631,7 +1631,7 @@ fn ytdlp_candidates(custom_path: Option<&str>) -> Vec<String> {
 fn configure_ytdlp_base_args(cmd: &mut Command, gui_path: &str) {
     cmd.env("PATH", gui_path).args([
         "--no-playlist",
-        "--no-warnings",
+        "--no-update",
         "--js-runtimes",
         "deno",
         "--js-runtimes",
@@ -1639,6 +1639,34 @@ fn configure_ytdlp_base_args(cmd: &mut Command, gui_path: &str) {
         "--js-runtimes",
         "bun",
     ]);
+}
+
+fn record_ytdlp_log(
+    work_dir: Option<&Path>,
+    stage: &str,
+    video_id: &str,
+    authed: bool,
+    ok: bool,
+    stderr: &str,
+) {
+    let trimmed = stderr.trim();
+    if trimmed.is_empty() && ok {
+        eprintln!("[youtube][yt-dlp] {stage} video={video_id} authed={authed} ok=true");
+        return;
+    }
+    let summary: String = trimmed.chars().take(600).collect();
+    eprintln!(
+        "[youtube][yt-dlp] {stage} video={video_id} authed={authed} ok={ok}: {summary}"
+    );
+    if let Some(dir) = work_dir {
+        let _ = fs::create_dir_all(dir);
+        let log_path = dir.join("ytdlp-last.log");
+        let entry = format!(
+            "=== ts={} stage={stage} video={video_id} authed={authed} ok={ok} ===\n{trimmed}\n\n",
+            current_unix_seconds()
+        );
+        let _ = fs::write(log_path, entry);
+    }
 }
 
 fn format_ytdlp_error(last_error: &str, had_cookies: bool) -> String {
@@ -1720,6 +1748,15 @@ pub async fn resolve_ytdlp_stream_with_cookies(
                 Ok(Ok(out)) => {
                     ran_binary = true;
                     if out.status.success() {
+                        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                        record_ytdlp_log(
+                            Some(cookie_dir),
+                            "resolve_stream",
+                            video_id,
+                            cookie_opt.is_some(),
+                            true,
+                            &stderr,
+                        );
                         let stdout = String::from_utf8_lossy(&out.stdout);
                         for line in stdout.lines() {
                             let trimmed = line.trim();
@@ -1730,6 +1767,14 @@ pub async fn resolve_ytdlp_stream_with_cookies(
                         }
                     } else {
                         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                        record_ytdlp_log(
+                            Some(cookie_dir),
+                            "resolve_stream",
+                            video_id,
+                            cookie_opt.is_some(),
+                            false,
+                            &stderr,
+                        );
                         if !stderr.is_empty() {
                             if cookie_opt.is_some() && authed_error.is_none() {
                                 authed_error = Some(stderr.clone());
@@ -1918,18 +1963,27 @@ pub async fn download_ytdlp_media(
                 }
                 match child.try_wait() {
                     Ok(Some(status)) => {
+                        let mut err_txt = String::new();
                         if let Some(mut stderr_pipe) = child.stderr.take() {
                             use tokio::io::AsyncReadExt;
                             let mut buf = Vec::new();
                             let _ = stderr_pipe.read_to_end(&mut buf).await;
-                            let err_txt = String::from_utf8_lossy(&buf).trim().to_string();
-                            if !err_txt.is_empty() {
+                            err_txt = String::from_utf8_lossy(&buf).trim().to_string();
+                            if !err_txt.is_empty() && !status.success() {
                                 if cookie_opt.is_some() && authed_error.is_none() {
                                     authed_error = Some(err_txt.clone());
                                 }
-                                last_error = err_txt;
+                                last_error = err_txt.clone();
                             }
                         }
+                        record_ytdlp_log(
+                            Some(work_dir),
+                            "download_media",
+                            video_id,
+                            cookie_opt.is_some(),
+                            status.success(),
+                            &err_txt,
+                        );
                         if status.success() {
                             if let Some(found) = find_downloaded_media_file(dest_dir, file_stem) {
                                 if let Some(ref cp) = temp_cookie_file {
@@ -2398,9 +2452,12 @@ mod tests {
 
     #[test]
     fn excludes_deprecated_tv_downgraded_and_formats_ytdlp_diagnostics() {
+        assert!(YTDLP_AUTHED_EXTRACTOR_ARGS.contains("default"));
         assert!(YTDLP_AUTHED_EXTRACTOR_ARGS.contains("web_safari"));
+        assert!(YTDLP_AUTHED_EXTRACTOR_ARGS.contains("-tv,"));
         assert!(YTDLP_AUTHED_EXTRACTOR_ARGS.contains("-tv_downgraded"));
-        assert!(YTDLP_ANON_EXTRACTOR_ARGS.contains("visionos"));
+        assert!(YTDLP_ANON_EXTRACTOR_ARGS.contains("default"));
+        assert!(YTDLP_ANON_EXTRACTOR_ARGS.contains("-tv,"));
         assert!(YTDLP_ANON_EXTRACTOR_ARGS.contains("-tv_downgraded"));
 
         let reload_msg = format_ytdlp_error(
