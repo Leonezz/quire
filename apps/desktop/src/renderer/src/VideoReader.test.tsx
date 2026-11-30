@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MaterialRecord } from "../../shared/contracts";
 import { flush, mockRead } from "./testApi";
@@ -8,7 +8,7 @@ const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi"
 vi.mock("./api", () => ({ get read() { return api.read; }, isPreview: true }));
 
 import { MaterialReader } from "./MaterialReader";
-import { YoutubeBridgeHost } from "./YoutubeBridgeHost";
+import { VIDEO_DOCK_SLOT_ID, YoutubeBridgeHost } from "./YoutubeBridgeHost";
 import { mediaStore } from "./mediaStore";
 import { DEFAULT_PREFS, setReadingPrefs } from "./readingPrefs";
 
@@ -166,13 +166,16 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
       await flush();
     });
 
-    // Default state: quiet article page with captions badge, inline keyframe figure, and NO video dock open
+    // Default state: 680px inline hero cover in article flow, captions badge, inline keyframe figure, and NO active live stage yet
     expect(screen.getByRole("button", { name: "Quality: captions" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Play video" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Companion video" })).toBeNull();
+    const initialSlot = document.getElementById(VIDEO_DOCK_SLOT_ID);
+    expect(initialSlot).toBeTruthy();
     const captionNode = screen.getByText("05:00 · Tokenization & BPE");
     expect(captionNode.closest("figure")).toBeTruthy();
 
-    // Clicking the inline keyframe figure seeks to 05:00 (300s), starts playback, and expands VideoDock
+    // Clicking the inline keyframe figure seeks to 05:00 (300s), starts playback, and activates inline hero stage
     await act(async () => {
       fireEvent.click(captionNode);
       await flush();
@@ -181,7 +184,41 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
     expect(mediaStore.getState().positionSec).toBe(300);
     expect(mediaStore.getState().playing).toBe(true);
     expect(mediaStore.getState().videoOpen).toBe(true);
-    expect(screen.getByRole("region", { name: "Companion video" })).toBeTruthy();
+    const liveStage = screen.getByRole("region", { name: "Companion video" });
+    expect(liveStage.getAttribute("data-stage-mode")).toBe("inline");
+    expect(document.getElementById(VIDEO_DOCK_SLOT_ID)).toBe(initialSlot);
+
+    // Scrolling past the inline hero automatically shrinks into the floating corner PiP without detaching the slot DOM node
+    const viewport = document.querySelector<HTMLElement>(".reader-viewport")!;
+    expect(viewport).toBeTruthy();
+    await act(async () => {
+      viewport.scrollTop = 320;
+      fireEvent.scroll(viewport);
+      await flush();
+    });
+    expect(liveStage.getAttribute("data-stage-mode")).toBe("pip");
+    expect(screen.getByText("Playing in floating corner")).toBeTruthy();
+    expect(document.getElementById(VIDEO_DOCK_SLOT_ID)).toBe(initialSlot);
+
+    // Scrolling back up to the top returns smoothly to the inline hero slot
+    await act(async () => {
+      viewport.scrollTop = 0;
+      fireEvent.scroll(viewport);
+      await flush();
+    });
+    expect(liveStage.getAttribute("data-stage-mode")).toBe("inline");
+
+    // Switching to side-by-side split view opens the resizable Split video stage with chapters while keeping the exact same slot node
+    const playerRegion = screen.getByRole("region", { name: "Media player" });
+    await act(async () => {
+      fireEvent.click(within(playerRegion).getByRole("button", { name: "Split video beside transcript" }));
+      await flush();
+    });
+    expect(liveStage.getAttribute("data-stage-mode")).toBe("split");
+    const splitPane = screen.getByLabelText("Split video stage");
+    expect(splitPane.textContent).toContain("Chapters");
+    expect(splitPane.textContent).toContain("Tokenization & BPE");
+    expect(document.getElementById(VIDEO_DOCK_SLOT_ID)).toBe(initialSlot);
 
     // Video skip keys use ±10s (`l` -> +10s, `j` -> -10s)
     await act(async () => {
@@ -191,14 +228,16 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
     expect(mediaStore.getState().positionSec).toBeGreaterThanOrEqual(310);
     expect(mediaStore.getState().positionSec).toBeLessThan(312);
 
-    // Pressing `m` collapses the video dock without interrupting audio playback
+    // Pressing `m` collapses the video stage into pure audio-only mode without interrupting audio playback
     await act(async () => {
       fireEvent.keyDown(document.body, { key: "m" });
       await flush();
     });
     expect(mediaStore.getState().videoOpen).toBe(false);
+    expect(mediaStore.getState().videoDismissed).toBe(true);
     expect(mediaStore.getState().playing).toBe(true);
     expect(screen.queryByRole("region", { name: "Companion video" })).toBeNull();
+    expect(document.getElementById(VIDEO_DOCK_SLOT_ID)).toBe(initialSlot);
   });
 
   it("offers Sign in to YouTube on bot-gated YouTube videos and upgrades straight into captions after signing in", async () => {

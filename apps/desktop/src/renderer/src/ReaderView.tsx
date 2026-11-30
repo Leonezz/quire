@@ -1,7 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { extractDescriptionChapters } from "@read/normalize/contract";
-import { Button, CompanionPlayer, Presence, ShimmerText, SplitGroup, SplitPanel, TocRail, VideoDockFrame, useSplitSizes, type MediaCacheBadgeState } from "@read/ui";
+import {
+  Button,
+  CompanionPlayer,
+  Presence,
+  ShimmerText,
+  SplitGroup,
+  SplitPanel,
+  TocRail,
+  VideoInlineHero,
+  VideoSplitStage,
+  VideoStageChrome,
+  useSplitSizes,
+  type MediaCacheBadgeState,
+  type VideoPipCorner,
+  type VideoStageDisplayMode,
+} from "@read/ui";
 import { ColumnSeparator, PAGE_MIN, PANEL_DEFAULT, PANEL_MAX, PANEL_MIN } from "./ContentPane";
 import { ReaderToolbar } from "./ReaderToolbar";
 import { installTextAnnotationHighlights, renderedTextQuoteSelection, resolveTextQuoteAnchor, resolveTextQuoteRange, textAnnotationHighlightStyles, useDocumentReadingPosition, type TextAnnotationPlacement } from "@read/reader";
@@ -36,6 +51,10 @@ import { reportSelectionOf, takeLiveSelection, viewportOf, rectOf, type ReportRe
 import { outlineOf, type OutlineEntry } from "./outline";
 
 const NO_PLACEMENTS: ReadonlyMap<string, TextAnnotationPlacement> = new Map();
+const VIDEO_SPLIT_ANCHOR_ID = "quire-video-split-anchor";
+const VIDEO_SPLIT_DEFAULT = 460;
+const VIDEO_SPLIT_MIN = 340;
+const VIDEO_SPLIT_MAX = 780;
 
 /** The heading whose top has passed the reading line (a little below the viewport top). */
 function currentHeading(viewport: HTMLElement, root: HTMLElement | null): string | undefined {
@@ -546,41 +565,296 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
 
   const isVideo = material.media?.kind === "video";
   const videoOpen = isVideo && isCurrentMedia && playback.videoOpen;
+  const videoDismissed = isCurrentMedia ? playback.videoDismissed : false;
+  const videoLayout = isCurrentMedia ? playback.videoLayout : "inline-pip";
+  const pipCorner = playback.pipCorner;
+  const pipSize = playback.pipSize;
+  const videoSplitOpen = videoOpen && videoLayout === "split" && !prefs.focus;
+
+  const bodyAreaRef = useRef<HTMLDivElement>(null);
+  const inlineHeroRef = useRef<HTMLDivElement>(null);
+  const stageContainerRef = useRef<HTMLDivElement>(null);
+  const dragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const scrolledPastRef = useRef(false);
+  const [scrolledPastInline, setScrolledPastInline] = useState(false);
+  const [pipPinned, setPipPinned] = useState(false);
+  const [pipDragging, setPipDragging] = useState(false);
+  const [posterSrc, setPosterSrc] = useState<string | undefined>(undefined);
+  scrolledPastRef.current = scrolledPastInline;
+
+  useEffect(() => {
+    scrolledPastRef.current = false;
+    setScrolledPastInline(false);
+    setPipPinned(false);
+    setPipDragging(false);
+    dragOffsetRef.current = { dx: 0, dy: 0 };
+  }, [material.id]);
+
+  useEffect(() => {
+    const vid = isVideo ? material.media?.videoId : undefined;
+    if (!vid) {
+      setPosterSrc(undefined);
+      return;
+    }
+    let cancelled = false;
+    resolveImage(`https://i.ytimg.com/vi/${vid}/hqdefault.jpg`)
+      .then((src) => {
+        if (!cancelled) setPosterSrc(src);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [isVideo, material.media?.videoId]);
+
+  const showInlineHero =
+    isVideo &&
+    !isBotGatedYoutube &&
+    !videoDismissed &&
+    !videoSplitOpen &&
+    !artifactVersions.content.artifactBody;
+
+  const stageMode: VideoStageDisplayMode = !videoOpen
+    ? "hidden"
+    : videoSplitOpen
+      ? "split"
+      : !showInlineHero || pipPinned || scrolledPastInline
+        ? "pip"
+        : "inline";
+
+  const inlineHeroState: "cover" | "live" | "pip" = !videoOpen
+    ? "cover"
+    : stageMode === "pip"
+      ? "pip"
+      : "live";
+
+  const syncStageGeometry = useCallback(() => {
+    const stageEl = stageContainerRef.current;
+    const areaEl = bodyAreaRef.current;
+    if (!stageEl || !areaEl) return;
+
+    if (stageMode === "hidden") {
+      stageEl.style.removeProperty("left");
+      stageEl.style.removeProperty("top");
+      stageEl.style.removeProperty("width");
+      stageEl.style.removeProperty("height");
+      stageEl.style.clipPath = "none";
+      return;
+    }
+
+    const areaRect = areaEl.getBoundingClientRect();
+    if (stageMode === "split") {
+      const splitAnchor = document.getElementById(VIDEO_SPLIT_ANCHOR_ID);
+      if (!splitAnchor) return;
+      const r = splitAnchor.getBoundingClientRect();
+      stageEl.style.left = `${Math.round(r.left - areaRect.left)}px`;
+      stageEl.style.top = `${Math.round(r.top - areaRect.top)}px`;
+      stageEl.style.width = `${Math.round(r.width)}px`;
+      stageEl.style.height = `${Math.round(r.height)}px`;
+      stageEl.style.clipPath = "none";
+      return;
+    }
+
+    if (stageMode === "inline") {
+      const anchor = inlineHeroRef.current;
+      if (!anchor) return;
+      const r = anchor.getBoundingClientRect();
+      const vpRect = viewportRef.current?.getBoundingClientRect() ?? areaRect;
+      stageEl.style.left = `${Math.round(r.left - areaRect.left)}px`;
+      stageEl.style.top = `${Math.round(r.top - areaRect.top)}px`;
+      stageEl.style.width = `${Math.round(r.width)}px`;
+      stageEl.style.height = `${Math.round(r.height)}px`;
+      const clipTop = Math.max(0, vpRect.top - r.top);
+      const clipBottom = Math.max(0, r.bottom - vpRect.bottom);
+      stageEl.style.clipPath =
+        clipTop > 0.5 || clipBottom > 0.5
+          ? `inset(${Math.round(clipTop)}px 0px ${Math.round(clipBottom)}px 0px round 14px)`
+          : "none";
+      return;
+    }
+
+    const pageRect = viewportRef.current?.getBoundingClientRect() ?? areaRect;
+    const targetW = pipSize === "md" ? 416 : 320;
+    const pipW = pageRect.width > 0 ? Math.min(targetW, Math.max(220, pageRect.width - 36)) : targetW;
+    const pipH = Math.round((pipW * 9) / 16) + 30;
+    const minX = pageRect.left - areaRect.left + 16;
+    const maxX = Math.max(minX, pageRect.right - areaRect.left - pipW - 16);
+    const minY = pageRect.top - areaRect.top + 14;
+    const maxY = Math.max(minY, pageRect.bottom - areaRect.top - pipH - (hasMedia ? 86 : 16));
+    const baseX = pipCorner === "bottom-left" || pipCorner === "top-left" ? minX : maxX;
+    const baseY = pipCorner === "top-left" || pipCorner === "top-right" ? minY : maxY;
+    const clampedX = Math.min(maxX, Math.max(minX, baseX + dragOffsetRef.current.dx));
+    const clampedY = Math.min(maxY, Math.max(minY, baseY + dragOffsetRef.current.dy));
+    stageEl.style.left = `${Math.round(clampedX)}px`;
+    stageEl.style.top = `${Math.round(clampedY)}px`;
+    stageEl.style.width = `${Math.round(pipW)}px`;
+    stageEl.style.height = `${Math.round(pipH)}px`;
+    stageEl.style.clipPath = "none";
+  }, [hasMedia, pipCorner, pipSize, stageMode]);
+
+  useEffect(() => {
+    if (!isVideo) return;
+    const vp = viewportRef.current;
+    const checkFoldAndSync = () => {
+      const inlineEl = inlineHeroRef.current;
+      if (vp && inlineEl && showInlineHero) {
+        const vpRect = vp.getBoundingClientRect();
+        const inRect = inlineEl.getBoundingClientRect();
+        let next = scrolledPastRef.current;
+        if (vpRect.height === 0 && inRect.height === 0) {
+          next = scrolledPastRef.current ? vp.scrollTop > 180 : vp.scrollTop > 240;
+        } else {
+          const enterThreshold = vpRect.top + Math.min(120, inRect.height * 0.35);
+          const exitThreshold = vpRect.top + Math.min(168, inRect.height * 0.5);
+          next = scrolledPastRef.current ? inRect.bottom < exitThreshold : inRect.bottom <= enterThreshold;
+        }
+        if (next !== scrolledPastRef.current) {
+          scrolledPastRef.current = next;
+          setScrolledPastInline(next);
+        }
+      }
+      syncStageGeometry();
+    };
+
+    checkFoldAndSync();
+    const raf = requestAnimationFrame(checkFoldAndSync);
+    vp?.addEventListener("scroll", checkFoldAndSync, { passive: true });
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(checkFoldAndSync);
+      if (bodyAreaRef.current) observer.observe(bodyAreaRef.current);
+      if (vp) observer.observe(vp);
+      if (inlineHeroRef.current) observer.observe(inlineHeroRef.current);
+      if (bodyRef.current) observer.observe(bodyRef.current);
+      const splitEl = document.getElementById(VIDEO_SPLIT_ANCHOR_ID);
+      if (splitEl) observer.observe(splitEl);
+    }
+    return () => {
+      cancelAnimationFrame(raf);
+      vp?.removeEventListener("scroll", checkFoldAndSync);
+      observer?.disconnect();
+    };
+  }, [isVideo, panelOpen, showInlineHero, stageMode, syncStageGeometry, videoSplitOpen]);
+
+  const handlePipPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || stageMode !== "pip") return;
+      event.preventDefault();
+      const startX = event.clientX;
+      const startY = event.clientY;
+      dragOffsetRef.current = { dx: 0, dy: 0 };
+      setPipDragging(true);
+
+      const onMove = (ev: PointerEvent) => {
+        dragOffsetRef.current = { dx: ev.clientX - startX, dy: ev.clientY - startY };
+        syncStageGeometry();
+      };
+      const onEnd = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onEnd);
+        window.removeEventListener("pointercancel", onEnd);
+        const stageEl = stageContainerRef.current;
+        const pageEl = viewportRef.current ?? bodyAreaRef.current;
+        if (stageEl && pageEl) {
+          const sr = stageEl.getBoundingClientRect();
+          const pr = pageEl.getBoundingClientRect();
+          const cx = sr.left + sr.width / 2;
+          const cy = sr.top + sr.height / 2;
+          const mx = pr.left + pr.width / 2;
+          const my = pr.top + pr.height / 2;
+          const nextCorner: VideoPipCorner =
+            cy < my
+              ? cx < mx
+                ? "top-left"
+                : "top-right"
+              : cx < mx
+                ? "bottom-left"
+                : "bottom-right";
+          mediaStore.setPipCorner(nextCorner);
+        }
+        dragOffsetRef.current = { dx: 0, dy: 0 };
+        setPipDragging(false);
+        requestAnimationFrame(syncStageGeometry);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onEnd);
+      window.addEventListener("pointercancel", onEnd);
+    },
+    [stageMode, syncStageGeometry],
+  );
+
   const openVideoAt = useCallback((seconds: number) => {
     setDrifted(false);
-    void mediaStore.seekTo(seconds, material, true).then(() => {
+    void mediaStore.hydrateMaterial(material).then(() => {
       mediaStore.setVideoOpen(true);
+      void mediaStore.seekTo(seconds, material, true);
     });
   }, [material]);
+
+  const playFromHero = useCallback(() => {
+    void mediaStore.hydrateMaterial(material).then(() => {
+      mediaStore.setVideoOpen(true);
+      void mediaStore.play(material);
+    });
+  }, [material]);
+
+  const openSplitVideo = useCallback(() => {
+    void mediaStore.hydrateMaterial(material).then(() => {
+      mediaStore.setVideoLayout("split");
+    });
+  }, [material]);
+
+  const toggleSplitVideo = useCallback(() => {
+    void mediaStore.hydrateMaterial(material).then(() => {
+      const cur = mediaStore.getState();
+      const next = cur.videoOpen && cur.videoLayout === "split" ? "inline-pip" : "split";
+      mediaStore.setVideoLayout(next);
+    });
+  }, [material]);
+
+  const hideVideo = useCallback(() => {
+    void mediaStore.hydrateMaterial(material).then(() => {
+      mediaStore.setVideoOpen(false);
+    });
+  }, [material]);
+
+  const returnVideoInline = useCallback(() => {
+    setPipPinned(false);
+    viewportRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
 
   return (
     <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[52px_minmax(0,1fr)]">
       <ReaderToolbar title={material.title} subtitle={subtitle} badge={quality} onReport={reportFromChrome} onRebuild={onRebuild} tocPinned={tocPinned} onTocChange={setTocPinned} panel={panel} onPanelChange={setPanel} prefs={prefs} onPrefsChange={setPrefs} trailing={trailing} views={viewSwitch} />
 
+      <div ref={bodyAreaRef} className="relative h-full min-h-0 overflow-hidden">
       <SplitGroup id="reader" aria-label="Reader and panel" className="h-full">
       <SplitPanel id="page" minSize={PAGE_MIN}>
-      <main key={material.id} className="reader-enter relative grid h-full min-h-0 grid-rows-[2px_auto_minmax(0,1fr)] overflow-hidden bg-content">
+      <main key={material.id} className="reader-enter relative grid h-full min-h-0 grid-rows-[2px_minmax(0,1fr)] overflow-hidden bg-content">
         <div className="bg-separator-soft">{prefs.focus ? null : <i className="block h-full bg-accent opacity-80" style={{ width: `${progress}%` }} />}</div>
-        <Presence show={videoOpen}>
-          {videoOpen ? (
-            <VideoDockFrame
-              title={mediaChapter ?? material.title}
-              onClose={() => mediaStore.setVideoOpen(false)}
-            >
-              <div id={VIDEO_DOCK_SLOT_ID} className="h-full w-full" />
-            </VideoDockFrame>
-          ) : null}
-        </Presence>
         <Presence show={findOpen}>{findOpen ? <FindBar root={bodyRef.current} generation={bodyGeneration} onClose={() => setFindOpen(false)} /> : null}</Presence>
         <SelectionToolbar root={bodyRef.current} viewport={viewportRef.current} capture={captureSelection} onHighlight={onHighlight} onNote={(capture) => void onNote(capture)} onCopy={onCopyCapture} onAsk={(capture) => { setAsked(capture); setPanel("agent"); }} onReport={(capture, rect) => report(reportSelectionOf(capture, rect))} onListen={onListenCapture} />
         {outline.length > 1 ? (
-          <div className="pointer-events-none absolute inset-y-6 right-1.5 z-10 flex items-center">
+          <div className="pointer-events-none absolute inset-y-6 right-1.5 z-20 flex items-center">
             <TocRail aria-label="Contents" entries={outline.map((entry) => ({ id: entry.id, label: entry.label, level: entry.level - 1, summary: entry.summary }))} activeId={activeHeading} pinned={tocPinned} resting="hidden" onSelect={(id) => document.getElementById(id)?.scrollIntoView({ block: "start", behavior: "smooth" })} />
           </div>
         ) : null}
         <ReaderArticle material={material} content={artifactVersions.content} prefs={prefs} resolveImage={resolveImage} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} viewportRef={viewportRef} bodyRef={bodyRef} onShowSources={() => setPanel("info")} onFixArtifact={material.origin === "agent" ? fixArtifact : undefined}
           activeParagraphIndex={activeParagraphIndex} onSeekTime={hasMedia ? seekAndPlay : undefined} onSelectKeyframeTime={isVideo ? openVideoAt : undefined}
           bylineExtra={material.origin === "agent" ? null : <a href={material.finalUrl} onClick={(event) => { event.preventDefault(); onOpenLink(material.finalUrl); }}>Open original ↗</a>}
+          hero={showInlineHero ? (
+            <VideoInlineHero
+              slotRef={inlineHeroRef}
+              state={inlineHeroState}
+              posterSrc={posterSrc}
+              durationSec={mediaDuration}
+              onPlay={playFromHero}
+              onOpenSplit={openSplitVideo}
+              onReturnInline={returnVideoInline}
+              onHide={hideVideo}
+            />
+          ) : null}
           banner={content.view === "text" && content.report
             ? <TextViewBanner report={content.report} onOpenPdf={() => views.select("pdf")} />
             : <>
@@ -665,7 +939,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
                 <QualityBanner material={material} low={quality.low} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onReport={reportFromChrome} onRebuild={onRebuild} rebuild={rebuild} rebuildError={rebuildError} />
               </>} />
         {hasMedia ? (
-          <div className="pointer-events-none absolute inset-x-4 bottom-3 z-20 flex justify-center">
+          <div className="pointer-events-none absolute inset-x-4 bottom-3 z-25 flex justify-center">
             <CompanionPlayer
               className="pointer-events-auto w-full max-w-[680px]"
               playing={isCurrentMedia && playback.playing}
@@ -679,6 +953,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
               drifted={drifted}
               hasVideo={isVideo}
               videoOpen={videoOpen}
+              videoSplit={videoSplitOpen}
               cacheState={cacheState}
               onTogglePlay={() => void mediaStore.togglePlay(material)}
               onSeek={(sec) => { setDrifted(false); void mediaStore.seekTo(sec, material, false); }}
@@ -695,12 +970,36 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
               onToggleVideo={isVideo ? () => {
                 void mediaStore.hydrateMaterial(material).then(() => mediaStore.toggleVideoOpen());
               } : undefined}
+              onToggleVideoSplit={isVideo ? toggleSplitVideo : undefined}
               onToggleCache={toggleMediaCache}
             />
           </div>
         ) : null}
       </main>
       </SplitPanel>
+      {videoSplitOpen ? (
+        <>
+          <ColumnSeparator label="Resize video stage" />
+          <SplitPanel
+            id="video"
+            defaultSize={sizes.sizeOf("video", VIDEO_SPLIT_DEFAULT)}
+            minSize={VIDEO_SPLIT_MIN}
+            maxSize={VIDEO_SPLIT_MAX}
+            onResize={sizes.onResize("video")}
+          >
+            <VideoSplitStage
+              anchorId={VIDEO_SPLIT_ANCHOR_ID}
+              title={material.title}
+              chapterTitle={mediaChapter}
+              chapters={effectiveChapters}
+              positionSec={mediaPosition}
+              onSelectChapter={seekAndPlay}
+              onExitSplit={() => mediaStore.setVideoLayout("inline-pip")}
+              onClose={hideVideo}
+            />
+          </SplitPanel>
+        </>
+      ) : null}
       {panelOpen ? (
         <>
           <ColumnSeparator label="Resize panel" />
@@ -716,6 +1015,24 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
         </>
       ) : null}
       </SplitGroup>
+      {isVideo ? (
+        <VideoStageChrome
+          containerRef={stageContainerRef}
+          slotId={VIDEO_DOCK_SLOT_ID}
+          mode={stageMode}
+          title={mediaChapter ?? material.title}
+          pipSize={pipSize}
+          pipPinned={pipPinned}
+          dragging={pipDragging}
+          onPipHeaderPointerDown={handlePipPointerDown}
+          onTogglePipSize={() => mediaStore.togglePipSize()}
+          onToggleSplit={toggleSplitVideo}
+          onPinPip={() => setPipPinned(true)}
+          onUnpinPip={() => setPipPinned(false)}
+          onClose={hideVideo}
+        />
+      ) : null}
+      </div>
     </div>
   );
 }

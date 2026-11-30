@@ -45,5 +45,27 @@ export { ChoiceChips } from "./primitives/ChoiceChips";
 export type { ChoiceChipOption, ChoiceChipsProps } from "./primitives/ChoiceChips";
 export { Checkbox } from "./primitives/Checkbox";
 export { Presence, ShimmerText, useShake } from "./primitives/Motion";
-export { CompanionPlayer, NowPlayingBar, VideoDockFrame, PLAYBACK_SPEEDS, formatMediaClock } from "./primitives/MediaPlayer";
-export type { CompanionPlayerProps, NowPlayingBarProps, VideoDockFrameProps, MediaCacheBadgeState } from "./primitives/MediaPlayer";
+export {
+  CompanionPlayer,
+  NowPlayingBar,
+  VideoDockFrame,
+  VideoInlineHero,
+  VideoSplitStage,
+  VideoStageChrome,
+  PLAYBACK_SPEEDS,
+  formatMediaClock,
+} from "./primitives/MediaPlayer";
+export type {
+  CompanionPlayerProps,
+  NowPlayingBarProps,
+  VideoDockFrameProps,
+  VideoInlineHeroProps,
+  VideoSplitStageProps,
+  VideoStageChromeProps,
+  VideoChapterItem,
+  VideoStageLayout,
+  VideoPipCorner,
+  VideoPipSize,
+  VideoStageDisplayMode,
+  MediaCacheBadgeState,
+} from "./primitives/MediaPlayer";

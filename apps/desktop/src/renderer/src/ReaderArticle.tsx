@@ -51,6 +51,8 @@ export interface ReaderArticleProps {
   onShowSources?: (() => void) | undefined;
   /** Appended to the byline line (the app's "Open original ↗"). */
   bylineExtra?: ReactNode;
+  /** Video materials: inline 680px 16:9 hero stage placed directly below the byline. */
+  hero?: ReactNode;
   /** Between the byline and the body (the app's quality / text-view banners). */
   banner?: ReactNode;
   /** Hands an error an artifact hit while running to the agent, to fix the artifact. */
@@ -105,7 +107,7 @@ function offsetTopWithin(el: HTMLElement, ancestor: HTMLElement): number {
  * The article column as a reader sees it: host, title, byline and the document surface, laid out with the reading prefs.
  * ReaderView wraps it with the reader's chrome; RenderHarness.tsx renders it alone for the eval capture, so the two never drift.
  */
-export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLink, onOpenMaterial, scrolls = true, viewportRef, bodyRef, onShowSources, bylineExtra, banner, onFixArtifact, activeParagraphIndex, onSeekTime, onSelectKeyframeTime }: ReaderArticleProps) {
+export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLink, onOpenMaterial, scrolls = true, viewportRef, bodyRef, onShowSources, bylineExtra, hero, banner, onFixArtifact, activeParagraphIndex, onSeekTime, onSelectKeyframeTime }: ReaderArticleProps) {
   const articleRef = useRef<HTMLElement | null>(null);
   const setBodyRefs = useCallback((node: HTMLElement | null) => {
     articleRef.current = node;
@@ -187,7 +189,7 @@ export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLi
       article.removeEventListener("load", syncLayout, true);
       observer?.disconnect();
     };
-  }, [timeAnchors, content.reader?.payload, content.markdown, material.media?.transcriptOrigin, prefs]);
+  }, [timeAnchors, content.reader?.payload, content.markdown, material.media?.transcriptOrigin, Boolean(hero), prefs]);
 
   useEffect(() => {
     const article = articleRef.current;
@@ -306,6 +308,7 @@ export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLi
           <span>{content.readingMinutes} min</span>
           {bylineExtra}
         </div>
+        {hero}
         {banner ? <div data-reader-chrome="" className="select-none [&_[role=alert]]:select-text">{banner}</div> : null}
         {content.artifactBody ? null : material.origin === "agent" && onOpenMaterial
           ? <ArtifactSurface material={material} markdown={content.markdown} onOpenMaterial={onOpenMaterial} {...surface} />

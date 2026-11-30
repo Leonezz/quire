@@ -56,7 +56,7 @@ html[data-render] body { overflow: visible; }
 /* The bar is centred by its own `translate` (-translate-x-1/2), which composes with `transform`: the keyframes only nudge and scale. */
 @keyframes toolbar-pop { from { opacity: 0; transform: translateY(4px) scale(var(--dropdown-pre-scale)); } to { opacity: 1; transform: none; } }
 @keyframes toolbar-pop-below { from { opacity: 0; transform: translateY(-4px) scale(var(--dropdown-pre-scale)); } to { opacity: 1; transform: none; } }
-.reader-enter { animation: reader-enter var(--duration-fast) var(--ease-smooth-out) both; }
+.reader-enter { animation: reader-enter var(--duration-fast) var(--ease-smooth-out); }
 /* The sidebar toggle: react-resizable-panels jumps flex-grow; during the toggle that jump is eased like a resize. */
 [data-sidebar-sliding] #sidebar, [data-sidebar-sliding] #main { transition: flex-grow var(--duration-fast) var(--ease-smooth-out); }
 @media (prefers-reduced-motion: reduce) { [data-sidebar-sliding] #sidebar, [data-sidebar-sliding] #main { transition: none; } }

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { VideoPipCorner, VideoPipSize, VideoStageLayout } from "@read/ui";
 import { MEDIA_SCHEME, type MaterialRecord, type MediaCacheProgress, type NormalizedMediaChapter } from "../../shared/contracts";
 import { isPreview, read } from "./api";
 import { hostLabel } from "./ArtifactLineage";
@@ -20,6 +21,10 @@ export interface MediaPlaybackSnapshot {
   videoId: string | undefined;
   cachedVideo: boolean;
   videoOpen: boolean;
+  videoDismissed: boolean;
+  videoLayout: VideoStageLayout;
+  pipCorner: VideoPipCorner;
+  pipSize: VideoPipSize;
   playing: boolean;
   positionSec: number;
   durationSec: number;
@@ -28,7 +33,38 @@ export interface MediaPlaybackSnapshot {
   chapters: readonly NormalizedMediaChapter[];
   snippetEndSec: number | undefined;
   cacheProgress: MediaCacheProgress | undefined;
-  error: string | undefined;
+  error: undefined | string;
+}
+
+const PIP_PREFS_KEY = "read:video-pip";
+
+function loadPipPrefs(): { corner: VideoPipCorner; size: VideoPipSize } {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(PIP_PREFS_KEY) : null;
+    if (!raw) return { corner: "bottom-right", size: "sm" };
+    const parsed = JSON.parse(raw) as { corner?: unknown; size?: unknown };
+    const corner: VideoPipCorner =
+      parsed.corner === "bottom-left" ||
+      parsed.corner === "top-right" ||
+      parsed.corner === "top-left" ||
+      parsed.corner === "bottom-right"
+        ? parsed.corner
+        : "bottom-right";
+    const size: VideoPipSize = parsed.size === "md" ? "md" : "sm";
+    return { corner, size };
+  } catch {
+    return { corner: "bottom-right", size: "sm" };
+  }
+}
+
+function savePipPrefs(corner: VideoPipCorner, size: VideoPipSize): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(PIP_PREFS_KEY, JSON.stringify({ corner, size }));
+    }
+  } catch {
+    // Ignore storage quota or private mode
+  }
 }
 
 const INITIAL_STATE: MediaPlaybackSnapshot = {
@@ -41,6 +77,10 @@ const INITIAL_STATE: MediaPlaybackSnapshot = {
   videoId: undefined,
   cachedVideo: false,
   videoOpen: false,
+  videoDismissed: false,
+  videoLayout: "inline-pip",
+  pipCorner: "bottom-right",
+  pipSize: "sm",
   playing: false,
   positionSec: 0,
   durationSec: 0,
@@ -70,7 +110,12 @@ export function activeChapterOf(
 }
 
 export function createMediaStore() {
-  let state: MediaPlaybackSnapshot = INITIAL_STATE;
+  const initialPip = loadPipPrefs();
+  let state: MediaPlaybackSnapshot = {
+    ...INITIAL_STATE,
+    pipCorner: initialPip.corner,
+    pipSize: initialPip.size,
+  };
   const listeners = new Set<() => void>();
   let audio: HTMLAudioElement | undefined;
   let externalCtrl: ExternalMediaController | undefined;
@@ -247,6 +292,7 @@ export function createMediaStore() {
     const positionSec = saved?.positionSec ?? 0;
     const durationSec = saved?.durationSec ?? material.media.durationSec ?? 0;
 
+    const pip = loadPipPrefs();
     setState({
       materialId: material.id,
       title: material.title,
@@ -256,6 +302,10 @@ export function createMediaStore() {
       videoId: material.media.videoId,
       cachedVideo: isCachedVideo,
       videoOpen: false,
+      videoDismissed: false,
+      videoLayout: "inline-pip",
+      pipCorner: pip.corner,
+      pipSize: pip.size,
       playing: false,
       positionSec,
       durationSec,
@@ -289,7 +339,8 @@ export function createMediaStore() {
       await hydrateMaterial(material);
     }
     if (!state.materialId) return;
-    setState({ error: undefined });
+    const autoOpenVideo = state.mediaKind === "video" && !state.videoDismissed ? { videoOpen: true } : {};
+    setState({ error: undefined, ...autoOpenVideo });
 
     if (isPreview) {
       setState({ playing: true });
@@ -395,12 +446,34 @@ export function createMediaStore() {
   };
 
   const setVideoOpen = (videoOpen: boolean): void => {
-    if (state.videoOpen === videoOpen) return;
-    setState({ videoOpen });
+    const videoDismissed = !videoOpen;
+    if (state.videoOpen === videoOpen && state.videoDismissed === videoDismissed) return;
+    setState({ videoOpen, videoDismissed });
   };
 
   const toggleVideoOpen = (): void => {
-    setState({ videoOpen: !state.videoOpen });
+    setVideoOpen(!state.videoOpen);
+  };
+
+  const setVideoLayout = (videoLayout: VideoStageLayout): void => {
+    if (videoLayout === "split") {
+      setState({ videoLayout, videoOpen: true, videoDismissed: false });
+      return;
+    }
+    if (state.videoLayout === videoLayout) return;
+    setState({ videoLayout });
+  };
+
+  const setPipCorner = (pipCorner: VideoPipCorner): void => {
+    savePipPrefs(pipCorner, state.pipSize);
+    if (state.pipCorner === pipCorner) return;
+    setState({ pipCorner });
+  };
+
+  const togglePipSize = (): void => {
+    const pipSize: VideoPipSize = state.pipSize === "sm" ? "md" : "sm";
+    savePipPrefs(state.pipCorner, pipSize);
+    setState({ pipSize });
   };
 
   const bindExternalController = (ctrl: ExternalMediaController | undefined): void => {
@@ -448,7 +521,13 @@ export function createMediaStore() {
       audio.pause();
       audio.removeAttribute("src");
     }
-    state = { ...INITIAL_STATE, mountedReaderId: state.mountedReaderId };
+    const pip = loadPipPrefs();
+    state = {
+      ...INITIAL_STATE,
+      mountedReaderId: state.mountedReaderId,
+      pipCorner: pip.corner,
+      pipSize: pip.size,
+    };
     emit();
   };
 
@@ -477,6 +556,9 @@ export function createMediaStore() {
     setFollowing,
     setVideoOpen,
     toggleVideoOpen,
+    setVideoLayout,
+    setPipCorner,
+    togglePipSize,
     bindExternalController,
     reportExternalProgress,
     reportExternalState,

@@ -61,8 +61,7 @@ export function YoutubeBridgeHost() {
   );
   const shouldDock = Boolean(
     playback.materialId &&
-      playback.mountedReaderId === playback.materialId &&
-      playback.videoOpen,
+      playback.mountedReaderId === playback.materialId,
   );
 
   useEffect(() => {
@@ -76,7 +75,7 @@ export function YoutubeBridgeHost() {
     syncSlot();
     const raf = requestAnimationFrame(syncSlot);
     return () => cancelAnimationFrame(raf);
-  }, [shouldDock, playback.materialId, playback.videoOpen]);
+  }, [shouldDock, playback.materialId, playback.videoOpen, playback.videoLayout]);
 
   useEffect(() => {
     if (isPreview || !isVideoActive || playback.provider !== "youtube") {
