@@ -648,10 +648,12 @@ export interface Settings {
   removeCachedMediaAfterFinish?: boolean;
   /** Whether a YouTube session is stored encrypted in the system Keychain for captions, storyboards, and yt-dlp audio extraction. */
   youtubeConnected?: boolean;
+  /** Loopback HTTP base URL (`http://localhost:<port>`) serving the YouTube IFrame bridge with a valid HTTP Referer. */
+  youtubePlayerBaseUrl?: string;
 }
 
 /** What updateSettings accepts: every editable field, plus the write-only keys ("" removes them). */
-export type SettingsPatch = Partial<Omit<Settings, "dataDirectory" | "typesafeApiKeySet" | "asrApiKeySet" | "youtubeConnected">> & {
+export type SettingsPatch = Partial<Omit<Settings, "dataDirectory" | "typesafeApiKeySet" | "asrApiKeySet" | "youtubeConnected" | "youtubePlayerBaseUrl">> & {
   typesafeApiKey?: string;
   asrApiKey?: string;
 };

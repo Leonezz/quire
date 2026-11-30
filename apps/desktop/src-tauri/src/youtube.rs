@@ -9,10 +9,11 @@ use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::http::{header, Response, StatusCode};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use url::Url;
 
@@ -2136,7 +2137,10 @@ pub fn parse_player_youtube_id(raw: &str) -> Option<String> {
     let id = if parsed.scheme() == "quire-player" && parsed.host_str() == Some("youtube") {
         parsed.path().trim_matches('/')
     } else if (parsed.scheme() == "http" || parsed.scheme() == "https")
-        && parsed.host_str() == Some("quire-player.localhost")
+        && matches!(
+            parsed.host_str(),
+            Some("quire-player.localhost" | "localhost" | "127.0.0.1" | "[::1]")
+        )
     {
         parsed.path().strip_prefix("/youtube/")?.trim_matches('/')
     } else {
@@ -2157,9 +2161,10 @@ pub fn youtube_player_html(video_id: &str, youtube_connected: bool) -> String {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <style>
   html, body, #player {{ margin: 0; width: 100%; height: 100%; background: #0b0c0f; overflow: hidden; }}
-  iframe {{ border: 0; width: 100%; height: 100%; }}
+  iframe {{ border: 0; width: 100%; height: 100%; display: block; }}
 </style>
 </head>
 <body>
@@ -2204,19 +2209,29 @@ pub fn youtube_player_html(video_id: &str, youtube_connected: bool) -> String {
   }});
 
   window.onYouTubeIframeAPIReady = () => {{
-    player = new window.YT.Player("player", {{
-      host: embedHost,
-      videoId,
-      playerVars: {{
-        autoplay: 0,
-        controls: 0,
-        disablekb: 1,
-        fs: 0,
-        iv_load_policy: 3,
-        modestbranding: 1,
-        playsinline: 1,
-        rel: 0,
-      }},
+    const origin = window.location.origin;
+    const params = new URLSearchParams({{
+      enablejsapi: "1",
+      playsinline: "1",
+      rel: "0",
+      iv_load_policy: "3",
+      modestbranding: "1",
+      controls: "1",
+    }});
+    if (origin && (origin.startsWith("http://") || origin.startsWith("https://"))) {{
+      params.set("origin", origin);
+      params.set("widget_referrer", window.location.href);
+    }}
+    const frame = document.createElement("iframe");
+    frame.id = "player";
+    frame.referrerPolicy = "strict-origin-when-cross-origin";
+    frame.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share";
+    frame.allowFullscreen = true;
+    frame.src = `${{embedHost}}/embed/${{videoId}}?${{params.toString()}}`;
+    const mount = document.getElementById("player");
+    mount.replaceWith(frame);
+
+    player = new window.YT.Player(frame, {{
       events: {{
         onReady: () => {{
           ready = true;
@@ -2268,10 +2283,129 @@ pub fn player_protocol_response(raw_url: &str, youtube_connected: bool) -> Respo
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
         .header(header::CONTENT_SECURITY_POLICY, PLAYER_CSP)
+        .header(header::REFERRER_POLICY, "strict-origin-when-cross-origin")
         .header(header::CACHE_CONTROL, "no-store")
         .header("x-content-type-options", "nosniff")
         .body(html.into_bytes())
         .unwrap()
+}
+
+fn bind_loopback_player_listeners() -> Option<(Vec<std::net::TcpListener>, String)> {
+    for _ in 0..5 {
+        if let Ok(v6) = std::net::TcpListener::bind(("[::1]", 0)) {
+            if let Ok(addr) = v6.local_addr() {
+                let port = addr.port();
+                if let Ok(v4) = std::net::TcpListener::bind(("127.0.0.1", port)) {
+                    let _ = v6.set_nonblocking(true);
+                    let _ = v4.set_nonblocking(true);
+                    return Some((vec![v6, v4], format!("http://localhost:{port}")));
+                }
+            }
+        }
+    }
+    let v4 = std::net::TcpListener::bind(("127.0.0.1", 0)).ok()?;
+    let port = v4.local_addr().ok()?.port();
+    let _ = v4.set_nonblocking(true);
+    Some((vec![v4], format!("http://127.0.0.1:{port}")))
+}
+
+fn build_player_http_response(
+    req_bytes: &[u8],
+    is_connected: &dyn Fn() -> bool,
+) -> Vec<u8> {
+    let req_text = String::from_utf8_lossy(req_bytes);
+    let first_line = req_text.lines().next().unwrap_or("");
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let target = parts.next().unwrap_or("");
+    let is_head = method == "HEAD";
+
+    if (method != "GET" && !is_head) || !target.starts_with('/') {
+        return b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            .to_vec();
+    }
+
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let raw_id = path.strip_prefix("/youtube/").map(|s| s.trim_matches('/'));
+    let Some(video_id) = raw_id.filter(|id| valid_youtube_video_id(id)) else {
+        let body = b"Not found";
+        let mut resp = format!(
+            "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        if !is_head {
+            resp.extend_from_slice(body);
+        }
+        return resp;
+    };
+
+    let connected = query.split('&').any(|kv| kv == "auth=1") || is_connected();
+    let html = youtube_player_html(video_id, connected);
+    let body = html.as_bytes();
+    let mut resp = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nContent-Security-Policy: {PLAYER_CSP}\r\nReferrer-Policy: strict-origin-when-cross-origin\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    if !is_head {
+        resp.extend_from_slice(body);
+    }
+    resp
+}
+
+async fn handle_player_http_conn(
+    mut stream: tokio::net::TcpStream,
+    is_connected: Arc<dyn Fn() -> bool + Send + Sync>,
+) {
+    let mut buf = [0u8; 4096];
+    let mut read_len = 0usize;
+    let read_res = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if read_len >= buf.len() {
+                break;
+            }
+            let n = stream.read(&mut buf[read_len..]).await.unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            read_len += n;
+            if buf[..read_len].windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+    })
+    .await;
+    if read_res.is_err() || read_len == 0 {
+        return;
+    }
+
+    let resp = build_player_http_response(&buf[..read_len], is_connected.as_ref());
+    let _ = stream.write_all(&resp).await;
+}
+
+/// Starts a loopback-only HTTP bridge (`http://localhost:<port>`) so `WKWebView` sends a genuine
+/// HTTP `Origin` and `Referer` header when embedding `https://www.youtube.com/embed/<videoId>`
+/// (avoiding YouTube Error 153 on custom `quire-player://` / `tauri://` URI schemes).
+pub fn start_youtube_player_server(
+    is_connected: Arc<dyn Fn() -> bool + Send + Sync>,
+) -> Option<String> {
+    let (std_listeners, base_url) = bind_loopback_player_listeners()?;
+    for std_listener in std_listeners {
+        let check = is_connected.clone();
+        tauri::async_runtime::spawn(async move {
+            let Ok(listener) = tokio::net::TcpListener::from_std(std_listener) else {
+                return;
+            };
+            while let Ok((stream, _)) = listener.accept().await {
+                let c = check.clone();
+                tauri::async_runtime::spawn(async move {
+                    handle_player_http_conn(stream, c).await;
+                });
+            }
+        });
+    }
+    Some(base_url)
 }
 
 #[cfg(test)]
@@ -2371,6 +2505,30 @@ mod tests {
 
         let bad = player_protocol_response("quire-player://youtube/../../etc/passwd", false);
         assert_eq!(bad.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn serves_loopback_http_youtube_player_with_referrer_policy() {
+        let raw = build_player_http_response(
+            b"GET /youtube/zjkBMFhNj_g?auth=1 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+            &|| true,
+        );
+        let resp = String::from_utf8_lossy(&raw);
+        assert!(resp.starts_with("HTTP/1.1 200 OK\r\n"), "unexpected response: {resp}");
+        assert!(resp.contains("Referrer-Policy: strict-origin-when-cross-origin\r\n"));
+        assert!(resp.contains("<meta name=\"referrer\" content=\"strict-origin-when-cross-origin\">"));
+        assert!(resp.contains("frame.referrerPolicy = \"strict-origin-when-cross-origin\""));
+        assert!(resp.contains("zjkBMFhNj_g"));
+
+        let not_found_raw = build_player_http_response(
+            b"GET /youtube/../../etc/passwd HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            &|| false,
+        );
+        let not_found = String::from_utf8_lossy(&not_found_raw);
+        assert!(not_found.starts_with("HTTP/1.1 404 Not Found\r\n"));
+
+        // Ensure calling `start_youtube_player_server` outside an entered Tokio context never panics
+        let _ = start_youtube_player_server(Arc::new(|| false));
     }
 
     #[test]

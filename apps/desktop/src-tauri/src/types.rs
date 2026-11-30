@@ -826,6 +826,8 @@ pub struct Settings {
     pub remove_cached_media_after_finish: bool,
     #[serde(default)]
     pub youtube_connected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub youtube_player_base_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

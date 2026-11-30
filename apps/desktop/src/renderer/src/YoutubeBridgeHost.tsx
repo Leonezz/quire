@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { formatMediaClock } from "@read/ui";
+import { Button, formatMediaClock } from "@read/ui";
 import { MEDIA_SCHEME, PLAYER_SCHEME } from "../../shared/contracts";
 import { isPreview, read } from "./api";
 import { activeChapterOf, mediaStore, useMediaPlayback } from "./mediaStore";
@@ -10,8 +10,9 @@ export const VIDEO_DOCK_SLOT_ID = "quire-video-dock-slot";
 /**
  * Singleton companion video stage mounted at the root of `App`.
  * When `videoOpen` is active on the mounted video material, portals the live `<video>` or
- * `quire-player://youtube/<videoId>` frame into `#quire-video-dock-slot`; when collapsed or
- * browsing another scope, keeps the active session alive offscreen so audio never drops.
+ * loopback HTTP YouTube bridge frame (`http://localhost:<port>/youtube/<videoId>`) into
+ * `#quire-video-dock-slot`; when collapsed or browsing another scope, keeps the active
+ * session alive offscreen so audio never drops.
  */
 export function YoutubeBridgeHost() {
   const playback = useMediaPlayback();
@@ -19,6 +20,10 @@ export function YoutubeBridgeHost() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [dockTarget, setDockTarget] = useState<HTMLElement | null>(null);
   const [youtubeConnected, setYoutubeConnected] = useState(false);
+  const [playerBaseUrl, setPlayerBaseUrl] = useState<string | undefined>(undefined);
+  const [settingsLoaded, setSettingsLoaded] = useState(isPreview);
+  const [embedError, setEmbedError] = useState<{ videoId: string; code: number | string } | undefined>(undefined);
+  const [cachingFallback, setCachingFallback] = useState(false);
 
   useEffect(() => {
     if (isPreview) return;
@@ -27,9 +32,14 @@ export function YoutubeBridgeHost() {
       read
         .getSettings()
         .then((s) => {
-          if (!cancelled) setYoutubeConnected(Boolean(s.youtubeConnected));
+          if (cancelled) return;
+          setYoutubeConnected(Boolean(s.youtubeConnected));
+          setPlayerBaseUrl(s.youtubePlayerBaseUrl);
+          setSettingsLoaded(true);
         })
-        .catch(() => undefined);
+        .catch(() => {
+          if (!cancelled) setSettingsLoaded(true);
+        });
     };
     syncAuth();
     const unsub = read.onLibraryChanged(syncAuth);
@@ -38,6 +48,11 @@ export function YoutubeBridgeHost() {
       unsub();
     };
   }, []);
+
+  useEffect(() => {
+    setEmbedError(undefined);
+    setCachingFallback(false);
+  }, [playback.videoId, playback.cachedVideo, youtubeConnected]);
 
   const isVideoActive = Boolean(
     playback.materialId &&
@@ -108,6 +123,7 @@ export function YoutubeBridgeHost() {
       const data = ev.data as Record<string, unknown> | null;
       if (!data || data.quirePlayer !== 1 || data.videoId !== playback.videoId) return;
       if (data.event === "ready") {
+        setEmbedError(undefined);
         const snap = mediaStore.getState();
         postCmd("rate", snap.playbackSpeed);
         if (snap.positionSec > 0) postCmd("seek", snap.positionSec);
@@ -118,6 +134,7 @@ export function YoutubeBridgeHost() {
           typeof data.duration === "number" ? data.duration : undefined,
         );
       } else if (data.event === "state") {
+        if (Boolean(data.playing)) setEmbedError(undefined);
         if (typeof data.currentTime === "number") {
           mediaStore.reportExternalProgress(
             data.currentTime,
@@ -125,6 +142,13 @@ export function YoutubeBridgeHost() {
           );
         }
         mediaStore.reportExternalState(Boolean(data.playing), Boolean(data.ended));
+      } else if (data.event === "error") {
+        const code =
+          typeof data.code === "number" || typeof data.code === "string"
+            ? data.code
+            : "UNKNOWN";
+        setEmbedError({ videoId: String(data.videoId), code });
+        mediaStore.reportExternalState(false, false);
       }
     };
     window.addEventListener("message", onMessage);
@@ -134,9 +158,20 @@ export function YoutubeBridgeHost() {
     };
   }, [isVideoActive, playback.provider, playback.videoId, playback.cachedVideo]);
 
-  if (!isVideoActive || !playback.materialId) return null;
+  if (!isVideoActive || !playback.materialId || !settingsLoaded) return null;
 
   const chapter = activeChapterOf(playback.chapters, playback.positionSec)?.title;
+  const authSuffix = youtubeConnected ? "?auth=1" : "";
+  const playerSrc = playback.videoId
+    ? playerBaseUrl
+      ? `${playerBaseUrl.replace(/\/+$/, "")}/youtube/${playback.videoId}${authSuffix}`
+      : `${PLAYER_SCHEME}://youtube/${playback.videoId}${authSuffix}`
+    : undefined;
+  const activeEmbedError =
+    !playback.cachedVideo && playback.videoId && embedError?.videoId === playback.videoId
+      ? embedError
+      : undefined;
+
   const stage = isPreview ? (
     <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[#0b0c0f] px-4 text-center text-white/85 select-none">
       <span className="font-mono text-[13px] tabular-nums">{formatMediaClock(playback.positionSec)}</span>
@@ -146,21 +181,80 @@ export function YoutubeBridgeHost() {
     <video
       ref={videoRef}
       src={`${MEDIA_SCHEME}://stream/${playback.materialId}`}
+      controls
       playsInline
+      onLoadedMetadata={(e) => {
+        const snap = mediaStore.getState();
+        if (snap.positionSec > 0) {
+          try {
+            e.currentTarget.currentTime = snap.positionSec;
+          } catch {
+            // Ignore before seekable range settles
+          }
+        }
+        e.currentTarget.playbackRate = snap.playbackSpeed;
+        if (snap.playing) void e.currentTarget.play().catch(() => undefined);
+      }}
       onTimeUpdate={(e) => mediaStore.reportExternalProgress(e.currentTarget.currentTime, e.currentTarget.duration)}
       onPlay={() => mediaStore.reportExternalState(true, false)}
       onPause={() => mediaStore.reportExternalState(false, false)}
       onEnded={() => mediaStore.reportExternalState(false, true)}
       className="h-full w-full object-contain"
     />
-  ) : playback.videoId ? (
-    <iframe
-      ref={iframeRef}
-      title="Companion video player"
-      src={`${PLAYER_SCHEME}://youtube/${playback.videoId}${youtubeConnected ? "?auth=1" : ""}`}
-      allow="autoplay"
-      className="h-full w-full border-0"
-    />
+  ) : playerSrc ? (
+    <div className="relative h-full w-full bg-[#0b0c0f]">
+      <iframe
+        ref={iframeRef}
+        title="Companion video player"
+        src={playerSrc}
+        referrerPolicy="strict-origin-when-cross-origin"
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+        allowFullScreen
+        className="h-full w-full border-0"
+      />
+      {activeEmbedError ? (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-[#0b0c0f]/95 px-5 text-center text-white/90">
+          <p className="m-0 max-w-[320px] text-[12.5px] leading-[1.45] text-white/80">
+            {activeEmbedError.code === 101 || activeEmbedError.code === 150
+              ? "The uploader disabled embedded playback for this video."
+              : `YouTube embedded player error (${String(activeEmbedError.code)}).`}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button
+              size="sm"
+              variant="primary"
+              isDisabled={cachingFallback}
+              onPress={() => {
+                const id = playback.materialId;
+                if (!id) return;
+                setCachingFallback(true);
+                read
+                  .downloadMediaCache(id)
+                  .then(() => {
+                    setCachingFallback(false);
+                    setEmbedError(undefined);
+                  })
+                  .catch(() => {
+                    setCachingFallback(false);
+                  });
+              }}
+            >
+              {cachingFallback ? "Caching video…" : "Stream locally"}
+            </Button>
+            {playback.videoId ? (
+              <a
+                href={`https://www.youtube.com/watch?v=${playback.videoId}&t=${Math.floor(playback.positionSec)}s`}
+                target="_blank"
+                rel="noreferrer"
+                className="text-[12px] font-medium text-white/75 underline underline-offset-3 hover:text-white"
+              >
+                Open on YouTube ↗
+              </a>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
   ) : null;
 
   if (!stage) return null;
