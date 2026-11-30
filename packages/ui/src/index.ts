@@ -66,6 +66,7 @@ export type {
   VideoStageLayout,
   VideoPipCorner,
   VideoPipSize,
+  VideoResizeHandle,
   VideoStageDisplayMode,
   MediaCacheBadgeState,
 } from "./primitives/MediaPlayer";

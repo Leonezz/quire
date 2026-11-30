@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { VideoPipCorner, VideoPipSize, VideoStageLayout } from "@read/ui";
+import type { VideoStageLayout } from "@read/ui";
 import { MEDIA_SCHEME, type MaterialRecord, type MediaCacheProgress, type NormalizedMediaChapter } from "../../shared/contracts";
 import { isPreview, read } from "./api";
 import { hostLabel } from "./ArtifactLineage";
@@ -10,6 +10,20 @@ export interface ExternalMediaController {
   seekTo: (seconds: number) => void;
   setPlaybackRate: (speed: number) => void;
 }
+
+export interface VideoPipGeometry {
+  /** Normalized `[0..1]` horizontal ratio across free travel space (`undefined` = default bottom-right). */
+  xRatio: number | undefined;
+  /** Normalized `[0..1]` vertical ratio across free travel space (`undefined` = default bottom-right above player). */
+  yRatio: number | undefined;
+  /** Preferred floating window width in CSS pixels (`[220..780]`). */
+  width: number;
+}
+
+export const PIP_MIN_WIDTH = 220;
+export const PIP_MAX_WIDTH = 780;
+export const PIP_DEFAULT_WIDTH = 336;
+export const PIP_ZOOMED_WIDTH = 512;
 
 export interface MediaPlaybackSnapshot {
   materialId: string | undefined;
@@ -23,8 +37,7 @@ export interface MediaPlaybackSnapshot {
   videoOpen: boolean;
   videoDismissed: boolean;
   videoLayout: VideoStageLayout;
-  pipCorner: VideoPipCorner;
-  pipSize: VideoPipSize;
+  pipGeometry: VideoPipGeometry;
   playing: boolean;
   positionSec: number;
   durationSec: number;
@@ -36,31 +49,38 @@ export interface MediaPlaybackSnapshot {
   error: undefined | string;
 }
 
-const PIP_PREFS_KEY = "read:video-pip";
+const PIP_PREFS_KEY = "read:video-pip-v2";
 
-function loadPipPrefs(): { corner: VideoPipCorner; size: VideoPipSize } {
+function clampPipWidth(width: number): number {
+  if (!Number.isFinite(width)) return PIP_DEFAULT_WIDTH;
+  return Math.round(Math.min(PIP_MAX_WIDTH, Math.max(PIP_MIN_WIDTH, width)));
+}
+
+function clampRatio(val: unknown): number | undefined {
+  return typeof val === "number" && Number.isFinite(val)
+    ? Math.min(1, Math.max(0, val))
+    : undefined;
+}
+
+function loadPipGeometry(): VideoPipGeometry {
   try {
     const raw = typeof localStorage !== "undefined" ? localStorage.getItem(PIP_PREFS_KEY) : null;
-    if (!raw) return { corner: "bottom-right", size: "sm" };
-    const parsed = JSON.parse(raw) as { corner?: unknown; size?: unknown };
-    const corner: VideoPipCorner =
-      parsed.corner === "bottom-left" ||
-      parsed.corner === "top-right" ||
-      parsed.corner === "top-left" ||
-      parsed.corner === "bottom-right"
-        ? parsed.corner
-        : "bottom-right";
-    const size: VideoPipSize = parsed.size === "md" ? "md" : "sm";
-    return { corner, size };
+    if (!raw) return { xRatio: undefined, yRatio: undefined, width: PIP_DEFAULT_WIDTH };
+    const parsed = JSON.parse(raw) as { xRatio?: unknown; yRatio?: unknown; width?: unknown };
+    return {
+      xRatio: clampRatio(parsed.xRatio),
+      yRatio: clampRatio(parsed.yRatio),
+      width: typeof parsed.width === "number" ? clampPipWidth(parsed.width) : PIP_DEFAULT_WIDTH,
+    };
   } catch {
-    return { corner: "bottom-right", size: "sm" };
+    return { xRatio: undefined, yRatio: undefined, width: PIP_DEFAULT_WIDTH };
   }
 }
 
-function savePipPrefs(corner: VideoPipCorner, size: VideoPipSize): void {
+function savePipGeometry(geo: VideoPipGeometry): void {
   try {
     if (typeof localStorage !== "undefined") {
-      localStorage.setItem(PIP_PREFS_KEY, JSON.stringify({ corner, size }));
+      localStorage.setItem(PIP_PREFS_KEY, JSON.stringify(geo));
     }
   } catch {
     // Ignore storage quota or private mode
@@ -79,8 +99,7 @@ const INITIAL_STATE: MediaPlaybackSnapshot = {
   videoOpen: false,
   videoDismissed: false,
   videoLayout: "inline-pip",
-  pipCorner: "bottom-right",
-  pipSize: "sm",
+  pipGeometry: { xRatio: undefined, yRatio: undefined, width: PIP_DEFAULT_WIDTH },
   playing: false,
   positionSec: 0,
   durationSec: 0,
@@ -110,11 +129,9 @@ export function activeChapterOf(
 }
 
 export function createMediaStore() {
-  const initialPip = loadPipPrefs();
   let state: MediaPlaybackSnapshot = {
     ...INITIAL_STATE,
-    pipCorner: initialPip.corner,
-    pipSize: initialPip.size,
+    pipGeometry: loadPipGeometry(),
   };
   const listeners = new Set<() => void>();
   let audio: HTMLAudioElement | undefined;
@@ -292,7 +309,7 @@ export function createMediaStore() {
     const positionSec = saved?.positionSec ?? 0;
     const durationSec = saved?.durationSec ?? material.media.durationSec ?? 0;
 
-    const pip = loadPipPrefs();
+    const pipGeometry = loadPipGeometry();
     setState({
       materialId: material.id,
       title: material.title,
@@ -304,8 +321,7 @@ export function createMediaStore() {
       videoOpen: false,
       videoDismissed: false,
       videoLayout: "inline-pip",
-      pipCorner: pip.corner,
-      pipSize: pip.size,
+      pipGeometry,
       playing: false,
       positionSec,
       durationSec,
@@ -464,16 +480,26 @@ export function createMediaStore() {
     setState({ videoLayout });
   };
 
-  const setPipCorner = (pipCorner: VideoPipCorner): void => {
-    savePipPrefs(pipCorner, state.pipSize);
-    if (state.pipCorner === pipCorner) return;
-    setState({ pipCorner });
+  const setPipGeometry = (patch: Partial<VideoPipGeometry>): void => {
+    const next: VideoPipGeometry = {
+      xRatio: "xRatio" in patch ? clampRatio(patch.xRatio) : state.pipGeometry.xRatio,
+      yRatio: "yRatio" in patch ? clampRatio(patch.yRatio) : state.pipGeometry.yRatio,
+      width: patch.width !== undefined ? clampPipWidth(patch.width) : state.pipGeometry.width,
+    };
+    savePipGeometry(next);
+    if (
+      next.xRatio === state.pipGeometry.xRatio &&
+      next.yRatio === state.pipGeometry.yRatio &&
+      next.width === state.pipGeometry.width
+    ) {
+      return;
+    }
+    setState({ pipGeometry: next });
   };
 
-  const togglePipSize = (): void => {
-    const pipSize: VideoPipSize = state.pipSize === "sm" ? "md" : "sm";
-    savePipPrefs(state.pipCorner, pipSize);
-    setState({ pipSize });
+  const togglePipZoom = (): void => {
+    const nextWidth = state.pipGeometry.width >= 420 ? PIP_DEFAULT_WIDTH : PIP_ZOOMED_WIDTH;
+    setPipGeometry({ width: nextWidth });
   };
 
   const bindExternalController = (ctrl: ExternalMediaController | undefined): void => {
@@ -521,12 +547,10 @@ export function createMediaStore() {
       audio.pause();
       audio.removeAttribute("src");
     }
-    const pip = loadPipPrefs();
     state = {
       ...INITIAL_STATE,
       mountedReaderId: state.mountedReaderId,
-      pipCorner: pip.corner,
-      pipSize: pip.size,
+      pipGeometry: loadPipGeometry(),
     };
     emit();
   };
@@ -557,8 +581,8 @@ export function createMediaStore() {
     setVideoOpen,
     toggleVideoOpen,
     setVideoLayout,
-    setPipCorner,
-    togglePipSize,
+    setPipGeometry,
+    togglePipZoom,
     bindExternalController,
     reportExternalProgress,
     reportExternalState,

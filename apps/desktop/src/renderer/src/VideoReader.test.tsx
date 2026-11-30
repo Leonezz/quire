@@ -188,7 +188,7 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
     expect(liveStage.getAttribute("data-stage-mode")).toBe("inline");
     expect(document.getElementById(VIDEO_DOCK_SLOT_ID)).toBe(initialSlot);
 
-    // Scrolling past the inline hero automatically shrinks into the floating corner PiP without detaching the slot DOM node
+    // Scrolling past the inline hero automatically shrinks into the floating PiP without detaching the slot DOM node
     const viewport = document.querySelector<HTMLElement>(".reader-viewport")!;
     expect(viewport).toBeTruthy();
     await act(async () => {
@@ -197,7 +197,34 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
       await flush();
     });
     expect(liveStage.getAttribute("data-stage-mode")).toBe("pip");
-    expect(screen.getByText("Playing in floating corner")).toBeTruthy();
+    expect(screen.getByText("Playing in floating window")).toBeTruthy();
+    expect(document.getElementById(VIDEO_DOCK_SLOT_ID)).toBe(initialSlot);
+
+    // Dragging anywhere on the floating PiP surface parks it at the exact free coordinate (no forced corner snap)
+    const dragSurface = liveStage.querySelector<HTMLElement>("[data-pip-drag-surface]")!;
+    expect(dragSurface).toBeTruthy();
+    await act(async () => {
+      dragSurface.dispatchEvent(new MouseEvent("pointerdown", { button: 0, clientX: 800, clientY: 500, bubbles: true }));
+      window.dispatchEvent(new MouseEvent("pointermove", { clientX: 460, clientY: 220, bubbles: true }));
+      window.dispatchEvent(new MouseEvent("pointerup", { clientX: 460, clientY: 220, bubbles: true }));
+      await flush();
+    });
+    const parkedGeo = mediaStore.getState().pipGeometry;
+    expect(parkedGeo.xRatio).toBeGreaterThan(0.1);
+    expect(parkedGeo.xRatio).toBeLessThan(0.9);
+    expect(parkedGeo.yRatio).toBeGreaterThan(0.1);
+    expect(parkedGeo.yRatio).toBeLessThan(0.9);
+
+    // Dragging a corner handle (`nw`) continuously scales the 16:9 floating window width
+    const nwHandle = liveStage.querySelector<HTMLElement>('[data-pip-resize="nw"]')!;
+    expect(nwHandle).toBeTruthy();
+    await act(async () => {
+      nwHandle.dispatchEvent(new MouseEvent("pointerdown", { button: 0, clientX: 400, clientY: 200, bubbles: true }));
+      window.dispatchEvent(new MouseEvent("pointermove", { clientX: 280, clientY: 130, bubbles: true }));
+      window.dispatchEvent(new MouseEvent("pointerup", { clientX: 280, clientY: 130, bubbles: true }));
+      await flush();
+    });
+    expect(mediaStore.getState().pipGeometry.width).toBeGreaterThan(420);
     expect(document.getElementById(VIDEO_DOCK_SLOT_ID)).toBe(initialSlot);
 
     // Scrolling back up to the top returns smoothly to the inline hero slot

@@ -14,7 +14,7 @@ import {
   VideoStageChrome,
   useSplitSizes,
   type MediaCacheBadgeState,
-  type VideoPipCorner,
+  type VideoResizeHandle,
   type VideoStageDisplayMode,
 } from "@read/ui";
 import { ColumnSeparator, PAGE_MIN, PANEL_DEFAULT, PANEL_MAX, PANEL_MIN } from "./ContentPane";
@@ -38,7 +38,7 @@ import { ArtifactVersionBar, useArtifactVersions } from "./ArtifactVersions";
 import { read } from "./api";
 import type { MaterialRecord, MaterialViewContent } from "../../shared/contracts";
 import { durationLabel } from "./format";
-import { activeChapterOf, mediaStore, useMediaPlayback } from "./mediaStore";
+import { PIP_MAX_WIDTH, PIP_MIN_WIDTH, activeChapterOf, mediaStore, useMediaPlayback } from "./mediaStore";
 import { VIDEO_DOCK_SLOT_ID } from "./YoutubeBridgeHost";
 import { mirroredViews, resolveViewAnnotations } from "./mirroredAnnotations";
 import { TextViewBanner } from "./TextViewBanner";
@@ -55,6 +55,19 @@ const VIDEO_SPLIT_ANCHOR_ID = "quire-video-split-anchor";
 const VIDEO_SPLIT_DEFAULT = 460;
 const VIDEO_SPLIT_MIN = 340;
 const VIDEO_SPLIT_MAX = 780;
+const PIP_ASPECT = 16 / 9;
+const PIP_MARGIN = 12;
+
+const RESIZE_CURSORS: Record<VideoResizeHandle, string> = {
+  n: "ns-resize",
+  s: "ns-resize",
+  e: "ew-resize",
+  w: "ew-resize",
+  nw: "nwse-resize",
+  se: "nwse-resize",
+  ne: "nesw-resize",
+  sw: "nesw-resize",
+};
 
 /** The heading whose top has passed the reading line (a little below the viewport top). */
 function currentHeading(viewport: HTMLElement, root: HTMLElement | null): string | undefined {
@@ -567,27 +580,28 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const videoOpen = isVideo && isCurrentMedia && playback.videoOpen;
   const videoDismissed = isCurrentMedia ? playback.videoDismissed : false;
   const videoLayout = isCurrentMedia ? playback.videoLayout : "inline-pip";
-  const pipCorner = playback.pipCorner;
-  const pipSize = playback.pipSize;
+  const pipGeometry = playback.pipGeometry;
   const videoSplitOpen = videoOpen && videoLayout === "split" && !prefs.focus;
 
   const bodyAreaRef = useRef<HTMLDivElement>(null);
   const inlineHeroRef = useRef<HTMLDivElement>(null);
   const stageContainerRef = useRef<HTMLDivElement>(null);
-  const dragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const pipInteractingRef = useRef(false);
   const scrolledPastRef = useRef(false);
   const [scrolledPastInline, setScrolledPastInline] = useState(false);
   const [pipPinned, setPipPinned] = useState(false);
-  const [pipDragging, setPipDragging] = useState(false);
+  const [pipPassthrough, setPipPassthrough] = useState(false);
+  const [interactingCursor, setInteractingCursor] = useState<string | undefined>(undefined);
   const [posterSrc, setPosterSrc] = useState<string | undefined>(undefined);
   scrolledPastRef.current = scrolledPastInline;
 
   useEffect(() => {
     scrolledPastRef.current = false;
+    pipInteractingRef.current = false;
     setScrolledPastInline(false);
     setPipPinned(false);
-    setPipDragging(false);
-    dragOffsetRef.current = { dx: 0, dy: 0 };
+    setPipPassthrough(false);
+    setInteractingCursor(undefined);
   }, [material.id]);
 
   useEffect(() => {
@@ -628,10 +642,49 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       ? "pip"
       : "live";
 
+  const computePipRect = useCallback(
+    (areaRect: DOMRect, pageRect: DOMRect, geo = pipGeometry) => {
+      const areaW = areaRect.width > 0 ? areaRect.width : 1080;
+      const areaH = areaRect.height > 0 ? areaRect.height : 720;
+      const maxFitW = Math.max(
+        PIP_MIN_WIDTH,
+        Math.min(PIP_MAX_WIDTH, areaW - PIP_MARGIN * 2, (areaH - PIP_MARGIN * 2) * PIP_ASPECT),
+      );
+      const width = Math.round(Math.min(maxFitW, Math.max(PIP_MIN_WIDTH, geo.width)));
+      const height = Math.round(width / PIP_ASPECT);
+      const freeW = Math.max(0, areaW - width - PIP_MARGIN * 2);
+      const freeH = Math.max(0, areaH - height - PIP_MARGIN * 2);
+
+      let left: number;
+      let top: number;
+      if (geo.xRatio !== undefined && geo.yRatio !== undefined) {
+        left = PIP_MARGIN + geo.xRatio * freeW;
+        top = PIP_MARGIN + geo.yRatio * freeH;
+      } else {
+        const defaultRight = pageRect.width > 0 ? pageRect.right - areaRect.left - width - 18 : areaW - width - 18;
+        const defaultBottom =
+          pageRect.height > 0
+            ? pageRect.bottom - areaRect.top - height - (hasMedia ? 86 : 18)
+            : areaH - height - (hasMedia ? 86 : 18);
+        left = Math.min(PIP_MARGIN + freeW, Math.max(PIP_MARGIN, defaultRight));
+        top = Math.min(PIP_MARGIN + freeH, Math.max(PIP_MARGIN, defaultBottom));
+      }
+      return {
+        left: Math.round(left),
+        top: Math.round(top),
+        width,
+        height,
+        areaW,
+        areaH,
+      };
+    },
+    [hasMedia, pipGeometry],
+  );
+
   const syncStageGeometry = useCallback(() => {
     const stageEl = stageContainerRef.current;
     const areaEl = bodyAreaRef.current;
-    if (!stageEl || !areaEl) return;
+    if (!stageEl || !areaEl || pipInteractingRef.current) return;
 
     if (stageMode === "hidden") {
       stageEl.style.removeProperty("left");
@@ -674,23 +727,13 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     }
 
     const pageRect = viewportRef.current?.getBoundingClientRect() ?? areaRect;
-    const targetW = pipSize === "md" ? 416 : 320;
-    const pipW = pageRect.width > 0 ? Math.min(targetW, Math.max(220, pageRect.width - 36)) : targetW;
-    const pipH = Math.round((pipW * 9) / 16) + 30;
-    const minX = pageRect.left - areaRect.left + 16;
-    const maxX = Math.max(minX, pageRect.right - areaRect.left - pipW - 16);
-    const minY = pageRect.top - areaRect.top + 14;
-    const maxY = Math.max(minY, pageRect.bottom - areaRect.top - pipH - (hasMedia ? 86 : 16));
-    const baseX = pipCorner === "bottom-left" || pipCorner === "top-left" ? minX : maxX;
-    const baseY = pipCorner === "top-left" || pipCorner === "top-right" ? minY : maxY;
-    const clampedX = Math.min(maxX, Math.max(minX, baseX + dragOffsetRef.current.dx));
-    const clampedY = Math.min(maxY, Math.max(minY, baseY + dragOffsetRef.current.dy));
-    stageEl.style.left = `${Math.round(clampedX)}px`;
-    stageEl.style.top = `${Math.round(clampedY)}px`;
-    stageEl.style.width = `${Math.round(pipW)}px`;
-    stageEl.style.height = `${Math.round(pipH)}px`;
+    const box = computePipRect(areaRect, pageRect);
+    stageEl.style.left = `${box.left}px`;
+    stageEl.style.top = `${box.top}px`;
+    stageEl.style.width = `${box.width}px`;
+    stageEl.style.height = `${box.height}px`;
     stageEl.style.clipPath = "none";
-  }, [hasMedia, pipCorner, pipSize, stageMode]);
+  }, [computePipRect, stageMode]);
 
   useEffect(() => {
     if (!isVideo) return;
@@ -736,44 +779,194 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     };
   }, [isVideo, panelOpen, showInlineHero, stageMode, syncStageGeometry, videoSplitOpen]);
 
-  const handlePipPointerDown = useCallback(
+  // Two-finger trackpad pinch (`ctrlKey` wheel on macOS WebKit) or `⌘ + wheel` scales the floating PiP smoothly around its center.
+  useEffect(() => {
+    if (stageMode !== "pip") return;
+    const stageEl = stageContainerRef.current;
+    const areaEl = bodyAreaRef.current;
+    if (!stageEl || !areaEl) return;
+
+    const onWheel = (ev: WheelEvent) => {
+      if (!ev.ctrlKey && !ev.metaKey) return;
+      ev.preventDefault();
+      const areaRect = areaEl.getBoundingClientRect();
+      const pageRect = viewportRef.current?.getBoundingClientRect() ?? areaRect;
+      const cur = computePipRect(areaRect, pageRect, mediaStore.getState().pipGeometry);
+      const centerX = cur.left + cur.width / 2;
+      const centerY = cur.top + cur.height / 2;
+      const factor = Math.exp(-ev.deltaY * 0.008);
+      const maxFitW = Math.max(
+        PIP_MIN_WIDTH,
+        Math.min(PIP_MAX_WIDTH, cur.areaW - PIP_MARGIN * 2, (cur.areaH - PIP_MARGIN * 2) * PIP_ASPECT),
+      );
+      const nextW = Math.round(Math.min(maxFitW, Math.max(PIP_MIN_WIDTH, cur.width * factor)));
+      const nextH = Math.round(nextW / PIP_ASPECT);
+      const freeW = Math.max(0, cur.areaW - nextW - PIP_MARGIN * 2);
+      const freeH = Math.max(0, cur.areaH - nextH - PIP_MARGIN * 2);
+      const nextLeft = Math.min(PIP_MARGIN + freeW, Math.max(PIP_MARGIN, centerX - nextW / 2));
+      const nextTop = Math.min(PIP_MARGIN + freeH, Math.max(PIP_MARGIN, centerY - nextH / 2));
+      mediaStore.setPipGeometry({
+        width: nextW,
+        xRatio: freeW > 0 ? (nextLeft - PIP_MARGIN) / freeW : 0,
+        yRatio: freeH > 0 ? (nextTop - PIP_MARGIN) / freeH : 0,
+      });
+    };
+
+    stageEl.addEventListener("wheel", onWheel, { passive: false });
+    return () => stageEl.removeEventListener("wheel", onWheel);
+  }, [computePipRect, stageMode]);
+
+  const handlePipDragStart = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
       if (event.button !== 0 || stageMode !== "pip") return;
-      event.preventDefault();
+      const stageEl = stageContainerRef.current;
+      const areaEl = bodyAreaRef.current;
+      if (!stageEl || !areaEl) return;
+
+      const areaRect = areaEl.getBoundingClientRect();
+      const pageRect = viewportRef.current?.getBoundingClientRect() ?? areaRect;
+      const startBox = computePipRect(areaRect, pageRect);
       const startX = event.clientX;
       const startY = event.clientY;
-      dragOffsetRef.current = { dx: 0, dy: 0 };
-      setPipDragging(true);
+      let lastLeft = Number.parseFloat(stageEl.style.left);
+      let lastTop = Number.parseFloat(stageEl.style.top);
+      if (!Number.isFinite(lastLeft)) lastLeft = startBox.left;
+      if (!Number.isFinite(lastTop)) lastTop = startBox.top;
+      const baseLeft = lastLeft;
+      const baseTop = lastTop;
+      const freeW = Math.max(0, startBox.areaW - startBox.width - PIP_MARGIN * 2);
+      const freeH = Math.max(0, startBox.areaH - startBox.height - PIP_MARGIN * 2);
+      let moved = false;
 
       const onMove = (ev: PointerEvent) => {
-        dragOffsetRef.current = { dx: ev.clientX - startX, dy: ev.clientY - startY };
-        syncStageGeometry();
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!moved) {
+          if (Math.hypot(dx, dy) < 3) return;
+          moved = true;
+          pipInteractingRef.current = true;
+          setInteractingCursor("grabbing");
+        }
+        lastLeft = Math.round(Math.min(PIP_MARGIN + freeW, Math.max(PIP_MARGIN, baseLeft + dx)));
+        lastTop = Math.round(Math.min(PIP_MARGIN + freeH, Math.max(PIP_MARGIN, baseTop + dy)));
+        stageEl.style.left = `${lastLeft}px`;
+        stageEl.style.top = `${lastTop}px`;
       };
+
       const onEnd = () => {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onEnd);
         window.removeEventListener("pointercancel", onEnd);
-        const stageEl = stageContainerRef.current;
-        const pageEl = viewportRef.current ?? bodyAreaRef.current;
-        if (stageEl && pageEl) {
-          const sr = stageEl.getBoundingClientRect();
-          const pr = pageEl.getBoundingClientRect();
-          const cx = sr.left + sr.width / 2;
-          const cy = sr.top + sr.height / 2;
-          const mx = pr.left + pr.width / 2;
-          const my = pr.top + pr.height / 2;
-          const nextCorner: VideoPipCorner =
-            cy < my
-              ? cx < mx
-                ? "top-left"
-                : "top-right"
-              : cx < mx
-                ? "bottom-left"
-                : "bottom-right";
-          mediaStore.setPipCorner(nextCorner);
+        if (moved) {
+          pipInteractingRef.current = false;
+          setInteractingCursor(undefined);
+          mediaStore.setPipGeometry({
+            xRatio: freeW > 0 ? (lastLeft - PIP_MARGIN) / freeW : 0,
+            yRatio: freeH > 0 ? (lastTop - PIP_MARGIN) / freeH : 0,
+          });
+          requestAnimationFrame(syncStageGeometry);
         }
-        dragOffsetRef.current = { dx: 0, dy: 0 };
-        setPipDragging(false);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onEnd);
+      window.addEventListener("pointercancel", onEnd);
+    },
+    [computePipRect, stageMode, syncStageGeometry],
+  );
+
+  const handlePipResizeStart = useCallback(
+    (handle: VideoResizeHandle, event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || stageMode !== "pip") return;
+      event.preventDefault();
+      const stageEl = stageContainerRef.current;
+      const areaEl = bodyAreaRef.current;
+      if (!stageEl || !areaEl) return;
+
+      const areaRect = areaEl.getBoundingClientRect();
+      const pageRect = viewportRef.current?.getBoundingClientRect() ?? areaRect;
+      const startBox = computePipRect(areaRect, pageRect);
+      const startLeft = Number.isFinite(Number.parseFloat(stageEl.style.left))
+        ? Number.parseFloat(stageEl.style.left)
+        : startBox.left;
+      const startTop = Number.isFinite(Number.parseFloat(stageEl.style.top))
+        ? Number.parseFloat(stageEl.style.top)
+        : startBox.top;
+      const startW = startBox.width;
+      const startH = startBox.height;
+      const startRight = startLeft + startW;
+      const startBottom = startTop + startH;
+      const startCenterX = startLeft + startW / 2;
+      const startCenterY = startTop + startH / 2;
+      const areaW = startBox.areaW;
+      const areaH = startBox.areaH;
+      const startX = event.clientX;
+      const startY = event.clientY;
+
+      let lastW = startW;
+      let lastLeft = startLeft;
+      let lastTop = startTop;
+
+      pipInteractingRef.current = true;
+      setInteractingCursor(RESIZE_CURSORS[handle]);
+
+      const onMove = (ev: PointerEvent) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+
+        let rawW = startW;
+        if (handle === "e") rawW = startW + dx;
+        else if (handle === "w") rawW = startW - dx;
+        else if (handle === "s") rawW = (startH + dy) * PIP_ASPECT;
+        else if (handle === "n") rawW = (startH - dy) * PIP_ASPECT;
+        else if (handle === "se") rawW = startW + (Math.abs(dx) >= Math.abs(dy) * PIP_ASPECT ? dx : dy * PIP_ASPECT);
+        else if (handle === "sw") rawW = startW + (Math.abs(dx) >= Math.abs(dy) * PIP_ASPECT ? -dx : dy * PIP_ASPECT);
+        else if (handle === "ne") rawW = startW + (Math.abs(dx) >= Math.abs(dy) * PIP_ASPECT ? dx : -dy * PIP_ASPECT);
+        else if (handle === "nw") rawW = startW + (Math.abs(dx) >= Math.abs(dy) * PIP_ASPECT ? -dx : -dy * PIP_ASPECT);
+
+        let maxAllowed = Math.min(PIP_MAX_WIDTH, areaW - PIP_MARGIN * 2, (areaH - PIP_MARGIN * 2) * PIP_ASPECT);
+        if (handle.includes("w")) maxAllowed = Math.min(maxAllowed, startRight - PIP_MARGIN);
+        if (handle.includes("e")) maxAllowed = Math.min(maxAllowed, areaW - PIP_MARGIN - startLeft);
+        if (handle.includes("n")) maxAllowed = Math.min(maxAllowed, (startBottom - PIP_MARGIN) * PIP_ASPECT);
+        if (handle.includes("s")) maxAllowed = Math.min(maxAllowed, (areaH - PIP_MARGIN - startTop) * PIP_ASPECT);
+
+        const nextW = Math.round(Math.min(Math.max(PIP_MIN_WIDTH, maxAllowed), Math.max(PIP_MIN_WIDTH, rawW)));
+        const nextH = Math.round(nextW / PIP_ASPECT);
+
+        let nextLeft = startLeft;
+        let nextTop = startTop;
+        if (handle === "w" || handle === "nw" || handle === "sw") nextLeft = startRight - nextW;
+        else if (handle === "n" || handle === "s") nextLeft = startCenterX - nextW / 2;
+
+        if (handle === "n" || handle === "nw" || handle === "ne") nextTop = startBottom - nextH;
+        else if (handle === "e" || handle === "w") nextTop = startCenterY - nextH / 2;
+
+        const freeW = Math.max(0, areaW - nextW - PIP_MARGIN * 2);
+        const freeH = Math.max(0, areaH - nextH - PIP_MARGIN * 2);
+        lastW = nextW;
+        lastLeft = Math.round(Math.min(PIP_MARGIN + freeW, Math.max(PIP_MARGIN, nextLeft)));
+        lastTop = Math.round(Math.min(PIP_MARGIN + freeH, Math.max(PIP_MARGIN, nextTop)));
+
+        stageEl.style.left = `${lastLeft}px`;
+        stageEl.style.top = `${lastTop}px`;
+        stageEl.style.width = `${lastW}px`;
+        stageEl.style.height = `${nextH}px`;
+      };
+
+      const onEnd = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onEnd);
+        window.removeEventListener("pointercancel", onEnd);
+        pipInteractingRef.current = false;
+        setInteractingCursor(undefined);
+        const lastH = Math.round(lastW / PIP_ASPECT);
+        const freeW = Math.max(0, areaW - lastW - PIP_MARGIN * 2);
+        const freeH = Math.max(0, areaH - lastH - PIP_MARGIN * 2);
+        mediaStore.setPipGeometry({
+          width: lastW,
+          xRatio: freeW > 0 ? (lastLeft - PIP_MARGIN) / freeW : 0,
+          yRatio: freeH > 0 ? (lastTop - PIP_MARGIN) / freeH : 0,
+        });
         requestAnimationFrame(syncStageGeometry);
       };
 
@@ -781,7 +974,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       window.addEventListener("pointerup", onEnd);
       window.addEventListener("pointercancel", onEnd);
     },
-    [stageMode, syncStageGeometry],
+    [computePipRect, stageMode, syncStageGeometry],
   );
 
   const openVideoAt = useCallback((seconds: number) => {
@@ -1021,11 +1214,18 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
           slotId={VIDEO_DOCK_SLOT_ID}
           mode={stageMode}
           title={mediaChapter ?? material.title}
-          pipSize={pipSize}
+          playing={isCurrentMedia && playback.playing}
+          pipZoomed={pipGeometry.width >= 420}
           pipPinned={pipPinned}
-          dragging={pipDragging}
-          onPipHeaderPointerDown={handlePipPointerDown}
-          onTogglePipSize={() => mediaStore.togglePipSize()}
+          pipPassthrough={pipPassthrough}
+          interactingCursor={interactingCursor}
+          onPipDragStart={handlePipDragStart}
+          onPipResizeStart={handlePipResizeStart}
+          onPipPointerLeave={() => setPipPassthrough(false)}
+          onTogglePlay={() => void mediaStore.togglePlay(material)}
+          onSkip={(delta) => mediaStore.skip(delta, material)}
+          onTogglePipZoom={() => mediaStore.togglePipZoom()}
+          onTogglePipPassthrough={() => setPipPassthrough((v) => !v)}
           onToggleSplit={toggleSplitVideo}
           onPinPip={() => setPipPinned(true)}
           onUnpinPip={() => setPipPinned(false)}
