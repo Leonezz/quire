@@ -1764,18 +1764,15 @@ impl AgentService {
             return Vec::new();
         };
         runs.values()
-            .filter_map(|r| {
-                let turn_id = r.turn_id.clone()?;
-                Some(AgentRun {
-                    session_id: r.session_id.clone(),
-                    turn_id,
-                    thread_id: r.thread_id.clone(),
-                    task: r.task.clone(),
-                    prompt: r.prompt.clone(),
-                    answer: r.answer.clone(),
-                    tools: r.tools.clone(),
-                    started_at: r.started_at.clone(),
-                })
+            .map(|r| AgentRun {
+                session_id: r.session_id.clone(),
+                turn_id: r.turn_id.clone().unwrap_or_else(|| "starting".into()),
+                thread_id: r.thread_id.clone(),
+                task: r.task.clone(),
+                prompt: r.prompt.clone(),
+                answer: r.answer.clone(),
+                tools: r.tools.clone(),
+                started_at: r.started_at.clone(),
             })
             .collect()
     }

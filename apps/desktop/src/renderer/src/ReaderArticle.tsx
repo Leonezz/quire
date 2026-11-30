@@ -84,6 +84,23 @@ function parseCaptionTimestamp(text: string): number | undefined {
   return Number(m[1]) * 60 + Number(m[2]);
 }
 
+function offsetTopWithin(el: HTMLElement, ancestor: HTMLElement): number {
+  let top = 0;
+  let cur: HTMLElement | null = el;
+  while (cur && cur !== ancestor) {
+    top += cur.offsetTop;
+    const next = cur.offsetParent as HTMLElement | null;
+    if (next && next !== ancestor) {
+      top += next.clientTop;
+    }
+    cur = next;
+  }
+  if (cur === ancestor) return top;
+  const aRect = ancestor.getBoundingClientRect();
+  const eRect = el.getBoundingClientRect();
+  return aRect.height > 0 || eRect.height > 0 ? eRect.top - aRect.top : el.offsetTop;
+}
+
 /**
  * The article column as a reader sees it: host, title, byline and the document surface, laid out with the reading prefs.
  * ReaderView wraps it with the reader's chrome; RenderHarness.tsx renders it alone for the eval capture, so the two never drift.
@@ -103,24 +120,42 @@ export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLi
       setStamps([]);
       return;
     }
+    let cancelled = false;
     const syncLayout = () => {
+      if (cancelled) return;
       const paragraphs = article.querySelectorAll<HTMLParagraphElement>(
         ".reader-document > p, .reader-document > section > p",
       );
-      const artRect = article.getBoundingClientRect();
+      // Pass 1: compute desired speaker headers and diff DOM attributes WITHOUT stripping unchanged ones
+      // (stripping all `data-speaker` attributes first would shrink scrollHeight and clamp `viewport.scrollTop`).
       let prevSpeaker: string | undefined;
-      const measured: MarginStamp[] = [];
-      paragraphs.forEach((p) => p.removeAttribute("data-speaker"));
+      const wantedSpeakers = new Map<HTMLParagraphElement, string>();
+      const targets: Array<{ anchor: (typeof timeAnchors)[number]; p: HTMLParagraphElement; hasSpeaker: boolean }> = [];
       for (const anchor of timeAnchors) {
         const p = paragraphs[anchor.paragraphIndex];
         if (!p) continue;
         const hasSpeaker = Boolean(anchor.speaker && anchor.speaker !== prevSpeaker);
         if (hasSpeaker && anchor.speaker) {
-          p.setAttribute("data-speaker", anchor.speaker);
+          wantedSpeakers.set(p, anchor.speaker);
         }
         prevSpeaker = anchor.speaker;
-        const pRect = p.getBoundingClientRect();
-        const baseTop = artRect.height > 0 || pRect.height > 0 ? pRect.top - artRect.top : p.offsetTop;
+        targets.push({ anchor, p, hasSpeaker });
+      }
+      paragraphs.forEach((p) => {
+        const wanted = wantedSpeakers.get(p);
+        if (wanted !== undefined) {
+          if (p.getAttribute("data-speaker") !== wanted) {
+            p.setAttribute("data-speaker", wanted);
+          }
+        } else if (p.hasAttribute("data-speaker")) {
+          p.removeAttribute("data-speaker");
+        }
+      });
+
+      // Pass 2: read settled layout offset relative to `article` after all attribute mutations complete.
+      const measured: MarginStamp[] = [];
+      for (const { anchor, p, hasSpeaker } of targets) {
+        const baseTop = offsetTopWithin(p, article);
         let lineOffset = 0;
         if (!hasSpeaker && typeof window !== "undefined") {
           const lh = Number.parseFloat(window.getComputedStyle(p).lineHeight);
@@ -136,16 +171,23 @@ export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLi
     };
 
     const frame = requestAnimationFrame(syncLayout);
+    article.addEventListener("load", syncLayout, true);
+    void document.fonts?.ready?.then(syncLayout);
     let observer: ResizeObserver | undefined;
     if (typeof ResizeObserver !== "undefined") {
       observer = new ResizeObserver(syncLayout);
       observer.observe(article);
+      const docRoot = article.querySelector(".reader-document");
+      if (docRoot) observer.observe(docRoot);
+      article.querySelectorAll("[data-reader-chrome]").forEach((el) => observer?.observe(el));
     }
     return () => {
+      cancelled = true;
       cancelAnimationFrame(frame);
+      article.removeEventListener("load", syncLayout, true);
       observer?.disconnect();
     };
-  }, [timeAnchors, content.reader?.payload, prefs]);
+  }, [timeAnchors, content.reader?.payload, content.markdown, material.media?.transcriptOrigin, prefs]);
 
   useEffect(() => {
     const article = articleRef.current;
@@ -230,11 +272,12 @@ export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLi
     }
   }, [onSelectKeyframeTime]);
 
+  const hasMarginTimestamps = Boolean(timeAnchors && timeAnchors.length > 0);
   return (
-    <div ref={viewportRef} className={`reader-viewport px-14 ${material.media ? "pb-[156px]" : "pb-[120px]"} pt-12${scrolls ? " overflow-auto" : ""}`} style={prefsStyle(prefs)}>
+    <div ref={viewportRef} className={`reader-viewport ${hasMarginTimestamps ? "pl-22 pr-14" : "px-14"} ${material.media ? "pb-[156px]" : "pb-[120px]"} pt-12${scrolls ? " overflow-auto" : ""}`} style={prefsStyle(prefs)}>
       <article ref={setBodyRefs} onClick={onSelectKeyframeTime ? handleArticleClick : undefined} data-view={content.view} data-video-figures={onSelectKeyframeTime ? "true" : undefined} className="reader-body relative" style={{ textAlign: prefs.justify ? "justify" : "start" }}>
         {stamps.length > 0 ? (
-          <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 -left-13 w-11 select-none">
+          <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-[calc(100%+18px)] select-none">
             {stamps.map((stamp) => {
               const isActive = activeParagraphIndex === stamp.paragraphIndex;
               return (
@@ -244,7 +287,7 @@ export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLi
                   tabIndex={-1}
                   onClick={() => onSeekTime?.(stamp.startSec)}
                   style={{ top: stamp.top }}
-                  className={`pointer-events-auto absolute right-0 inline-flex h-[18px] cursor-pointer items-center rounded-control border-0 bg-transparent px-1 py-0 font-mono text-[11.5px] leading-[18px] tabular-nums transition-colors hover:bg-fill hover:text-label ${isActive ? "font-semibold text-accent-text" : "text-label-3"}`}
+                  className={`pointer-events-auto absolute right-0 inline-flex h-[18px] cursor-pointer items-center whitespace-nowrap rounded-control border-0 bg-transparent px-1 py-0 font-mono text-[11.5px] leading-[18px] tabular-nums transition-colors hover:bg-fill hover:text-label ${isActive ? "font-semibold text-accent-text" : "text-label-3"}`}
                 >
                   {formatMediaClock(stamp.startSec)}
                 </button>

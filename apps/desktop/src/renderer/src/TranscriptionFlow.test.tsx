@@ -392,4 +392,144 @@ describe("Interactive ASR transcription & Agent transcript cleanup", () => {
     expect(screen.queryByRole("toolbar", { name: "Selection" })).toBeNull();
     document.getSelection()?.removeAllRanges();
   });
+
+  it("avoids flashing an unanswered-turn error while Codex starts up, keeps hour-long timestamps nowrap, and updates Contents TOC in place after refine", async () => {
+    let resolveAsk: ((res: { ok: true; sessionId: string; turnId: string }) => void) | undefined;
+    const libListeners = new Set<() => void>();
+    let currentRecord: MaterialRecord = autoCaptionVideo;
+
+    const refinedPayload = JSON.stringify({
+      type: "root",
+      losses: [],
+      children: [
+        {
+          type: "section",
+          anchor: "t-0",
+          children: [
+            { type: "heading", depth: 2, anchor: "t-0", children: [{ type: "text", value: "Attending CppCon in person" }] },
+            { type: "paragraph", children: [{ type: "text", value: "Being able to attend CppCon in person lets you interact." }] },
+          ],
+        },
+        {
+          type: "section",
+          anchor: "t-1",
+          children: [
+            { type: "heading", depth: 2, anchor: "t-1", children: [{ type: "text", value: "Compiler implementations and the next steps" }] },
+            { type: "paragraph", children: [{ type: "text", value: "All six papers have been implemented in GCC and Clang." }] },
+          ],
+        },
+      ],
+    });
+
+    const openUserSession = {
+      id: "sess-starting",
+      title: "Clean up transcript",
+      context: { kind: "material" as const, materialId: AUTO_ID },
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      turnCount: 1,
+      turns: [
+        {
+          id: "turn-u1",
+          role: "user" as const,
+          task: "cleanup_transcript" as const,
+          text: "",
+          at: "2026-12-01T00:00:00.000Z",
+        },
+      ],
+    };
+
+    api.read = mockRead({
+      getMaterial: vi.fn(async () => currentRecord),
+      listAnnotations: vi.fn(async () => []),
+      resolveImage: vi.fn(async (u: string) => u),
+      getMediaState: vi.fn(async () => undefined),
+      saveMediaState: vi.fn(async () => undefined),
+      listTranscriptionJobs: vi.fn(async () => []),
+      onLibraryChanged: vi.fn((cb: () => void) => {
+        libListeners.add(cb);
+        return () => {
+          libListeners.delete(cb);
+        };
+      }),
+      agentStatus: vi.fn(async () => ({ available: true, version: "0.157.0", account: "me@example.org", running: 0 })),
+      listAgentRuns: vi.fn(async () => []),
+      listAgentSessions: vi.fn(async () => [
+        {
+          id: openUserSession.id,
+          title: openUserSession.title,
+          context: openUserSession.context,
+          createdAt: openUserSession.createdAt,
+          updatedAt: openUserSession.updatedAt,
+          turnCount: 1,
+        },
+      ]),
+      getAgentSession: vi.fn(async () => openUserSession),
+      listMaterials: vi.fn(async () => []),
+      agentAsk: vi.fn(
+        () =>
+          new Promise<{ ok: true; sessionId: string; turnId: string }>((resolve) => {
+            resolveAsk = resolve;
+          }),
+      ),
+    });
+
+    render(<MaterialReader id={AUTO_ID} onOpenLink={() => undefined} onOpenMaterial={() => undefined} />);
+    await act(async () => {
+      await flush();
+      await flush();
+    });
+
+    // Initially no TOC rail in DOM on raw unsectioned auto-captions
+    expect(document.querySelector('nav[aria-label="Contents"]')).toBeNull();
+
+    // Click Clean up with the agent — while agentAsk is still pending (Codex starting) and SQLite
+    // already holds the unanswered user turn, it must show Thinking… and NEVER flash "No answer was recorded"
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Clean up with the agent" }));
+      await flush();
+      await flush();
+    });
+    expect(document.body.textContent).not.toContain("No answer was recorded for this turn.");
+    expect(screen.getByText("Thinking…")).toBeTruthy();
+
+    await act(async () => {
+      resolveAsk?.({ ok: true, sessionId: "sess-starting", turnId: "turn-1" });
+      await flush();
+    });
+
+    // Simulate transcript_save_refined updating the material in place with `##` sections and an hour-long `1:02:37` timestamp
+    currentRecord = {
+      ...autoCaptionVideo,
+      reader: { schema: "reader.document.v2", payload: refinedPayload },
+      markdown: "## Attending CppCon in person\n\n[00:00] **Speaker**: Being able to attend CppCon in person lets you interact.\n\n## Compiler implementations and the next steps\n\n[1:02:37] All six papers have been implemented in GCC and Clang.",
+      timeAnchors: [
+        { paragraphIndex: 0, start: 0, end: 56, startSec: 0, endSec: 20, speaker: "Speaker" },
+        { paragraphIndex: 1, start: 57, end: 112, startSec: 3757, endSec: 3769 },
+      ],
+      media: {
+        ...autoCaptionVideo.media!,
+        transcriptOrigin: "agent_refined",
+      },
+    };
+
+    await act(async () => {
+      for (const cb of libListeners) cb();
+      await flush();
+      await flush();
+      await new Promise((r) => requestAnimationFrame(() => r(undefined)));
+      await flush();
+    });
+
+    // 1) Contents TOC rail mounts immediately in place without switching articles, and pinning Contents shows the new sections
+    expect(document.querySelector('nav[aria-label="Contents"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Contents (t)" }));
+    const tocNav = screen.getByRole("navigation", { name: "Contents" });
+    expect(tocNav.textContent).toContain("Attending CppCon in person");
+    expect(tocNav.textContent).toContain("Compiler implementations and the next steps");
+
+    // 2) Hour-long timestamp `1:02:37` renders on a single line (`whitespace-nowrap`)
+    const hourStamp = screen.getByText("1:02:37");
+    expect(hourStamp.className).toContain("whitespace-nowrap");
+  });
 });

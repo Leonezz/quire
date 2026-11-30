@@ -388,9 +388,15 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const reportFromChrome = useCallback(() => report(), [report]);
 
   useEffect(() => {
-    const frame = requestAnimationFrame(() => { setOutline(outlineOf(bodyRef.current)); setBodyGeneration((value) => value + 1); });
+    const frame = requestAnimationFrame(() => {
+      setOutline(outlineOf(bodyRef.current));
+      setBodyGeneration((value) => value + 1);
+      if (viewportRef.current) {
+        setActiveHeading(currentHeading(viewportRef.current, bodyRef.current));
+      }
+    });
     return () => cancelAnimationFrame(frame);
-  }, [identity]);
+  }, [identity, content.reader?.payload, content.markdown]);
 
   // The jump handed over from another view runs once the body has rendered (bodyGeneration moves past 0).
   useEffect(() => {
