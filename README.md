@@ -1,6 +1,7 @@
 # Quire
 
-[![Token Island tokens](https://tokens.zhuwenq.cc/u/leonezz/badge.svg?metric=tokens&label=tokens&theme=auto)](https://github.com/Leonezz/token-island)
+[![project tokens](https://img.shields.io/badge/built%20with-491M%20tokens-10b981?style=flat&labelColor=18181b)](https://github.com/Leonezz/token-island)
+[![author tokens](https://tokens.zhuwenq.cc/u/leonezz/badge.svg?metric=tokens&label=author%20tokens&theme=auto)](https://github.com/Leonezz/token-island)
 
 A quiet place to read everything you subscribe to.
 
