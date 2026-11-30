@@ -1,5 +1,7 @@
 # Quire
 
+[![Token Island tokens](https://tokens.zhuwenq.cc/u/leonezz/badge.svg?metric=tokens&label=tokens&theme=auto)](https://github.com/Leonezz/token-island)
+
 A quiet place to read everything you subscribe to.
 
 Blogs, newsletters, papers, PDFs — whatever you bring in, Quire turns it into the same clean page, remembers where you were, keeps what you mark, and stays out of the way.
