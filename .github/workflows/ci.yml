@@ -51,5 +51,8 @@ jobs:
       - name: Test TypeScript packages
         run: pnpm -r --workspace-concurrency=1 test
 
+      - name: Build desktop frontend resources for Tauri
+        run: pnpm --filter @read/desktop build:web
+
       - name: Test Rust Tauri backend
         run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
