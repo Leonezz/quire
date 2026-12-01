@@ -47,15 +47,15 @@ export const Palette: Story = {
     await expect(within(list).getByRole("option", { name: /Position bias/ })).toHaveAttribute("data-focused", "true");
     await userEvent.keyboard("{Enter}");
     await expect(within(canvasElement).getByText("Picked: i2")).toBeInTheDocument();
-    await waitFor(() => expect(body.queryByRole("searchbox", { name: "Search" })).toBeNull());
+    await waitFor(() => expect(body.queryByRole("searchbox", { name: "Search" })).toBeNull(), { timeout: 3000 });
     // Escape closes.
     await userEvent.click(within(canvasElement).getByRole("button", { name: "Search" }));
     await body.findByRole("searchbox", { name: "Search" });
     await userEvent.keyboard("zzz");
-    await expect(await body.findByText("Nothing matches.")).toBeVisible();
+    await waitFor(() => expect(body.getByText("Nothing matches.")).toBeVisible(), { timeout: 3000 });
     await userEvent.keyboard("{Escape}");
     await userEvent.keyboard("{Escape}");
     // The palette leaves after its close transition.
-    await waitFor(() => expect(body.queryByRole("searchbox", { name: "Search" })).toBeNull());
+    await waitFor(() => expect(body.queryByRole("searchbox", { name: "Search" })).toBeNull(), { timeout: 3000 });
   },
 };

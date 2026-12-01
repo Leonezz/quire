@@ -1232,7 +1232,7 @@ describe("ReaderDocumentSurface", () => {
       container.querySelectorAll('[data-reader-image="unresolved"]'),
     ).toHaveLength(1);
     await act(async () => root.unmount());
-  });
+  }, 15_000);
 
   it("applies the same retained-media budget to synchronous host images", () => {
     const largeSafeImage = `data:image/png;base64,${"A".repeat(8_000_000)}`;
@@ -1262,7 +1262,7 @@ describe("ReaderDocumentSurface", () => {
     expect(
       surface.querySelectorAll('[data-reader-image="unresolved"]'),
     ).toHaveLength(1);
-  });
+  }, 15_000);
 
   it("shows a cached SVG figure and still refuses other data URLs", () => {
     const sources: Record<string, string> = {

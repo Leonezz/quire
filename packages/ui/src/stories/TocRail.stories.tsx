@@ -4,19 +4,19 @@ import { useState } from "react";
 import { TocRail, type TocEntry } from "../primitives/TocRail";
 
 const entries: TocEntry[] = [
-  { id: "intro", label: "Introduction", level: 1 },
-  { id: "background", label: "Background", level: 1 },
+  { id: "intro", label: "Introduction", level: 1, summary: "Recurrent models factor computation along symbol positions, precluding parallelization within training examples." },
+  { id: "background", label: "Background", level: 1, summary: "Reducing sequential computation forms the foundation of Extended Neural GPU, ByteNet, and ConvS2S." },
   { id: "arch", label: "Model architecture", level: 1 },
-  { id: "stacks", label: "Encoder and decoder stacks", level: 2 },
-  { id: "attention", label: "Attention", level: 2 },
-  { id: "sdpa", label: "Scaled dot-product attention", level: 3 },
-  { id: "mha", label: "Multi-head attention", level: 3 },
-  { id: "ffn", label: "Position-wise feed-forward networks", level: 2 },
-  { id: "pos", label: "Positional encoding", level: 2 },
-  { id: "why", label: "Why self-attention", level: 1 },
-  { id: "training", label: "Training", level: 1 },
-  { id: "results", label: "Results", level: 1 },
-  { id: "conclusion", label: "Conclusion", level: 1 },
+  { id: "stacks", label: "Encoder and decoder stacks", level: 2, summary: "The encoder is composed of a stack of N = 6 identical layers.\n• Multi-head self-attention mechanism\n• Position-wise fully connected feed-forward network" },
+  { id: "attention", label: "Attention", level: 2, summary: "An attention function maps a query and a set of key-value pairs to an output, where all inputs and output are vectors." },
+  { id: "sdpa", label: "Scaled dot-product attention", level: 3, summary: "We compute the dot products of the query with all keys, divide each by sqrt(d_k), and apply a softmax function." },
+  { id: "mha", label: "Multi-head attention", level: 3, summary: "Instead of performing a single attention function, we linearly project queries, keys, and values h times." },
+  { id: "ffn", label: "Position-wise feed-forward networks", level: 2, summary: "Each layer contains a fully connected feed-forward network applied to each position separately and identically." },
+  { id: "pos", label: "Positional encoding", level: 2, summary: "Since the model contains no recurrence and no convolution, we inject information about token positions." },
+  { id: "why", label: "Why self-attention", level: 1, summary: "We compare self-attention layers to recurrent and convolutional layers across complexity, parallelization, and path length." },
+  { id: "training", label: "Training", level: 1, summary: "This section describes the training regime for our models.\n• WMT 2014 English-German dataset\n• 8 NVIDIA P100 GPUs for 12 hours" },
+  { id: "results", label: "Results", level: 1, summary: "On WMT 2014 English-to-German translation, the big transformer model outperforms previously reported models." },
+  { id: "conclusion", label: "Conclusion", level: 1, summary: "We presented the Transformer, the first sequence transduction model based entirely on attention." },
 ];
 
 const meta = { component: TocRail, title: "Primitives/TocRail", parameters: { layout: "fullscreen" }, args: { entries, onSelect: fn(), "aria-label": "Contents" } } satisfies Meta<typeof TocRail>;
@@ -49,8 +49,9 @@ export const Rail: Story = {
     // Hovering a tick magnifies locally and shows only that heading's label.
     await userEvent.hover(buttons[10]!);
     await expect(nav).toHaveAttribute("data-magnified", "true");
-    // The label is a tooltip: it fades in after a short intent delay.
+    // The label and summary card fades in after a short intent delay.
     await waitFor(() => expect(within(nav).getByText("Training")).toBeVisible());
+    await expect(within(nav).getByText(/This section describes the training regime/)).toBeVisible();
     await expect(within(nav).queryByText("Results")).toBeNull();
     await userEvent.unhover(buttons[10]!);
     await expect(within(nav).queryByText("Training")).toBeNull();
@@ -72,6 +73,7 @@ export const Pinned: Story = {
     const nav = within(canvasElement).getByRole("navigation", { name: "Contents" });
     await expect(nav).toHaveAttribute("data-expanded", "true");
     await expect(within(nav).getByText("Conclusion")).toBeVisible();
+    await expect(within(nav).getByText(/We presented the Transformer/)).toBeVisible();
   },
 };
 
