@@ -6,6 +6,8 @@ export interface TocEntry {
   label: string;
   /** 1 = top level. Deeper levels get shorter ticks. */
   level: number;
+  /** Optional short preview of the section's opening content. */
+  summary?: string | undefined;
 }
 
 export interface TocRailProps {
@@ -60,6 +62,7 @@ export function TocRail({ entries, activeId, onSelect, pinned = false, resting =
   useEffect(() => { wasMagnified.current = magnified; });
   const hidesAtRest = resting === "hidden";
   const revealed = !hidesAtRest || pinned || pointerIn || lingering || focusIndex !== null;
+  const hasSummaries = entries.some((entry) => Boolean(entry.summary));
 
   useEffect(() => {
     if (!pinned || activeIndex < 0) return;
@@ -107,7 +110,11 @@ export function TocRail({ entries, activeId, onSelect, pinned = false, resting =
         onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusIndex(null); }}
         className={cx(
           "relative m-0 flex list-none flex-col p-0 transition-[background-color,box-shadow,padding,opacity] duration-150 motion-reduce:transition-none",
-          pinned ? "glass-strong max-h-full overflow-y-auto rounded-card py-2 pl-2.5 pr-3" : "overflow-visible py-1 pl-6 pr-1",
+          pinned
+            ? hasSummaries
+              ? "glass-strong max-h-full w-[280px] overflow-y-auto rounded-[14px] p-1.5"
+              : "glass-strong max-h-full overflow-y-auto rounded-card py-2 pl-2.5 pr-3"
+            : "overflow-visible py-1 pl-6 pr-1",
           hidesAtRest && (revealed ? "pointer-events-auto opacity-100" : "opacity-0"),
         )}
       >
@@ -118,7 +125,7 @@ export function TocRail({ entries, activeId, onSelect, pinned = false, resting =
           const width = pinned ? (active ? 14 : 8) : baseTick(entry) + grow;
           const showLabel = pinned || (magnified && distance === 0);
           return (
-            <li key={entry.id} onPointerEnter={() => { if (!pinned) setHoverIndex(index); }} className={cx("relative flex items-center justify-end", pinned ? "h-6" : "")} style={pinned ? undefined : { height: `${ROW}px` }}>
+            <li key={entry.id} onPointerEnter={() => { if (!pinned) setHoverIndex(index); }} className={cx("relative flex justify-end", pinned ? (hasSummaries ? "items-stretch" : "h-6 items-center") : "items-center")} style={pinned ? undefined : { height: `${ROW}px` }}>
               <button
                 type="button"
                 aria-label={entry.label}
@@ -126,31 +133,66 @@ export function TocRail({ entries, activeId, onSelect, pinned = false, resting =
                 onClick={() => onSelect(entry.id)}
                 onFocus={() => setFocusIndex(index)}
                 className={cx(
-                  "flex h-full w-full cursor-default items-center justify-end gap-2.5 rounded-[6px] border-0 bg-transparent px-1 text-right outline-none focus-visible:ring-[3px] focus-visible:ring-accent-ring",
-                  pinned && "hover:bg-fill",
+                  "flex w-full cursor-default gap-2.5 border-0 bg-transparent outline-none focus-visible:ring-[3px] focus-visible:ring-accent-ring",
+                  pinned && hasSummaries
+                    ? "items-start justify-between rounded-[8px] px-2 py-1.5 text-left hover:bg-fill"
+                    : cx("h-full items-center justify-end rounded-[6px] px-1 text-right", pinned && "hover:bg-fill"),
                 )}
               >
                 {pinned ? (
-                  <span
-                    className={cx("max-w-[220px] truncate text-[12.5px] leading-4", active ? "font-semibold text-label" : entry.level >= 3 ? "text-label-3" : "text-label-2")}
-                    style={{ paddingLeft: `${(Math.min(entry.level, 3) - 1) * 10}px` }}
-                  >
-                    {entry.label}
-                  </span>
+                  hasSummaries ? (
+                    <span
+                      className="min-w-0 flex-1"
+                      style={{ paddingLeft: `${(Math.min(entry.level, 3) - 1) * 10}px` }}
+                    >
+                      <span className={cx("block truncate text-[12.5px] leading-[17px]", active ? "font-semibold text-label" : entry.level >= 3 ? "font-medium text-label-3" : "font-medium text-label-2")}>
+                        {entry.label}
+                      </span>
+                      {entry.summary ? (
+                        <span className="mt-0.5 line-clamp-2 whitespace-pre-line text-[11.5px] leading-4 text-label-3">
+                          {entry.summary}
+                        </span>
+                      ) : null}
+                    </span>
+                  ) : (
+                    <span
+                      className={cx("max-w-[220px] truncate text-[12.5px] leading-4", active ? "font-semibold text-label" : entry.level >= 3 ? "text-label-3" : "text-label-2")}
+                      style={{ paddingLeft: `${(Math.min(entry.level, 3) - 1) * 10}px` }}
+                    >
+                      {entry.label}
+                    </span>
+                  )
                 ) : null}
                 <i
                   aria-hidden="true"
-                  className={cx("block h-[2px] shrink-0 rounded-full transition-[width,background-color] duration-100", active ? "bg-label" : grow > 0 ? "bg-label-2" : "bg-label-4")}
+                  className={cx("block h-[2px] shrink-0 rounded-full transition-[width,background-color] duration-100", pinned && hasSummaries && "mt-[7px]", active ? "bg-label" : grow > 0 ? "bg-label-2" : "bg-label-4")}
                   style={{ width: `${width}px` }}
                 />
               </button>
               {!pinned && showLabel ? (
-                <span
-                  role="presentation"
-                  className={cx("glass-strong t-tt pointer-events-none absolute right-full top-1/2 mr-3 max-w-[260px] -translate-y-1/2 truncate whitespace-nowrap rounded-[9px] px-2.5 py-1 text-[12.5px] font-medium leading-4 text-label", labelTravels && "[--tt-delay:0ms]")}
-                >
-                  {entry.label}
-                </span>
+                entry.summary ? (
+                  <span
+                    role="presentation"
+                    className={cx(
+                      "glass-strong t-tt pointer-events-none absolute right-full top-1/2 mr-3 w-[288px] -translate-y-1/2 rounded-[14px] px-3.5 py-2.5 text-left",
+                      labelTravels && "[--tt-delay:0ms]",
+                    )}
+                  >
+                    <span className="block truncate text-[13px] font-medium leading-[18px] text-label">
+                      {entry.label}
+                    </span>
+                    <span className="mt-1 line-clamp-3 whitespace-pre-line text-[12px] leading-[17px] text-label-2">
+                      {entry.summary}
+                    </span>
+                  </span>
+                ) : (
+                  <span
+                    role="presentation"
+                    className={cx("glass-strong t-tt pointer-events-none absolute right-full top-1/2 mr-3 max-w-[260px] -translate-y-1/2 truncate whitespace-nowrap rounded-[9px] px-2.5 py-1 text-[12.5px] font-medium leading-4 text-label", labelTravels && "[--tt-delay:0ms]")}
+                  >
+                    {entry.label}
+                  </span>
+                )
               ) : null}
             </li>
           );

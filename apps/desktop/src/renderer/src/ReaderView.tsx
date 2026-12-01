@@ -25,8 +25,8 @@ import { flashQuoteRange, reportQuoteJump, resolveQuoteRange, scrollQuoteIntoVie
 import { qualityLabel } from "./qualityLabel";
 import { isReportShortcut } from "./keyboardMap";
 import { reportSelectionOf, takeLiveSelection, viewportOf, rectOf, type ReportRequest, type ReportSelection } from "./reportRequest";
+import { outlineOf, type OutlineEntry } from "./outline";
 
-type OutlineEntry = { id: string; label: string; level: number };
 const NO_PLACEMENTS: ReadonlyMap<string, TextAnnotationPlacement> = new Map();
 
 /** The heading whose top has passed the reading line (a little below the viewport top). */
@@ -40,19 +40,6 @@ function currentHeading(viewport: HTMLElement, root: HTMLElement | null): string
     else break;
   }
   return current;
-}
-
-/** Headings in the rendered document become the Contents list; ids are assigned once per render. */
-function outlineOf(root: HTMLElement | null): OutlineEntry[] {
-  if (!root) return [];
-  const entries: OutlineEntry[] = [];
-  root.querySelectorAll<HTMLHeadingElement>("h2, h3, h4").forEach((heading, index) => {
-    const label = heading.textContent?.trim();
-    if (!label) return;
-    if (!heading.id) heading.id = `s-${index}-${label.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "-").slice(0, 40)}`;
-    entries.push({ id: heading.id, label, level: Number(heading.tagName.slice(1)) });
-  });
-  return entries;
 }
 
 export interface ReaderProps {
@@ -314,7 +301,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
         <SelectionToolbar root={bodyRef.current} viewport={viewportRef.current} capture={captureSelection} onHighlight={onHighlight} onNote={(capture) => void onNote(capture)} onCopy={onCopyCapture} onAsk={(capture) => { setAsked(capture); setPanel("agent"); }} onReport={(capture, rect) => report(reportSelectionOf(capture, rect))} />
         {outline.length > 1 ? (
           <div className="pointer-events-none absolute inset-y-6 right-1.5 z-10 flex items-center">
-            <TocRail aria-label="Contents" entries={outline.map((entry) => ({ id: entry.id, label: entry.label, level: entry.level - 1 }))} activeId={activeHeading} pinned={tocPinned} resting="hidden" onSelect={(id) => document.getElementById(id)?.scrollIntoView({ block: "start", behavior: "smooth" })} />
+            <TocRail aria-label="Contents" entries={outline.map((entry) => ({ id: entry.id, label: entry.label, level: entry.level - 1, summary: entry.summary }))} activeId={activeHeading} pinned={tocPinned} resting="hidden" onSelect={(id) => document.getElementById(id)?.scrollIntoView({ block: "start", behavior: "smooth" })} />
           </div>
         ) : null}
         <ReaderArticle material={material} content={artifactVersions.content} prefs={prefs} resolveImage={resolveImage} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} viewportRef={viewportRef} bodyRef={bodyRef} onShowSources={() => setPanel("info")} onFixArtifact={material.origin === "agent" ? fixArtifact : undefined}
