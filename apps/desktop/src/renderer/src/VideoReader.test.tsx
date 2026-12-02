@@ -383,9 +383,15 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
     expect(screen.getByText(p0)).toBeTruthy();
   });
 
-  it("permits loopback HTTP YouTube bridge origins in renderer index.html CSP frame-src", () => {
+  it("permits loopback HTTP YouTube bridge and HLS media origins in renderer index.html CSP", () => {
     const frameSrc = indexHtml.match(/frame-src\s+([^;"]+)/)?.[1] ?? "";
+    const mediaSrc = indexHtml.match(/media-src\s+([^;"]+)/)?.[1] ?? "";
+    const connectSrc = indexHtml.match(/connect-src\s+([^;"]+)/)?.[1] ?? "";
     expect(frameSrc).toContain("http://127.0.0.1:*");
     expect(frameSrc).toContain("http://localhost:*");
+    expect(mediaSrc).toContain("http://127.0.0.1:*");
+    expect(mediaSrc).toContain("http://localhost:*");
+    expect(connectSrc).toContain("http://127.0.0.1:*");
+    expect(connectSrc).toContain("http://localhost:*");
   });
 });

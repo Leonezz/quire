@@ -1,7 +1,10 @@
-use crate::http::{assert_public_http_url, is_private_host};
+use crate::http::{apply_system_proxy, assert_public_http_url, is_private_host};
 use crate::materials::{valid_hex_16, MaterialStore};
 use crate::types::MediaCacheProgress;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
 use futures_util::StreamExt;
+use rand::RngCore;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -9,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::http::{header, Request, Response, StatusCode};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use url::Url;
 
 /// Maximum bytes returned in a single open-ended `quire-media://` Range response (2 MB).
@@ -52,11 +56,13 @@ pub fn build_media_http_client() -> reqwest::Client {
         }
         attempt.follow()
     });
-    reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .redirect(policy)
-        .build()
-        .expect("media reqwest client")
+    apply_system_proxy(
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .redirect(policy),
+    )
+    .build()
+    .expect("media reqwest client")
 }
 
 pub fn parse_media_url(raw: &str) -> Option<String> {
@@ -687,6 +693,722 @@ pub async fn media_protocol_response<T>(
     builder.body(body).unwrap()
 }
 
+const MAX_HLS_SEGMENT_BYTES: usize = 64 * 1024 * 1024;
+
+pub fn is_hls_manifest_url(raw: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw) else {
+        return false;
+    };
+    let p = parsed.path().to_ascii_lowercase();
+    p.ends_with(".m3u8") || p.contains("/api/manifest/hls_")
+}
+
+pub fn is_allowed_hls_upstream_host(host: &str) -> bool {
+    let h = host.to_ascii_lowercase();
+    h == "googlevideo.com"
+        || h.ends_with(".googlevideo.com")
+        || h == "youtube.com"
+        || h.ends_with(".youtube.com")
+}
+
+fn sanitize_hls_leaf(raw_leaf: &str, is_manifest: bool) -> String {
+    let clean: String = raw_leaf
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        .take(48)
+        .collect();
+    if clean.is_empty() {
+        return if is_manifest {
+            "index.m3u8".into()
+        } else {
+            "seg.ts".into()
+        };
+    }
+    if is_manifest && !clean.to_ascii_lowercase().ends_with(".m3u8") {
+        format!("{clean}.m3u8")
+    } else {
+        clean
+    }
+}
+
+fn proxy_hls_target(raw_ref: &str, upstream_url: &Url, self_base: &str) -> Option<String> {
+    let joined = upstream_url.join(raw_ref.trim()).ok()?;
+    let host = joined.host_str()?;
+    if !is_allowed_hls_upstream_host(host) {
+        return None;
+    }
+    let is_manifest = is_hls_manifest_url(joined.as_str());
+    let raw_leaf = joined
+        .path_segments()
+        .and_then(|mut s| s.next_back())
+        .unwrap_or("");
+    let leaf = sanitize_hls_leaf(raw_leaf, is_manifest);
+    let b64 = URL_SAFE_NO_PAD.encode(joined.as_str().as_bytes());
+    Some(format!("{self_base}/hls-seg/{leaf}?u={b64}"))
+}
+
+pub fn rewrite_hls_playlist(playlist: &str, upstream_url: &Url, self_base: &str) -> String {
+    let mut out = String::with_capacity(playlist.len() + 512);
+    for line in playlist.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            out.push('\n');
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            let mut rest = trimmed;
+            while let Some(idx) = rest.find("URI=\"") {
+                out.push_str(&rest[..idx + 5]);
+                let after_open = &rest[idx + 5..];
+                if let Some(end_q) = after_open.find('"') {
+                    let raw_uri = &after_open[..end_q];
+                    if let Some(proxied) = proxy_hls_target(raw_uri, upstream_url, self_base) {
+                        out.push_str(&proxied);
+                    } else {
+                        out.push_str(raw_uri);
+                    }
+                    out.push('"');
+                    rest = &after_open[end_q + 1..];
+                } else {
+                    rest = after_open;
+                    break;
+                }
+            }
+            out.push_str(rest);
+            out.push('\n');
+            continue;
+        }
+        if let Some(proxied) = proxy_hls_target(trimmed, upstream_url, self_base) {
+            out.push_str(&proxied);
+        } else {
+            out.push_str(trimmed);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+async fn resolve_material_upstream_url(
+    material_id: &str,
+    prefer_video_override: Option<bool>,
+    force_refresh: bool,
+    store: &MaterialStore,
+    cache: &MediaCache,
+) -> Result<(String, bool, String), (u16, String)> {
+    let Ok(Some(record)) = store.read_stored(material_id) else {
+        return Err((404, "Material not found".into()));
+    };
+    let Some(media) = record.media else {
+        return Err((404, "Material has no media stream".into()));
+    };
+    let prefer_video = prefer_video_override.unwrap_or(media.kind == "video");
+    let kind_label = if prefer_video { "video" } else { "audio" };
+    let cache_key = format!("{material_id}:{kind_label}");
+    if force_refresh {
+        cache.invalidate_resolved_stream(&cache_key);
+    }
+
+    if media.provider == "youtube" {
+        if !force_refresh {
+            if let Some(cached_url) = cache.get_resolved_stream(&cache_key) {
+                return Ok((cached_url, prefer_video, media.stream_url));
+            }
+        }
+        let vid = media
+            .video_id
+            .clone()
+            .or_else(|| crate::youtube::parse_youtube_video_id(&media.stream_url));
+        match vid {
+            Some(v) => {
+                let cookies = cache.youtube_cookies_json();
+                let tmp_dir = cache.tmp_dir();
+                match crate::youtube::resolve_ytdlp_media_url(
+                    &v,
+                    None,
+                    cookies.as_deref(),
+                    Some(&tmp_dir),
+                    prefer_video,
+                )
+                .await
+                {
+                    Ok(u) => {
+                        eprintln!(
+                            "[media][loopback] resolved material={material_id} video={v} kind={kind_label} hls={}",
+                            is_hls_manifest_url(&u)
+                        );
+                        cache.put_resolved_stream(cache_key, u.clone());
+                        Ok((u, prefer_video, media.stream_url))
+                    }
+                    Err(msg) => {
+                        eprintln!(
+                            "[media][loopback] resolve failed material={material_id} video={v}: {msg}"
+                        );
+                        Err((404, msg))
+                    }
+                }
+            }
+            None => Ok((media.stream_url.clone(), prefer_video, media.stream_url)),
+        }
+    } else {
+        Ok((media.stream_url.clone(), prefer_video, media.stream_url))
+    }
+}
+
+fn query_param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
+    for kv in query.split('&') {
+        if let Some((k, v)) = kv.split_once('=') {
+            if k == name {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+async fn write_simple_http(
+    stream: &mut tokio::net::TcpStream,
+    status_line: &str,
+    content_type: &str,
+    body: &[u8],
+    is_head: bool,
+) {
+    let hdr = format!(
+        "HTTP/1.1 {status_line}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(hdr.as_bytes()).await;
+    if !is_head && !body.is_empty() {
+        let _ = stream.write_all(body).await;
+    }
+}
+
+async fn handle_loopback_media_conn(
+    mut stream: tokio::net::TcpStream,
+    token: Arc<String>,
+    default_base: Arc<String>,
+    store: Arc<MaterialStore>,
+    cache: MediaCache,
+    is_connected: Arc<dyn Fn() -> bool + Send + Sync>,
+) {
+    let mut buf = vec![0u8; 16384];
+    let mut read_len = 0usize;
+    let read_res = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if read_len >= buf.len() {
+                break;
+            }
+            let n = stream.read(&mut buf[read_len..]).await.unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            read_len += n;
+            if buf[..read_len].windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+    })
+    .await;
+    if read_res.is_err() || read_len == 0 {
+        return;
+    }
+
+    let req_text = String::from_utf8_lossy(&buf[..read_len]);
+    let mut lines = req_text.lines();
+    let first_line = lines.next().unwrap_or("");
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let raw_target = parts.next().unwrap_or("");
+
+    if method == "OPTIONS" {
+        let resp = b"HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Range, Content-Type\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let _ = stream.write_all(resp).await;
+        return;
+    }
+
+    let is_head = method == "HEAD";
+    if (method != "GET" && !is_head) || !raw_target.starts_with('/') {
+        write_simple_http(&mut stream, "405 Method Not Allowed", "text/plain; charset=utf-8", b"", true).await;
+        return;
+    }
+
+    let mut host_hdr: Option<String> = None;
+    let mut range_hdr: Option<String> = None;
+    for line in lines {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim();
+            if key.eq_ignore_ascii_case("host") {
+                host_hdr = Some(v.trim().to_string());
+            } else if key.eq_ignore_ascii_case("range") {
+                range_hdr = Some(v.trim().to_string());
+            }
+        }
+    }
+
+    let (full_path, query) = raw_target.split_once('?').unwrap_or((raw_target, ""));
+    let expected_prefix = format!("/{}/", token.as_str());
+    let Some(subpath_no_lead) = full_path.strip_prefix(&expected_prefix) else {
+        write_simple_http(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"Forbidden", is_head).await;
+        return;
+    };
+    let subpath = format!("/{subpath_no_lead}");
+
+    let self_base = host_hdr
+        .as_deref()
+        .filter(|h| {
+            h.starts_with("localhost:")
+                || h.starts_with("127.0.0.1:")
+                || h.starts_with("[::1]:")
+        })
+        .map(|h| format!("http://{h}/{}", token.as_str()))
+        .unwrap_or_else(|| default_base.as_ref().clone());
+
+    if subpath.starts_with("/youtube/") {
+        let synth = if query.is_empty() {
+            format!("{method} {subpath} HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        } else {
+            format!("{method} {subpath}?{query} HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        };
+        let resp = crate::youtube::build_player_http_response(synth.as_bytes(), is_connected.as_ref());
+        let _ = stream.write_all(&resp).await;
+        return;
+    }
+
+    let prefer_video_override = match query_param(query, "kind") {
+        Some("video") => Some(true),
+        Some("audio") => Some(false),
+        _ => None,
+    };
+
+    if let Some(id_raw) = subpath.strip_prefix("/prewarm/") {
+        let material_id = id_raw.trim_matches('/');
+        if !valid_hex_16(material_id) {
+            write_simple_http(&mut stream, "400 Bad Request", "application/json", b"{\"ok\":false}", is_head).await;
+            return;
+        }
+        if cache.stored(material_id).is_some() {
+            write_simple_http(&mut stream, "200 OK", "application/json", b"{\"ok\":true,\"cached\":true}", is_head).await;
+            return;
+        }
+        match resolve_material_upstream_url(material_id, prefer_video_override, false, &store, &cache).await {
+            Ok((u, _, _)) => {
+                let body = serde_json::json!({ "ok": true, "hls": is_hls_manifest_url(&u) }).to_string();
+                write_simple_http(&mut stream, "200 OK", "application/json", body.as_bytes(), is_head).await;
+            }
+            Err((code, msg)) => {
+                let status = if code == 404 { "404 Not Found" } else { "502 Bad Gateway" };
+                let body = serde_json::json!({ "ok": false, "error": msg }).to_string();
+                write_simple_http(&mut stream, status, "application/json", body.as_bytes(), is_head).await;
+            }
+        }
+        return;
+    }
+
+    if let Some(id_raw) = subpath.strip_prefix("/media/") {
+        let material_id = id_raw.trim_matches('/');
+        if !valid_hex_16(material_id) {
+            write_simple_http(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not found", is_head).await;
+            return;
+        }
+        let parsed_range = parse_range_header(range_hdr.as_deref());
+
+        if let Some((path, mime, total_len)) = cache.stored(material_id) {
+            let local_resp = serve_local_file(&path, mime, total_len, parsed_range);
+            let status_code = local_resp.status().as_u16();
+            let status_str = if status_code == 206 {
+                "206 Partial Content"
+            } else if status_code == 416 {
+                "416 Range Not Satisfiable"
+            } else {
+                "200 OK"
+            };
+            let ct = local_resp
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or(mime);
+            let cr_hdr = local_resp
+                .headers()
+                .get(header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .map(|v| format!("Content-Range: {v}\r\n"))
+                .unwrap_or_default();
+            let body = local_resp.body();
+            let hdr = format!(
+                "HTTP/1.1 {status_str}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{cr_hdr}Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(hdr.as_bytes()).await;
+            if !is_head && !body.is_empty() {
+                let _ = stream.write_all(body).await;
+            }
+            return;
+        }
+
+        let (upstream_str, prefer_video, orig_stream_url) =
+            match resolve_material_upstream_url(material_id, prefer_video_override, false, &store, &cache).await {
+                Ok(v) => v,
+                Err((_, msg)) => {
+                    write_simple_http(&mut stream, "404 Not Found", "text/plain; charset=utf-8", msg.as_bytes(), is_head).await;
+                    return;
+                }
+            };
+
+        if is_hls_manifest_url(&upstream_str) {
+            let kind_q = if prefer_video { "video" } else { "audio" };
+            let loc = format!("{self_base}/hls/{material_id}/index.m3u8?kind={kind_q}");
+            let hdr = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {loc}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let _ = stream.write_all(hdr.as_bytes()).await;
+            return;
+        }
+
+        let Ok(upstream_url) = assert_public_http_url(&upstream_str) else {
+            write_simple_http(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"Forbidden", is_head).await;
+            return;
+        };
+        let (req_start, req_end) = match parsed_range {
+            Some((s, Some(e))) => (s, s.saturating_add(STREAM_CHUNK_BYTES - 1).min(e)),
+            Some((s, None)) => (s, s.saturating_add(STREAM_CHUNK_BYTES - 1)),
+            None => (0, STREAM_CHUNK_BYTES - 1),
+        };
+        let ua = if upstream_url
+            .host_str()
+            .is_some_and(is_allowed_hls_upstream_host)
+        {
+            SAFARI_MEDIA_UA
+        } else {
+            "Quire/0.2 (+reading-workbench)"
+        };
+        let cache_key = format!("{material_id}:{}", if prefer_video { "video" } else { "audio" });
+        let upstream_resp = match cache
+            .client()
+            .get(upstream_url)
+            .header(reqwest::header::USER_AGENT, ua)
+            .header(reqwest::header::ACCEPT_ENCODING, "identity")
+            .header(reqwest::header::RANGE, format!("bytes={req_start}-{req_end}"))
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(err) => {
+                cache.invalidate_resolved_stream(&cache_key);
+                let msg = format!("Media stream error: {err}");
+                eprintln!("[media][loopback] {msg}");
+                write_simple_http(&mut stream, "502 Bad Gateway", "text/plain; charset=utf-8", msg.as_bytes(), is_head).await;
+                return;
+            }
+        };
+
+        let status = upstream_resp.status();
+        if !status.is_success() && status != reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+            cache.invalidate_resolved_stream(&cache_key);
+            let msg = format!("Upstream answered HTTP {}", status.as_u16());
+            eprintln!("[media][loopback] {msg}");
+            write_simple_http(&mut stream, "502 Bad Gateway", "text/plain; charset=utf-8", msg.as_bytes(), is_head).await;
+            return;
+        }
+        if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+            let cr = upstream_resp
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("bytes */*");
+            let hdr = format!(
+                "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: {cr}\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let _ = stream.write_all(hdr.as_bytes()).await;
+            return;
+        }
+
+        let (_, guessed_mime) = ext_and_mime_for(None, &orig_stream_url);
+        let fallback_mime = if guessed_mime == "application/octet-stream" {
+            if prefer_video {
+                "video/mp4"
+            } else {
+                "audio/mp4"
+            }
+        } else {
+            guessed_mime
+        };
+        let ct = upstream_resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .filter(|v| !v.starts_with("application/octet-stream"))
+            .unwrap_or(fallback_mime)
+            .to_string();
+        let cr = upstream_resp
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| format!("Content-Range: {v}\r\n"))
+            .unwrap_or_default();
+        let status_str = if cr.is_empty() { "200 OK" } else { "206 Partial Content" };
+
+        let max_read = (STREAM_CHUNK_BYTES as usize) + 64 * 1024;
+        let mut body = Vec::new();
+        if !is_head {
+            let mut s = upstream_resp.bytes_stream();
+            while let Some(Ok(chunk)) = s.next().await {
+                if body.len() + chunk.len() > max_read {
+                    let take = max_read.saturating_sub(body.len());
+                    body.extend_from_slice(&chunk[..take]);
+                    break;
+                }
+                body.extend_from_slice(&chunk);
+            }
+        }
+        let hdr = format!(
+            "HTTP/1.1 {status_str}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{cr}Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = stream.write_all(hdr.as_bytes()).await;
+        if !is_head && !body.is_empty() {
+            let _ = stream.write_all(&body).await;
+        }
+        return;
+    }
+
+    if let Some(rest) = subpath.strip_prefix("/hls/") {
+        let Some((material_id, _)) = rest.split_once('/') else {
+            write_simple_http(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not found", is_head).await;
+            return;
+        };
+        if !valid_hex_16(material_id) {
+            write_simple_http(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not found", is_head).await;
+            return;
+        }
+
+        let mut resolved = resolve_material_upstream_url(material_id, prefer_video_override, false, &store, &cache).await;
+        for attempt in 0..2 {
+            let (upstream_str, _, _) = match resolved {
+                Ok(v) => v,
+                Err((_, msg)) => {
+                    write_simple_http(&mut stream, "404 Not Found", "text/plain; charset=utf-8", msg.as_bytes(), is_head).await;
+                    return;
+                }
+            };
+            let Ok(upstream_url) = assert_public_http_url(&upstream_str) else {
+                write_simple_http(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"Forbidden", is_head).await;
+                return;
+            };
+            match cache
+                .client()
+                .get(upstream_url.clone())
+                .header(reqwest::header::USER_AGENT, SAFARI_MEDIA_UA)
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status().is_success() => {
+                    let final_url = resp.url().clone();
+                    let text = resp.text().await.unwrap_or_default();
+                    let rewritten = rewrite_hls_playlist(&text, &final_url, &self_base);
+                    write_simple_http(
+                        &mut stream,
+                        "200 OK",
+                        "application/vnd.apple.mpegurl",
+                        rewritten.as_bytes(),
+                        is_head,
+                    )
+                    .await;
+                    return;
+                }
+                Ok(resp) if attempt == 0 && matches!(resp.status().as_u16(), 401 | 403 | 404 | 410) => {
+                    resolved = resolve_material_upstream_url(material_id, prefer_video_override, true, &store, &cache).await;
+                    continue;
+                }
+                Ok(resp) => {
+                    let msg = format!("HLS playlist answered HTTP {}", resp.status().as_u16());
+                    eprintln!("[media][loopback] {msg}");
+                    write_simple_http(&mut stream, "502 Bad Gateway", "text/plain; charset=utf-8", msg.as_bytes(), is_head).await;
+                    return;
+                }
+                Err(err) => {
+                    let msg = format!("HLS playlist fetch error: {err}");
+                    eprintln!("[media][loopback] {msg}");
+                    write_simple_http(&mut stream, "502 Bad Gateway", "text/plain; charset=utf-8", msg.as_bytes(), is_head).await;
+                    return;
+                }
+            }
+        }
+        return;
+    }
+
+    if let Some(leaf_raw) = subpath.strip_prefix("/hls-seg/") {
+        let Some(b64) = query_param(query, "u") else {
+            write_simple_http(&mut stream, "400 Bad Request", "text/plain; charset=utf-8", b"Missing u", is_head).await;
+            return;
+        };
+        let Ok(decoded_bytes) = URL_SAFE_NO_PAD.decode(b64) else {
+            write_simple_http(&mut stream, "400 Bad Request", "text/plain; charset=utf-8", b"Invalid u", is_head).await;
+            return;
+        };
+        let Ok(decoded_str) = String::from_utf8(decoded_bytes) else {
+            write_simple_http(&mut stream, "400 Bad Request", "text/plain; charset=utf-8", b"Invalid u", is_head).await;
+            return;
+        };
+        let Ok(upstream_url) = assert_public_http_url(&decoded_str) else {
+            write_simple_http(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"Forbidden", is_head).await;
+            return;
+        };
+        if !upstream_url.host_str().is_some_and(is_allowed_hls_upstream_host) {
+            write_simple_http(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"Forbidden host", is_head).await;
+            return;
+        }
+
+        let is_sub_manifest = leaf_raw.to_ascii_lowercase().ends_with(".m3u8")
+            || is_hls_manifest_url(upstream_url.as_str());
+        let mut req = cache
+            .client()
+            .get(upstream_url)
+            .header(reqwest::header::USER_AGENT, SAFARI_MEDIA_UA);
+        if !is_sub_manifest {
+            req = req.header(reqwest::header::ACCEPT_ENCODING, "identity");
+            if let Some(ref rng) = range_hdr {
+                req = req.header(reqwest::header::RANGE, rng.as_str());
+            }
+        }
+
+        let upstream_resp = match req.send().await {
+            Ok(r) => r,
+            Err(err) => {
+                let msg = format!("HLS segment fetch error: {err}");
+                eprintln!("[media][loopback] {msg}");
+                write_simple_http(&mut stream, "502 Bad Gateway", "text/plain; charset=utf-8", msg.as_bytes(), is_head).await;
+                return;
+            }
+        };
+
+        let status = upstream_resp.status();
+        if !status.is_success() {
+            let msg = format!("HLS segment answered HTTP {}", status.as_u16());
+            eprintln!("[media][loopback] {msg}");
+            write_simple_http(&mut stream, "502 Bad Gateway", "text/plain; charset=utf-8", msg.as_bytes(), is_head).await;
+            return;
+        }
+
+        let ct_raw = upstream_resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+
+        if is_sub_manifest || ct_raw.to_ascii_lowercase().contains("mpegurl") {
+            let final_url = upstream_resp.url().clone();
+            let text = upstream_resp.text().await.unwrap_or_default();
+            let rewritten = rewrite_hls_playlist(&text, &final_url, &self_base);
+            write_simple_http(
+                &mut stream,
+                "200 OK",
+                "application/vnd.apple.mpegurl",
+                rewritten.as_bytes(),
+                is_head,
+            )
+            .await;
+            return;
+        }
+
+        let ct = if ct_raw.is_empty() || ct_raw.starts_with("application/octet-stream") {
+            if leaf_raw.to_ascii_lowercase().ends_with(".ts") {
+                "video/mp2t".to_string()
+            } else {
+                "video/mp4".to_string()
+            }
+        } else {
+            ct_raw
+        };
+        let cr = upstream_resp
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| format!("Content-Range: {v}\r\n"))
+            .unwrap_or_default();
+        let status_str = if status == reqwest::StatusCode::PARTIAL_CONTENT || !cr.is_empty() {
+            "206 Partial Content"
+        } else {
+            "200 OK"
+        };
+
+        if let Some(content_len) = upstream_resp.content_length() {
+            let hdr = format!(
+                "HTTP/1.1 {status_str}\r\nContent-Type: {ct}\r\nContent-Length: {content_len}\r\nAccept-Ranges: bytes\r\n{cr}Access-Control-Allow-Origin: *\r\nCache-Control: max-age=300\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
+            );
+            if stream.write_all(hdr.as_bytes()).await.is_err() || is_head {
+                return;
+            }
+            let mut body_stream = upstream_resp.bytes_stream();
+            while let Some(Ok(chunk)) = body_stream.next().await {
+                if stream.write_all(&chunk).await.is_err() {
+                    break;
+                }
+            }
+        } else {
+            let mut body = Vec::new();
+            if !is_head {
+                let mut body_stream = upstream_resp.bytes_stream();
+                while let Some(Ok(chunk)) = body_stream.next().await {
+                    if body.len() + chunk.len() > MAX_HLS_SEGMENT_BYTES {
+                        break;
+                    }
+                    body.extend_from_slice(&chunk);
+                }
+            }
+            let hdr = format!(
+                "HTTP/1.1 {status_str}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{cr}Access-Control-Allow-Origin: *\r\nCache-Control: max-age=300\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(hdr.as_bytes()).await;
+            if !is_head && !body.is_empty() {
+                let _ = stream.write_all(&body).await;
+            }
+        }
+        return;
+    }
+
+    write_simple_http(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not found", is_head).await;
+}
+
+pub fn start_loopback_media_server(
+    store: Arc<MaterialStore>,
+    cache: MediaCache,
+    is_connected: Arc<dyn Fn() -> bool + Send + Sync>,
+) -> Option<String> {
+    let (std_listeners, host_origin) = crate::youtube::bind_loopback_player_listeners()?;
+    let mut raw_tok = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut raw_tok);
+    let token = Arc::new(hex::encode(raw_tok));
+    let base_with_token = Arc::new(format!("{host_origin}/{}", token.as_str()));
+
+    for std_listener in std_listeners {
+        let tok = token.clone();
+        let base = base_with_token.clone();
+        let st = store.clone();
+        let mc = cache.clone();
+        let conn_fn = is_connected.clone();
+        tauri::async_runtime::spawn(async move {
+            let Ok(listener) = tokio::net::TcpListener::from_std(std_listener) else {
+                return;
+            };
+            while let Ok((stream, _)) = listener.accept().await {
+                let t = tok.clone();
+                let b = base.clone();
+                let s = st.clone();
+                let c = mc.clone();
+                let f = conn_fn.clone();
+                tauri::async_runtime::spawn(async move {
+                    handle_loopback_media_conn(stream, t, b, s, c, f).await;
+                });
+            }
+        });
+    }
+    Some(base_with_token.as_ref().clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -748,5 +1470,27 @@ mod tests {
 
         cache.invalidate_resolved_stream("0123456789abcdef:video");
         assert_eq!(cache.get_resolved_stream("0123456789abcdef:video"), None);
+    }
+
+    #[test]
+    fn rewrites_youtube_sabr_hls_playlists_through_loopback_proxy() {
+        let upstream = Url::parse(
+            "https://manifest.googlevideo.com/api/manifest/hls_playlist/expire/1999999999/itag/95/file/index.m3u8",
+        )
+        .unwrap();
+        assert!(is_hls_manifest_url(upstream.as_str()));
+
+        let raw = concat!(
+            "#EXTM3U\n",
+            "#EXT-X-VERSION:6\n",
+            "#EXT-X-MAP:URI=\"https://rr2---sn-abc.googlevideo.com/videoplayback/id/xyz/range/0-715\"\n",
+            "#EXTINF:5.005,\n",
+            "https://rr2---sn-abc.googlevideo.com/videoplayback/id/xyz/seg/0/file/seg.ts\n",
+            "#EXT-X-ENDLIST\n"
+        );
+        let rewritten = rewrite_hls_playlist(raw, &upstream, "http://localhost:55018/deadbeef");
+        assert!(rewritten.contains("URI=\"http://localhost:55018/deadbeef/hls-seg/0-715?u="));
+        assert!(rewritten.contains("\nhttp://localhost:55018/deadbeef/hls-seg/seg.ts?u="));
+        assert!(!rewritten.contains("\nhttps://rr2---sn-abc.googlevideo.com"));
     }
 }

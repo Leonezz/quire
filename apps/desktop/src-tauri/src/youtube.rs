@@ -1730,7 +1730,7 @@ pub async fn resolve_ytdlp_media_url(
     let watch_url = canonical_youtube_watch_url(video_id);
     let gui_path = augmented_gui_path();
     let fmt_selector = if prefer_video {
-        "best[protocol=https][ext=mp4][vcodec!=none][acodec!=none]/best[protocol=http][ext=mp4][vcodec!=none][acodec!=none]/18/best[ext=mp4][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]"
+        "best[protocol=https][ext=mp4][vcodec^=avc1][acodec!=none]/best[ext=mp4][height<=1080][vcodec^=avc1][acodec!=none]/best[ext=mp4][height<=1080][vcodec!=none][acodec!=none]/best[ext=mp4][vcodec!=none][acodec!=none]/18/best[vcodec!=none][acodec!=none]"
     } else {
         "bestaudio[protocol=https][ext=m4a]/bestaudio[ext=m4a]/bestaudio/best[ext=mp4]/best"
     };
@@ -2350,12 +2350,12 @@ pub fn player_protocol_response(raw_url: &str, youtube_connected: bool) -> Respo
         .unwrap()
 }
 
-fn bind_loopback_player_listeners() -> Option<(Vec<std::net::TcpListener>, String)> {
+pub(crate) fn bind_loopback_player_listeners() -> Option<(Vec<std::net::TcpListener>, String)> {
     for _ in 0..5 {
-        if let Ok(v6) = std::net::TcpListener::bind(("[::1]", 0)) {
+        if let Ok(v6) = std::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)) {
             if let Ok(addr) = v6.local_addr() {
                 let port = addr.port();
-                if let Ok(v4) = std::net::TcpListener::bind(("127.0.0.1", port)) {
+                if let Ok(v4) = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)) {
                     let _ = v6.set_nonblocking(true);
                     let _ = v4.set_nonblocking(true);
                     return Some((vec![v6, v4], format!("http://localhost:{port}")));
@@ -2363,13 +2363,13 @@ fn bind_loopback_player_listeners() -> Option<(Vec<std::net::TcpListener>, Strin
             }
         }
     }
-    let v4 = std::net::TcpListener::bind(("127.0.0.1", 0)).ok()?;
+    let v4 = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).ok()?;
     let port = v4.local_addr().ok()?.port();
     let _ = v4.set_nonblocking(true);
     Some((vec![v4], format!("http://127.0.0.1:{port}")))
 }
 
-fn build_player_http_response(
+pub(crate) fn build_player_http_response(
     req_bytes: &[u8],
     is_connected: &dyn Fn() -> bool,
 ) -> Vec<u8> {

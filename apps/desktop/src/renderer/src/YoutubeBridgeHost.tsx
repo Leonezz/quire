@@ -23,6 +23,7 @@ export function YoutubeBridgeHost() {
   const [playerBaseUrl, setPlayerBaseUrl] = useState<string | undefined>(undefined);
   const [settingsLoaded, setSettingsLoaded] = useState(isPreview);
   const [directStreamFallback, setDirectStreamFallback] = useState(false);
+  const [preferIframeFallback, setPreferIframeFallback] = useState(false);
   const [cachingFallback, setCachingFallback] = useState(false);
   const [cacheError, setCacheError] = useState<string | undefined>(undefined);
   const autoCacheAttemptedRef = useRef<string | undefined>(undefined);
@@ -53,6 +54,7 @@ export function YoutubeBridgeHost() {
 
   useEffect(() => {
     setDirectStreamFallback(false);
+    setPreferIframeFallback(false);
     setCachingFallback(false);
     setCacheError(undefined);
     autoCacheAttemptedRef.current = undefined;
@@ -60,10 +62,35 @@ export function YoutubeBridgeHost() {
 
   useEffect(() => {
     if (playback.cachedVideo) {
+      setPreferIframeFallback(false);
       setCachingFallback(false);
       setCacheError(undefined);
     }
   }, [playback.cachedVideo]);
+
+  // Pre-warm yt-dlp HLS/MP4 stream resolution as soon as a YouTube video reader opens so clicking Play starts immediately.
+  useEffect(() => {
+    if (
+      isPreview ||
+      !settingsLoaded ||
+      !playerBaseUrl ||
+      !playback.materialId ||
+      playback.mediaKind !== "video" ||
+      playback.provider !== "youtube" ||
+      playback.cachedVideo
+    ) {
+      return;
+    }
+    const base = playerBaseUrl.replace(/\/+$/, "");
+    void fetch(`${base}/prewarm/${playback.materialId}?kind=video`).catch(() => undefined);
+  }, [
+    playback.cachedVideo,
+    playback.materialId,
+    playback.mediaKind,
+    playback.provider,
+    playerBaseUrl,
+    settingsLoaded,
+  ]);
 
   const isVideoActive = Boolean(
     playback.materialId &&
@@ -88,7 +115,13 @@ export function YoutubeBridgeHost() {
     return () => cancelAnimationFrame(raf);
   }, [shouldDock, playback.materialId, playback.videoOpen, playback.videoLayout]);
 
-  const useDirectVideo = Boolean(playback.cachedVideo || directStreamFallback);
+  // When signed in to YouTube (or cached / fallback), use native `<video>` over the loopback HLS/Range proxy directly
+  // so stored Keychain cookies and SABR HLS streams work immediately without waiting on cookie-less WebKit cross-origin iframes.
+  const useDirectVideo = Boolean(
+    playback.cachedVideo ||
+      directStreamFallback ||
+      (youtubeConnected && Boolean(playerBaseUrl) && !preferIframeFallback),
+  );
 
   useEffect(() => {
     if (isPreview || !settingsLoaded || !isVideoActive || playback.provider !== "youtube") {
@@ -190,18 +223,27 @@ export function YoutubeBridgeHost() {
       })
       .catch((err: unknown) => {
         setCachingFallback(false);
-        setCacheError(err instanceof Error ? err.message : "Could not stream or cache this video.");
+        const msg = err instanceof Error ? err.message : "Could not stream or cache this video.";
+        if (/install yt-dlp/i.test(msg) && !directStreamFallback) {
+          setPreferIframeFallback(true);
+          return;
+        }
+        setCacheError(msg);
         mediaStore.reportExternalState(false, false);
       });
   };
 
   const chapter = activeChapterOf(playback.chapters, playback.positionSec)?.title;
+  const trimmedBase = playerBaseUrl?.replace(/\/+$/, "");
   const authSuffix = youtubeConnected ? "?auth=1" : "";
   const playerSrc = playback.videoId
-    ? playerBaseUrl
-      ? `${playerBaseUrl.replace(/\/+$/, "")}/youtube/${playback.videoId}${authSuffix}`
+    ? trimmedBase
+      ? `${trimmedBase}/youtube/${playback.videoId}${authSuffix}`
       : `${PLAYER_SCHEME}://youtube/${playback.videoId}${authSuffix}`
     : undefined;
+  const directVideoSrc = trimmedBase
+    ? `${trimmedBase}/media/${playback.materialId}?kind=video${playback.cachedVideo ? "&cached=1" : ""}`
+    : `${MEDIA_SCHEME}://stream/${playback.materialId}${playback.cachedVideo ? "?cached=1" : ""}`;
   const cachePct =
     playback.cacheProgress?.materialId === playback.materialId &&
     playback.cacheProgress.totalBytes &&
@@ -219,9 +261,10 @@ export function YoutubeBridgeHost() {
       <video
         key={playback.cachedVideo ? `cached:${playback.materialId}` : `live:${playback.materialId}`}
         ref={videoRef}
-        src={`${MEDIA_SCHEME}://stream/${playback.materialId}${playback.cachedVideo ? "?cached=1" : ""}`}
+        src={directVideoSrc}
         controls
         playsInline
+        autoPlay={playback.playing}
         onLoadedMetadata={(e) => {
           setCacheError(undefined);
           const snap = mediaStore.getState();

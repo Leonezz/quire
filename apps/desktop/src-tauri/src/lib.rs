@@ -180,12 +180,6 @@ pub fn run() {
                 )
                 .map_err(|e| std::io::Error::other(e))?,
             );
-            let settings_player = settings.clone();
-            if let Some(player_base_url) = crate::youtube::start_youtube_player_server(Arc::new(
-                move || settings_player.get().youtube_connected,
-            )) {
-                settings.set_youtube_player_base_url(player_base_url);
-            }
 
             let db = Arc::new(
                 Db::open(&data_dir.join(DATABASE_FILE))
@@ -235,6 +229,15 @@ pub fn run() {
                     crate::youtube::active_youtube_cookies_json(&handle_yt_store, &settings_yt_store)
                 })),
             );
+
+            let settings_player = settings.clone();
+            if let Some(player_base_url) = crate::media::start_loopback_media_server(
+                store.clone(),
+                media_cache.clone(),
+                Arc::new(move || settings_player.get().youtube_connected),
+            ) {
+                settings.set_youtube_player_base_url(player_base_url);
+            }
 
             let sync_coord = Arc::new(SyncCoordinator::new());
 
