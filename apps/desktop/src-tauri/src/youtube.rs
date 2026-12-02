@@ -1730,7 +1730,7 @@ pub async fn resolve_ytdlp_media_url(
     let watch_url = canonical_youtube_watch_url(video_id);
     let gui_path = augmented_gui_path();
     let fmt_selector = if prefer_video {
-        "best[protocol=https][ext=mp4][vcodec^=avc1][acodec!=none]/best[ext=mp4][height<=1080][vcodec^=avc1][acodec!=none]/best[ext=mp4][height<=1080][vcodec!=none][acodec!=none]/best[ext=mp4][vcodec!=none][acodec!=none]/18/best[vcodec!=none][acodec!=none]"
+        "best[protocol^=m3u8][height<=1080][vcodec^=avc1][acodec!=none]/best[protocol^=m3u8][height<=1080][vcodec!=none][acodec!=none]/best[protocol=https][ext=mp4][vcodec^=avc1][acodec!=none]/best[ext=mp4][height<=1080][vcodec!=none][acodec!=none]/18/best[vcodec!=none][acodec!=none]"
     } else {
         "bestaudio[protocol=https][ext=m4a]/bestaudio[ext=m4a]/bestaudio/best[ext=mp4]/best"
     };
@@ -1913,7 +1913,7 @@ pub async fn download_ytdlp_media(
     let fmt_selector = if audio_only {
         "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best[height<=360]/best[height<=480]/best"
     } else {
-        "best[ext=mp4][height<=720]/best[ext=webm][height<=720]/best[height<=720]/best"
+        "best[ext=mp4][height<=720][vcodec^=avc1][acodec!=none]/best[ext=mp4][height<=720][acodec!=none]/best[height<=720][acodec!=none]/best"
     };
 
     let mut passes: Vec<(Option<&Path>, &str)> = Vec::new();
@@ -1940,6 +1940,9 @@ pub async fn download_ytdlp_media(
                 "-o",
                 &out_template,
             ]);
+            if !audio_only {
+                cmd.args(["--remux-video", "mp4"]);
+            }
             if let Some(cookie_path) = cookie_opt {
                 cmd.arg("--cookies").arg(cookie_path);
             }

@@ -132,6 +132,38 @@ pub fn ext_and_mime_for(content_type: Option<&str>, stream_url: &str) -> (&'stat
     ("mp3", "audio/mpeg")
 }
 
+fn is_valid_cached_container(path: &Path, ext: &str, len: u64) -> bool {
+    match ext {
+        "mp4" | "m4a" => {
+            if len < 12 {
+                return false;
+            }
+            let Ok(mut f) = File::open(path) else {
+                return false;
+            };
+            let mut hdr = [0u8; 12];
+            if f.read_exact(&mut hdr).is_err() {
+                return false;
+            }
+            &hdr[4..8] == b"ftyp"
+        }
+        "webm" => {
+            if len < 4 {
+                return false;
+            }
+            let Ok(mut f) = File::open(path) else {
+                return false;
+            };
+            let mut hdr = [0u8; 4];
+            if f.read_exact(&mut hdr).is_err() {
+                return false;
+            }
+            hdr == [0x1A, 0x45, 0xDF, 0xA3]
+        }
+        _ => true,
+    }
+}
+
 pub fn cached_media_info(data_dir: &Path, material_id: &str) -> Option<(PathBuf, &'static str, u64)> {
     if !valid_hex_16(material_id) {
         return None;
@@ -141,6 +173,14 @@ pub fn cached_media_info(data_dir: &Path, material_id: &str) -> Option<(PathBuf,
         let candidate = dir.join(format!("{material_id}.{ext}"));
         if let Ok(meta) = fs::metadata(&candidate) {
             if meta.is_file() && meta.len() > 0 {
+                if !is_valid_cached_container(&candidate, ext, meta.len()) {
+                    eprintln!(
+                        "[media] purging unplayable cached .{ext} container (invalid header): {}",
+                        candidate.display()
+                    );
+                    let _ = fs::remove_file(&candidate);
+                    continue;
+                }
                 return Some((candidate, mime, meta.len()));
             }
         }
@@ -950,6 +990,7 @@ async fn handle_loopback_media_conn(
     let (full_path, query) = raw_target.split_once('?').unwrap_or((raw_target, ""));
     let expected_prefix = format!("/{}/", token.as_str());
     let Some(subpath_no_lead) = full_path.strip_prefix(&expected_prefix) else {
+        eprintln!("[media][loopback] 403 token mismatch path={full_path}");
         write_simple_http(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"Forbidden", is_head).await;
         return;
     };
@@ -965,7 +1006,14 @@ async fn handle_loopback_media_conn(
         .map(|h| format!("http://{h}/{}", token.as_str()))
         .unwrap_or_else(|| default_base.as_ref().clone());
 
+    if subpath == "/diag" {
+        eprintln!("[media][renderer-diag] {query}");
+        write_simple_http(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", is_head).await;
+        return;
+    }
+
     if subpath.starts_with("/youtube/") {
+        eprintln!("[media][loopback] {method} {subpath}");
         let synth = if query.is_empty() {
             format!("{method} {subpath} HTTP/1.1\r\nHost: localhost\r\n\r\n")
         } else {
@@ -981,6 +1029,7 @@ async fn handle_loopback_media_conn(
         Some("audio") => Some(false),
         _ => None,
     };
+    let bypass_cache = query_param(query, "nocache") == Some("1");
 
     if let Some(id_raw) = subpath.strip_prefix("/prewarm/") {
         let material_id = id_raw.trim_matches('/');
@@ -988,13 +1037,44 @@ async fn handle_loopback_media_conn(
             write_simple_http(&mut stream, "400 Bad Request", "application/json", b"{\"ok\":false}", is_head).await;
             return;
         }
-        if cache.stored(material_id).is_some() {
-            write_simple_http(&mut stream, "200 OK", "application/json", b"{\"ok\":true,\"cached\":true}", is_head).await;
-            return;
+        if !bypass_cache {
+            if let Some((path, _, _)) = cache.stored(material_id) {
+                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("mp4");
+                eprintln!("[media][loopback] prewarm material={material_id} -> cached .{ext}");
+                let body = serde_json::json!({ "ok": true, "cached": true, "ext": ext }).to_string();
+                write_simple_http(&mut stream, "200 OK", "application/json", body.as_bytes(), is_head).await;
+                return;
+            }
         }
         match resolve_material_upstream_url(material_id, prefer_video_override, false, &store, &cache).await {
             Ok((u, _, _)) => {
-                let body = serde_json::json!({ "ok": true, "hls": is_hls_manifest_url(&u) }).to_string();
+                let is_hls = is_hls_manifest_url(&u);
+                if is_hls {
+                    if let Ok(parsed_u) = assert_public_http_url(&u) {
+                        match cache
+                            .client()
+                            .get(parsed_u)
+                            .header(reqwest::header::USER_AGENT, SAFARI_MEDIA_UA)
+                            .send()
+                            .await
+                        {
+                            Ok(r) => {
+                                eprintln!(
+                                    "[media][loopback] prewarm material={material_id} -> live hls=true manifest_status={}",
+                                    r.status().as_u16()
+                                );
+                            }
+                            Err(err) => {
+                                eprintln!(
+                                    "[media][loopback] prewarm material={material_id} -> live hls=true manifest_err={err}"
+                                );
+                            }
+                        }
+                    }
+                } else {
+                    eprintln!("[media][loopback] prewarm material={material_id} -> live hls=false");
+                }
+                let body = serde_json::json!({ "ok": true, "hls": is_hls }).to_string();
                 write_simple_http(&mut stream, "200 OK", "application/json", body.as_bytes(), is_head).await;
             }
             Err((code, msg)) => {
@@ -1007,15 +1087,21 @@ async fn handle_loopback_media_conn(
     }
 
     if let Some(id_raw) = subpath.strip_prefix("/media/") {
-        let material_id = id_raw.trim_matches('/');
+        let raw_stem = id_raw.trim_matches('/');
+        let material_id = raw_stem.split('.').next().unwrap_or(raw_stem);
         if !valid_hex_16(material_id) {
             write_simple_http(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not found", is_head).await;
             return;
         }
         let parsed_range = parse_range_header(range_hdr.as_deref());
 
-        if let Some((path, mime, total_len)) = cache.stored(material_id) {
-            let local_resp = serve_local_file(&path, mime, total_len, parsed_range);
+        if !bypass_cache {
+            if let Some((path, mime, total_len)) = cache.stored(material_id) {
+                eprintln!(
+                    "[media][loopback] serve cached material={material_id} mime={mime} len={total_len} range={:?}",
+                    range_hdr
+                );
+                let local_resp = serve_local_file(&path, mime, total_len, parsed_range);
             let status_code = local_resp.status().as_u16();
             let status_str = if status_code == 206 {
                 "206 Partial Content"
@@ -1040,11 +1126,12 @@ async fn handle_loopback_media_conn(
                 "HTTP/1.1 {status_str}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{cr_hdr}Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
                 body.len()
             );
-            let _ = stream.write_all(hdr.as_bytes()).await;
-            if !is_head && !body.is_empty() {
-                let _ = stream.write_all(body).await;
+                let _ = stream.write_all(hdr.as_bytes()).await;
+                if !is_head && !body.is_empty() {
+                    let _ = stream.write_all(body).await;
+                }
+                return;
             }
-            return;
         }
 
         let (upstream_str, prefer_video, orig_stream_url) =
@@ -1492,5 +1579,29 @@ mod tests {
         assert!(rewritten.contains("URI=\"http://localhost:55018/deadbeef/hls-seg/0-715?u="));
         assert!(rewritten.contains("\nhttp://localhost:55018/deadbeef/hls-seg/seg.ts?u="));
         assert!(!rewritten.contains("\nhttps://rr2---sn-abc.googlevideo.com"));
+    }
+
+    #[test]
+    fn purges_raw_mpegts_cached_as_mp4_while_keeping_valid_isobmff_mp4() {
+        let tmp = tempfile::tempdir().unwrap();
+        let media_dir = tmp.path().join("media");
+        fs::create_dir_all(&media_dir).unwrap();
+        let id = "0123456789abcdef";
+
+        // Raw MPEG-TS packets (0x47 sync byte, missing ISO BMFF `ftyp` atom) saved with `.mp4` extension
+        let mut fake_ts = vec![0u8; 200];
+        fake_ts[0] = 0x47;
+        fake_ts[188] = 0x47;
+        let mp4_path = media_dir.join(format!("{id}.mp4"));
+        fs::write(&mp4_path, &fake_ts).unwrap();
+        assert!(cached_media_info(tmp.path(), id).is_none());
+        assert!(!mp4_path.exists(), "corrupt/raw-TS .mp4 should be auto-purged");
+
+        // Genuine ISO BMFF `.mp4` header (`00 00 00 18 f t y p i s o m ...`)
+        let valid_mp4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2";
+        fs::write(&mp4_path, valid_mp4).unwrap();
+        let (_, mime, len) = cached_media_info(tmp.path(), id).unwrap();
+        assert_eq!(mime, "video/mp4");
+        assert_eq!(len, valid_mp4.len() as u64);
     }
 }

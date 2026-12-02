@@ -24,6 +24,8 @@ export function YoutubeBridgeHost() {
   const [settingsLoaded, setSettingsLoaded] = useState(isPreview);
   const [directStreamFallback, setDirectStreamFallback] = useState(false);
   const [preferIframeFallback, setPreferIframeFallback] = useState(false);
+  const [bypassCache, setBypassCache] = useState(false);
+  const [resolvedDirectSrc, setResolvedDirectSrc] = useState<{ key: string; src: string } | undefined>(undefined);
   const [cachingFallback, setCachingFallback] = useState(false);
   const [cacheError, setCacheError] = useState<string | undefined>(undefined);
   const autoCacheAttemptedRef = useRef<string | undefined>(undefined);
@@ -50,11 +52,13 @@ export function YoutubeBridgeHost() {
       cancelled = true;
       unsub();
     };
-  }, []);
+  }, [playback.materialId]);
 
   useEffect(() => {
     setDirectStreamFallback(false);
     setPreferIframeFallback(false);
+    setBypassCache(false);
+    setResolvedDirectSrc(undefined);
     setCachingFallback(false);
     setCacheError(undefined);
     autoCacheAttemptedRef.current = undefined;
@@ -63,33 +67,85 @@ export function YoutubeBridgeHost() {
   useEffect(() => {
     if (playback.cachedVideo) {
       setPreferIframeFallback(false);
+      setBypassCache(false);
       setCachingFallback(false);
       setCacheError(undefined);
     }
   }, [playback.cachedVideo]);
 
-  // Pre-warm yt-dlp HLS/MP4 stream resolution as soon as a YouTube video reader opens so clicking Play starts immediately.
+  const trimmedBase = playerBaseUrl?.replace(/\/+$/, "");
+  const mediaBase = trimmedBase?.replace("://localhost:", "://127.0.0.1:");
+  const streamPlanKey = playback.materialId
+    ? `${playback.materialId}:${playback.cachedVideo && !bypassCache ? "cached" : bypassCache ? "nocache" : "auto"}`
+    : undefined;
+
+  // Pre-warm and resolve the exact `.m3u8` HLS or `.mp4` loopback URL as soon as a YouTube video reader opens
+  // so Safari AVFoundation receives a direct `.m3u8` / `.mp4` path with zero 302 redirect ambiguity.
   useEffect(() => {
     if (
       isPreview ||
       !settingsLoaded ||
-      !playerBaseUrl ||
+      !mediaBase ||
       !playback.materialId ||
+      !streamPlanKey ||
       playback.mediaKind !== "video" ||
-      playback.provider !== "youtube" ||
-      playback.cachedVideo
+      playback.provider !== "youtube"
     ) {
       return;
     }
-    const base = playerBaseUrl.replace(/\/+$/, "");
-    void fetch(`${base}/prewarm/${playback.materialId}?kind=video`).catch(() => undefined);
+    let cancelled = false;
+    const matId = playback.materialId;
+    const nocacheSuffix = bypassCache ? "&nocache=1" : "";
+    fetch(`${mediaBase}/prewarm/${matId}?kind=video${nocacheSuffix}`)
+      .then(async (resp) => {
+        const data = (await resp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          cached?: boolean;
+          ext?: string;
+          hls?: boolean;
+          error?: string;
+        };
+        if (cancelled) return;
+        if (data.ok) {
+          const src = data.cached
+            ? `${mediaBase}/media/${matId}.${data.ext || "mp4"}?kind=video&cached=1`
+            : data.hls
+              ? `${mediaBase}/hls/${matId}/index.m3u8?kind=video${nocacheSuffix}`
+              : `${mediaBase}/media/${matId}.mp4?kind=video${nocacheSuffix}`;
+          setResolvedDirectSrc({ key: streamPlanKey, src });
+          setCacheError(undefined);
+          return;
+        }
+        const errMsg = data.error || "Could not resolve YouTube video stream.";
+        if (/install yt-dlp/i.test(errMsg) && !directStreamFallback) {
+          setPreferIframeFallback(true);
+          return;
+        }
+        setCacheError(errMsg);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        const msg = err instanceof Error ? err.message : "Loopback media bridge unreachable.";
+        void read.getSettings().then((s) => {
+          if (!cancelled && s.youtubePlayerBaseUrl && s.youtubePlayerBaseUrl !== playerBaseUrl) {
+            setPlayerBaseUrl(s.youtubePlayerBaseUrl);
+          }
+        }).catch(() => undefined);
+        setCacheError(msg);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [
-    playback.cachedVideo,
+    bypassCache,
+    directStreamFallback,
+    mediaBase,
     playback.materialId,
     playback.mediaKind,
     playback.provider,
     playerBaseUrl,
     settingsLoaded,
+    streamPlanKey,
   ]);
 
   const isVideoActive = Boolean(
@@ -212,12 +268,16 @@ export function YoutubeBridgeHost() {
 
   if (!isVideoActive || !playback.materialId || !settingsLoaded) return null;
 
-  const triggerCacheDownload = (materialId: string) => {
+  const triggerCacheDownload = (materialId: string, forceClean = false) => {
     setCachingFallback(true);
     setCacheError(undefined);
-    read
-      .downloadMediaCache(materialId)
+    const cleanStep = forceClean
+      ? read.removeMediaCache(materialId).catch(() => undefined)
+      : Promise.resolve();
+    void cleanStep
+      .then(() => read.downloadMediaCache(materialId))
       .then(() => {
+        setBypassCache(false);
         setCachingFallback(false);
         setCacheError(undefined);
       })
@@ -234,16 +294,17 @@ export function YoutubeBridgeHost() {
   };
 
   const chapter = activeChapterOf(playback.chapters, playback.positionSec)?.title;
-  const trimmedBase = playerBaseUrl?.replace(/\/+$/, "");
   const authSuffix = youtubeConnected ? "?auth=1" : "";
   const playerSrc = playback.videoId
     ? trimmedBase
       ? `${trimmedBase}/youtube/${playback.videoId}${authSuffix}`
       : `${PLAYER_SCHEME}://youtube/${playback.videoId}${authSuffix}`
     : undefined;
-  const directVideoSrc = trimmedBase
-    ? `${trimmedBase}/media/${playback.materialId}?kind=video${playback.cachedVideo ? "&cached=1" : ""}`
-    : `${MEDIA_SCHEME}://stream/${playback.materialId}${playback.cachedVideo ? "?cached=1" : ""}`;
+  const activeDirectSrc = !mediaBase
+    ? `${MEDIA_SCHEME}://stream/${playback.materialId}${playback.cachedVideo ? "?cached=1" : ""}`
+    : resolvedDirectSrc && resolvedDirectSrc.key === streamPlanKey
+      ? resolvedDirectSrc.src
+      : undefined;
   const cachePct =
     playback.cacheProgress?.materialId === playback.materialId &&
     playback.cacheProgress.totalBytes &&
@@ -258,45 +319,61 @@ export function YoutubeBridgeHost() {
     </div>
   ) : useDirectVideo ? (
     <div className="absolute inset-0 h-full w-full bg-[#0b0c0f]">
-      <video
-        key={playback.cachedVideo ? `cached:${playback.materialId}` : `live:${playback.materialId}`}
-        ref={videoRef}
-        src={directVideoSrc}
-        controls
-        playsInline
-        autoPlay={playback.playing}
-        onLoadedMetadata={(e) => {
-          setCacheError(undefined);
-          const snap = mediaStore.getState();
-          if (snap.positionSec > 0) {
-            try {
-              e.currentTarget.currentTime = snap.positionSec;
-            } catch {
-              // Ignore before seekable range settles
+      {activeDirectSrc ? (
+        <video
+          key={activeDirectSrc}
+          ref={videoRef}
+          src={activeDirectSrc}
+          controls
+          playsInline
+          autoPlay={playback.playing}
+          onLoadedMetadata={(e) => {
+            setCacheError(undefined);
+            const snap = mediaStore.getState();
+            if (snap.positionSec > 0) {
+              try {
+                e.currentTarget.currentTime = snap.positionSec;
+              } catch {
+                // Ignore before seekable range settles
+              }
             }
-          }
-          e.currentTarget.playbackRate = snap.playbackSpeed;
-          if (snap.playing) void e.currentTarget.play().catch(() => undefined);
-        }}
-        onTimeUpdate={(e) => mediaStore.reportExternalProgress(e.currentTarget.currentTime, e.currentTarget.duration)}
-        onPlay={() => mediaStore.reportExternalState(true, false)}
-        onPause={() => mediaStore.reportExternalState(false, false)}
-        onEnded={() => mediaStore.reportExternalState(false, true)}
-        onError={() => {
-          const id = playback.materialId;
-          if (!id) return;
-          if (!playback.cachedVideo && autoCacheAttemptedRef.current !== id) {
-            autoCacheAttemptedRef.current = id;
-            triggerCacheDownload(id);
-            return;
-          }
-          if (!cachingFallback) {
-            setCacheError("Direct video stream unavailable for this video.");
-            mediaStore.reportExternalState(false, false);
-          }
-        }}
-        className="absolute inset-0 h-full w-full object-contain"
-      />
+            e.currentTarget.playbackRate = snap.playbackSpeed;
+            if (snap.playing) void e.currentTarget.play().catch(() => undefined);
+          }}
+          onTimeUpdate={(e) => mediaStore.reportExternalProgress(e.currentTarget.currentTime, e.currentTarget.duration)}
+          onPlay={() => mediaStore.reportExternalState(true, false)}
+          onPause={() => mediaStore.reportExternalState(false, false)}
+          onEnded={() => mediaStore.reportExternalState(false, true)}
+          onError={(e) => {
+            const id = playback.materialId;
+            if (!id) return;
+            const mediaErr = e.currentTarget.error;
+            const errDetail = `code=${mediaErr?.code ?? "?"} msg=${mediaErr?.message || "none"} src=${activeDirectSrc}`;
+            if (mediaBase) {
+              void fetch(`${mediaBase}/diag?err=${encodeURIComponent(errDetail)}`).catch(() => undefined);
+            }
+            if (playback.cachedVideo && !bypassCache) {
+              void read.removeMediaCache(id).catch(() => undefined);
+              setBypassCache(true);
+              return;
+            }
+            if (autoCacheAttemptedRef.current !== id) {
+              autoCacheAttemptedRef.current = id;
+              triggerCacheDownload(id, true);
+              return;
+            }
+            if (!cachingFallback) {
+              setCacheError(`Video playback failed (${mediaErr?.message || `MediaError ${mediaErr?.code ?? ""}`}).`);
+              mediaStore.reportExternalState(false, false);
+            }
+          }}
+          className="absolute inset-0 h-full w-full object-contain"
+        />
+      ) : !cachingFallback && !cacheError ? (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#0b0c0f] text-[12.5px] text-white/65 select-none">
+          Loading video stream…
+        </div>
+      ) : null}
       {cachingFallback || cacheError ? (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-[#0b0c0f]/95 px-5 text-center text-white/90">
           <p className="m-0 max-w-[340px] text-[12.5px] leading-[1.45] text-white/80">
@@ -311,7 +388,7 @@ export function YoutubeBridgeHost() {
                 variant="primary"
                 onPress={() => {
                   const id = playback.materialId;
-                  if (id) triggerCacheDownload(id);
+                  if (id) triggerCacheDownload(id, true);
                 }}
               >
                 Retry local stream
