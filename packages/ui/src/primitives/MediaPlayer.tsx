@@ -777,14 +777,14 @@ export function VideoStageChrome({
       data-stage-mode={mode}
       onPointerLeave={isPip ? onPipPointerLeave : undefined}
       className={cx(
-        "group/vstage absolute flex flex-col overflow-hidden rounded-card bg-[#0b0c0f]",
-        isHidden && "pointer-events-none -left-[9999px] top-0 h-px w-px opacity-0",
+        "group/vstage absolute overflow-hidden rounded-card bg-[#0b0c0f]",
+        isHidden && "pointer-events-none -left-[9999px] top-0 h-[200px] w-[356px] opacity-0",
         isPip && "z-30 shadow-window ring-1 ring-white/14",
         (isInline || mode === "split") && "z-[12] shadow-sm",
         !interacting && !isHidden && "transition-[width,height,border-radius,box-shadow] duration-(--duration-fast) ease-(--ease-smooth-out) motion-reduce:transition-none",
       )}
     >
-      <div key="slot" id={slotId} className="min-h-0 w-full flex-1 bg-[#0b0c0f]" />
+      <div key="slot" id={slotId} className="relative h-full w-full bg-[#0b0c0f]" />
 
       <div
         key="inline-actions"

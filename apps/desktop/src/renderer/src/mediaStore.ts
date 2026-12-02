@@ -151,7 +151,7 @@ export function createMediaStore() {
     emit();
   };
 
-  const usesExternalBridge = (): boolean => !isPreview && state.provider === "youtube" && !state.cachedVideo;
+  const usesExternalBridge = (): boolean => !isPreview && (state.provider === "youtube" || externalCtrl !== undefined);
 
   const persistNow = (force = false) => {
     const id = state.materialId;

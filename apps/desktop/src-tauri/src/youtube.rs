@@ -501,7 +501,7 @@ pub async fn disconnect_youtube_session(
     settings.set_youtube_cookies(None)
 }
 
-pub const PLAYER_CSP: &str = "default-src 'none'; script-src 'unsafe-inline' https://www.youtube.com https://www.youtube-nocookie.com https://s.ytimg.com; frame-src https://www.youtube-nocookie.com https://www.youtube.com; style-src 'unsafe-inline'; img-src https://i.ytimg.com data:; connect-src https://www.youtube.com https://www.youtube-nocookie.com";
+pub const PLAYER_CSP: &str = "default-src 'none'; script-src 'unsafe-inline' https://www.youtube.com https://www.youtube-nocookie.com https://s.ytimg.com https://www.google.com; frame-src https://www.youtube-nocookie.com https://www.youtube.com; style-src 'unsafe-inline'; img-src https://*.ytimg.com https://i.ytimg.com data:; connect-src https://www.youtube.com https://www.youtube-nocookie.com https://*.googlevideo.com";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum YoutubeTarget {
@@ -1708,6 +1708,16 @@ pub async fn resolve_ytdlp_stream_with_cookies(
     youtube_cookies_json: Option<&str>,
     work_dir: Option<&Path>,
 ) -> Result<String, String> {
+    resolve_ytdlp_media_url(video_id, custom_path, youtube_cookies_json, work_dir, false).await
+}
+
+pub async fn resolve_ytdlp_media_url(
+    video_id: &str,
+    custom_path: Option<&str>,
+    youtube_cookies_json: Option<&str>,
+    work_dir: Option<&Path>,
+    prefer_video: bool,
+) -> Result<String, String> {
     if !valid_youtube_video_id(video_id) {
         return Err("Invalid YouTube video ID.".into());
     }
@@ -1719,6 +1729,11 @@ pub async fn resolve_ytdlp_stream_with_cookies(
 
     let watch_url = canonical_youtube_watch_url(video_id);
     let gui_path = augmented_gui_path();
+    let fmt_selector = if prefer_video {
+        "best[protocol=https][ext=mp4][vcodec!=none][acodec!=none]/best[protocol=http][ext=mp4][vcodec!=none][acodec!=none]/18/best[ext=mp4][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]"
+    } else {
+        "bestaudio[protocol=https][ext=m4a]/bestaudio[ext=m4a]/bestaudio/best[ext=mp4]/best"
+    };
     let mut ran_binary = false;
     let mut authed_error: Option<String> = None;
     let mut last_error = String::new();
@@ -1740,7 +1755,7 @@ pub async fn resolve_ytdlp_stream_with_cookies(
             }
             cmd.args([
                 "-f",
-                "bestaudio[ext=m4a]/bestaudio/best[ext=mp4]/best",
+                fmt_selector,
                 "-g",
                 &watch_url,
             ]);
@@ -2176,8 +2191,28 @@ pub fn youtube_player_html(video_id: &str, youtube_connected: bool) -> String {
   const post = (payload) => parent.postMessage({{ quirePlayer: 1, videoId, ...payload }}, "*");
   let player = null;
   let ready = false;
+  let failed = false;
+  let everStarted = false;
   let ticker = null;
+  let playWatchdog = null;
   const queued = [];
+
+  const clearPlayWatchdog = () => {{
+    if (playWatchdog) {{ clearTimeout(playWatchdog); playWatchdog = null; }}
+  }};
+
+  const fail = (code) => {{
+    if (failed) return;
+    failed = true;
+    clearTimeout(readyWatchdog);
+    clearPlayWatchdog();
+    stopTicker();
+    post({{ event: "error", code }});
+  }};
+
+  const readyWatchdog = setTimeout(() => {{
+    if (!ready) fail("TIMEOUT");
+  }}, 8000);
 
   const startTicker = () => {{
     if (ticker) return;
@@ -2195,12 +2230,32 @@ pub fn youtube_player_html(video_id: &str, youtube_connected: bool) -> String {
     if (ticker) {{ clearInterval(ticker); ticker = null; }}
   }};
 
+  const schedulePlayWatchdog = () => {{
+    if (everStarted) return;
+    clearPlayWatchdog();
+    playWatchdog = setTimeout(() => {{
+      if (everStarted || failed || !player) return;
+      const dur = typeof player.getDuration === "function" ? Number(player.getDuration() || 0) : 0;
+      const st = typeof player.getPlayerState === "function" ? Number(player.getPlayerState()) : -1;
+      if (dur <= 0 && (st === -1 || st === 5)) {{
+        fail("EMBED_BLOCKED");
+      }}
+    }}, 6000);
+  }};
+
   const runCmd = (msg) => {{
     if (!ready || !player) {{ queued.push(msg); return; }}
-    if (msg.cmd === "play") player.playVideo();
-    else if (msg.cmd === "pause") player.pauseVideo();
-    else if (msg.cmd === "seek" && typeof msg.value === "number") player.seekTo(msg.value, true);
-    else if (msg.cmd === "rate" && typeof msg.value === "number" && typeof player.setPlaybackRate === "function") player.setPlaybackRate(msg.value);
+    if (msg.cmd === "play") {{
+      player.playVideo();
+      schedulePlayWatchdog();
+    }} else if (msg.cmd === "pause") {{
+      clearPlayWatchdog();
+      player.pauseVideo();
+    }} else if (msg.cmd === "seek" && typeof msg.value === "number") {{
+      player.seekTo(msg.value, true);
+    }} else if (msg.cmd === "rate" && typeof msg.value === "number" && typeof player.setPlaybackRate === "function") {{
+      player.setPlaybackRate(msg.value);
+    }}
   }};
 
   window.addEventListener("message", (ev) => {{
@@ -2210,37 +2265,43 @@ pub fn youtube_player_html(video_id: &str, youtube_connected: bool) -> String {
 
   window.onYouTubeIframeAPIReady = () => {{
     const origin = window.location.origin;
-    const params = new URLSearchParams({{
-      enablejsapi: "1",
-      playsinline: "1",
-      rel: "0",
-      iv_load_policy: "3",
-      modestbranding: "1",
-      controls: "1",
-    }});
-    if (origin && (origin.startsWith("http://") || origin.startsWith("https://"))) {{
-      params.set("origin", origin);
-      params.set("widget_referrer", window.location.href);
+    const isHttpOrigin = Boolean(origin && (origin.startsWith("http://") || origin.startsWith("https://")));
+    const playerVars = {{
+      autoplay: 0,
+      controls: 1,
+      enablejsapi: 1,
+      iv_load_policy: 3,
+      modestbranding: 1,
+      playsinline: 1,
+      rel: 0,
+    }};
+    if (isHttpOrigin) {{
+      playerVars.origin = origin;
+      playerVars.widget_referrer = window.location.href;
     }}
-    const frame = document.createElement("iframe");
-    frame.id = "player";
-    frame.referrerPolicy = "strict-origin-when-cross-origin";
-    frame.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share";
-    frame.allowFullscreen = true;
-    frame.src = `${{embedHost}}/embed/${{videoId}}?${{params.toString()}}`;
-    const mount = document.getElementById("player");
-    mount.replaceWith(frame);
 
-    player = new window.YT.Player(frame, {{
+    player = new window.YT.Player("player", {{
+      width: "100%",
+      height: "100%",
+      host: embedHost,
+      videoId,
+      playerVars,
       events: {{
         onReady: () => {{
+          clearTimeout(readyWatchdog);
           ready = true;
-          post({{ event: "ready", duration: Number(player.getDuration() || 0) }});
+          const dur = Number(player.getDuration() || 0);
+          if (dur > 0) everStarted = true;
+          post({{ event: "ready", duration: dur }});
           while (queued.length) runCmd(queued.shift());
         }},
         onStateChange: (e) => {{
           const playing = e.data === 1;
           const ended = e.data === 0;
+          if (e.data === 1 || e.data === 2 || e.data === 3) {{
+            everStarted = true;
+            clearPlayWatchdog();
+          }}
           if (playing) startTicker(); else stopTicker();
           post({{
             event: "state",
@@ -2251,8 +2312,7 @@ pub fn youtube_player_html(video_id: &str, youtube_connected: bool) -> String {
           }});
         }},
         onError: (e) => {{
-          stopTicker();
-          post({{ event: "error", code: e.data }});
+          fail(e.data);
         }},
       }},
     }});
@@ -2260,7 +2320,7 @@ pub fn youtube_player_html(video_id: &str, youtube_connected: bool) -> String {
 
   const tag = document.createElement("script");
   tag.src = "https://www.youtube.com/iframe_api";
-  tag.onerror = () => post({{ event: "error", code: "NETWORK" }});
+  tag.onerror = () => fail("NETWORK");
   document.head.appendChild(tag);
 }})();
 </script>
@@ -2517,7 +2577,7 @@ mod tests {
         assert!(resp.starts_with("HTTP/1.1 200 OK\r\n"), "unexpected response: {resp}");
         assert!(resp.contains("Referrer-Policy: strict-origin-when-cross-origin\r\n"));
         assert!(resp.contains("<meta name=\"referrer\" content=\"strict-origin-when-cross-origin\">"));
-        assert!(resp.contains("frame.referrerPolicy = \"strict-origin-when-cross-origin\""));
+        assert!(resp.contains("new window.YT.Player(\"player\""));
         assert!(resp.contains("zjkBMFhNj_g"));
 
         let not_found_raw = build_player_http_response(

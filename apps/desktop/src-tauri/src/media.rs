@@ -2,10 +2,11 @@ use crate::http::{assert_public_http_url, is_private_host};
 use crate::materials::{valid_hex_16, MaterialStore};
 use crate::types::MediaCacheProgress;
 use futures_util::StreamExt;
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::http::{header, Request, Response, StatusCode};
 use url::Url;
@@ -159,11 +160,16 @@ pub fn remove_cached_media_files(data_dir: &Path, material_id: &str) -> Result<u
     Ok(removed)
 }
 
+const RESOLVED_STREAM_TTL: Duration = Duration::from_secs(15 * 60);
+const SAFARI_MEDIA_UA: &str =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15";
+
 #[derive(Clone)]
 pub struct MediaCache {
     root: PathBuf,
     client: reqwest::Client,
     youtube_cookies: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    resolved_streams: Arc<Mutex<HashMap<String, (String, Instant)>>>,
 }
 
 impl MediaCache {
@@ -172,6 +178,30 @@ impl MediaCache {
             root: root.into(),
             client: build_media_http_client(),
             youtube_cookies: Arc::new(|| None),
+            resolved_streams: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    pub fn get_resolved_stream(&self, key: &str) -> Option<String> {
+        let mut map = self.resolved_streams.lock().ok()?;
+        if let Some((url, ts)) = map.get(key) {
+            if ts.elapsed() < RESOLVED_STREAM_TTL {
+                return Some(url.clone());
+            }
+        }
+        map.remove(key);
+        None
+    }
+
+    pub fn put_resolved_stream(&self, key: String, url: String) {
+        if let Ok(mut map) = self.resolved_streams.lock() {
+            map.insert(key, (url, Instant::now()));
+        }
+    }
+
+    pub fn invalidate_resolved_stream(&self, key: &str) {
+        if let Ok(mut map) = self.resolved_streams.lock() {
+            map.remove(key);
         }
     }
 
@@ -499,30 +529,40 @@ pub async fn media_protocol_response<T>(
     let Some(media) = record.media else {
         return plain_response(StatusCode::NOT_FOUND, "Material has no media stream");
     };
+    let prefer_video = media.kind == "video";
+    let stream_cache_key = format!("{material_id}:{}", media.kind);
     let effective_stream_url = if media.provider == "youtube" {
-        let vid = media
-            .video_id
-            .clone()
-            .or_else(|| crate::youtube::parse_youtube_video_id(&media.stream_url));
-        match vid {
-            Some(v) => {
-                let cookies = cache.youtube_cookies_json();
-                let tmp_dir = cache.tmp_dir();
-                match crate::youtube::resolve_ytdlp_stream_with_cookies(
-                    &v,
-                    None,
-                    cookies.as_deref(),
-                    Some(&tmp_dir),
-                )
-                .await
-                {
-                    Ok(u) => u,
-                    Err(msg) => {
-                        return plain_response(StatusCode::NOT_FOUND, &msg);
+        if let Some(cached_url) = cache.get_resolved_stream(&stream_cache_key) {
+            cached_url
+        } else {
+            let vid = media
+                .video_id
+                .clone()
+                .or_else(|| crate::youtube::parse_youtube_video_id(&media.stream_url));
+            match vid {
+                Some(v) => {
+                    let cookies = cache.youtube_cookies_json();
+                    let tmp_dir = cache.tmp_dir();
+                    match crate::youtube::resolve_ytdlp_media_url(
+                        &v,
+                        None,
+                        cookies.as_deref(),
+                        Some(&tmp_dir),
+                        prefer_video,
+                    )
+                    .await
+                    {
+                        Ok(u) => {
+                            cache.put_resolved_stream(stream_cache_key.clone(), u.clone());
+                            u
+                        }
+                        Err(msg) => {
+                            return plain_response(StatusCode::NOT_FOUND, &msg);
+                        }
                     }
                 }
+                None => media.stream_url.clone(),
             }
-            None => media.stream_url.clone(),
         }
     } else {
         media.stream_url.clone()
@@ -537,16 +577,26 @@ pub async fn media_protocol_response<T>(
         None => (0, STREAM_CHUNK_BYTES - 1),
     };
 
+    let ua = if upstream_url
+        .host_str()
+        .is_some_and(|h| h == "googlevideo.com" || h.ends_with(".googlevideo.com"))
+    {
+        SAFARI_MEDIA_UA
+    } else {
+        "Quire/0.2 (+reading-workbench)"
+    };
+
     let upstream_resp = match cache
         .client()
         .get(upstream_url)
-        .header(reqwest::header::USER_AGENT, "Quire/0.2 (+reading-workbench)")
+        .header(reqwest::header::USER_AGENT, ua)
         .header(reqwest::header::RANGE, format!("bytes={req_start}-{req_end}"))
         .send()
         .await
     {
         Ok(r) => r,
         Err(err) => {
+            cache.invalidate_resolved_stream(&stream_cache_key);
             return plain_response(StatusCode::BAD_GATEWAY, &format!("Media stream error: {err}"));
         }
     };
@@ -567,13 +617,25 @@ pub async fn media_protocol_response<T>(
             .unwrap();
     }
     if !status.is_success() {
+        cache.invalidate_resolved_stream(&stream_cache_key);
         return plain_response(
             StatusCode::BAD_GATEWAY,
             &format!("Media stream answered HTTP {}", status.as_u16()),
         );
     }
 
-    let (_, fallback_mime) = ext_and_mime_for(None, &media.stream_url);
+    let (_, guessed_mime) = ext_and_mime_for(None, &media.stream_url);
+    let fallback_mime = if guessed_mime == "application/octet-stream" {
+        if prefer_video {
+            "video/mp4"
+        } else if media.provider == "youtube" {
+            "audio/mp4"
+        } else {
+            guessed_mime
+        }
+    } else {
+        guessed_mime
+    };
     let content_type = upstream_resp
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
@@ -666,5 +728,25 @@ mod tests {
             "bytes 10-19/256"
         );
         assert_eq!(resp.body(), &(10..=19u8).collect::<Vec<u8>>());
+    }
+
+    #[test]
+    fn caches_and_invalidates_resolved_youtube_streams() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = MediaCache::new(tmp.path());
+        assert_eq!(cache.get_resolved_stream("0123456789abcdef:video"), None);
+
+        cache.put_resolved_stream(
+            "0123456789abcdef:video".into(),
+            "https://rr1---sn-example.googlevideo.com/videoplayback?itag=18".into(),
+        );
+        assert_eq!(
+            cache.get_resolved_stream("0123456789abcdef:video").as_deref(),
+            Some("https://rr1---sn-example.googlevideo.com/videoplayback?itag=18"),
+        );
+        assert_eq!(cache.get_resolved_stream("0123456789abcdef:audio"), None);
+
+        cache.invalidate_resolved_stream("0123456789abcdef:video");
+        assert_eq!(cache.get_resolved_stream("0123456789abcdef:video"), None);
     }
 }

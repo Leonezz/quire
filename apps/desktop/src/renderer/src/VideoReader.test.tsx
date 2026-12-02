@@ -187,6 +187,10 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
     const liveStage = screen.getByRole("region", { name: "Companion video" });
     expect(liveStage.getAttribute("data-stage-mode")).toBe("inline");
     expect(document.getElementById(VIDEO_DOCK_SLOT_ID)).toBe(initialSlot);
+    expect(initialSlot?.className).toContain("relative");
+    expect(initialSlot?.className).toContain("h-full");
+    expect(initialSlot?.firstElementChild?.className).toContain("absolute");
+    expect(initialSlot?.firstElementChild?.className).toContain("inset-0");
 
     // Scrolling past the inline hero automatically shrinks into the floating PiP without detaching the slot DOM node
     const viewport = document.querySelector<HTMLElement>(".reader-viewport")!;
