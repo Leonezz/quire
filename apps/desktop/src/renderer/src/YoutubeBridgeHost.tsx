@@ -135,9 +135,18 @@ export function YoutubeBridgeHost() {
       setPlaybackRate: (rate) => postCmd("rate", rate),
     });
 
+    let bridgeResponded = false;
+    const hostWatchdog = window.setTimeout(() => {
+      if (!bridgeResponded) {
+        setDirectStreamFallback(true);
+      }
+    }, 9500);
+
     const onMessage = (ev: MessageEvent) => {
       const data = ev.data as Record<string, unknown> | null;
       if (!data || data.quirePlayer !== 1 || data.videoId !== playback.videoId) return;
+      bridgeResponded = true;
+      window.clearTimeout(hostWatchdog);
       if (data.event === "ready") {
         const snap = mediaStore.getState();
         postCmd("rate", snap.playbackSpeed);
@@ -162,6 +171,7 @@ export function YoutubeBridgeHost() {
     };
     window.addEventListener("message", onMessage);
     return () => {
+      window.clearTimeout(hostWatchdog);
       window.removeEventListener("message", onMessage);
       mediaStore.bindExternalController(undefined);
     };

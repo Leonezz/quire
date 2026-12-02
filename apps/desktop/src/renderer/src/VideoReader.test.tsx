@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import indexHtml from "../index.html?raw";
 import type { MaterialRecord } from "../../shared/contracts";
 import { flush, mockRead } from "./testApi";
 
@@ -380,5 +381,11 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
     expect(signInYoutube).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: "Quality: captions" })).toBeTruthy();
     expect(screen.getByText(p0)).toBeTruthy();
+  });
+
+  it("permits loopback HTTP YouTube bridge origins in renderer index.html CSP frame-src", () => {
+    const frameSrc = indexHtml.match(/frame-src\s+([^;"]+)/)?.[1] ?? "";
+    expect(frameSrc).toContain("http://127.0.0.1:*");
+    expect(frameSrc).toContain("http://localhost:*");
   });
 });
