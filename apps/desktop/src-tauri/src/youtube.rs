@@ -1730,7 +1730,7 @@ pub async fn resolve_ytdlp_media_url(
     let watch_url = canonical_youtube_watch_url(video_id);
     let gui_path = augmented_gui_path();
     let fmt_selector = if prefer_video {
-        "best[protocol^=m3u8][height<=1080][vcodec^=avc1][acodec!=none]/best[protocol^=m3u8][height<=1080][vcodec!=none][acodec!=none]/best[protocol=https][ext=mp4][vcodec^=avc1][acodec!=none]/best[ext=mp4][height<=1080][vcodec!=none][acodec!=none]/18/best[vcodec!=none][acodec!=none]"
+        "best[protocol^=m3u8][height<=720][vcodec^=avc1][acodec!=none]/best[protocol^=m3u8][height<=1080][vcodec^=avc1][acodec!=none]/best[protocol^=m3u8][height<=720][vcodec!=none][acodec!=none]/best[protocol=https][ext=mp4][vcodec^=avc1][acodec!=none]/best[ext=mp4][height<=720][vcodec!=none][acodec!=none]/18/best[vcodec!=none][acodec!=none]"
     } else {
         "bestaudio[protocol=https][ext=m4a]/bestaudio[ext=m4a]/bestaudio/best[ext=mp4]/best"
     };

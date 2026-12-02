@@ -216,6 +216,7 @@ pub struct MediaCache {
     client: reqwest::Client,
     youtube_cookies: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     resolved_streams: Arc<Mutex<HashMap<String, (String, Instant)>>>,
+    hls_playlists: Arc<Mutex<HashMap<String, (String, Url, Instant)>>>,
 }
 
 impl MediaCache {
@@ -225,6 +226,24 @@ impl MediaCache {
             client: build_media_http_client(),
             youtube_cookies: Arc::new(|| None),
             resolved_streams: Arc::new(Mutex::new(HashMap::new())),
+            hls_playlists: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    pub fn get_hls_playlist(&self, upstream_url: &str) -> Option<(String, Url)> {
+        let mut map = self.hls_playlists.lock().ok()?;
+        if let Some((text, final_url, ts)) = map.get(upstream_url) {
+            if ts.elapsed() < RESOLVED_STREAM_TTL {
+                return Some((text.clone(), final_url.clone()));
+            }
+        }
+        map.remove(upstream_url);
+        None
+    }
+
+    pub fn put_hls_playlist(&self, upstream_url: String, text: String, final_url: Url) {
+        if let Ok(mut map) = self.hls_playlists.lock() {
+            map.insert(upstream_url, (text, final_url, Instant::now()));
         }
     }
 
@@ -1050,7 +1069,9 @@ async fn handle_loopback_media_conn(
             Ok((u, _, _)) => {
                 let is_hls = is_hls_manifest_url(&u);
                 if is_hls {
-                    if let Ok(parsed_u) = assert_public_http_url(&u) {
+                    if cache.get_hls_playlist(&u).is_some() {
+                        eprintln!("[media][loopback] prewarm material={material_id} -> live hls=true (cached manifest)");
+                    } else if let Ok(parsed_u) = assert_public_http_url(&u) {
                         match cache
                             .client()
                             .get(parsed_u)
@@ -1058,6 +1079,17 @@ async fn handle_loopback_media_conn(
                             .send()
                             .await
                         {
+                            Ok(r) if r.status().is_success() => {
+                                let final_u = r.url().clone();
+                                let txt = r.text().await.unwrap_or_default();
+                                eprintln!(
+                                    "[media][loopback] prewarm material={material_id} -> live hls=true manifest_bytes={}",
+                                    txt.len()
+                                );
+                                if !txt.is_empty() {
+                                    cache.put_hls_playlist(u.clone(), txt, final_u);
+                                }
+                            }
                             Ok(r) => {
                                 eprintln!(
                                     "[media][loopback] prewarm material={material_id} -> live hls=true manifest_status={}",
@@ -1279,6 +1311,24 @@ async fn handle_loopback_media_conn(
                     return;
                 }
             };
+            if attempt == 0 {
+                if let Some((cached_txt, cached_final)) = cache.get_hls_playlist(&upstream_str) {
+                    let rewritten = rewrite_hls_playlist(&cached_txt, &cached_final, &self_base);
+                    eprintln!(
+                        "[media][loopback] hls manifest served (mem) material={material_id} bytes={}",
+                        rewritten.len()
+                    );
+                    write_simple_http(
+                        &mut stream,
+                        "200 OK",
+                        "application/vnd.apple.mpegurl",
+                        rewritten.as_bytes(),
+                        is_head,
+                    )
+                    .await;
+                    return;
+                }
+            }
             let Ok(upstream_url) = assert_public_http_url(&upstream_str) else {
                 write_simple_http(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"Forbidden", is_head).await;
                 return;
@@ -1293,7 +1343,14 @@ async fn handle_loopback_media_conn(
                 Ok(resp) if resp.status().is_success() => {
                     let final_url = resp.url().clone();
                     let text = resp.text().await.unwrap_or_default();
+                    if !text.is_empty() {
+                        cache.put_hls_playlist(upstream_str.clone(), text.clone(), final_url.clone());
+                    }
                     let rewritten = rewrite_hls_playlist(&text, &final_url, &self_base);
+                    eprintln!(
+                        "[media][loopback] hls manifest served (net) material={material_id} bytes={}",
+                        rewritten.len()
+                    );
                     write_simple_http(
                         &mut stream,
                         "200 OK",

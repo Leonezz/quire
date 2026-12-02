@@ -1007,6 +1007,12 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const openVideoAt = useCallback((seconds: number) => {
     setDrifted(false);
     setPipDismissed(false);
+    mediaStore.unlockMediaGesture();
+    if (mediaStore.getState().materialId === material.id) {
+      mediaStore.setVideoOpen(true);
+      void mediaStore.seekTo(seconds, material, true);
+      return;
+    }
     void mediaStore.hydrateMaterial(material).then(() => {
       mediaStore.setVideoOpen(true);
       void mediaStore.seekTo(seconds, material, true);
@@ -1015,6 +1021,14 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
 
   const playFromHero = useCallback(() => {
     setPipDismissed(false);
+    mediaStore.unlockMediaGesture();
+    if (mediaStore.getState().materialId === material.id) {
+      mediaStore.setVideoOpen(true);
+      if (!mediaStore.getState().playing) {
+        void mediaStore.play(material);
+      }
+      return;
+    }
     void mediaStore.hydrateMaterial(material).then(() => {
       mediaStore.setVideoOpen(true);
       if (!mediaStore.getState().playing) {

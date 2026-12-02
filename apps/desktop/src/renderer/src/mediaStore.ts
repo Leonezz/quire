@@ -9,6 +9,7 @@ export interface ExternalMediaController {
   pause: () => void;
   seekTo: (seconds: number) => void;
   setPlaybackRate: (speed: number) => void;
+  unlockGesture?: () => void;
 }
 
 export interface VideoPipGeometry {
@@ -360,7 +361,12 @@ export function createMediaStore() {
     }
   };
 
+  const unlockMediaGesture = (): void => {
+    externalCtrl?.unlockGesture?.();
+  };
+
   const play = async (material?: MaterialRecord): Promise<void> => {
+    externalCtrl?.unlockGesture?.();
     if (material && material.id !== state.materialId) {
       await hydrateMaterial(material);
     }
@@ -606,6 +612,7 @@ export function createMediaStore() {
     setVideoSlotElement,
     setVideoNativeControls,
     hydrateMaterial,
+    unlockMediaGesture,
     play,
     pause,
     togglePlay,

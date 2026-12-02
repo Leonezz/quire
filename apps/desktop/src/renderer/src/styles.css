@@ -72,3 +72,14 @@ html[data-render] body { overflow: visible; }
 [role="grid"]::-webkit-scrollbar, .list-scroll::-webkit-scrollbar { width: 8px; }
 [role="grid"]::-webkit-scrollbar-track, .list-scroll::-webkit-scrollbar-track { background: transparent; }
 [role="grid"]::-webkit-scrollbar-thumb, .list-scroll::-webkit-scrollbar-thumb { background: var(--label-4); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+
+/* Frameless floating PiP hides native WebKit shadow-DOM media chrome (including start-playback circle when controls=false). */
+video[data-custom-chrome="true"]::-webkit-media-controls,
+video[data-custom-chrome="true"]::-webkit-media-controls-enclosure,
+video[data-custom-chrome="true"]::-webkit-media-controls-panel,
+video[data-custom-chrome="true"]::-webkit-media-controls-play-button,
+video[data-custom-chrome="true"]::-webkit-media-controls-start-playback-button,
+video[data-custom-chrome="true"]::-webkit-media-controls-overlay-play-button {
+  display: none !important;
+  -webkit-appearance: none;
+}
