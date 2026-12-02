@@ -5,6 +5,7 @@ import type { Annotation, MaterialRecord, MaterialViewContent } from "../../shar
 import { read } from "./api";
 import { FeedbackSheet } from "./FeedbackSheet";
 import { annotationView, isPdfContent, viewOf } from "./materialViews";
+import { mediaStore } from "./mediaStore";
 import { PdfReaderView } from "./PdfReaderView";
 import type { ReaderPanel } from "./ReaderInspector";
 import { ReaderView } from "./ReaderView";
@@ -38,6 +39,12 @@ export function MaterialReader({ id, onOpenLink, onOpenMaterial, jumpToQuote, on
   const [material, setMaterial] = useState<MaterialRecord | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
   const [eventError, setEventError] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    mediaStore.setMountedReader(id);
+  }, [id]);
+  useEffect(() => () => {
+    mediaStore.setMountedReader(undefined);
+  }, []);
   useEffect(() => {
     let cancelled = false;
     setMaterial(undefined); setError(undefined); setEventError(undefined);

@@ -37,8 +37,12 @@ export interface MediaPlaybackSnapshot {
   videoOpen: boolean;
   videoDismissed: boolean;
   videoLayout: VideoStageLayout;
+  videoSlotElement: HTMLElement | null;
+  videoSlotMaterialId: string | undefined;
+  videoNativeControls: boolean;
   pipGeometry: VideoPipGeometry;
   playing: boolean;
+  backgroundSession: boolean;
   positionSec: number;
   durationSec: number;
   playbackSpeed: number;
@@ -99,8 +103,12 @@ const INITIAL_STATE: MediaPlaybackSnapshot = {
   videoOpen: false,
   videoDismissed: false,
   videoLayout: "inline-pip",
+  videoSlotElement: null,
+  videoSlotMaterialId: undefined,
+  videoNativeControls: true,
   pipGeometry: { xRatio: undefined, yRatio: undefined, width: PIP_DEFAULT_WIDTH },
   playing: false,
+  backgroundSession: false,
   positionSec: 0,
   durationSec: 0,
   playbackSpeed: 1,
@@ -249,11 +257,12 @@ export function createMediaStore() {
       persistNow(false);
     });
     el.addEventListener("play", () => {
-      if (!usesExternalBridge()) setState({ playing: true, error: undefined });
+      if (!usesExternalBridge()) setState({ playing: true, backgroundSession: true, error: undefined });
     });
     el.addEventListener("pause", () => {
       if (!usesExternalBridge()) {
-        setState({ playing: false });
+        const keepBg = Boolean(state.materialId && state.mountedReaderId !== state.materialId && state.backgroundSession);
+        setState({ playing: false, backgroundSession: keepBg });
         persistNow(true);
       }
     });
@@ -262,7 +271,7 @@ export function createMediaStore() {
       if (state.materialId && state.durationSec > 0) {
         maybeRecordFinished(state.materialId, state.durationSec, state.durationSec);
       }
-      setState({ playing: false, snippetEndSec: undefined });
+      setState({ playing: false, backgroundSession: false, snippetEndSec: undefined });
       persistNow(true);
     });
     el.addEventListener("error", () => {
@@ -323,6 +332,7 @@ export function createMediaStore() {
       videoLayout: "inline-pip",
       pipGeometry,
       playing: false,
+      backgroundSession: false,
       positionSec,
       durationSec,
       playbackSpeed: speed,
@@ -359,13 +369,13 @@ export function createMediaStore() {
     setState({ error: undefined, ...autoOpenVideo });
 
     if (isPreview) {
-      setState({ playing: true });
+      setState({ playing: true, backgroundSession: true });
       startPreviewTicker();
       return;
     }
 
     if (usesExternalBridge()) {
-      setState({ playing: true });
+      setState({ playing: true, backgroundSession: true });
       if (externalCtrl) {
         externalCtrl.setPlaybackRate(state.playbackSpeed);
         externalCtrl.seekTo(state.positionSec);
@@ -389,7 +399,7 @@ export function createMediaStore() {
     }
     try {
       await el.play();
-      setState({ playing: true });
+      setState({ playing: true, backgroundSession: true });
     } catch (cause: unknown) {
       setState({
         playing: false,
@@ -402,7 +412,8 @@ export function createMediaStore() {
     stopPreviewTicker();
     audio?.pause();
     externalCtrl?.pause();
-    setState({ playing: false, snippetEndSec: undefined });
+    const keepBg = Boolean(state.materialId && state.mountedReaderId !== state.materialId && state.backgroundSession);
+    setState({ playing: false, backgroundSession: keepBg, snippetEndSec: undefined });
     persistNow(true);
   };
 
@@ -529,7 +540,12 @@ export function createMediaStore() {
     if (ended && state.materialId && state.durationSec > 0) {
       maybeRecordFinished(state.materialId, state.durationSec, state.durationSec);
     }
-    setState({ playing, ...(ended ? { snippetEndSec: undefined } : {}) });
+    const nextBg = ended
+      ? false
+      : playing
+        ? true
+        : Boolean(state.materialId && state.mountedReaderId !== state.materialId && state.backgroundSession);
+    setState({ playing, backgroundSession: nextBg, ...(ended ? { snippetEndSec: undefined } : {}) });
     if (!playing) persistNow(true);
   };
 
@@ -550,6 +566,9 @@ export function createMediaStore() {
     state = {
       ...INITIAL_STATE,
       mountedReaderId: state.mountedReaderId,
+      videoSlotElement: state.videoSlotElement,
+      videoSlotMaterialId: state.videoSlotMaterialId,
+      videoNativeControls: state.videoNativeControls,
       pipGeometry: loadPipGeometry(),
     };
     emit();
@@ -558,6 +577,21 @@ export function createMediaStore() {
   const setMountedReader = (materialId: string | undefined): void => {
     if (state.mountedReaderId === materialId) return;
     setState({ mountedReaderId: materialId });
+  };
+
+  const setVideoSlotElement = (el: HTMLElement | null, ownerMaterialId: string): void => {
+    if (el === null) {
+      if (state.videoSlotMaterialId !== ownerMaterialId || state.videoSlotElement === null) return;
+      setState({ videoSlotElement: null, videoSlotMaterialId: undefined });
+      return;
+    }
+    if (state.videoSlotElement === el && state.videoSlotMaterialId === ownerMaterialId) return;
+    setState({ videoSlotElement: el, videoSlotMaterialId: ownerMaterialId });
+  };
+
+  const setVideoNativeControls = (enabled: boolean): void => {
+    if (state.videoNativeControls === enabled) return;
+    setState({ videoNativeControls: enabled });
   };
 
   return {
@@ -569,6 +603,8 @@ export function createMediaStore() {
     },
     getState: () => state,
     setMountedReader,
+    setVideoSlotElement,
+    setVideoNativeControls,
     hydrateMaterial,
     play,
     pause,

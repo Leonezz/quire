@@ -8,6 +8,7 @@ import { flush, mockRead } from "./testApi";
 const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi").mockRead> }));
 vi.mock("./api", () => ({ get read() { return api.read; }, isPreview: true }));
 
+import { AppSidebar } from "./AppSidebar";
 import { MaterialReader } from "./MaterialReader";
 import { VIDEO_DOCK_SLOT_ID, YoutubeBridgeHost } from "./YoutubeBridgeHost";
 import { mediaStore } from "./mediaStore";
@@ -393,5 +394,124 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
     expect(mediaSrc).toContain("http://localhost:*");
     expect(connectSrc).toContain("http://127.0.0.1:*");
     expect(connectSrc).toContain("http://localhost:*");
+  });
+
+  it("preserves the single live video player across article switches without flashing NowPlayingBar when paused or overlapping native controls", async () => {
+    const OTHER_MAT_ID = "fedcba9876543210";
+    const otherVideoMaterial: MaterialRecord = {
+      ...videoMaterial,
+      id: OTHER_MAT_ID,
+      title: "Second CppCon Talk",
+    };
+
+    api.read = mockRead({
+      getMaterial: vi.fn(async (id: string) => (id === OTHER_MAT_ID ? otherVideoMaterial : videoMaterial)),
+      listAnnotations: vi.fn(async () => []),
+      resolveImage: vi.fn(async () => undefined),
+      getMediaState: vi.fn(async (id: string) =>
+        id === VID_MAT_ID
+          ? { materialId: VID_MAT_ID, positionSec: 164, playbackSpeed: 1, updatedAt: "2026-12-03T00:00:00.000Z" }
+          : undefined,
+      ),
+      saveMediaState: vi.fn(async () => undefined),
+      getUpdateState: vi.fn(async () => ({ phase: "idle" as const, current: "0.2.0" })),
+    });
+
+    const renderShell = (activeId: string) => (
+      <>
+        <AppSidebar
+          scope={{ kind: "inbox" }}
+          onScope={() => undefined}
+          inbox={[]}
+          queueCount={0}
+          conversationCount={0}
+          runningCount={0}
+          tags={[]}
+          sources={[]}
+          onHide={() => undefined}
+          onOpenSettings={() => undefined}
+          onOpenMaterial={() => undefined}
+        />
+        <MaterialReader id={activeId} onOpenLink={() => undefined} onOpenMaterial={() => undefined} />
+        <YoutubeBridgeHost />
+      </>
+    );
+
+    const { rerender } = render(renderShell(VID_MAT_ID));
+    await act(async () => {
+      await flush();
+      await flush();
+    });
+
+    // Saved positionSec=164 is hydrated while paused — switching to another article MUST NOT flash NowPlayingBar
+    expect(mediaStore.getState().positionSec).toBe(164);
+    expect(mediaStore.getState().playing).toBe(false);
+    rerender(renderShell(OTHER_MAT_ID));
+    expect(screen.queryByRole("region", { name: "Now playing" })).toBeNull();
+    await act(async () => {
+      await flush();
+      await flush();
+    });
+    expect(screen.queryByRole("region", { name: "Now playing" })).toBeNull();
+
+    // Switch back to Video 1 and start playback
+    rerender(renderShell(VID_MAT_ID));
+    await act(async () => {
+      await flush();
+      await flush();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Play video" }));
+      await flush();
+      await flush();
+    });
+
+    const stage1 = screen.getByRole("region", { name: "Companion video" });
+    expect(stage1.getAttribute("data-stage-mode")).toBe("inline");
+    expect(mediaStore.getState().videoNativeControls).toBe(true);
+    // Inline action pill is centered (`left-1/2 -translate-x-1/2`), avoiding Safari's top-right volume slider
+    const floatBtn = within(stage1).getByRole("button", { name: "Float video in window" });
+    expect(floatBtn.parentElement?.className).toContain("left-1/2");
+    expect(floatBtn.parentElement?.className).toContain("-translate-x-1/2");
+
+    // In floating PiP mode (`!pipPassthrough`), native `<video controls>` are suppressed so center buttons never overlap
+    await act(async () => {
+      fireEvent.click(floatBtn);
+      await flush();
+    });
+    expect(stage1.getAttribute("data-stage-mode")).toBe("pip");
+    expect(mediaStore.getState().videoNativeControls).toBe(false);
+    // Unpin back to inline before testing article switch
+    await act(async () => {
+      fireEvent.click(within(stage1).getByRole("button", { name: "Dock video in article" }));
+      await flush();
+    });
+
+    const slotBeforeSwitch = document.getElementById(VIDEO_DOCK_SLOT_ID)!;
+    const persistentPortalHost = slotBeforeSwitch.firstElementChild;
+    expect(persistentPortalHost).toBeTruthy();
+
+    // Switch to OTHER_MAT_ID while Video 1 is actively playing: Video 1 keeps playing in NowPlayingBar (not hijacked by Video 2)
+    rerender(renderShell(OTHER_MAT_ID));
+    await act(async () => {
+      await flush();
+      await flush();
+    });
+    expect(mediaStore.getState().materialId).toBe(VID_MAT_ID);
+    expect(mediaStore.getState().playing).toBe(true);
+    expect(mediaStore.getState().videoOpen).toBe(true);
+    expect(screen.getByRole("region", { name: "Now playing" })).toBeTruthy();
+
+    // Switch back to VID_MAT_ID: NowPlayingBar disappears without flicker and the EXACT SAME persistent portal host re-docks live!
+    rerender(renderShell(VID_MAT_ID));
+    expect(screen.queryByRole("region", { name: "Now playing" })).toBeNull();
+    await act(async () => {
+      await flush();
+      await flush();
+    });
+    const stageAfterReturn = screen.getByRole("region", { name: "Companion video" });
+    expect(stageAfterReturn.getAttribute("data-stage-mode")).toBe("inline");
+    const slotAfterReturn = document.getElementById(VIDEO_DOCK_SLOT_ID)!;
+    expect(slotAfterReturn.firstElementChild).toBe(persistentPortalHost);
   });
 });

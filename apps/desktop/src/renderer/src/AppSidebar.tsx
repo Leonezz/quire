@@ -56,7 +56,7 @@ export function AppSidebar({ slideWidth, scope, onScope, inbox, queueCount, conv
   const showNowPlaying = Boolean(
     playback.materialId &&
       playback.materialId !== playback.mountedReaderId &&
-      (playback.playing || playback.positionSec > 0),
+      (playback.playing || playback.backgroundSession),
   );
   const shownTags = tags.slice(0, TOP_TAGS);
   const selectedKey = scopeKey(scope);

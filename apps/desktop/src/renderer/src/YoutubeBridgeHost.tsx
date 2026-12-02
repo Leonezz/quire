@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, formatMediaClock } from "@read/ui";
 import { MEDIA_SCHEME, PLAYER_SCHEME } from "../../shared/contracts";
@@ -7,18 +7,36 @@ import { activeChapterOf, mediaStore, useMediaPlayback } from "./mediaStore";
 
 export const VIDEO_DOCK_SLOT_ID = "quire-video-dock-slot";
 
+function teardownVideoElement(el: HTMLVideoElement | null): void {
+  if (!el) return;
+  try {
+    el.pause();
+    el.removeAttribute("src");
+    el.load();
+  } catch {
+    // Ignore detached / jsdom stub errors
+  }
+}
+
 /**
  * Singleton companion video stage mounted at the root of `App`.
- * When `videoOpen` is active on the mounted video material, portals the live `<video>` or
- * loopback HTTP YouTube bridge frame (`http://localhost:<port>/youtube/<videoId>`) into
- * `#quire-video-dock-slot`; when collapsed or browsing another scope, keeps the active
- * session alive offscreen so audio never drops.
+ * Renders into a single persistent `portalHost` DOM node that moves via `appendChild`
+ * between `#quire-video-dock-slot` (when viewing the active video material) and an
+ * offscreen parking container (when reading another article) so React never unmounts
+ * or duplicates the underlying `<video>` / `AVPlayer` instance across article switches.
  */
 export function YoutubeBridgeHost() {
   const playback = useMediaPlayback();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [dockTarget, setDockTarget] = useState<HTMLElement | null>(null);
+  const parkingRef = useRef<HTMLDivElement | null>(null);
+  const reparentingRef = useRef(false);
+  const [portalHost] = useState<HTMLDivElement | null>(() => {
+    if (typeof document === "undefined") return null;
+    const el = document.createElement("div");
+    el.className = "absolute inset-0 h-full w-full bg-[#0b0c0f]";
+    return el;
+  });
   const [youtubeConnected, setYoutubeConnected] = useState(false);
   const [playerBaseUrl, setPlayerBaseUrl] = useState<string | undefined>(undefined);
   const [settingsLoaded, setSettingsLoaded] = useState(isPreview);
@@ -155,21 +173,22 @@ export function YoutubeBridgeHost() {
   );
   const shouldDock = Boolean(
     playback.materialId &&
-      playback.mountedReaderId === playback.materialId,
+      playback.mountedReaderId === playback.materialId &&
+      playback.videoSlotMaterialId === playback.materialId &&
+      playback.videoSlotElement,
   );
 
-  useEffect(() => {
-    if (!shouldDock || typeof document === "undefined") {
-      setDockTarget(null);
-      return;
+  const bindVideoRef = useCallback((el: HTMLVideoElement | null) => {
+    if (videoRef.current && videoRef.current !== el) {
+      teardownVideoElement(videoRef.current);
     }
-    const syncSlot = () => {
-      setDockTarget(document.getElementById(VIDEO_DOCK_SLOT_ID));
-    };
-    syncSlot();
-    const raf = requestAnimationFrame(syncSlot);
-    return () => cancelAnimationFrame(raf);
-  }, [shouldDock, playback.materialId, playback.videoOpen, playback.videoLayout]);
+    videoRef.current = el;
+  }, []);
+
+  useEffect(() => () => {
+    teardownVideoElement(videoRef.current);
+    videoRef.current = null;
+  }, []);
 
   // When signed in to YouTube (or cached / fallback), use native `<video>` over the loopback HLS/Range proxy directly
   // so stored Keychain cookies and SABR HLS streams work immediately without waiting on cookie-less WebKit cross-origin iframes.
@@ -266,7 +285,26 @@ export function YoutubeBridgeHost() {
     };
   }, [isVideoActive, playback.cachedVideo, playback.provider, playback.videoId, settingsLoaded, useDirectVideo]);
 
-  if (!isVideoActive || !playback.materialId || !settingsLoaded) return null;
+  const hasActiveStage = Boolean(isVideoActive && playback.materialId && settingsLoaded);
+
+  useLayoutEffect(() => {
+    if (!portalHost) return;
+    if (!hasActiveStage) {
+      teardownVideoElement(videoRef.current);
+      portalHost.remove();
+      return;
+    }
+    const target = shouldDock ? playback.videoSlotElement : parkingRef.current;
+    if (target && portalHost.parentElement !== target) {
+      reparentingRef.current = true;
+      target.appendChild(portalHost);
+      reparentingRef.current = false;
+      const v = videoRef.current;
+      if (v && mediaStore.getState().playing && v.paused) {
+        void v.play().catch(() => undefined);
+      }
+    }
+  }, [hasActiveStage, playback.videoSlotElement, portalHost, shouldDock]);
 
   const triggerCacheDownload = (materialId: string, forceClean = false) => {
     setCachingFallback(true);
@@ -305,14 +343,17 @@ export function YoutubeBridgeHost() {
     : resolvedDirectSrc && resolvedDirectSrc.key === streamPlanKey
       ? resolvedDirectSrc.src
       : undefined;
+  const cacheProg = playback.cacheProgress;
   const cachePct =
-    playback.cacheProgress?.materialId === playback.materialId &&
-    playback.cacheProgress.totalBytes &&
-    playback.cacheProgress.totalBytes > 0
-      ? Math.round((playback.cacheProgress.downloadedBytes / playback.cacheProgress.totalBytes) * 100)
+    playback.materialId &&
+    cacheProg &&
+    cacheProg.materialId === playback.materialId &&
+    cacheProg.totalBytes &&
+    cacheProg.totalBytes > 0
+      ? Math.round((cacheProg.downloadedBytes / cacheProg.totalBytes) * 100)
       : undefined;
 
-  const stage = isPreview ? (
+  const stage = !hasActiveStage ? null : isPreview ? (
     <div className="absolute inset-0 flex h-full w-full flex-col items-center justify-center gap-1 bg-[#0b0c0f] px-4 text-center text-white/85 select-none">
       <span className="font-mono text-[13px] tabular-nums">{formatMediaClock(playback.positionSec)}</span>
       {chapter ? <span className="max-w-full truncate text-[11.5px] text-white/65">{chapter}</span> : null}
@@ -322,9 +363,9 @@ export function YoutubeBridgeHost() {
       {activeDirectSrc ? (
         <video
           key={activeDirectSrc}
-          ref={videoRef}
+          ref={bindVideoRef}
           src={activeDirectSrc}
-          controls
+          controls={playback.videoNativeControls}
           playsInline
           autoPlay={playback.playing}
           onLoadedMetadata={(e) => {
@@ -342,7 +383,10 @@ export function YoutubeBridgeHost() {
           }}
           onTimeUpdate={(e) => mediaStore.reportExternalProgress(e.currentTarget.currentTime, e.currentTarget.duration)}
           onPlay={() => mediaStore.reportExternalState(true, false)}
-          onPause={() => mediaStore.reportExternalState(false, false)}
+          onPause={() => {
+            if (reparentingRef.current) return;
+            mediaStore.reportExternalState(false, false);
+          }}
           onEnded={() => mediaStore.reportExternalState(false, true)}
           onError={(e) => {
             const id = playback.materialId;
@@ -422,15 +466,14 @@ export function YoutubeBridgeHost() {
     </div>
   ) : null;
 
-  if (!stage) return null;
-  if (dockTarget) return createPortal(stage, dockTarget);
-
   return (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none fixed -left-[9999px] top-0 h-[200px] w-[356px] overflow-hidden opacity-0"
-    >
-      {stage}
-    </div>
+    <>
+      <div
+        ref={parkingRef}
+        aria-hidden="true"
+        className="pointer-events-none fixed -left-[9999px] top-0 h-[200px] w-[356px] overflow-hidden opacity-0"
+      />
+      {stage && portalHost ? createPortal(stage, portalHost) : null}
+    </>
   );
 }

@@ -169,13 +169,18 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const [drifted, setDrifted] = useState(false);
 
   useEffect(() => {
-    mediaStore.setMountedReader(material.id);
-    return () => { mediaStore.setMountedReader(undefined); };
-  }, [material.id]);
-
-  useEffect(() => {
     setDrifted(false);
-    if (material.media) void mediaStore.hydrateMaterial(material);
+    if (!material.media) return;
+    const cur = mediaStore.getState();
+    // Preserve an active background playback session from another material when merely opening this article to read.
+    if (
+      cur.materialId &&
+      cur.materialId !== material.id &&
+      (cur.playing || cur.backgroundSession)
+    ) {
+      return;
+    }
+    void mediaStore.hydrateMaterial(material);
   }, [material]);
 
   const activeAnchor = useMemo(
@@ -647,6 +652,22 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       : wantsPip && pipDismissed
         ? "pip-closed"
         : "live";
+
+  const handleVideoSlotRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      mediaStore.setVideoSlotElement(el, material.id);
+    },
+    [material.id],
+  );
+
+  useEffect(() => {
+    if (!isCurrentMedia || !isVideo) return;
+    const nativeCtrls =
+      stageMode === "inline" ||
+      stageMode === "split" ||
+      (stageMode === "pip" && pipPassthrough);
+    mediaStore.setVideoNativeControls(nativeCtrls);
+  }, [isCurrentMedia, isVideo, pipPassthrough, stageMode]);
 
   const computePipRect = useCallback(
     (areaRect: DOMRect, pageRect: DOMRect, geo = pipGeometry) => {
@@ -1261,6 +1282,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       {isVideo ? (
         <VideoStageChrome
           containerRef={stageContainerRef}
+          slotRef={handleVideoSlotRef}
           slotId={VIDEO_DOCK_SLOT_ID}
           mode={stageMode}
           title={mediaChapter ?? material.title}

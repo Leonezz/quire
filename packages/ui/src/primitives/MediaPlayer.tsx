@@ -700,6 +700,7 @@ export function VideoSplitStage({
 
 export interface VideoStageChromeProps {
   containerRef: React.RefObject<HTMLDivElement | null>;
+  slotRef?: ((element: HTMLDivElement | null) => void) | undefined;
   slotId: string;
   mode: VideoStageDisplayMode;
   title?: string | undefined;
@@ -743,6 +744,7 @@ const RESIZE_HANDLES: ReadonlyArray<{ handle: VideoResizeHandle; label: string; 
  */
 export function VideoStageChrome({
   containerRef,
+  slotRef,
   slotId,
   mode,
   title,
@@ -784,13 +786,13 @@ export function VideoStageChrome({
         !interacting && !isHidden && "transition-[width,height,border-radius,box-shadow] duration-(--duration-fast) ease-(--ease-smooth-out) motion-reduce:transition-none",
       )}
     >
-      <div key="slot" id={slotId} className="relative h-full w-full bg-[#0b0c0f]" />
+      <div key="slot" ref={slotRef} id={slotId} className="relative h-full w-full bg-[#0b0c0f]" />
 
       <div
         key="inline-actions"
         className={
           isInline
-            ? "pointer-events-none absolute right-2.5 top-2.5 z-10 flex items-center gap-1 opacity-0 transition-opacity duration-(--duration-quick) group-hover/vstage:opacity-100 focus-within:opacity-100"
+            ? "pointer-events-none absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-0.5 rounded-pill bg-black/60 p-0.5 opacity-0 ring-1 ring-white/14 backdrop-blur-md transition-opacity duration-(--duration-quick) group-hover/vstage:opacity-100 focus-within:opacity-100"
             : "hidden"
         }
       >
@@ -800,7 +802,7 @@ export function VideoStageChrome({
             variant="quiet"
             aria-label="Float video in window"
             onPress={onPinPip}
-            className="pointer-events-auto bg-black/55 text-white/90 backdrop-blur-md data-[hovered]:bg-black/75 data-[hovered]:text-white"
+            className="pointer-events-auto h-6 px-2 text-[11.5px] text-white/90 data-[hovered]:bg-white/16 data-[hovered]:text-white"
           >
             <Icon of={PictureInPicture2} size="sm" />
             Float
@@ -811,7 +813,7 @@ export function VideoStageChrome({
           variant="quiet"
           aria-label="Split video beside transcript"
           onPress={onToggleSplit}
-          className="pointer-events-auto bg-black/55 text-white/90 backdrop-blur-md data-[hovered]:bg-black/75 data-[hovered]:text-white"
+          className="pointer-events-auto h-6 px-2 text-[11.5px] text-white/90 data-[hovered]:bg-white/16 data-[hovered]:text-white"
         >
           <Icon of={Columns2} size="sm" />
           Split
@@ -838,10 +840,12 @@ export function VideoStageChrome({
             !pipPassthrough && "bg-gradient-to-b from-black/65 via-transparent to-black/50",
           )}
         >
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="min-w-0 flex-1 truncate pl-1 text-[11.5px] font-medium text-white/90 drop-shadow-xs">
-              {title ?? "Video"}
-            </span>
+          <div className={cx("flex items-center gap-1.5", pipPassthrough ? "justify-center" : "justify-between")}>
+            {!pipPassthrough ? (
+              <span className="min-w-0 flex-1 truncate pl-1 text-[11.5px] font-medium text-white/90 drop-shadow-xs">
+                {title ?? "Video"}
+              </span>
+            ) : null}
             <div
               onPointerDown={(e) => e.stopPropagation()}
               className="pointer-events-auto flex shrink-0 items-center gap-0.5 rounded-pill bg-black/55 p-0.5 backdrop-blur-md"
