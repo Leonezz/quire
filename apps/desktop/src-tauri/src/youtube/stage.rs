@@ -1,8 +1,9 @@
-use super::auth::{ensure_webview_seeded_cookies, SAFARI_MACOS_UA};
+use super::auth::{ensure_webview_seeded_cookies, sign_in_youtube_window, SAFARI_MACOS_UA};
 use super::identity::valid_youtube_video_id;
-use crate::commands::open_external_url;
+use crate::commands::{open_external_url, AppState};
 use crate::settings::SettingsStore;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use tauri::utils::config::BackgroundThrottlingPolicy;
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, WebviewUrl};
@@ -80,6 +81,42 @@ pub struct YoutubeStageTelemetry {
     pub ad_showing: Option<bool>,
     #[serde(default)]
     pub error: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+pub fn is_interactive_google_signin_url(url: &Url) -> bool {
+    if url.scheme() != "https" {
+        return false;
+    }
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    if host != "accounts.google.com" && host != "accounts.youtube.com" {
+        return false;
+    }
+    let path = url.path().to_ascii_lowercase();
+    path.contains("servicelogin")
+        || path.contains("accountchooser")
+        || path.contains("interactivelogin")
+        || path.starts_with("/signin")
+        || path.starts_with("/v3/signin")
+}
+
+fn spawn_stage_sign_in(app: AppHandle, settings: Arc<SettingsStore>) {
+    tauri::async_runtime::spawn(async move {
+        match sign_in_youtube_window(&app, &settings).await {
+            Ok(_) => {
+                if let Some(st) = app.try_state::<AppState>() {
+                    st.youtube_stage
+                        .reload_after_auth_change(&app, &settings, true)
+                        .await;
+                }
+                let _ = app.emit("library:changed", ());
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "YouTube stage sign-in did not complete");
+            }
+        }
+    });
 }
 
 pub fn is_allowed_stage_navigation(url: &Url) -> bool {
@@ -142,6 +179,8 @@ struct StageInner {
     loaded_video_id: Option<String>,
     visible: bool,
     last_bounds: Option<YoutubeStageBounds>,
+    last_start_sec: Option<f64>,
+    last_playback_rate: Option<f64>,
 }
 
 pub struct YoutubeStageManager {
@@ -164,7 +203,7 @@ impl YoutubeStageManager {
     pub async fn sync(
         &self,
         app: &AppHandle,
-        settings: &SettingsStore,
+        settings: &Arc<SettingsStore>,
         input: YoutubeStageSyncInput,
     ) -> Result<(), String> {
         let mut inner = self.inner.lock().await;
@@ -209,16 +248,30 @@ impl YoutubeStageManager {
                     input.playback_rate,
                     input.autoplay,
                 );
+                let blank_url = Url::parse("about:blank").expect("about:blank URL");
+                let app_for_nav = app.clone();
+                let settings_for_nav = settings.clone();
+                let app_for_popup = app.clone();
+                let settings_for_popup = settings.clone();
                 let app_for_title = app.clone();
+                let settings_for_title = settings.clone();
                 let builder = WebviewBuilder::new(
                     YOUTUBE_STAGE_LABEL,
-                    WebviewUrl::External(initial_url.clone()),
+                    WebviewUrl::External(blank_url),
                 )
                 .user_agent(SAFARI_MACOS_UA)
                 .accept_first_mouse(true)
                 .background_throttling(BackgroundThrottlingPolicy::Disabled)
                 .initialization_script(STAGE_BRIDGE_JS)
-                .on_navigation(|url| {
+                .on_navigation(move |url| {
+                    if is_interactive_google_signin_url(url) {
+                        tracing::info!(
+                            url = %url,
+                            "intercepted Google Sign-In navigation inside youtube-stage; opening YouTube sign-in window"
+                        );
+                        spawn_stage_sign_in(app_for_nav.clone(), settings_for_nav.clone());
+                        return false;
+                    }
                     let allowed = is_allowed_stage_navigation(url);
                     if !allowed {
                         tracing::warn!(
@@ -229,8 +282,14 @@ impl YoutubeStageManager {
                     }
                     allowed
                 })
-                .on_new_window(|url, _features| {
-                    if matches!(url.scheme(), "https" | "http") {
+                .on_new_window(move |url, _features| {
+                    if is_interactive_google_signin_url(&url) {
+                        tracing::info!(
+                            url = %url,
+                            "intercepted Google Sign-In popup inside youtube-stage; opening YouTube sign-in window"
+                        );
+                        spawn_stage_sign_in(app_for_popup.clone(), settings_for_popup.clone());
+                    } else if matches!(url.scheme(), "https" | "http") {
                         tracing::info!(url = %url, "opening YouTube stage popup link in external browser");
                         let _ = open_external_url(url.as_str());
                     }
@@ -238,6 +297,20 @@ impl YoutubeStageManager {
                 })
                 .on_document_title_changed(move |_wv, title| {
                     if let Some(telemetry) = parse_stage_title_telemetry(&title) {
+                        if telemetry.event == "signin_requested" {
+                            tracing::info!(
+                                "user clicked Sign in inside youtube-stage; opening YouTube sign-in window"
+                            );
+                            spawn_stage_sign_in(app_for_title.clone(), settings_for_title.clone());
+                            return;
+                        }
+                        if telemetry.event == "open_external" {
+                            if let Some(ref ext_url) = telemetry.url {
+                                tracing::info!(url = %ext_url, "opening YouTube stage link in external browser");
+                                let _ = open_external_url(ext_url);
+                            }
+                            return;
+                        }
                         if telemetry.event != "time" {
                             tracing::debug!(
                                 event = %telemetry.event,
@@ -273,8 +346,20 @@ impl YoutubeStageManager {
                 if !input.visible {
                     let _ = created.hide();
                 }
-                ensure_webview_seeded_cookies(&created, settings);
+                // Seed Keychain cookies into WKWebsiteDataStore BEFORE navigating to youtube.com
+                // so the very first HTTP watch request carries the authenticated session.
+                let created_for_seed = created.clone();
+                let settings_for_seed = settings.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    ensure_webview_seeded_cookies(&created_for_seed, &settings_for_seed);
+                })
+                .await;
+                created
+                    .navigate(initial_url)
+                    .map_err(|e| format!("Failed to navigate YouTube stage webview: {e}"))?;
                 inner.loaded_video_id = Some(video_id.to_string());
+                inner.last_start_sec = input.start_sec;
+                inner.last_playback_rate = input.playback_rate;
                 inner.visible = input.visible;
                 inner.last_bounds = Some(initial_bounds);
                 tracing::info!(
@@ -320,6 +405,15 @@ impl YoutubeStageManager {
                 );
             }
             inner.loaded_video_id = Some(video_id.to_string());
+            inner.last_start_sec = input.start_sec;
+            inner.last_playback_rate = input.playback_rate;
+        } else {
+            if input.start_sec.is_some() {
+                inner.last_start_sec = input.start_sec;
+            }
+            if input.playback_rate.is_some() {
+                inner.last_playback_rate = input.playback_rate;
+            }
         }
 
         if input.visible {
@@ -364,7 +458,12 @@ impl YoutubeStageManager {
             }
         }
 
-        let inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().await;
+        if cmd == "seek" {
+            inner.last_start_sec = value;
+        } else if cmd == "rate" {
+            inner.last_playback_rate = value;
+        }
         let Some(webview) = app.get_webview(YOUTUBE_STAGE_LABEL) else {
             return Ok(());
         };
@@ -387,13 +486,33 @@ impl YoutubeStageManager {
         Ok(())
     }
 
-    pub async fn reload_after_auth_change(&self, app: &AppHandle, settings: &SettingsStore) {
+    pub async fn reload_after_auth_change(
+        &self,
+        app: &AppHandle,
+        settings: &Arc<SettingsStore>,
+        autoplay: bool,
+    ) {
         let inner = self.inner.lock().await;
         if let Some(webview) = app.get_webview(YOUTUBE_STAGE_LABEL) {
-            ensure_webview_seeded_cookies(&webview, settings);
-            if inner.loaded_video_id.is_some() {
-                tracing::info!("reloading YouTube stage webview after authentication state change");
-                let _ = webview.reload();
+            let wv_seed = webview.clone();
+            let settings_seed = settings.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                ensure_webview_seeded_cookies(&wv_seed, &settings_seed);
+            })
+            .await;
+            if let Some(ref vid) = inner.loaded_video_id {
+                let watch_url = build_stage_watch_url(
+                    vid,
+                    inner.last_start_sec,
+                    inner.last_playback_rate,
+                    Some(autoplay),
+                );
+                tracing::info!(
+                    video_id = %vid,
+                    autoplay,
+                    "reloading YouTube stage webview after authentication state change"
+                );
+                let _ = webview.navigate(watch_url);
             }
         }
     }
@@ -435,6 +554,26 @@ mod tests {
     }
 
     #[test]
+    fn distinguishes_interactive_signin_urls_from_background_cookie_rotation() {
+        assert!(is_interactive_google_signin_url(
+            &Url::parse("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DnqEwi-DU2oo").unwrap()
+        ));
+        assert!(is_interactive_google_signin_url(
+            &Url::parse("https://accounts.google.com/v3/signin/identifier?service=youtube").unwrap()
+        ));
+        assert!(is_interactive_google_signin_url(
+            &Url::parse("https://accounts.youtube.com/signin?action_handle_signin=true").unwrap()
+        ));
+        // Background cookie rotation iframe must NOT be intercepted as an interactive login prompt
+        assert!(!is_interactive_google_signin_url(
+            &Url::parse("https://accounts.youtube.com/RotateCookiesPage?origin=https://www.youtube.com").unwrap()
+        ));
+        assert!(!is_interactive_google_signin_url(
+            &Url::parse("https://www.youtube.com/watch?v=nqEwi-DU2oo").unwrap()
+        ));
+    }
+
+    #[test]
     fn parses_stage_title_telemetry_payloads() {
         let title = r#"__QUIRE_YT__:{"seq":4,"event":"state","videoId":"zjkBMFhNj_g","playing":true,"ended":false,"currentTime":42.5,"duration":3600.0,"playbackRate":1.25,"adShowing":false}"#;
         let parsed = parse_stage_title_telemetry(title).expect("telemetry");
@@ -445,6 +584,18 @@ mod tests {
         assert_eq!(parsed.current_time, Some(42.5));
         assert_eq!(parsed.duration, Some(3600.0));
         assert_eq!(parsed.playback_rate, Some(1.25));
+
+        let signin = r#"__QUIRE_YT__:{"seq":5,"event":"signin_requested","videoId":"nqEwi-DU2oo"}"#;
+        let parsed_signin = parse_stage_title_telemetry(signin).expect("signin telemetry");
+        assert_eq!(parsed_signin.event, "signin_requested");
+
+        let external = r#"__QUIRE_YT__:{"seq":6,"event":"open_external","url":"https://support.google.com/youtube/answer/3037019"}"#;
+        let parsed_ext = parse_stage_title_telemetry(external).expect("external telemetry");
+        assert_eq!(parsed_ext.event, "open_external");
+        assert_eq!(
+            parsed_ext.url.as_deref(),
+            Some("https://support.google.com/youtube/answer/3037019")
+        );
 
         assert!(parse_stage_title_telemetry("Intro to Large Language Models - YouTube").is_none());
     }

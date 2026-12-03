@@ -846,7 +846,7 @@ pub async fn youtube_sign_in(
     let updated = crate::youtube::sign_in_youtube_window(&app, &state.settings).await?;
     state
         .youtube_stage
-        .reload_after_auth_change(&app, &state.settings)
+        .reload_after_auth_change(&app, &state.settings, false)
         .await;
     let _ = app.emit("library:changed", ());
     Ok(updated)
@@ -860,7 +860,7 @@ pub async fn youtube_sign_out(
     let updated = crate::youtube::disconnect_youtube_session(&app, &state.settings).await?;
     state
         .youtube_stage
-        .reload_after_auth_change(&app, &state.settings)
+        .reload_after_auth_change(&app, &state.settings, false)
         .await;
     let _ = app.emit("library:changed", ());
     Ok(updated)

@@ -81,6 +81,8 @@ function measureClampedSlotBounds(slotEl: HTMLElement | null): {
 export function YoutubeBridgeHost() {
   const playback = useMediaPlayback();
   const [modalOccluded, setModalOccluded] = useState<boolean>(hasActiveModalScrim);
+  const modalOccludedRef = useRef<boolean>(modalOccluded);
+  modalOccludedRef.current = modalOccluded;
 
   const syncedVideoIdRef = useRef<string | undefined>(undefined);
   const lastSyncKeyRef = useRef<string>("");
@@ -138,7 +140,7 @@ export function YoutubeBridgeHost() {
       }
 
       const canDock =
-        !modalOccluded &&
+        !modalOccludedRef.current &&
         cur.videoOpen &&
         cur.mountedReaderId === cur.materialId &&
         cur.videoSlotMaterialId === cur.materialId &&
@@ -181,7 +183,7 @@ export function YoutubeBridgeHost() {
           });
         });
     },
-    [modalOccluded],
+    [],
   );
 
   // Subscribe to native stage telemetry (`youtube:stage-state`)

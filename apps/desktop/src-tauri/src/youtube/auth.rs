@@ -149,13 +149,17 @@ pub(super) fn ensure_webview_seeded_cookies(webview: &tauri::Webview, settings: 
         } else {
             c.path.trim().to_string()
         };
-        let cookie = Cookie::build((c.name, c.value))
+        let mut builder = Cookie::build((c.name, c.value))
             .domain(c.domain)
             .path(path)
             .secure(c.secure)
-            .http_only(c.http_only)
-            .build();
-        if webview.set_cookie(cookie).is_ok() {
+            .http_only(c.http_only);
+        if let Some(exp) = c.expires_unix.filter(|&ts| ts > now) {
+            if let Ok(dt) = tauri::webview::cookie::time::OffsetDateTime::from_unix_timestamp(exp) {
+                builder = builder.expires(dt);
+            }
+        }
+        if webview.set_cookie(builder.build()).is_ok() {
             seeded += 1;
         }
     }

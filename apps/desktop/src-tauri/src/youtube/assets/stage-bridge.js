@@ -107,6 +107,7 @@
       padding: 0 !important;
       min-width: 0 !important;
       max-width: none !important;
+      background: #000 !important;
     }
     #movie_player,
     .html5-video-player {
@@ -132,9 +133,15 @@
       top: 0 !important;
       object-fit: contain !important;
     }
-    ytd-player-error-message-renderer {
+    yt-player-error-message-renderer:not([hidden]),
+    ytd-player-error-message-renderer:not([hidden]) {
       position: fixed !important;
       inset: 0 !important;
+      width: 100vw !important;
+      height: 100vh !important;
+      max-width: 100vw !important;
+      max-height: 100vh !important;
+      box-sizing: border-box !important;
       z-index: 2147483641 !important;
       background: #0b0c0f !important;
     }
@@ -164,18 +171,50 @@
     { capture: true, passive: true },
   );
 
-  // Prevent anchor clicks inside player overlays from navigating the stage away from the video
+  // Route Sign-In links to Quire's dedicated YouTube Sign-In window and external links to macOS browser
+  const findClickedAnchor = (ev) => {
+    if (typeof ev.composedPath === "function") {
+      for (const node of ev.composedPath()) {
+        if (node instanceof HTMLAnchorElement && node.hasAttribute("href")) {
+          return node;
+        }
+      }
+    }
+    const target = ev.target;
+    return target instanceof Element ? target.closest("a[href]") : null;
+  };
+
   document.addEventListener(
     "click",
     (ev) => {
-      const target = ev.target;
-      if (!(target instanceof Element)) return;
-      const anchor = target.closest("a[href]");
+      const anchor = findClickedAnchor(ev);
       if (!anchor) return;
       const href = anchor.getAttribute("href") || "";
       if (!href || href.startsWith("#") || href.startsWith("javascript:")) return;
       ev.preventDefault();
       ev.stopPropagation();
+      try {
+        const resolved = new URL(href, window.location.href);
+        const h = resolved.hostname.toLowerCase();
+        const p = resolved.pathname.toLowerCase();
+        if (
+          h === "accounts.google.com" ||
+          h === "accounts.youtube.com" ||
+          p.includes("servicelogin") ||
+          p.includes("accountchooser") ||
+          p.includes("interactivelogin") ||
+          p.startsWith("/signin") ||
+          p.startsWith("/v3/signin")
+        ) {
+          emitTelemetry("signin_requested");
+          return;
+        }
+        if (resolved.protocol === "https:" || resolved.protocol === "http:") {
+          emitTelemetry("open_external", { url: resolved.href });
+        }
+      } catch {
+        // ignore malformed href
+      }
     },
     true,
   );
@@ -354,7 +393,7 @@
 
   const inspectPlayabilityError = () => {
     const errRenderer = document.querySelector(
-      "ytd-player-error-message-renderer #reason, .ytp-error-content-wrap-reason",
+      "yt-player-error-message-renderer #reason, ytd-player-error-message-renderer #reason, .ytp-error-content-wrap-reason",
     );
     if (errRenderer) {
       const txt = (errRenderer.textContent || "").trim();
