@@ -1,0 +1,7 @@
+@theme {
+  --color-bg: var(--quire-bg); --color-fg: var(--quire-fg); --color-muted: var(--quire-muted); --color-subtle: var(--quire-subtle);
+  --color-accent: var(--quire-accent); --color-line: var(--quire-border); --color-surface: var(--quire-surface);
+  --color-positive: var(--quire-positive); --color-negative: var(--quire-negative); --color-warning: var(--quire-warning);
+  --color-chart-1: var(--quire-chart-1); --color-chart-2: var(--quire-chart-2); --color-chart-3: var(--quire-chart-3); --color-chart-4: var(--quire-chart-4); --color-chart-5: var(--quire-chart-5); --color-chart-6: var(--quire-chart-6); --color-chart-7: var(--quire-chart-7); --color-chart-8: var(--quire-chart-8);
+  --font-sans: var(--quire-font); --font-mono: var(--quire-mono);
+}
