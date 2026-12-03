@@ -143,14 +143,16 @@ jobs:
           version="${version#v}"
           mkdir -p apps/desktop/release
 
-          pnpm --filter @read/desktop exec tauri build --ci --target aarch64-apple-darwin --bundles app,dmg
+          GGML_NATIVE=OFF CMAKE_OSX_ARCHITECTURES=arm64 \
+            pnpm --filter @read/desktop exec tauri build --ci --target aarch64-apple-darwin --bundles app,dmg
           arm_dmg="$(ls apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg | head -n 1)"
           cp "$arm_dmg" "apps/desktop/release/Quire-${version}-arm64.dmg"
           ditto -c -k --sequesterRsrc --keepParent \
             "apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Quire.app" \
             "apps/desktop/release/Quire-${version}-arm64.zip"
 
-          pnpm --filter @read/desktop exec tauri build --ci --target x86_64-apple-darwin --bundles app,dmg
+          GGML_NATIVE=OFF CMAKE_OSX_ARCHITECTURES=x86_64 \
+            pnpm --filter @read/desktop exec tauri build --ci --target x86_64-apple-darwin --bundles app,dmg
           x64_dmg="$(ls apps/desktop/src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg | head -n 1)"
           cp "$x64_dmg" "apps/desktop/release/Quire-${version}-x64.dmg"
           ditto -c -k --sequesterRsrc --keepParent \
