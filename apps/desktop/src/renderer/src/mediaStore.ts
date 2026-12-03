@@ -3,6 +3,9 @@ import type { VideoStageLayout } from "@read/ui";
 import { MEDIA_SCHEME, type MaterialRecord, type MediaCacheProgress, type NormalizedMediaChapter } from "../../shared/contracts";
 import { isPreview, read } from "./api";
 import { hostLabel } from "./ArtifactLineage";
+import { createLogger } from "./logger";
+
+const log = createLogger("media-store");
 
 export interface ExternalMediaController {
   play: () => void;
@@ -10,6 +13,7 @@ export interface ExternalMediaController {
   seekTo: (seconds: number) => void;
   setPlaybackRate: (speed: number) => void;
   unlockGesture?: () => void;
+  onSlotDetaching?: (ownerMaterialId: string) => void;
 }
 
 export interface VideoPipGeometry {
@@ -320,6 +324,16 @@ export function createMediaStore() {
     const durationSec = saved?.durationSec ?? material.media.durationSec ?? 0;
 
     const pipGeometry = loadPipGeometry();
+    log.info("hydrateMaterial", {
+      materialId: material.id,
+      kind: material.media.kind,
+      provider: material.media.provider,
+      videoId: material.media.videoId,
+      cachedVideo: isCachedVideo,
+      positionSec,
+      durationSec,
+      speed,
+    });
     setState({
       materialId: material.id,
       title: material.title,
@@ -373,6 +387,15 @@ export function createMediaStore() {
     if (!state.materialId) return;
     const autoOpenVideo = state.mediaKind === "video" && !state.videoDismissed ? { videoOpen: true } : {};
     setState({ error: undefined, ...autoOpenVideo });
+    log.info("play requested", {
+      materialId: state.materialId,
+      mediaKind: state.mediaKind,
+      provider: state.provider,
+      videoOpen: state.videoOpen,
+      positionSec: state.positionSec,
+      usesExternalBridge: usesExternalBridge(),
+      hasExternalCtrl: Boolean(externalCtrl),
+    });
 
     if (isPreview) {
       setState({ playing: true, backgroundSession: true });
@@ -415,6 +438,11 @@ export function createMediaStore() {
   };
 
   const pause = (): void => {
+    log.info("pause requested", {
+      materialId: state.materialId,
+      mountedReaderId: state.mountedReaderId,
+      positionSec: state.positionSec,
+    });
     stopPreviewTicker();
     audio?.pause();
     externalCtrl?.pause();
@@ -520,7 +548,15 @@ export function createMediaStore() {
   };
 
   const bindExternalController = (ctrl: ExternalMediaController | undefined): void => {
+    const changed = Boolean(externalCtrl) !== Boolean(ctrl);
     externalCtrl = ctrl;
+    if (changed) {
+      log.debug("bindExternalController", {
+        bound: Boolean(ctrl),
+        materialId: state.materialId,
+        playing: state.playing,
+      });
+    }
     if (ctrl && usesExternalBridge()) {
       ctrl.setPlaybackRate(state.playbackSpeed);
       if (state.positionSec > 0) ctrl.seekTo(state.positionSec);
@@ -551,6 +587,14 @@ export function createMediaStore() {
       : playing
         ? true
         : Boolean(state.materialId && state.mountedReaderId !== state.materialId && state.backgroundSession);
+    if (state.playing !== playing || ended) {
+      log.info("reportExternalState", {
+        materialId: state.materialId,
+        playing,
+        ended,
+        backgroundSession: nextBg,
+      });
+    }
     setState({ playing, backgroundSession: nextBg, ...(ended ? { snippetEndSec: undefined } : {}) });
     if (!playing) persistNow(true);
   };
@@ -582,16 +626,26 @@ export function createMediaStore() {
 
   const setMountedReader = (materialId: string | undefined): void => {
     if (state.mountedReaderId === materialId) return;
+    log.info("setMountedReader", {
+      prevMountedId: state.mountedReaderId,
+      nextMountedId: materialId,
+      activeMaterialId: state.materialId,
+      playing: state.playing,
+      backgroundSession: state.backgroundSession,
+    });
     setState({ mountedReaderId: materialId });
   };
 
   const setVideoSlotElement = (el: HTMLElement | null, ownerMaterialId: string): void => {
     if (el === null) {
       if (state.videoSlotMaterialId !== ownerMaterialId || state.videoSlotElement === null) return;
+      log.debug("setVideoSlotElement detached", { ownerMaterialId });
+      externalCtrl?.onSlotDetaching?.(ownerMaterialId);
       setState({ videoSlotElement: null, videoSlotMaterialId: undefined });
       return;
     }
     if (state.videoSlotElement === el && state.videoSlotMaterialId === ownerMaterialId) return;
+    log.debug("setVideoSlotElement attached", { ownerMaterialId });
     setState({ videoSlotElement: el, videoSlotMaterialId: ownerMaterialId });
   };
 

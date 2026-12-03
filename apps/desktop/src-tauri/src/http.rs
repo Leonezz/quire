@@ -145,6 +145,17 @@ pub fn apply_system_proxy(mut builder: reqwest::ClientBuilder) -> reqwest::Clien
             if out.status.success() {
                 let text = String::from_utf8_lossy(&out.stdout);
                 let (http_p, https_p) = parse_scutil_proxy_output(&text);
+                static LOGGED_PROXY: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                if (http_p.is_some() || https_p.is_some())
+                    && !LOGGED_PROXY.swap(true, std::sync::atomic::Ordering::Relaxed)
+                {
+                    tracing::info!(
+                        http_proxy = ?http_p,
+                        https_proxy = ?https_p,
+                        "detected macOS system proxy via scutil"
+                    );
+                }
                 let bypass = || reqwest::NoProxy::from_string("localhost,127.0.0.1,::1,.local");
                 if let Some(ref p) = http_p {
                     if let Ok(proxy) = reqwest::Proxy::http(p) {

@@ -264,7 +264,7 @@ impl CodexClient {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 if !line.trim().is_empty() {
-                    eprintln!("[agent] {line}");
+                    tracing::debug!(target: "codex", "{line}");
                 }
             }
         });

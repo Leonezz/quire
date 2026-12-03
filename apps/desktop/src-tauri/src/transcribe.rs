@@ -1467,6 +1467,12 @@ impl TranscriptionService {
         provider: String,
         cancelled: Arc<AtomicBool>,
     ) {
+        tracing::info!(
+            job_id = %job_id,
+            material_id = %material_id,
+            provider = %provider,
+            "starting transcription job"
+        );
         (self.on_event)(TranscribeEvent::Preparing {
             job_id: job_id.clone(),
             material_id: material_id.clone(),
@@ -1665,6 +1671,7 @@ impl TranscriptionService {
 
         match outcome {
             Ok(()) => {
+                tracing::info!(job_id = %job_id, material_id = %material_id, "transcription job completed");
                 (self.on_library_changed)();
                 (self.on_event)(TranscribeEvent::Completed {
                     job_id,
@@ -1672,7 +1679,15 @@ impl TranscriptionService {
                 });
             }
             Err(message) => {
-                if message != "Cancelled." {
+                if message == "Cancelled." {
+                    tracing::info!(job_id = %job_id, material_id = %material_id, "transcription job cancelled");
+                } else {
+                    tracing::warn!(
+                        job_id = %job_id,
+                        material_id = %material_id,
+                        error = %message,
+                        "transcription job failed"
+                    );
                     (self.on_event)(TranscribeEvent::Failed {
                         job_id,
                         material_id,

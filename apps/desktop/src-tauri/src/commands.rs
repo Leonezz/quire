@@ -1104,3 +1104,59 @@ pub fn feedback_reveal(state: State<'_, AppState>, id: String) -> Result<(), Str
     }
     reveal_in_finder(&state.feedback.bundle_dir(&id)?)
 }
+
+#[tauri::command]
+pub fn client_log(
+    level: String,
+    scope: String,
+    message: String,
+    fields: Option<serde_json::Value>,
+) {
+    let clean_scope: String = scope
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':' | '.'))
+        .take(48)
+        .collect();
+    let msg: String = message.chars().take(1024).collect();
+    let meta = fields
+        .map(|v| {
+            let s = v.to_string();
+            if s.len() > 1500 {
+                format!("{}…", &s.chars().take(1500).collect::<String>())
+            } else {
+                s
+            }
+        })
+        .unwrap_or_default();
+
+    match level.to_ascii_lowercase().as_str() {
+        "error" => {
+            if meta.is_empty() {
+                tracing::error!(target: "renderer", scope = %clean_scope, "{msg}");
+            } else {
+                tracing::error!(target: "renderer", scope = %clean_scope, fields = %meta, "{msg}");
+            }
+        }
+        "warn" => {
+            if meta.is_empty() {
+                tracing::warn!(target: "renderer", scope = %clean_scope, "{msg}");
+            } else {
+                tracing::warn!(target: "renderer", scope = %clean_scope, fields = %meta, "{msg}");
+            }
+        }
+        "debug" => {
+            if meta.is_empty() {
+                tracing::debug!(target: "renderer", scope = %clean_scope, "{msg}");
+            } else {
+                tracing::debug!(target: "renderer", scope = %clean_scope, fields = %meta, "{msg}");
+            }
+        }
+        _ => {
+            if meta.is_empty() {
+                tracing::info!(target: "renderer", scope = %clean_scope, "{msg}");
+            } else {
+                tracing::info!(target: "renderer", scope = %clean_scope, fields = %meta, "{msg}");
+            }
+        }
+    }
+}

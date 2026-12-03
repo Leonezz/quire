@@ -39,7 +39,10 @@ import { read } from "./api";
 import type { MaterialRecord, MaterialViewContent } from "../../shared/contracts";
 import { durationLabel } from "./format";
 import { PIP_MAX_WIDTH, PIP_MIN_WIDTH, activeChapterOf, mediaStore, useMediaPlayback } from "./mediaStore";
+import { createLogger } from "./logger";
 import { VIDEO_DOCK_SLOT_ID } from "./YoutubeBridgeHost";
+
+const videoStageLog = createLogger("reader-video");
 import { mirroredViews, resolveViewAnnotations } from "./mirroredAnnotations";
 import { TextViewBanner } from "./TextViewBanner";
 import { activeParagraphForTime, timeRangeForQuote } from "./transcriptAnchors";
@@ -662,12 +665,18 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
 
   useEffect(() => {
     if (!isCurrentMedia || !isVideo) return;
-    const nativeCtrls =
-      stageMode === "inline" ||
-      stageMode === "split" ||
-      (stageMode === "pip" && pipPassthrough);
+    const nativeCtrls = !(stageMode === "pip" && !pipPassthrough);
+    videoStageLog.info("stageMode updated", {
+      materialId: material.id,
+      stageMode,
+      inlineHeroState,
+      videoOpen,
+      wantsPip,
+      pipDismissed,
+      nativeCtrls,
+    });
     mediaStore.setVideoNativeControls(nativeCtrls);
-  }, [isCurrentMedia, isVideo, pipPassthrough, stageMode]);
+  }, [inlineHeroState, isCurrentMedia, isVideo, material.id, pipDismissed, pipPassthrough, stageMode, videoOpen, wantsPip]);
 
   const computePipRect = useCallback(
     (areaRect: DOMRect, pageRect: DOMRect, geo = pipGeometry) => {

@@ -3,9 +3,17 @@ import { createPortal } from "react-dom";
 import { Button, formatMediaClock } from "@read/ui";
 import { MEDIA_SCHEME, PLAYER_SCHEME } from "../../shared/contracts";
 import { isPreview, read } from "./api";
+import { createLogger } from "./logger";
 import { activeChapterOf, mediaStore, useMediaPlayback } from "./mediaStore";
 
 export const VIDEO_DOCK_SLOT_ID = "quire-video-dock-slot";
+
+const log = createLogger("video-host");
+
+function redactLoopbackUrl(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  return raw.replace(/(https?:\/\/[^/]+\/)[0-9a-f]{32}(\/)/i, "$1[tok]$2");
+}
 
 function teardownVideoElement(el: HTMLVideoElement | null): void {
   if (!el) return;
@@ -31,6 +39,12 @@ export function YoutubeBridgeHost() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const parkingRef = useRef<HTMLDivElement | null>(null);
   const reparentingRef = useRef(false);
+  const activeDirectSrcRef = useRef<{ materialId: string | undefined; src: string | undefined }>({
+    materialId: undefined,
+    src: undefined,
+  });
+  const appliedSrcRef = useRef<string | undefined>(undefined);
+  const playInFlightRef = useRef(false);
   const [portalHost] = useState<HTMLDivElement | null>(() => {
     if (typeof document === "undefined") return null;
     const el = document.createElement("div");
@@ -115,6 +129,12 @@ export function YoutubeBridgeHost() {
     let cancelled = false;
     const matId = playback.materialId;
     const nocacheSuffix = bypassCache ? "&nocache=1" : "";
+    log.info("prewarm starting", {
+      materialId: matId,
+      streamPlanKey,
+      bypassCache,
+      youtubeConnected,
+    });
     fetch(`${mediaBase}/prewarm/${matId}?kind=video${nocacheSuffix}`)
       .then(async (resp) => {
         const data = (await resp.json().catch(() => ({}))) as {
@@ -131,11 +151,24 @@ export function YoutubeBridgeHost() {
             : data.hls
               ? `${mediaBase}/hls/${matId}/index.m3u8?kind=video${nocacheSuffix}`
               : `${mediaBase}/media/${matId}.mp4?kind=video${nocacheSuffix}`;
+          log.info("prewarm resolved", {
+            materialId: matId,
+            status: resp.status,
+            cached: Boolean(data.cached),
+            ext: data.ext,
+            hls: Boolean(data.hls),
+            src: redactLoopbackUrl(src),
+          });
           setResolvedDirectSrc({ key: streamPlanKey, src });
           setCacheError(undefined);
           return;
         }
         const errMsg = data.error || "Could not resolve YouTube video stream.";
+        log.warn("prewarm returned error", {
+          materialId: matId,
+          status: resp.status,
+          error: errMsg,
+        });
         if (/install yt-dlp/i.test(errMsg) && !directStreamFallback) {
           setPreferIframeFallback(true);
           return;
@@ -145,6 +178,7 @@ export function YoutubeBridgeHost() {
       .catch((err: unknown) => {
         if (cancelled) return;
         const msg = err instanceof Error ? err.message : "Loopback media bridge unreachable.";
+        log.error("prewarm fetch failed", { materialId: matId, error: msg });
         void read.getSettings().then((s) => {
           if (!cancelled && s.youtubePlayerBaseUrl && s.youtubePlayerBaseUrl !== playerBaseUrl) {
             setPlayerBaseUrl(s.youtubePlayerBaseUrl);
@@ -184,24 +218,71 @@ export function YoutubeBridgeHost() {
       playback.videoSlotElement,
   );
 
-  const bindVideoRef = useCallback((el: HTMLVideoElement | null) => {
-    if (videoRef.current && videoRef.current !== el) {
-      teardownVideoElement(videoRef.current);
-    }
-    videoRef.current = el;
+  const resetVideoSource = useCallback((el: HTMLVideoElement | null) => {
+    appliedSrcRef.current = undefined;
+    playInFlightRef.current = false;
+    teardownVideoElement(el);
   }, []);
 
-  useEffect(() => () => {
-    teardownVideoElement(videoRef.current);
-    videoRef.current = null;
-  }, []);
+  const ensureVideoSrc = useCallback(
+    (el: HTMLVideoElement | null, nextSrc: string | undefined): boolean => {
+      if (!el) return false;
+      if (!nextSrc) {
+        if (appliedSrcRef.current !== undefined || el.hasAttribute("src")) {
+          log.debug("clearing video src");
+          resetVideoSource(el);
+        }
+        return false;
+      }
+      if (appliedSrcRef.current !== nextSrc || el.getAttribute("src") !== nextSrc) {
+        appliedSrcRef.current = nextSrc;
+        playInFlightRef.current = false;
+        el.preload = "auto";
+        el.src = nextSrc;
+        log.info("assigned video src", {
+          src: redactLoopbackUrl(nextSrc),
+          isConnected: el.isConnected,
+        });
+      }
+      return true;
+    },
+    [resetVideoSource],
+  );
+
+  const bindVideoRef = useCallback(
+    (el: HTMLVideoElement | null) => {
+      if (videoRef.current && videoRef.current !== el) {
+        log.debug("tearing down previous video element");
+        resetVideoSource(videoRef.current);
+      }
+      videoRef.current = el;
+      if (el) {
+        const r = el.getBoundingClientRect();
+        log.info("video element mounted", {
+          isConnected: el.isConnected,
+          width: Math.round(r.width),
+          height: Math.round(r.height),
+          controls: el.controls,
+        });
+      }
+    },
+    [resetVideoSource],
+  );
+
+  useEffect(
+    () => () => {
+      resetVideoSource(videoRef.current);
+      videoRef.current = null;
+    },
+    [resetVideoSource],
+  );
 
   useEffect(() => {
     if (!isVideoActive) {
       setVideoBuffering(false);
-      teardownVideoElement(videoRef.current);
+      resetVideoSource(videoRef.current);
     }
-  }, [isVideoActive]);
+  }, [isVideoActive, resetVideoSource]);
 
   // When signed in to YouTube (or cached / fallback), use native `<video>` over the loopback HLS/Range proxy directly
   // so stored Keychain cookies and SABR HLS streams work immediately without waiting on cookie-less WebKit cross-origin iframes.
@@ -211,51 +292,151 @@ export function YoutubeBridgeHost() {
       (youtubeConnected && Boolean(playerBaseUrl) && !preferIframeFallback),
   );
 
-  const attemptVideoPlay = useCallback((el: HTMLVideoElement | null, requireLoadedSrc: boolean) => {
-    if (!el) return;
-    const hasSrc = Boolean(el.getAttribute("src"));
-    if (hasSrc) setVideoBuffering(true);
-    void el.play().catch((err: unknown) => {
-      const name = err instanceof DOMException ? err.name : (err as { name?: string } | null)?.name;
-      if (requireLoadedSrc && hasSrc && name === "NotAllowedError") {
-        setVideoBuffering(false);
-        mediaStore.reportExternalState(false, false);
-      }
+  const activeDirectSrc = !mediaBase
+    ? playback.materialId
+      ? `${MEDIA_SCHEME}://stream/${playback.materialId}${playback.cachedVideo ? "?cached=1" : ""}`
+      : undefined
+    : resolvedDirectSrc && resolvedDirectSrc.key === streamPlanKey
+      ? resolvedDirectSrc.src
+      : undefined;
+  activeDirectSrcRef.current = { materialId: playback.materialId, src: activeDirectSrc };
+
+  const attemptVideoPlay = useCallback((el: HTMLVideoElement | null) => {
+    if (!el) {
+      log.debug("attemptVideoPlay skipped: videoRef is null");
+      return;
+    }
+    const rawSrc = el.getAttribute("src") ?? undefined;
+    const hasSrc = Boolean(rawSrc);
+    if (!hasSrc) {
+      log.debug("attemptVideoPlay deferred: waiting for prewarm src");
+      return;
+    }
+    if (playInFlightRef.current) {
+      log.debug("attemptVideoPlay skipped: play() promise already in flight");
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    log.info("attemptVideoPlay invoking el.play()", {
+      src: redactLoopbackUrl(rawSrc),
+      readyState: el.readyState,
+      networkState: el.networkState,
+      paused: el.paused,
+      isConnected: el.isConnected,
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
     });
+    setVideoBuffering(true);
+    playInFlightRef.current = true;
+    void el
+      .play()
+      .then(() => {
+        playInFlightRef.current = false;
+        log.info("el.play() resolved", {
+          readyState: el.readyState,
+          networkState: el.networkState,
+          currentTime: el.currentTime,
+          duration: el.duration,
+        });
+      })
+      .catch((err: unknown) => {
+        playInFlightRef.current = false;
+        const name = err instanceof DOMException ? err.name : (err as { name?: string } | null)?.name;
+        const message = err instanceof Error ? err.message : String(err);
+        log.warn("el.play() rejected", {
+          name,
+          message,
+          readyState: el.readyState,
+          networkState: el.networkState,
+        });
+        if (name === "NotAllowedError" && el.readyState >= 2) {
+          setVideoBuffering(false);
+          mediaStore.setVideoNativeControls(true);
+          mediaStore.reportExternalState(false, false);
+        }
+      });
   }, []);
 
   useEffect(() => {
-    if (isPreview || !settingsLoaded || playback.provider !== "youtube") {
-      mediaStore.bindExternalController(undefined);
+    if (isPreview || !settingsLoaded || playback.provider !== "youtube" || !useDirectVideo || !isYoutubeVideoLoaded) {
       return;
     }
-
-    if (useDirectVideo && isYoutubeVideoLoaded) {
-      mediaStore.bindExternalController({
-        play: () => {
-          attemptVideoPlay(videoRef.current, true);
-        },
-        pause: () => {
-          setVideoBuffering(false);
-          videoRef.current?.pause();
-        },
-        seekTo: (sec) => {
-          const el = videoRef.current;
-          if (!el) return;
-          try {
-            el.currentTime = sec;
-          } catch {
-            // Ignore before metadata loads
+    mediaStore.bindExternalController({
+      unlockGesture: () => {
+        const el = videoRef.current;
+        if (!el) return;
+        const curId = mediaStore.getState().materialId;
+        const snapSrc = activeDirectSrcRef.current;
+        const desired = curId && snapSrc.materialId === curId ? snapSrc.src : undefined;
+        if (desired) {
+          ensureVideoSrc(el, desired);
+          return;
+        }
+        // Unlock WebKit's per-element user-gesture restriction synchronously even if `/prewarm` is still resolving.
+        void el.play().catch(() => undefined);
+      },
+      play: () => {
+        const el = videoRef.current;
+        if (!el) {
+          log.warn("externalCtrl.play called while videoRef is null");
+          return;
+        }
+        const snap = mediaStore.getState();
+        const snapSrc = activeDirectSrcRef.current;
+        const desired = snap.materialId && snapSrc.materialId === snap.materialId ? snapSrc.src : undefined;
+        if (ensureVideoSrc(el, desired)) {
+          el.playbackRate = snap.playbackSpeed;
+          attemptVideoPlay(el);
+        } else {
+          setVideoBuffering(true);
+          log.info("externalCtrl.play waiting for activeDirectSrc prewarm", {
+            materialId: snap.materialId,
+          });
+        }
+      },
+      pause: () => {
+        playInFlightRef.current = false;
+        setVideoBuffering(false);
+        videoRef.current?.pause();
+      },
+      seekTo: (sec) => {
+        const el = videoRef.current;
+        if (!el || el.readyState < 1) return;
+        try {
+          el.currentTime = sec;
+        } catch {
+          // Ignore before seekable range settles
+        }
+      },
+      setPlaybackRate: (rate) => {
+        const el = videoRef.current;
+        if (el) el.playbackRate = rate;
+      },
+      onSlotDetaching: (ownerMaterialId) => {
+        if (
+          portalHost &&
+          parkingRef.current &&
+          portalHost.parentElement &&
+          portalHost.parentElement !== parkingRef.current
+        ) {
+          reparentingRef.current = true;
+          parkingRef.current.appendChild(portalHost);
+          reparentingRef.current = false;
+          log.info("portalHost parked synchronously before slot detach", { ownerMaterialId });
+          const v = videoRef.current;
+          if (v && mediaStore.getState().playing && v.paused) {
+            attemptVideoPlay(v);
           }
-        },
-        setPlaybackRate: (rate) => {
-          const el = videoRef.current;
-          if (el) el.playbackRate = rate;
-        },
-      });
-      return () => mediaStore.bindExternalController(undefined);
-    }
+        }
+      },
+    });
+    return () => mediaStore.bindExternalController(undefined);
+  }, [attemptVideoPlay, ensureVideoSrc, isYoutubeVideoLoaded, playback.provider, portalHost, settingsLoaded, useDirectVideo]);
 
+  useEffect(() => {
+    if (isPreview || !settingsLoaded || playback.provider !== "youtube" || useDirectVideo) {
+      return;
+    }
     if (!isVideoActive) {
       mediaStore.bindExternalController(undefined);
       return;
@@ -314,7 +495,7 @@ export function YoutubeBridgeHost() {
       window.removeEventListener("message", onMessage);
       mediaStore.bindExternalController(undefined);
     };
-  }, [attemptVideoPlay, isVideoActive, isYoutubeVideoLoaded, playback.cachedVideo, playback.provider, playback.videoId, settingsLoaded, useDirectVideo]);
+  }, [isVideoActive, playback.provider, playback.videoId, settingsLoaded, useDirectVideo]);
 
   const keepWarmHost = !isPreview && settingsLoaded && isYoutubeVideoLoaded;
   const hasActiveStage = Boolean((isVideoActive || keepWarmHost) && playback.materialId && settingsLoaded);
@@ -322,8 +503,10 @@ export function YoutubeBridgeHost() {
   useLayoutEffect(() => {
     if (!portalHost) return;
     if (!hasActiveStage) {
-      teardownVideoElement(videoRef.current);
-      portalHost.remove();
+      resetVideoSource(videoRef.current);
+      if (parkingRef.current && portalHost.parentElement !== parkingRef.current) {
+        parkingRef.current.appendChild(portalHost);
+      }
       return;
     }
     const target = shouldDock ? playback.videoSlotElement : parkingRef.current;
@@ -331,12 +514,22 @@ export function YoutubeBridgeHost() {
       reparentingRef.current = true;
       target.appendChild(portalHost);
       reparentingRef.current = false;
+      const tr = target.getBoundingClientRect();
+      log.info("portalHost attached", {
+        target: shouldDock ? "dock-slot" : "parking",
+        materialId: playback.materialId,
+        mountedReaderId: playback.mountedReaderId,
+        slotMaterialId: playback.videoSlotMaterialId,
+        isConnected: portalHost.isConnected,
+        targetWidth: Math.round(tr.width),
+        targetHeight: Math.round(tr.height),
+      });
       const v = videoRef.current;
       if (v && mediaStore.getState().playing && v.paused) {
-        attemptVideoPlay(v, true);
+        attemptVideoPlay(v);
       }
     }
-  }, [attemptVideoPlay, hasActiveStage, playback.videoSlotElement, portalHost, shouldDock]);
+  }, [attemptVideoPlay, hasActiveStage, playback.materialId, playback.mountedReaderId, playback.videoSlotElement, playback.videoSlotMaterialId, portalHost, resetVideoSource, shouldDock]);
 
   const triggerCacheDownload = (materialId: string, forceClean = false) => {
     setCachingFallback(true);
@@ -370,11 +563,6 @@ export function YoutubeBridgeHost() {
       ? `${trimmedBase}/youtube/${playback.videoId}${authSuffix}`
       : `${PLAYER_SCHEME}://youtube/${playback.videoId}${authSuffix}`
     : undefined;
-  const activeDirectSrc = !mediaBase
-    ? `${MEDIA_SCHEME}://stream/${playback.materialId}${playback.cachedVideo ? "?cached=1" : ""}`
-    : resolvedDirectSrc && resolvedDirectSrc.key === streamPlanKey
-      ? resolvedDirectSrc.src
-      : undefined;
   const cacheProg = playback.cacheProgress;
   const cachePct =
     playback.materialId &&
@@ -387,13 +575,18 @@ export function YoutubeBridgeHost() {
 
   const effectiveVideoSrc = isVideoActive ? activeDirectSrc : undefined;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = videoRef.current;
-    if (!el || !effectiveVideoSrc) return;
-    if (mediaStore.getState().playing && el.paused) {
-      attemptVideoPlay(el, true);
+    if (!el) return;
+    if (!effectiveVideoSrc) {
+      ensureVideoSrc(el, undefined);
+      return;
     }
-  }, [attemptVideoPlay, effectiveVideoSrc]);
+    ensureVideoSrc(el, effectiveVideoSrc);
+    if (mediaStore.getState().playing && el.paused && !playInFlightRef.current) {
+      attemptVideoPlay(el);
+    }
+  }, [attemptVideoPlay, effectiveVideoSrc, ensureVideoSrc]);
 
   const showLoadingSpinner = Boolean(
     isVideoActive &&
@@ -410,85 +603,158 @@ export function YoutubeBridgeHost() {
     </div>
   ) : useDirectVideo ? (
     <div className="absolute inset-0 h-full w-full bg-[#0b0c0f]">
-      {effectiveVideoSrc ? (
-        <video
-          key={effectiveVideoSrc}
-          ref={bindVideoRef}
-          src={effectiveVideoSrc}
-          controls={playback.videoNativeControls}
-          data-custom-chrome={playback.videoNativeControls ? undefined : "true"}
-          playsInline
-          autoPlay={playback.playing}
-          onLoadStart={() => {
-            if (mediaStore.getState().playing) setVideoBuffering(true);
-          }}
-          onWaiting={() => {
-            if (mediaStore.getState().playing) setVideoBuffering(true);
-          }}
-          onCanPlay={(e) => {
-            setVideoBuffering(false);
-            if (mediaStore.getState().playing && e.currentTarget.paused) {
-              attemptVideoPlay(e.currentTarget, true);
+      <video
+        ref={bindVideoRef}
+        preload="none"
+        controls={playback.videoNativeControls}
+        data-custom-chrome={playback.videoNativeControls ? undefined : "true"}
+        playsInline
+        onLoadStart={(e) => {
+          log.info("video onLoadStart", {
+            src: redactLoopbackUrl(e.currentTarget.currentSrc || effectiveVideoSrc),
+            networkState: e.currentTarget.networkState,
+            readyState: e.currentTarget.readyState,
+            playing: mediaStore.getState().playing,
+          });
+          if (mediaStore.getState().playing) setVideoBuffering(true);
+        }}
+        onLoadedData={(e) => {
+          log.info("video onLoadedData", {
+            readyState: e.currentTarget.readyState,
+            duration: e.currentTarget.duration,
+          });
+        }}
+        onWaiting={(e) => {
+          log.debug("video onWaiting", {
+            currentTime: e.currentTarget.currentTime,
+            readyState: e.currentTarget.readyState,
+            networkState: e.currentTarget.networkState,
+          });
+          if (mediaStore.getState().playing) setVideoBuffering(true);
+        }}
+        onStalled={(e) => {
+          log.warn("video onStalled", {
+            currentTime: e.currentTarget.currentTime,
+            readyState: e.currentTarget.readyState,
+            networkState: e.currentTarget.networkState,
+          });
+        }}
+        onSuspend={(e) => {
+          log.debug("video onSuspend", {
+            readyState: e.currentTarget.readyState,
+            networkState: e.currentTarget.networkState,
+          });
+        }}
+        onAbort={(e) => {
+          log.warn("video onAbort", {
+            readyState: e.currentTarget.readyState,
+            networkState: e.currentTarget.networkState,
+          });
+        }}
+        onEmptied={(e) => {
+          log.debug("video onEmptied", {
+            readyState: e.currentTarget.readyState,
+            networkState: e.currentTarget.networkState,
+          });
+        }}
+        onCanPlay={(e) => {
+          log.info("video onCanPlay", {
+            duration: e.currentTarget.duration,
+            paused: e.currentTarget.paused,
+            storePlaying: mediaStore.getState().playing,
+          });
+          setVideoBuffering(false);
+          if (mediaStore.getState().playing && e.currentTarget.paused) {
+            attemptVideoPlay(e.currentTarget);
+          }
+        }}
+        onPlaying={(e) => {
+          log.info("video onPlaying", {
+            currentTime: e.currentTarget.currentTime,
+            duration: e.currentTarget.duration,
+            videoWidth: e.currentTarget.videoWidth,
+            videoHeight: e.currentTarget.videoHeight,
+          });
+          setVideoBuffering(false);
+          mediaStore.reportExternalState(true, false);
+        }}
+        onLoadedMetadata={(e) => {
+          log.info("video onLoadedMetadata", {
+            duration: e.currentTarget.duration,
+            videoWidth: e.currentTarget.videoWidth,
+            videoHeight: e.currentTarget.videoHeight,
+          });
+          setCacheError(undefined);
+          const snap = mediaStore.getState();
+          if (snap.positionSec > 0) {
+            try {
+              e.currentTarget.currentTime = snap.positionSec;
+            } catch {
+              // Ignore before seekable range settles
             }
-          }}
-          onPlaying={() => {
-            setVideoBuffering(false);
-            mediaStore.reportExternalState(true, false);
-          }}
-          onLoadedMetadata={(e) => {
-            setCacheError(undefined);
-            const snap = mediaStore.getState();
-            if (snap.positionSec > 0) {
-              try {
-                e.currentTarget.currentTime = snap.positionSec;
-              } catch {
-                // Ignore before seekable range settles
-              }
-            }
-            e.currentTarget.playbackRate = snap.playbackSpeed;
-            if (snap.playing) attemptVideoPlay(e.currentTarget, true);
-          }}
-          onTimeUpdate={(e) => {
-            if (!e.currentTarget.paused) setVideoBuffering(false);
-            mediaStore.reportExternalProgress(e.currentTarget.currentTime, e.currentTarget.duration);
-          }}
-          onPlay={() => mediaStore.reportExternalState(true, false)}
-          onPause={(e) => {
-            if (reparentingRef.current || e.currentTarget.readyState === 0) return;
-            setVideoBuffering(false);
+          }
+          e.currentTarget.playbackRate = snap.playbackSpeed;
+          if (snap.playing && e.currentTarget.paused) {
+            attemptVideoPlay(e.currentTarget);
+          }
+        }}
+        onTimeUpdate={(e) => {
+          if (!e.currentTarget.paused) setVideoBuffering(false);
+          mediaStore.reportExternalProgress(e.currentTarget.currentTime, e.currentTarget.duration);
+        }}
+        onPlay={() => mediaStore.reportExternalState(true, false)}
+        onPause={(e) => {
+          log.info("video onPause", {
+            currentTime: e.currentTarget.currentTime,
+            readyState: e.currentTarget.readyState,
+            reparenting: reparentingRef.current,
+          });
+          if (reparentingRef.current || e.currentTarget.readyState === 0) return;
+          setVideoBuffering(false);
+          mediaStore.reportExternalState(false, false);
+        }}
+        onEnded={() => {
+          log.info("video onEnded");
+          setVideoBuffering(false);
+          mediaStore.reportExternalState(false, true);
+        }}
+        onError={(e) => {
+          if (!appliedSrcRef.current) return;
+          playInFlightRef.current = false;
+          setVideoBuffering(false);
+          const id = playback.materialId;
+          if (!id) return;
+          const mediaErr = e.currentTarget.error;
+          log.error("video onError", {
+            materialId: id,
+            code: mediaErr?.code,
+            message: mediaErr?.message,
+            readyState: e.currentTarget.readyState,
+            networkState: e.currentTarget.networkState,
+            cachedVideo: playback.cachedVideo,
+            bypassCache,
+            src: redactLoopbackUrl(appliedSrcRef.current),
+          });
+          if (playback.cachedVideo && !bypassCache) {
+            void read.removeMediaCache(id).catch(() => undefined);
+            setBypassCache(true);
+            return;
+          }
+          if (autoCacheAttemptedRef.current !== id) {
+            autoCacheAttemptedRef.current = id;
+            log.info("triggering automatic local cache download fallback after stream error", {
+              materialId: id,
+            });
+            triggerCacheDownload(id, true);
+            return;
+          }
+          if (!cachingFallback) {
+            setCacheError(`Video playback failed (${mediaErr?.message || `MediaError ${mediaErr?.code ?? ""}`}).`);
             mediaStore.reportExternalState(false, false);
-          }}
-          onEnded={() => {
-            setVideoBuffering(false);
-            mediaStore.reportExternalState(false, true);
-          }}
-          onError={(e) => {
-            setVideoBuffering(false);
-            const id = playback.materialId;
-            if (!id) return;
-            const mediaErr = e.currentTarget.error;
-            const errDetail = `code=${mediaErr?.code ?? "?"} msg=${mediaErr?.message || "none"} src=${effectiveVideoSrc}`;
-            if (mediaBase) {
-              void fetch(`${mediaBase}/diag?err=${encodeURIComponent(errDetail)}`).catch(() => undefined);
-            }
-            if (playback.cachedVideo && !bypassCache) {
-              void read.removeMediaCache(id).catch(() => undefined);
-              setBypassCache(true);
-              return;
-            }
-            if (autoCacheAttemptedRef.current !== id) {
-              autoCacheAttemptedRef.current = id;
-              triggerCacheDownload(id, true);
-              return;
-            }
-            if (!cachingFallback) {
-              setCacheError(`Video playback failed (${mediaErr?.message || `MediaError ${mediaErr?.code ?? ""}`}).`);
-              mediaStore.reportExternalState(false, false);
-            }
-          }}
-          className="absolute inset-0 h-full w-full object-contain"
-        />
-      ) : null}
+          }
+        }}
+        className={`absolute inset-0 h-full w-full object-contain ${isVideoActive ? "" : "pointer-events-none opacity-0"}`}
+      />
       {showLoadingSpinner ? (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/35 text-[12px] text-white/80 select-none">
           <span

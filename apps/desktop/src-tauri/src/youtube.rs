@@ -1652,13 +1652,29 @@ fn record_ytdlp_log(
 ) {
     let trimmed = stderr.trim();
     if trimmed.is_empty() && ok {
-        eprintln!("[youtube][yt-dlp] {stage} video={video_id} authed={authed} ok=true");
+        tracing::info!(stage, video_id, authed, ok = true, "yt-dlp command succeeded");
         return;
     }
     let summary: String = trimmed.chars().take(600).collect();
-    eprintln!(
-        "[youtube][yt-dlp] {stage} video={video_id} authed={authed} ok={ok}: {summary}"
-    );
+    if ok {
+        tracing::info!(
+            stage,
+            video_id,
+            authed,
+            ok = true,
+            stderr = %summary,
+            "yt-dlp command succeeded with warnings"
+        );
+    } else {
+        tracing::warn!(
+            stage,
+            video_id,
+            authed,
+            ok = false,
+            stderr = %summary,
+            "yt-dlp command failed"
+        );
+    }
     if let Some(dir) = work_dir {
         let _ = fs::create_dir_all(dir);
         let log_path = dir.join("ytdlp-last.log");
@@ -1730,7 +1746,7 @@ pub async fn resolve_ytdlp_media_url(
     let watch_url = canonical_youtube_watch_url(video_id);
     let gui_path = augmented_gui_path();
     let fmt_selector = if prefer_video {
-        "best[protocol^=m3u8][height<=720][vcodec^=avc1][acodec!=none]/best[protocol^=m3u8][height<=1080][vcodec^=avc1][acodec!=none]/best[protocol^=m3u8][height<=720][vcodec!=none][acodec!=none]/best[protocol=https][ext=mp4][vcodec^=avc1][acodec!=none]/best[ext=mp4][height<=720][vcodec!=none][acodec!=none]/18/best[vcodec!=none][acodec!=none]"
+        "best[protocol^=m3u8][height<=1080][vcodec^=avc1][acodec!=none]/best[protocol^=m3u8][height<=1080][vcodec!=none][acodec!=none]/best[protocol=https][ext=mp4][vcodec^=avc1][acodec!=none]/best[ext=mp4][height<=1080][vcodec!=none][acodec!=none]/18/best[vcodec!=none][acodec!=none]"
     } else {
         "bestaudio[protocol=https][ext=m4a]/bestaudio[ext=m4a]/bestaudio/best[ext=mp4]/best"
     };
@@ -1932,7 +1948,6 @@ pub async fn download_ytdlp_media(
             let mut cmd = Command::new(bin);
             configure_ytdlp_base_args(&mut cmd, &gui_path);
             cmd.args([
-                "--no-part",
                 "--extractor-args",
                 extractor_args,
                 "-f",
@@ -1940,8 +1955,14 @@ pub async fn download_ytdlp_media(
                 "-o",
                 &out_template,
             ]);
+            for ff in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"] {
+                if Path::new(ff).is_file() {
+                    cmd.args(["--ffmpeg-location", ff]);
+                    break;
+                }
+            }
             if !audio_only {
-                cmd.args(["--remux-video", "mp4"]);
+                cmd.args(["--merge-output-format", "mp4", "--remux-video", "mp4"]);
             }
             if let Some(cookie_path) = cookie_opt {
                 cmd.arg("--cookies").arg(cookie_path);
@@ -2004,11 +2025,28 @@ pub async fn download_ytdlp_media(
                             &err_txt,
                         );
                         if status.success() {
-                            if let Some(found) = find_downloaded_media_file(dest_dir, file_stem) {
+                            if let Some((found_path, found_bytes)) = find_downloaded_media_file(dest_dir, file_stem) {
+                                let hdr_hex = fs::File::open(&found_path)
+                                    .ok()
+                                    .map(|mut f| {
+                                        use std::io::Read;
+                                        let mut b = [0u8; 16];
+                                        let n = f.read(&mut b).unwrap_or(0);
+                                        hex::encode(&b[..n])
+                                    })
+                                    .unwrap_or_default();
+                                tracing::info!(
+                                    video_id,
+                                    audio_only,
+                                    path = %found_path.display(),
+                                    bytes = found_bytes,
+                                    header_hex = %hdr_hex,
+                                    "yt-dlp media download produced local file"
+                                );
                                 if let Some(ref cp) = temp_cookie_file {
                                     let _ = fs::remove_file(cp);
                                 }
-                                return Ok(found);
+                                return Ok((found_path, found_bytes));
                             }
                         }
                         break;

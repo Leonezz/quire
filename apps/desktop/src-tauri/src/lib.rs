@@ -5,6 +5,7 @@ pub mod db;
 pub mod feedback;
 pub mod http;
 pub mod images;
+pub mod logging;
 pub mod materials;
 pub mod media;
 pub mod normalizer_bridge;
@@ -159,6 +160,13 @@ pub fn run() {
             let app_version = app.package_info().version.to_string();
             let home = std::env::var("HOME").unwrap_or_else(|_| "/Users".into());
             let data_dir = default_data_dir(&home);
+            let log_file = logging::init_logging(&data_dir);
+            tracing::info!(
+                version = %app_version,
+                data_dir = %data_dir.display(),
+                log_file = %log_file.display(),
+                "starting Quire desktop backend"
+            );
             let downloads_dir = Path::new(&home).join("Downloads");
 
             let mut runtime_dirs = Vec::new();
@@ -237,6 +245,8 @@ pub fn run() {
                 Arc::new(move || settings_player.get().youtube_connected),
             ) {
                 settings.set_youtube_player_base_url(player_base_url);
+            } else {
+                tracing::error!("failed to bind loopback media server");
             }
 
             let sync_coord = Arc::new(SyncCoordinator::new());
@@ -408,7 +418,7 @@ pub fn run() {
                         })
                         .await;
                         for (loc, msg) in failures {
-                            eprintln!("[sources] sync of {loc}: {msg}");
+                            tracing::warn!(source = %loc, error = %msg, "background source sync failed");
                         }
                     })
                 }),
@@ -523,6 +533,7 @@ pub fn run() {
             commands::feedback_open_issue,
             commands::feedback_set_issue_url,
             commands::feedback_reveal,
+            commands::client_log,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Quire Tauri application")

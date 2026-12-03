@@ -174,9 +174,21 @@ pub fn cached_media_info(data_dir: &Path, material_id: &str) -> Option<(PathBuf,
         if let Ok(meta) = fs::metadata(&candidate) {
             if meta.is_file() && meta.len() > 0 {
                 if !is_valid_cached_container(&candidate, ext, meta.len()) {
-                    eprintln!(
-                        "[media] purging unplayable cached .{ext} container (invalid header): {}",
-                        candidate.display()
+                    let hdr_hex = File::open(&candidate)
+                        .ok()
+                        .map(|mut f| {
+                            let mut sample = [0u8; 16];
+                            let n = f.read(&mut sample).unwrap_or(0);
+                            hex::encode(&sample[..n])
+                        })
+                        .unwrap_or_default();
+                    tracing::warn!(
+                        material_id,
+                        ext,
+                        len = meta.len(),
+                        header_hex = %hdr_hex,
+                        path = %candidate.display(),
+                        "purging unplayable cached media container (invalid header)"
                     );
                     let _ = fs::remove_file(&candidate);
                     continue;
@@ -847,6 +859,61 @@ pub fn rewrite_hls_playlist(playlist: &str, upstream_url: &Url, self_base: &str)
     out
 }
 
+fn summarize_hls_manifest(playlist: &str) -> String {
+    let mut lines = 0usize;
+    let mut uris = 0usize;
+    let mut stream_inf = 0usize;
+    let mut map_tags = 0usize;
+    let mut byterange = 0usize;
+    let mut key_tags = 0usize;
+    let mut endlist = false;
+    let mut max_line = 0usize;
+    let mut sample_tags: Vec<String> = Vec::new();
+    let mut first_uri_len = 0usize;
+
+    for line in playlist.lines() {
+        lines += 1;
+        let t = line.trim();
+        if t.len() > max_line {
+            max_line = t.len();
+        }
+        if t.is_empty() {
+            continue;
+        }
+        if t.starts_with('#') {
+            if t.starts_with("#EXT-X-STREAM-INF") {
+                stream_inf += 1;
+            } else if t.starts_with("#EXT-X-MAP") {
+                map_tags += 1;
+            } else if t.starts_with("#EXT-X-BYTERANGE") {
+                byterange += 1;
+            } else if t.starts_with("#EXT-X-KEY") {
+                key_tags += 1;
+            } else if t.starts_with("#EXT-X-ENDLIST") {
+                endlist = true;
+            }
+            if sample_tags.len() < 8 {
+                let tag_preview = if let Some(u_idx) = t.find("URI=\"") {
+                    format!("{}URI=\"<len={}>\"", &t[..u_idx], t.len().saturating_sub(u_idx))
+                } else {
+                    t.chars().take(64).collect()
+                };
+                sample_tags.push(tag_preview);
+            }
+        } else {
+            uris += 1;
+            if first_uri_len == 0 {
+                first_uri_len = t.len();
+            }
+        }
+    }
+
+    format!(
+        "lines={lines} uris={uris} stream_inf={stream_inf} map={map_tags} byterange={byterange} key={key_tags} endlist={endlist} max_line={max_line} first_uri_len={first_uri_len} tags=[{}]",
+        sample_tags.join(" | ")
+    )
+}
+
 async fn resolve_material_upstream_url(
     material_id: &str,
     prefer_video_override: Option<bool>,
@@ -891,16 +958,24 @@ async fn resolve_material_upstream_url(
                 .await
                 {
                     Ok(u) => {
-                        eprintln!(
-                            "[media][loopback] resolved material={material_id} video={v} kind={kind_label} hls={}",
-                            is_hls_manifest_url(&u)
+                        tracing::info!(
+                            material_id,
+                            video_id = %v,
+                            kind = kind_label,
+                            hls = is_hls_manifest_url(&u),
+                            authed = cookies.is_some(),
+                            "resolved upstream YouTube stream URL"
                         );
                         cache.put_resolved_stream(cache_key, u.clone());
                         Ok((u, prefer_video, media.stream_url))
                     }
                     Err(msg) => {
-                        eprintln!(
-                            "[media][loopback] resolve failed material={material_id} video={v}: {msg}"
+                        tracing::warn!(
+                            material_id,
+                            video_id = %v,
+                            kind = kind_label,
+                            error = %msg,
+                            "failed to resolve upstream YouTube stream URL"
                         );
                         Err((404, msg))
                     }
@@ -924,6 +999,11 @@ fn query_param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
     None
 }
 
+async fn finish_http_stream(stream: &mut tokio::net::TcpStream) {
+    let _ = stream.flush().await;
+    let _ = stream.shutdown().await;
+}
+
 async fn write_simple_http(
     stream: &mut tokio::net::TcpStream,
     status_line: &str,
@@ -935,10 +1015,36 @@ async fn write_simple_http(
         "HTTP/1.1 {status_line}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
         body.len()
     );
-    let _ = stream.write_all(hdr.as_bytes()).await;
-    if !is_head && !body.is_empty() {
-        let _ = stream.write_all(body).await;
+    if let Err(err) = stream.write_all(hdr.as_bytes()).await {
+        tracing::warn!(
+            status = status_line,
+            content_type,
+            body_bytes = body.len(),
+            error = %err,
+            "loopback HTTP header write failed"
+        );
+        return;
     }
+    if !is_head && !body.is_empty() {
+        if let Err(err) = stream.write_all(body).await {
+            tracing::warn!(
+                status = status_line,
+                content_type,
+                body_bytes = body.len(),
+                error = %err,
+                "loopback HTTP body write failed"
+            );
+            return;
+        }
+    }
+    finish_http_stream(stream).await;
+    tracing::debug!(
+        status = status_line,
+        content_type,
+        body_bytes = body.len(),
+        is_head,
+        "loopback HTTP response written"
+    );
 }
 
 async fn handle_loopback_media_conn(
@@ -949,7 +1055,7 @@ async fn handle_loopback_media_conn(
     cache: MediaCache,
     is_connected: Arc<dyn Fn() -> bool + Send + Sync>,
 ) {
-    let mut buf = vec![0u8; 16384];
+    let mut buf = vec![0u8; 32768];
     let mut read_len = 0usize;
     let read_res = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -967,8 +1073,15 @@ async fn handle_loopback_media_conn(
         }
     })
     .await;
-    if read_res.is_err() || read_len == 0 {
+    if read_res.is_err() {
+        tracing::warn!(read_len, "loopback HTTP request header read timed out");
         return;
+    }
+    if read_len == 0 {
+        return;
+    }
+    if read_len == buf.len() && !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+        tracing::warn!(read_len, "loopback HTTP request exceeded 16 KiB header buffer");
     }
 
     let req_text = String::from_utf8_lossy(&buf[..read_len]);
@@ -979,6 +1092,7 @@ async fn handle_loopback_media_conn(
     let raw_target = parts.next().unwrap_or("");
 
     if method == "OPTIONS" {
+        tracing::debug!(raw_target_len = raw_target.len(), "loopback CORS preflight OPTIONS");
         let resp = b"HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Range, Content-Type\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         let _ = stream.write_all(resp).await;
         return;
@@ -986,12 +1100,14 @@ async fn handle_loopback_media_conn(
 
     let is_head = method == "HEAD";
     if (method != "GET" && !is_head) || !raw_target.starts_with('/') {
+        tracing::warn!(method, "loopback 405 unsupported HTTP method");
         write_simple_http(&mut stream, "405 Method Not Allowed", "text/plain; charset=utf-8", b"", true).await;
         return;
     }
 
     let mut host_hdr: Option<String> = None;
     let mut range_hdr: Option<String> = None;
+    let mut ua_hdr: Option<String> = None;
     for line in lines {
         if line.is_empty() {
             break;
@@ -1002,6 +1118,8 @@ async fn handle_loopback_media_conn(
                 host_hdr = Some(v.trim().to_string());
             } else if key.eq_ignore_ascii_case("range") {
                 range_hdr = Some(v.trim().to_string());
+            } else if key.eq_ignore_ascii_case("user-agent") {
+                ua_hdr = Some(v.trim().chars().take(80).collect());
             }
         }
     }
@@ -1009,11 +1127,23 @@ async fn handle_loopback_media_conn(
     let (full_path, query) = raw_target.split_once('?').unwrap_or((raw_target, ""));
     let expected_prefix = format!("/{}/", token.as_str());
     let Some(subpath_no_lead) = full_path.strip_prefix(&expected_prefix) else {
-        eprintln!("[media][loopback] 403 token mismatch path={full_path}");
+        tracing::warn!(path = %full_path, "loopback 403 capability token mismatch");
         write_simple_http(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"Forbidden", is_head).await;
         return;
     };
     let subpath = format!("/{subpath_no_lead}");
+
+    if !subpath.starts_with("/hls-seg/") {
+        tracing::debug!(
+            method,
+            subpath = %subpath,
+            query_len = query.len(),
+            range = ?range_hdr,
+            host = ?host_hdr,
+            ua = ?ua_hdr,
+            "loopback media request"
+        );
+    }
 
     let self_base = host_hdr
         .as_deref()
@@ -1026,20 +1156,23 @@ async fn handle_loopback_media_conn(
         .unwrap_or_else(|| default_base.as_ref().clone());
 
     if subpath == "/diag" {
-        eprintln!("[media][renderer-diag] {query}");
+        tracing::warn!(query = %query, "renderer media diagnostic ping");
         write_simple_http(&mut stream, "200 OK", "application/json", b"{\"ok\":true}", is_head).await;
         return;
     }
 
     if subpath.starts_with("/youtube/") {
-        eprintln!("[media][loopback] {method} {subpath}");
+        tracing::info!(method, subpath = %subpath, "serving YouTube iframe bridge HTML");
         let synth = if query.is_empty() {
             format!("{method} {subpath} HTTP/1.1\r\nHost: localhost\r\n\r\n")
         } else {
             format!("{method} {subpath}?{query} HTTP/1.1\r\nHost: localhost\r\n\r\n")
         };
         let resp = crate::youtube::build_player_http_response(synth.as_bytes(), is_connected.as_ref());
-        let _ = stream.write_all(&resp).await;
+        if let Err(err) = stream.write_all(&resp).await {
+            tracing::warn!(subpath = %subpath, error = %err, "failed writing YouTube bridge HTML");
+        }
+        finish_http_stream(&mut stream).await;
         return;
     }
 
@@ -1057,9 +1190,9 @@ async fn handle_loopback_media_conn(
             return;
         }
         if !bypass_cache {
-            if let Some((path, _, _)) = cache.stored(material_id) {
+            if let Some((path, _, len)) = cache.stored(material_id) {
                 let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("mp4");
-                eprintln!("[media][loopback] prewarm material={material_id} -> cached .{ext}");
+                tracing::info!(material_id, ext, bytes = len, "prewarm resolved to local cached container");
                 let body = serde_json::json!({ "ok": true, "cached": true, "ext": ext }).to_string();
                 write_simple_http(&mut stream, "200 OK", "application/json", body.as_bytes(), is_head).await;
                 return;
@@ -1069,8 +1202,13 @@ async fn handle_loopback_media_conn(
             Ok((u, _, _)) => {
                 let is_hls = is_hls_manifest_url(&u);
                 if is_hls {
-                    if cache.get_hls_playlist(&u).is_some() {
-                        eprintln!("[media][loopback] prewarm material={material_id} -> live hls=true (cached manifest)");
+                    if let Some((cached_txt, _)) = cache.get_hls_playlist(&u) {
+                        tracing::info!(
+                            material_id,
+                            manifest_bytes = cached_txt.len(),
+                            summary = %summarize_hls_manifest(&cached_txt),
+                            "prewarm resolved to cached HLS manifest"
+                        );
                     } else if let Ok(parsed_u) = assert_public_http_url(&u) {
                         match cache
                             .client()
@@ -1082,34 +1220,40 @@ async fn handle_loopback_media_conn(
                             Ok(r) if r.status().is_success() => {
                                 let final_u = r.url().clone();
                                 let txt = r.text().await.unwrap_or_default();
-                                eprintln!(
-                                    "[media][loopback] prewarm material={material_id} -> live hls=true manifest_bytes={}",
-                                    txt.len()
+                                tracing::info!(
+                                    material_id,
+                                    manifest_bytes = txt.len(),
+                                    summary = %summarize_hls_manifest(&txt),
+                                    "prewarm fetched upstream HLS manifest"
                                 );
                                 if !txt.is_empty() {
                                     cache.put_hls_playlist(u.clone(), txt, final_u);
                                 }
                             }
                             Ok(r) => {
-                                eprintln!(
-                                    "[media][loopback] prewarm material={material_id} -> live hls=true manifest_status={}",
-                                    r.status().as_u16()
+                                tracing::warn!(
+                                    material_id,
+                                    status = r.status().as_u16(),
+                                    "prewarm upstream HLS manifest returned non-2xx"
                                 );
                             }
                             Err(err) => {
-                                eprintln!(
-                                    "[media][loopback] prewarm material={material_id} -> live hls=true manifest_err={err}"
+                                tracing::warn!(
+                                    material_id,
+                                    error = %err,
+                                    "prewarm upstream HLS manifest fetch failed"
                                 );
                             }
                         }
                     }
                 } else {
-                    eprintln!("[media][loopback] prewarm material={material_id} -> live hls=false");
+                    tracing::info!(material_id, "prewarm resolved to direct HTTP Range stream");
                 }
                 let body = serde_json::json!({ "ok": true, "hls": is_hls }).to_string();
                 write_simple_http(&mut stream, "200 OK", "application/json", body.as_bytes(), is_head).await;
             }
             Err((code, msg)) => {
+                tracing::warn!(material_id, code, error = %msg, "prewarm failed");
                 let status = if code == 404 { "404 Not Found" } else { "502 Bad Gateway" };
                 let body = serde_json::json!({ "ok": false, "error": msg }).to_string();
                 write_simple_http(&mut stream, status, "application/json", body.as_bytes(), is_head).await;
@@ -1129,39 +1273,50 @@ async fn handle_loopback_media_conn(
 
         if !bypass_cache {
             if let Some((path, mime, total_len)) = cache.stored(material_id) {
-                eprintln!(
-                    "[media][loopback] serve cached material={material_id} mime={mime} len={total_len} range={:?}",
-                    range_hdr
-                );
                 let local_resp = serve_local_file(&path, mime, total_len, parsed_range);
-            let status_code = local_resp.status().as_u16();
-            let status_str = if status_code == 206 {
-                "206 Partial Content"
-            } else if status_code == 416 {
-                "416 Range Not Satisfiable"
-            } else {
-                "200 OK"
-            };
-            let ct = local_resp
-                .headers()
-                .get(header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or(mime);
-            let cr_hdr = local_resp
-                .headers()
-                .get(header::CONTENT_RANGE)
-                .and_then(|v| v.to_str().ok())
-                .map(|v| format!("Content-Range: {v}\r\n"))
-                .unwrap_or_default();
-            let body = local_resp.body();
-            let hdr = format!(
-                "HTTP/1.1 {status_str}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{cr_hdr}Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-                let _ = stream.write_all(hdr.as_bytes()).await;
-                if !is_head && !body.is_empty() {
-                    let _ = stream.write_all(body).await;
+                let status_code = local_resp.status().as_u16();
+                let status_str = if status_code == 206 {
+                    "206 Partial Content"
+                } else if status_code == 416 {
+                    "416 Range Not Satisfiable"
+                } else {
+                    "200 OK"
+                };
+                let ct = local_resp
+                    .headers()
+                    .get(header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or(mime);
+                let cr_hdr = local_resp
+                    .headers()
+                    .get(header::CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok())
+                    .map(|v| format!("Content-Range: {v}\r\n"))
+                    .unwrap_or_default();
+                let body = local_resp.body();
+                tracing::info!(
+                    material_id,
+                    mime = ct,
+                    total_len,
+                    range = ?range_hdr,
+                    status = status_code,
+                    chunk_bytes = body.len(),
+                    "serving local cached media range"
+                );
+                let hdr = format!(
+                    "HTTP/1.1 {status_str}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{cr_hdr}Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                if let Err(err) = stream.write_all(hdr.as_bytes()).await {
+                    tracing::warn!(material_id, error = %err, "failed writing cached media header");
+                    return;
                 }
+                if !is_head && !body.is_empty() {
+                    if let Err(err) = stream.write_all(body).await {
+                        tracing::warn!(material_id, error = %err, "failed writing cached media body");
+                    }
+                }
+                finish_http_stream(&mut stream).await;
                 return;
             }
         }
@@ -1178,10 +1333,12 @@ async fn handle_loopback_media_conn(
         if is_hls_manifest_url(&upstream_str) {
             let kind_q = if prefer_video { "video" } else { "audio" };
             let loc = format!("{self_base}/hls/{material_id}/index.m3u8?kind={kind_q}");
+            tracing::info!(material_id, kind = kind_q, "redirecting /media/ to /hls/ manifest");
             let hdr = format!(
                 "HTTP/1.1 302 Found\r\nLocation: {loc}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             );
             let _ = stream.write_all(hdr.as_bytes()).await;
+            finish_http_stream(&mut stream).await;
             return;
         }
 
@@ -1216,7 +1373,7 @@ async fn handle_loopback_media_conn(
             Err(err) => {
                 cache.invalidate_resolved_stream(&cache_key);
                 let msg = format!("Media stream error: {err}");
-                eprintln!("[media][loopback] {msg}");
+                tracing::warn!(material_id, error = %err, "upstream Range request failed");
                 write_simple_http(&mut stream, "502 Bad Gateway", "text/plain; charset=utf-8", msg.as_bytes(), is_head).await;
                 return;
             }
@@ -1226,7 +1383,7 @@ async fn handle_loopback_media_conn(
         if !status.is_success() && status != reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
             cache.invalidate_resolved_stream(&cache_key);
             let msg = format!("Upstream answered HTTP {}", status.as_u16());
-            eprintln!("[media][loopback] {msg}");
+            tracing::warn!(material_id, status = status.as_u16(), "upstream Range request returned non-2xx");
             write_simple_http(&mut stream, "502 Bad Gateway", "text/plain; charset=utf-8", msg.as_bytes(), is_head).await;
             return;
         }
@@ -1281,6 +1438,14 @@ async fn handle_loopback_media_conn(
                 body.extend_from_slice(&chunk);
             }
         }
+        tracing::info!(
+            material_id,
+            status = status_str,
+            mime = %ct,
+            range = ?range_hdr,
+            bytes = body.len(),
+            "proxied live HTTP Range chunk"
+        );
         let hdr = format!(
             "HTTP/1.1 {status_str}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{cr}Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
             body.len()
@@ -1289,6 +1454,7 @@ async fn handle_loopback_media_conn(
         if !is_head && !body.is_empty() {
             let _ = stream.write_all(&body).await;
         }
+        finish_http_stream(&mut stream).await;
         return;
     }
 
@@ -1314,9 +1480,14 @@ async fn handle_loopback_media_conn(
             if attempt == 0 {
                 if let Some((cached_txt, cached_final)) = cache.get_hls_playlist(&upstream_str) {
                     let rewritten = rewrite_hls_playlist(&cached_txt, &cached_final, &self_base);
-                    eprintln!(
-                        "[media][loopback] hls manifest served (mem) material={material_id} bytes={}",
-                        rewritten.len()
+                    tracing::info!(
+                        material_id,
+                        method,
+                        range = ?range_hdr,
+                        raw_bytes = cached_txt.len(),
+                        rewritten_bytes = rewritten.len(),
+                        rewritten_summary = %summarize_hls_manifest(&rewritten),
+                        "serving HLS manifest from RAM cache"
                     );
                     write_simple_http(
                         &mut stream,
@@ -1347,9 +1518,14 @@ async fn handle_loopback_media_conn(
                         cache.put_hls_playlist(upstream_str.clone(), text.clone(), final_url.clone());
                     }
                     let rewritten = rewrite_hls_playlist(&text, &final_url, &self_base);
-                    eprintln!(
-                        "[media][loopback] hls manifest served (net) material={material_id} bytes={}",
-                        rewritten.len()
+                    tracing::info!(
+                        material_id,
+                        method,
+                        range = ?range_hdr,
+                        raw_bytes = text.len(),
+                        rewritten_bytes = rewritten.len(),
+                        rewritten_summary = %summarize_hls_manifest(&rewritten),
+                        "serving HLS manifest from upstream network"
                     );
                     write_simple_http(
                         &mut stream,
@@ -1362,18 +1538,23 @@ async fn handle_loopback_media_conn(
                     return;
                 }
                 Ok(resp) if attempt == 0 && matches!(resp.status().as_u16(), 401 | 403 | 404 | 410) => {
+                    tracing::warn!(
+                        material_id,
+                        status = resp.status().as_u16(),
+                        "HLS manifest upstream expired/rejected on attempt 0; refreshing stream URL"
+                    );
                     resolved = resolve_material_upstream_url(material_id, prefer_video_override, true, &store, &cache).await;
                     continue;
                 }
                 Ok(resp) => {
                     let msg = format!("HLS playlist answered HTTP {}", resp.status().as_u16());
-                    eprintln!("[media][loopback] {msg}");
+                    tracing::warn!(material_id, status = resp.status().as_u16(), "HLS playlist non-2xx");
                     write_simple_http(&mut stream, "502 Bad Gateway", "text/plain; charset=utf-8", msg.as_bytes(), is_head).await;
                     return;
                 }
                 Err(err) => {
                     let msg = format!("HLS playlist fetch error: {err}");
-                    eprintln!("[media][loopback] {msg}");
+                    tracing::warn!(material_id, error = %err, "HLS playlist fetch error");
                     write_simple_http(&mut stream, "502 Bad Gateway", "text/plain; charset=utf-8", msg.as_bytes(), is_head).await;
                     return;
                 }
@@ -1384,40 +1565,49 @@ async fn handle_loopback_media_conn(
 
     if let Some(leaf_raw) = subpath.strip_prefix("/hls-seg/") {
         static SEG_LOG_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let log_this_seg = SEG_LOG_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 8;
+        let seg_seq = SEG_LOG_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let log_info = seg_seq < 12;
         let Some(b64) = query_param(query, "u") else {
-            eprintln!("[media][loopback] hls-seg 400 missing u leaf={leaf_raw}");
+            tracing::warn!(leaf = leaf_raw, "hls-seg 400 missing u query param");
             write_simple_http(&mut stream, "400 Bad Request", "text/plain; charset=utf-8", b"Missing u", is_head).await;
             return;
         };
         let Ok(decoded_bytes) = URL_SAFE_NO_PAD.decode(b64) else {
-            eprintln!("[media][loopback] hls-seg 400 invalid base64 leaf={leaf_raw}");
+            tracing::warn!(leaf = leaf_raw, b64_len = b64.len(), "hls-seg 400 invalid base64");
             write_simple_http(&mut stream, "400 Bad Request", "text/plain; charset=utf-8", b"Invalid u", is_head).await;
             return;
         };
         let Ok(decoded_str) = String::from_utf8(decoded_bytes) else {
-            eprintln!("[media][loopback] hls-seg 400 invalid utf8 leaf={leaf_raw}");
+            tracing::warn!(leaf = leaf_raw, "hls-seg 400 invalid utf8");
             write_simple_http(&mut stream, "400 Bad Request", "text/plain; charset=utf-8", b"Invalid u", is_head).await;
             return;
         };
         let Ok(upstream_url) = assert_public_http_url(&decoded_str) else {
-            eprintln!("[media][loopback] hls-seg 403 invalid public url: {decoded_str}");
+            tracing::warn!(leaf = leaf_raw, "hls-seg 403 invalid public URL");
             write_simple_http(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"Forbidden", is_head).await;
             return;
         };
         if !upstream_url.host_str().is_some_and(is_allowed_hls_upstream_host) {
-            eprintln!(
-                "[media][loopback] hls-seg 403 disallowed host: {:?}",
-                upstream_url.host_str()
-            );
+            tracing::warn!(leaf = leaf_raw, host = ?upstream_url.host_str(), "hls-seg 403 disallowed host");
             write_simple_http(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"Forbidden host", is_head).await;
             return;
         }
-        if log_this_seg {
-            eprintln!(
-                "[media][loopback] hls-seg req method={method} leaf={leaf_raw} host={:?} range={:?}",
-                upstream_url.host_str(),
-                range_hdr
+        if log_info {
+            tracing::info!(
+                seq = seg_seq,
+                method,
+                leaf = leaf_raw,
+                host = ?upstream_url.host_str(),
+                range = ?range_hdr,
+                "hls-seg request started"
+            );
+        } else {
+            tracing::debug!(
+                seq = seg_seq,
+                method,
+                leaf = leaf_raw,
+                range = ?range_hdr,
+                "hls-seg request started"
             );
         }
 
@@ -1438,7 +1628,7 @@ async fn handle_loopback_media_conn(
             Ok(r) => r,
             Err(err) => {
                 let msg = format!("HLS segment fetch error: {err}");
-                eprintln!("[media][loopback] {msg}");
+                tracing::warn!(seq = seg_seq, leaf = leaf_raw, error = %err, "hls-seg upstream fetch failed");
                 write_simple_http(&mut stream, "502 Bad Gateway", "text/plain; charset=utf-8", msg.as_bytes(), is_head).await;
                 return;
             }
@@ -1447,7 +1637,7 @@ async fn handle_loopback_media_conn(
         let status = upstream_resp.status();
         if !status.is_success() {
             let msg = format!("HLS segment answered HTTP {}", status.as_u16());
-            eprintln!("[media][loopback] {msg}");
+            tracing::warn!(seq = seg_seq, leaf = leaf_raw, status = status.as_u16(), "hls-seg upstream non-2xx");
             write_simple_http(&mut stream, "502 Bad Gateway", "text/plain; charset=utf-8", msg.as_bytes(), is_head).await;
             return;
         }
@@ -1463,6 +1653,14 @@ async fn handle_loopback_media_conn(
             let final_url = upstream_resp.url().clone();
             let text = upstream_resp.text().await.unwrap_or_default();
             let rewritten = rewrite_hls_playlist(&text, &final_url, &self_base);
+            tracing::info!(
+                seq = seg_seq,
+                leaf = leaf_raw,
+                raw_bytes = text.len(),
+                rewritten_bytes = rewritten.len(),
+                summary = %summarize_hls_manifest(&rewritten),
+                "serving HLS sub-manifest"
+            );
             write_simple_http(
                 &mut stream,
                 "200 OK",
@@ -1496,23 +1694,52 @@ async fn handle_loopback_media_conn(
         };
 
         if let Some(content_len) = upstream_resp.content_length() {
-            if log_this_seg {
-                eprintln!(
-                    "[media][loopback] hls-seg ok leaf={leaf_raw} status={status_str} ct={ct} len={content_len}"
+            if log_info {
+                tracing::info!(
+                    seq = seg_seq,
+                    leaf = leaf_raw,
+                    status = status_str,
+                    mime = %ct,
+                    content_len,
+                    "hls-seg streaming response"
                 );
             }
             let hdr = format!(
                 "HTTP/1.1 {status_str}\r\nContent-Type: {ct}\r\nContent-Length: {content_len}\r\nAccept-Ranges: bytes\r\n{cr}Access-Control-Allow-Origin: *\r\nCache-Control: max-age=300\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
             );
-            if stream.write_all(hdr.as_bytes()).await.is_err() || is_head {
+            if let Err(err) = stream.write_all(hdr.as_bytes()).await {
+                tracing::warn!(seq = seg_seq, leaf = leaf_raw, error = %err, "hls-seg header write failed");
+                return;
+            }
+            if is_head {
+                finish_http_stream(&mut stream).await;
                 return;
             }
             let mut body_stream = upstream_resp.bytes_stream();
-            while let Some(Ok(chunk)) = body_stream.next().await {
-                if stream.write_all(&chunk).await.is_err() {
-                    break;
+            let mut written_total = 0u64;
+            while let Some(chunk_res) = body_stream.next().await {
+                match chunk_res {
+                    Ok(chunk) => {
+                        if let Err(err) = stream.write_all(&chunk).await {
+                            tracing::debug!(
+                                seq = seg_seq,
+                                leaf = leaf_raw,
+                                written_total,
+                                content_len,
+                                error = %err,
+                                "hls-seg client closed socket mid-stream"
+                            );
+                            break;
+                        }
+                        written_total += chunk.len() as u64;
+                    }
+                    Err(err) => {
+                        tracing::warn!(seq = seg_seq, leaf = leaf_raw, error = %err, "hls-seg upstream stream interrupted");
+                        break;
+                    }
                 }
             }
+            finish_http_stream(&mut stream).await;
         } else {
             let mut body = Vec::new();
             if !is_head {
@@ -1524,6 +1751,16 @@ async fn handle_loopback_media_conn(
                     body.extend_from_slice(&chunk);
                 }
             }
+            if log_info {
+                tracing::info!(
+                    seq = seg_seq,
+                    leaf = leaf_raw,
+                    status = status_str,
+                    mime = %ct,
+                    buffered_bytes = body.len(),
+                    "hls-seg buffered response"
+                );
+            }
             let hdr = format!(
                 "HTTP/1.1 {status_str}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{cr}Access-Control-Allow-Origin: *\r\nCache-Control: max-age=300\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
                 body.len()
@@ -1532,10 +1769,12 @@ async fn handle_loopback_media_conn(
             if !is_head && !body.is_empty() {
                 let _ = stream.write_all(&body).await;
             }
+            finish_http_stream(&mut stream).await;
         }
         return;
     }
 
+    tracing::warn!(method, subpath = %subpath, "loopback 404 unknown route");
     write_simple_http(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not found", is_head).await;
 }
 
@@ -1545,6 +1784,7 @@ pub fn start_loopback_media_server(
     is_connected: Arc<dyn Fn() -> bool + Send + Sync>,
 ) -> Option<String> {
     let (std_listeners, host_origin) = crate::youtube::bind_loopback_player_listeners()?;
+    tracing::info!(origin = %host_origin, listeners = std_listeners.len(), "loopback media server bound");
     let mut raw_tok = [0u8; 16];
     rand::thread_rng().fill_bytes(&mut raw_tok);
     let token = Arc::new(hex::encode(raw_tok));
@@ -1682,5 +1922,56 @@ mod tests {
         let (_, mime, len) = cached_media_info(tmp.path(), id).unwrap();
         assert_eq!(mime, "video/mp4");
         assert_eq!(len, valid_mp4.len() as u64);
+    }
+
+    #[tokio::test]
+    async fn streams_large_hls_manifest_over_loopback_without_truncation() {
+        let mut playlist = String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:5\n");
+        for i in 0..900 {
+            playlist.push_str("#EXTINF:5.005,\n");
+            playlist.push_str(&format!(
+                "http://127.0.0.1:55018/deadbeef/hls-seg/seg.ts?u={:01500}\n",
+                i
+            ));
+        }
+        playlist.push_str("#EXT-X-ENDLIST\n");
+        assert!(playlist.len() > 1_350_000);
+
+        let summary = summarize_hls_manifest(&playlist);
+        assert!(summary.contains("uris=900"));
+        assert!(summary.contains("endlist=true"));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let expected_body = playlist.clone();
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut req_buf = [0u8; 512];
+            let _ = stream.read(&mut req_buf).await;
+            write_simple_http(
+                &mut stream,
+                "200 OK",
+                "application/vnd.apple.mpegurl",
+                expected_body.as_bytes(),
+                false,
+            )
+            .await;
+        });
+
+        let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        client
+            .write_all(b"GET /hls/index.m3u8 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .await
+            .unwrap();
+        let mut received = Vec::new();
+        client.read_to_end(&mut received).await.unwrap();
+        server.await.unwrap();
+
+        let resp_str = String::from_utf8(received).unwrap();
+        let (hdr, body) = resp_str.split_once("\r\n\r\n").unwrap();
+        assert!(hdr.starts_with("HTTP/1.1 200 OK"));
+        assert_eq!(body.len(), playlist.len());
+        assert!(body.ends_with("#EXT-X-ENDLIST\n"));
     }
 }
