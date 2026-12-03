@@ -1383,25 +1383,42 @@ async fn handle_loopback_media_conn(
     }
 
     if let Some(leaf_raw) = subpath.strip_prefix("/hls-seg/") {
+        static SEG_LOG_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let log_this_seg = SEG_LOG_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 8;
         let Some(b64) = query_param(query, "u") else {
+            eprintln!("[media][loopback] hls-seg 400 missing u leaf={leaf_raw}");
             write_simple_http(&mut stream, "400 Bad Request", "text/plain; charset=utf-8", b"Missing u", is_head).await;
             return;
         };
         let Ok(decoded_bytes) = URL_SAFE_NO_PAD.decode(b64) else {
+            eprintln!("[media][loopback] hls-seg 400 invalid base64 leaf={leaf_raw}");
             write_simple_http(&mut stream, "400 Bad Request", "text/plain; charset=utf-8", b"Invalid u", is_head).await;
             return;
         };
         let Ok(decoded_str) = String::from_utf8(decoded_bytes) else {
+            eprintln!("[media][loopback] hls-seg 400 invalid utf8 leaf={leaf_raw}");
             write_simple_http(&mut stream, "400 Bad Request", "text/plain; charset=utf-8", b"Invalid u", is_head).await;
             return;
         };
         let Ok(upstream_url) = assert_public_http_url(&decoded_str) else {
+            eprintln!("[media][loopback] hls-seg 403 invalid public url: {decoded_str}");
             write_simple_http(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"Forbidden", is_head).await;
             return;
         };
         if !upstream_url.host_str().is_some_and(is_allowed_hls_upstream_host) {
+            eprintln!(
+                "[media][loopback] hls-seg 403 disallowed host: {:?}",
+                upstream_url.host_str()
+            );
             write_simple_http(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"Forbidden host", is_head).await;
             return;
+        }
+        if log_this_seg {
+            eprintln!(
+                "[media][loopback] hls-seg req method={method} leaf={leaf_raw} host={:?} range={:?}",
+                upstream_url.host_str(),
+                range_hdr
+            );
         }
 
         let is_sub_manifest = leaf_raw.to_ascii_lowercase().ends_with(".m3u8")
@@ -1479,6 +1496,11 @@ async fn handle_loopback_media_conn(
         };
 
         if let Some(content_len) = upstream_resp.content_length() {
+            if log_this_seg {
+                eprintln!(
+                    "[media][loopback] hls-seg ok leaf={leaf_raw} status={status_str} ct={ct} len={content_len}"
+                );
+            }
             let hdr = format!(
                 "HTTP/1.1 {status_str}\r\nContent-Type: {ct}\r\nContent-Length: {content_len}\r\nAccept-Ranges: bytes\r\n{cr}Access-Control-Allow-Origin: *\r\nCache-Control: max-age=300\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
             );

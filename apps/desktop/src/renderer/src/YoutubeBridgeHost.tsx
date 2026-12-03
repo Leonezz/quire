@@ -178,8 +178,7 @@ export function YoutubeBridgeHost() {
       (playback.videoOpen || playback.playing),
   );
   const shouldDock = Boolean(
-    isVideoActive &&
-      playback.materialId &&
+    playback.materialId &&
       playback.mountedReaderId === playback.materialId &&
       playback.videoSlotMaterialId === playback.materialId &&
       playback.videoSlotElement,
@@ -233,12 +232,6 @@ export function YoutubeBridgeHost() {
 
     if (useDirectVideo && isYoutubeVideoLoaded) {
       mediaStore.bindExternalController({
-        unlockGesture: () => {
-          const el = videoRef.current;
-          if (el && el.paused) {
-            void el.play().catch(() => undefined);
-          }
-        },
         play: () => {
           attemptVideoPlay(videoRef.current, true);
         },
@@ -323,8 +316,8 @@ export function YoutubeBridgeHost() {
     };
   }, [attemptVideoPlay, isVideoActive, isYoutubeVideoLoaded, playback.cachedVideo, playback.provider, playback.videoId, settingsLoaded, useDirectVideo]);
 
-  const keepWarmVideoNode = !isPreview && settingsLoaded && isYoutubeVideoLoaded && useDirectVideo;
-  const hasActiveStage = Boolean((isVideoActive || keepWarmVideoNode) && playback.materialId && settingsLoaded);
+  const keepWarmHost = !isPreview && settingsLoaded && isYoutubeVideoLoaded;
+  const hasActiveStage = Boolean((isVideoActive || keepWarmHost) && playback.materialId && settingsLoaded);
 
   useLayoutEffect(() => {
     if (!portalHost) return;
@@ -340,10 +333,10 @@ export function YoutubeBridgeHost() {
       reparentingRef.current = false;
       const v = videoRef.current;
       if (v && mediaStore.getState().playing && v.paused) {
-        void v.play().catch(() => undefined);
+        attemptVideoPlay(v, true);
       }
     }
-  }, [hasActiveStage, playback.videoSlotElement, portalHost, shouldDock]);
+  }, [attemptVideoPlay, hasActiveStage, playback.videoSlotElement, portalHost, shouldDock]);
 
   const triggerCacheDownload = (materialId: string, forceClean = false) => {
     setCachingFallback(true);
@@ -417,84 +410,85 @@ export function YoutubeBridgeHost() {
     </div>
   ) : useDirectVideo ? (
     <div className="absolute inset-0 h-full w-full bg-[#0b0c0f]">
-      <video
-        key="quire-direct-video"
-        ref={bindVideoRef}
-        src={effectiveVideoSrc}
-        controls={playback.videoNativeControls}
-        data-custom-chrome={playback.videoNativeControls ? undefined : "true"}
-        playsInline
-        preload="auto"
-        onLoadStart={() => {
-          if (mediaStore.getState().playing) setVideoBuffering(true);
-        }}
-        onWaiting={() => {
-          if (mediaStore.getState().playing) setVideoBuffering(true);
-        }}
-        onCanPlay={(e) => {
-          setVideoBuffering(false);
-          if (mediaStore.getState().playing && e.currentTarget.paused) {
-            attemptVideoPlay(e.currentTarget, true);
-          }
-        }}
-        onPlaying={() => {
-          setVideoBuffering(false);
-          mediaStore.reportExternalState(true, false);
-        }}
-        onLoadedMetadata={(e) => {
-          setCacheError(undefined);
-          const snap = mediaStore.getState();
-          if (snap.positionSec > 0) {
-            try {
-              e.currentTarget.currentTime = snap.positionSec;
-            } catch {
-              // Ignore before seekable range settles
+      {effectiveVideoSrc ? (
+        <video
+          key={effectiveVideoSrc}
+          ref={bindVideoRef}
+          src={effectiveVideoSrc}
+          controls={playback.videoNativeControls}
+          data-custom-chrome={playback.videoNativeControls ? undefined : "true"}
+          playsInline
+          autoPlay={playback.playing}
+          onLoadStart={() => {
+            if (mediaStore.getState().playing) setVideoBuffering(true);
+          }}
+          onWaiting={() => {
+            if (mediaStore.getState().playing) setVideoBuffering(true);
+          }}
+          onCanPlay={(e) => {
+            setVideoBuffering(false);
+            if (mediaStore.getState().playing && e.currentTarget.paused) {
+              attemptVideoPlay(e.currentTarget, true);
             }
-          }
-          e.currentTarget.playbackRate = snap.playbackSpeed;
-          if (snap.playing) attemptVideoPlay(e.currentTarget, true);
-        }}
-        onTimeUpdate={(e) => {
-          if (!e.currentTarget.paused) setVideoBuffering(false);
-          mediaStore.reportExternalProgress(e.currentTarget.currentTime, e.currentTarget.duration);
-        }}
-        onPlay={() => mediaStore.reportExternalState(true, false)}
-        onPause={(e) => {
-          if (reparentingRef.current || e.currentTarget.readyState === 0) return;
-          setVideoBuffering(false);
-          mediaStore.reportExternalState(false, false);
-        }}
-        onEnded={() => {
-          setVideoBuffering(false);
-          mediaStore.reportExternalState(false, true);
-        }}
-        onError={(e) => {
-          if (!effectiveVideoSrc) return;
-          setVideoBuffering(false);
-          const id = playback.materialId;
-          if (!id) return;
-          const mediaErr = e.currentTarget.error;
-          const errDetail = `code=${mediaErr?.code ?? "?"} msg=${mediaErr?.message || "none"} src=${effectiveVideoSrc}`;
-          if (mediaBase) {
-            void fetch(`${mediaBase}/diag?err=${encodeURIComponent(errDetail)}`).catch(() => undefined);
-          }
-          if (playback.cachedVideo && !bypassCache) {
-            void read.removeMediaCache(id).catch(() => undefined);
-            setBypassCache(true);
-            return;
-          }
-          if (autoCacheAttemptedRef.current !== id) {
-            autoCacheAttemptedRef.current = id;
-            triggerCacheDownload(id, true);
-            return;
-          }
-          if (!cachingFallback) {
-            setCacheError(`Video playback failed (${mediaErr?.message || `MediaError ${mediaErr?.code ?? ""}`}).`);
+          }}
+          onPlaying={() => {
+            setVideoBuffering(false);
+            mediaStore.reportExternalState(true, false);
+          }}
+          onLoadedMetadata={(e) => {
+            setCacheError(undefined);
+            const snap = mediaStore.getState();
+            if (snap.positionSec > 0) {
+              try {
+                e.currentTarget.currentTime = snap.positionSec;
+              } catch {
+                // Ignore before seekable range settles
+              }
+            }
+            e.currentTarget.playbackRate = snap.playbackSpeed;
+            if (snap.playing) attemptVideoPlay(e.currentTarget, true);
+          }}
+          onTimeUpdate={(e) => {
+            if (!e.currentTarget.paused) setVideoBuffering(false);
+            mediaStore.reportExternalProgress(e.currentTarget.currentTime, e.currentTarget.duration);
+          }}
+          onPlay={() => mediaStore.reportExternalState(true, false)}
+          onPause={(e) => {
+            if (reparentingRef.current || e.currentTarget.readyState === 0) return;
+            setVideoBuffering(false);
             mediaStore.reportExternalState(false, false);
-          }
-        }}
-        className="absolute inset-0 h-full w-full object-contain"
-      />
+          }}
+          onEnded={() => {
+            setVideoBuffering(false);
+            mediaStore.reportExternalState(false, true);
+          }}
+          onError={(e) => {
+            setVideoBuffering(false);
+            const id = playback.materialId;
+            if (!id) return;
+            const mediaErr = e.currentTarget.error;
+            const errDetail = `code=${mediaErr?.code ?? "?"} msg=${mediaErr?.message || "none"} src=${effectiveVideoSrc}`;
+            if (mediaBase) {
+              void fetch(`${mediaBase}/diag?err=${encodeURIComponent(errDetail)}`).catch(() => undefined);
+            }
+            if (playback.cachedVideo && !bypassCache) {
+              void read.removeMediaCache(id).catch(() => undefined);
+              setBypassCache(true);
+              return;
+            }
+            if (autoCacheAttemptedRef.current !== id) {
+              autoCacheAttemptedRef.current = id;
+              triggerCacheDownload(id, true);
+              return;
+            }
+            if (!cachingFallback) {
+              setCacheError(`Video playback failed (${mediaErr?.message || `MediaError ${mediaErr?.code ?? ""}`}).`);
+              mediaStore.reportExternalState(false, false);
+            }
+          }}
+          className="absolute inset-0 h-full w-full object-contain"
+        />
+      ) : null}
       {showLoadingSpinner ? (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/35 text-[12px] text-white/80 select-none">
           <span
