@@ -4,7 +4,6 @@ use std::collections::HashMap;
 pub const IMAGE_SCHEME: &str = "quire-image";
 pub const ARTIFACT_SCHEME: &str = "quire-artifact";
 pub const MEDIA_SCHEME: &str = "quire-media";
-pub const PLAYER_SCHEME: &str = "quire-player";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -826,8 +825,6 @@ pub struct Settings {
     pub remove_cached_media_after_finish: bool,
     #[serde(default)]
     pub youtube_connected: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub youtube_player_base_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

@@ -293,7 +293,6 @@ pub struct SettingsStore {
     home: String,
     encryptor: Arc<dyn SecretEncryptor>,
     current: Mutex<StoredSettings>,
-    youtube_player_base_url: Mutex<Option<String>>,
 }
 
 impl SettingsStore {
@@ -313,14 +312,7 @@ impl SettingsStore {
             home: home_str,
             encryptor,
             current: Mutex::new(loaded),
-            youtube_player_base_url: Mutex::new(None),
         })
-    }
-
-    pub fn set_youtube_player_base_url(&self, url: String) {
-        if let Ok(mut slot) = self.youtube_player_base_url.lock() {
-            *slot = Some(url);
-        }
     }
 
     fn load_file(path: &Path, home: &str) -> Result<StoredSettings, String> {
@@ -498,11 +490,6 @@ impl SettingsStore {
             local_whisper_model: cur.local_whisper_model,
             remove_cached_media_after_finish: cur.remove_cached_media_after_finish,
             youtube_connected: cur.youtube_cookies_encrypted.is_some(),
-            youtube_player_base_url: self
-                .youtube_player_base_url
-                .lock()
-                .ok()
-                .and_then(|g| g.clone()),
         }
     }
 

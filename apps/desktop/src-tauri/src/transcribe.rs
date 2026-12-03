@@ -1338,6 +1338,7 @@ pub struct TranscriptionService {
     media_cache: MediaCache,
     normalizer: Arc<dyn Normalizer>,
     settings: Arc<SettingsStore>,
+    youtube_cookies: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     http: reqwest::Client,
     jobs: Arc<Mutex<HashMap<String, ActiveJob>>>,
     on_event: Arc<dyn Fn(TranscribeEvent) + Send + Sync>,
@@ -1364,11 +1365,20 @@ impl TranscriptionService {
             media_cache,
             normalizer,
             settings,
+            youtube_cookies: Arc::new(|| None),
             http,
             jobs: Arc::new(Mutex::new(HashMap::new())),
             on_event,
             on_library_changed,
         }
+    }
+
+    pub fn with_youtube_cookies(
+        mut self,
+        provider: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    ) -> Self {
+        self.youtube_cookies = provider;
+        self
     }
 
     pub fn list_jobs(&self) -> Vec<TranscribeJobSnapshot> {
@@ -1498,7 +1508,7 @@ impl TranscriptionService {
                     .clone()
                     .or_else(|| crate::youtube::parse_youtube_video_id(&media.stream_url))
                     .ok_or_else(|| "Missing YouTube video id.".to_string())?;
-                let yt_cookies = self.media_cache.youtube_cookies_json();
+                let yt_cookies = (self.youtube_cookies)();
                 let stem = format!("src-{material_id}-{job_id}");
                 let (downloaded_path, _) = crate::youtube::download_ytdlp_media(
                     &vid,

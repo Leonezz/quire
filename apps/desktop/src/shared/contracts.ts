@@ -68,6 +68,37 @@ export interface AsrConnectionTestResult {
   model: string;
 }
 
+export interface YoutubeStageBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface YoutubeStageSyncInput {
+  videoId?: string;
+  bounds?: YoutubeStageBounds;
+  visible: boolean;
+  startSec?: number;
+  playbackRate?: number;
+  autoplay?: boolean;
+}
+
+export type YoutubeStageCommand = "play" | "pause" | "seek" | "rate" | "stop";
+
+export interface YoutubeStageTelemetry {
+  seq?: number;
+  event: string;
+  videoId?: string;
+  playing?: boolean;
+  ended?: boolean;
+  currentTime?: number;
+  duration?: number;
+  playbackRate?: number;
+  adShowing?: boolean;
+  error?: string;
+}
+
 export interface ReadApiMedia {
   getMediaState: (materialId: string) => Promise<MediaState | undefined>;
   saveMediaState: (state: Omit<MediaState, "updatedAt"> & { updatedAt?: string }) => Promise<void>;
@@ -85,6 +116,9 @@ export interface ReadApiMedia {
   testAsrConnection: () => Promise<AsrConnectionTestResult>;
   signInYoutube: () => Promise<Settings>;
   signOutYoutube: () => Promise<Settings>;
+  youtubeStageSync: (input: YoutubeStageSyncInput) => Promise<void>;
+  youtubeStageCommand: (cmd: YoutubeStageCommand, value?: number) => Promise<void>;
+  onYoutubeStageState: (listener: (state: YoutubeStageTelemetry) => void) => () => void;
 }
 
 export interface MediaInfo {
@@ -233,8 +267,6 @@ export interface CorpusImportResult {
 export const IMAGE_SCHEME = "quire-image";
 /** The scheme companion audio/video streams from, proxied with Range support by main. */
 export const MEDIA_SCHEME = "quire-media";
-/** The scheme sandboxed companion video embeds run under (`quire-player://youtube/<videoId>`). */
-export const PLAYER_SCHEME = "quire-player";
 
 export interface ReadApi extends ReadApiM1, ReadApiM2, ReadApiM3, ReadApiViews, ReadApiUpdates, ReadApiFeedback, ReadApiMedia {
   version: string;
@@ -648,12 +680,10 @@ export interface Settings {
   removeCachedMediaAfterFinish?: boolean;
   /** Whether a YouTube session is stored encrypted in the system Keychain for captions, storyboards, and yt-dlp audio extraction. */
   youtubeConnected?: boolean;
-  /** Loopback HTTP base URL (`http://localhost:<port>`) serving the YouTube IFrame bridge with a valid HTTP Referer. */
-  youtubePlayerBaseUrl?: string;
 }
 
 /** What updateSettings accepts: every editable field, plus the write-only keys ("" removes them). */
-export type SettingsPatch = Partial<Omit<Settings, "dataDirectory" | "typesafeApiKeySet" | "asrApiKeySet" | "youtubeConnected" | "youtubePlayerBaseUrl">> & {
+export type SettingsPatch = Partial<Omit<Settings, "dataDirectory" | "typesafeApiKeySet" | "asrApiKeySet" | "youtubeConnected">> & {
   typesafeApiKey?: string;
   asrApiKey?: string;
 };

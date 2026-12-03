@@ -60,6 +60,16 @@ const VIDEO_SPLIT_MIN = 340;
 const VIDEO_SPLIT_MAX = 780;
 const PIP_ASPECT = 16 / 9;
 const PIP_MARGIN = 12;
+const PIP_CHROME_FRAME = 6;
+const PIP_CHROME_EXTRA = 34;
+
+function pipHeightForWidth(width: number): number {
+  return Math.round(Math.max(16, width - PIP_CHROME_FRAME) / PIP_ASPECT) + PIP_CHROME_EXTRA;
+}
+
+function pipWidthForHeight(height: number): number {
+  return Math.round(Math.max(16, height - PIP_CHROME_EXTRA) * PIP_ASPECT) + PIP_CHROME_FRAME;
+}
 
 const RESIZE_CURSORS: Record<VideoResizeHandle, string> = {
   n: "ns-resize",
@@ -564,7 +574,8 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     return undefined;
   }, [content.markdown, content.plain, content.view, material.media?.chapters]);
   const mediaChapter = activeChapterOf(effectiveChapters, mediaPosition)?.title;
-  const cacheState: MediaCacheBadgeState | undefined = hasMedia
+  const canCacheOffline = hasMedia && material.media?.provider !== "youtube";
+  const cacheState: MediaCacheBadgeState | undefined = canCacheOffline
     ? playback.cacheProgress?.materialId === material.id && playback.cacheProgress.phase === "downloading"
       ? {
           status: "downloading",
@@ -577,7 +588,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
         : { status: "none" }
     : undefined;
   const toggleMediaCache = useCallback(() => {
-    if (!material.media) return;
+    if (!material.media || material.media.provider === "youtube") return;
     const op = (material.media.cachedBytes ?? 0) > 0
       ? read.removeMediaCache(material.id)
       : read.downloadMediaCache(material.id);
@@ -599,7 +610,6 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const [scrolledPastInline, setScrolledPastInline] = useState(false);
   const [pipPinned, setPipPinned] = useState(false);
   const [pipDismissed, setPipDismissed] = useState(false);
-  const [pipPassthrough, setPipPassthrough] = useState(false);
   const [interactingCursor, setInteractingCursor] = useState<string | undefined>(undefined);
   const [posterSrc, setPosterSrc] = useState<string | undefined>(undefined);
   scrolledPastRef.current = scrolledPastInline;
@@ -610,7 +620,6 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     setScrolledPastInline(false);
     setPipPinned(false);
     setPipDismissed(false);
-    setPipPassthrough(false);
     setInteractingCursor(undefined);
   }, [material.id]);
 
@@ -665,7 +674,6 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
 
   useEffect(() => {
     if (!isCurrentMedia || !isVideo) return;
-    const nativeCtrls = !(stageMode === "pip" && !pipPassthrough);
     videoStageLog.info("stageMode updated", {
       materialId: material.id,
       stageMode,
@@ -673,10 +681,9 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       videoOpen,
       wantsPip,
       pipDismissed,
-      nativeCtrls,
     });
-    mediaStore.setVideoNativeControls(nativeCtrls);
-  }, [inlineHeroState, isCurrentMedia, isVideo, material.id, pipDismissed, pipPassthrough, stageMode, videoOpen, wantsPip]);
+    mediaStore.setVideoNativeControls(true);
+  }, [inlineHeroState, isCurrentMedia, isVideo, material.id, pipDismissed, stageMode, videoOpen, wantsPip]);
 
   const computePipRect = useCallback(
     (areaRect: DOMRect, pageRect: DOMRect, geo = pipGeometry) => {
@@ -684,10 +691,10 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       const areaH = areaRect.height > 0 ? areaRect.height : 720;
       const maxFitW = Math.max(
         PIP_MIN_WIDTH,
-        Math.min(PIP_MAX_WIDTH, areaW - PIP_MARGIN * 2, (areaH - PIP_MARGIN * 2) * PIP_ASPECT),
+        Math.min(PIP_MAX_WIDTH, areaW - PIP_MARGIN * 2, pipWidthForHeight(areaH - PIP_MARGIN * 2)),
       );
       const width = Math.round(Math.min(maxFitW, Math.max(PIP_MIN_WIDTH, geo.width)));
-      const height = Math.round(width / PIP_ASPECT);
+      const height = pipHeightForWidth(width);
       const freeW = Math.max(0, areaW - width - PIP_MARGIN * 2);
       const freeH = Math.max(0, areaH - height - PIP_MARGIN * 2);
 
@@ -833,10 +840,10 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       const factor = Math.exp(-ev.deltaY * 0.008);
       const maxFitW = Math.max(
         PIP_MIN_WIDTH,
-        Math.min(PIP_MAX_WIDTH, cur.areaW - PIP_MARGIN * 2, (cur.areaH - PIP_MARGIN * 2) * PIP_ASPECT),
+        Math.min(PIP_MAX_WIDTH, cur.areaW - PIP_MARGIN * 2, pipWidthForHeight(cur.areaH - PIP_MARGIN * 2)),
       );
       const nextW = Math.round(Math.min(maxFitW, Math.max(PIP_MIN_WIDTH, cur.width * factor)));
-      const nextH = Math.round(nextW / PIP_ASPECT);
+      const nextH = pipHeightForWidth(nextW);
       const freeW = Math.max(0, cur.areaW - nextW - PIP_MARGIN * 2);
       const freeH = Math.max(0, cur.areaH - nextH - PIP_MARGIN * 2);
       const nextLeft = Math.min(PIP_MARGIN + freeW, Math.max(PIP_MARGIN, centerX - nextW / 2));
@@ -858,6 +865,11 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       const stageEl = stageContainerRef.current;
       const areaEl = bodyAreaRef.current;
       if (!stageEl || !areaEl) return;
+      try {
+        (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
+      } catch {
+        // Synthetic pointer events in tests may not have an active pointerId
+      }
 
       const areaRect = areaEl.getBoundingClientRect();
       const pageRect = viewportRef.current?.getBoundingClientRect() ?? areaRect;
@@ -918,6 +930,11 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       const stageEl = stageContainerRef.current;
       const areaEl = bodyAreaRef.current;
       if (!stageEl || !areaEl) return;
+      try {
+        (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
+      } catch {
+        // Synthetic pointer events in tests may not have an active pointerId
+      }
 
       const areaRect = areaEl.getBoundingClientRect();
       const pageRect = viewportRef.current?.getBoundingClientRect() ?? areaRect;
@@ -953,21 +970,21 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
         let rawW = startW;
         if (handle === "e") rawW = startW + dx;
         else if (handle === "w") rawW = startW - dx;
-        else if (handle === "s") rawW = (startH + dy) * PIP_ASPECT;
-        else if (handle === "n") rawW = (startH - dy) * PIP_ASPECT;
+        else if (handle === "s") rawW = pipWidthForHeight(startH + dy);
+        else if (handle === "n") rawW = pipWidthForHeight(startH - dy);
         else if (handle === "se") rawW = startW + (Math.abs(dx) >= Math.abs(dy) * PIP_ASPECT ? dx : dy * PIP_ASPECT);
         else if (handle === "sw") rawW = startW + (Math.abs(dx) >= Math.abs(dy) * PIP_ASPECT ? -dx : dy * PIP_ASPECT);
         else if (handle === "ne") rawW = startW + (Math.abs(dx) >= Math.abs(dy) * PIP_ASPECT ? dx : -dy * PIP_ASPECT);
         else if (handle === "nw") rawW = startW + (Math.abs(dx) >= Math.abs(dy) * PIP_ASPECT ? -dx : -dy * PIP_ASPECT);
 
-        let maxAllowed = Math.min(PIP_MAX_WIDTH, areaW - PIP_MARGIN * 2, (areaH - PIP_MARGIN * 2) * PIP_ASPECT);
+        let maxAllowed = Math.min(PIP_MAX_WIDTH, areaW - PIP_MARGIN * 2, pipWidthForHeight(areaH - PIP_MARGIN * 2));
         if (handle.includes("w")) maxAllowed = Math.min(maxAllowed, startRight - PIP_MARGIN);
         if (handle.includes("e")) maxAllowed = Math.min(maxAllowed, areaW - PIP_MARGIN - startLeft);
-        if (handle.includes("n")) maxAllowed = Math.min(maxAllowed, (startBottom - PIP_MARGIN) * PIP_ASPECT);
-        if (handle.includes("s")) maxAllowed = Math.min(maxAllowed, (areaH - PIP_MARGIN - startTop) * PIP_ASPECT);
+        if (handle.includes("n")) maxAllowed = Math.min(maxAllowed, pipWidthForHeight(startBottom - PIP_MARGIN));
+        if (handle.includes("s")) maxAllowed = Math.min(maxAllowed, pipWidthForHeight(areaH - PIP_MARGIN - startTop));
 
         const nextW = Math.round(Math.min(Math.max(PIP_MIN_WIDTH, maxAllowed), Math.max(PIP_MIN_WIDTH, rawW)));
-        const nextH = Math.round(nextW / PIP_ASPECT);
+        const nextH = pipHeightForWidth(nextW);
 
         let nextLeft = startLeft;
         let nextTop = startTop;
@@ -995,7 +1012,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
         window.removeEventListener("pointercancel", onEnd);
         pipInteractingRef.current = false;
         setInteractingCursor(undefined);
-        const lastH = Math.round(lastW / PIP_ASPECT);
+        const lastH = pipHeightForWidth(lastW);
         const freeW = Math.max(0, areaW - lastW - PIP_MARGIN * 2);
         const freeH = Math.max(0, areaH - lastH - PIP_MARGIN * 2);
         mediaStore.setPipGeometry({
@@ -1258,7 +1275,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
               onJumpToCurrent={transcriptContent?.timeAnchors?.length ? jumpToCurrentMedia : undefined}
               onToggleVideo={isVideo ? toggleVideoSurface : undefined}
               onToggleVideoSplit={isVideo ? toggleSplitVideo : undefined}
-              onToggleCache={toggleMediaCache}
+              onToggleCache={canCacheOffline ? toggleMediaCache : undefined}
             />
           </div>
         ) : null}
@@ -1309,18 +1326,12 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
           slotId={VIDEO_DOCK_SLOT_ID}
           mode={stageMode}
           title={mediaChapter ?? material.title}
-          playing={isCurrentMedia && playback.playing}
           pipZoomed={pipGeometry.width >= 420}
           pipPinned={pipPinned}
-          pipPassthrough={pipPassthrough}
           interactingCursor={interactingCursor}
           onPipDragStart={handlePipDragStart}
           onPipResizeStart={handlePipResizeStart}
-          onPipPointerLeave={() => setPipPassthrough(false)}
-          onTogglePlay={() => void mediaStore.togglePlay(material)}
-          onSkip={(delta) => mediaStore.skip(delta, material)}
           onTogglePipZoom={() => mediaStore.togglePipZoom()}
-          onTogglePipPassthrough={() => setPipPassthrough((v) => !v)}
           onToggleSplit={toggleSplitVideo}
           onPinPip={() => { setPipDismissed(false); setPipPinned(true); }}
           onUnpinPip={() => setPipPinned(false)}

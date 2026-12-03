@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   Slider,
   SliderThumb,
@@ -17,7 +18,6 @@ import {
   Play,
   RotateCcw,
   RotateCw,
-  SlidersHorizontal,
   X,
 } from "lucide-react";
 import { Button } from "./Button";
@@ -101,9 +101,11 @@ export function CompanionPlayer({
   onToggleCache,
   className,
 }: CompanionPlayerProps) {
+  const [scrubPos, setScrubPos] = useState<number | null>(null);
   const maxSec = Math.max(1, Math.ceil(durationSec || positionSec || 1));
   const clampedPos = Math.min(maxSec, Math.max(0, Math.floor(positionSec)));
-  const fillPercent = Math.min(100, Math.max(0, (clampedPos / maxSec) * 100));
+  const effectivePos = scrubPos !== null ? Math.min(maxSec, Math.max(0, Math.floor(scrubPos))) : clampedPos;
+  const fillPercent = Math.min(100, Math.max(0, (effectivePos / maxSec) * 100));
   const speedItems = PLAYBACK_SPEEDS.map((s) => ({ id: String(s), speed: s, label: `${s}×` }));
 
   return (
@@ -161,7 +163,7 @@ export function CompanionPlayer({
         </Button>
 
         <span className="min-w-[88px] px-1 text-center text-[12px] font-medium tabular-nums text-label-2">
-          {formatMediaClock(clampedPos)}
+          {formatMediaClock(effectivePos)}
           <span className="text-label-3"> / {durationSec > 0 ? formatMediaClock(durationSec) : "--:--"}</span>
         </span>
 
@@ -170,8 +172,13 @@ export function CompanionPlayer({
           minValue={0}
           maxValue={maxSec}
           step={1}
-          value={clampedPos}
-          onChange={(val) => onSeek(typeof val === "number" ? val : val[0] ?? 0)}
+          value={effectivePos}
+          onChange={(val) => setScrubPos(typeof val === "number" ? val : val[0] ?? 0)}
+          onChangeEnd={(val) => {
+            const target = typeof val === "number" ? val : val[0] ?? 0;
+            setScrubPos(null);
+            onSeek(target);
+          }}
           className="flex min-w-[96px] flex-1 items-center px-1.5"
         >
           <SliderTrack className="relative h-5 w-full cursor-pointer">
@@ -704,18 +711,12 @@ export interface VideoStageChromeProps {
   slotId: string;
   mode: VideoStageDisplayMode;
   title?: string | undefined;
-  playing?: boolean | undefined;
   pipZoomed?: boolean | undefined;
   pipPinned?: boolean | undefined;
-  pipPassthrough?: boolean | undefined;
   interactingCursor?: string | undefined;
   onPipDragStart?: ((event: React.PointerEvent<HTMLDivElement>) => void) | undefined;
   onPipResizeStart?: ((handle: VideoResizeHandle, event: React.PointerEvent<HTMLDivElement>) => void) | undefined;
-  onPipPointerLeave?: (() => void) | undefined;
-  onTogglePlay?: (() => void) | undefined;
-  onSkip?: ((deltaSeconds: number) => void) | undefined;
   onTogglePipZoom: () => void;
-  onTogglePipPassthrough?: (() => void) | undefined;
   onToggleSplit: () => void;
   onPinPip?: (() => void) | undefined;
   onUnpinPip?: (() => void) | undefined;
@@ -723,24 +724,21 @@ export interface VideoStageChromeProps {
 }
 
 const RESIZE_HANDLES: ReadonlyArray<{ handle: VideoResizeHandle; label: string; className: string }> = [
-  { handle: "n", label: "Resize top edge", className: "inset-x-3.5 top-0 h-2 cursor-ns-resize" },
-  { handle: "s", label: "Resize bottom edge", className: "inset-x-3.5 bottom-0 h-2 cursor-ns-resize" },
-  { handle: "w", label: "Resize left edge", className: "inset-y-3.5 left-0 w-2 cursor-ew-resize" },
-  { handle: "e", label: "Resize right edge", className: "inset-y-3.5 right-0 w-2 cursor-ew-resize" },
-  { handle: "nw", label: "Resize top-left corner", className: "left-0 top-0 size-3.5 cursor-nwse-resize" },
-  { handle: "ne", label: "Resize top-right corner", className: "right-0 top-0 size-3.5 cursor-nesw-resize" },
-  { handle: "sw", label: "Resize bottom-left corner", className: "bottom-0 left-0 size-3.5 cursor-nesw-resize" },
-  { handle: "se", label: "Resize bottom-right corner", className: "bottom-0 right-0 size-3.5 cursor-nwse-resize" },
+  { handle: "n", label: "Resize top edge", className: "inset-x-3 top-0 h-1.5 cursor-ns-resize" },
+  { handle: "s", label: "Resize bottom edge", className: "inset-x-3 bottom-0 h-1.5 cursor-ns-resize" },
+  { handle: "w", label: "Resize left edge", className: "inset-y-3 left-0 w-1.5 cursor-ew-resize" },
+  { handle: "e", label: "Resize right edge", className: "inset-y-3 right-0 w-1.5 cursor-ew-resize" },
+  { handle: "nw", label: "Resize top-left corner", className: "left-0 top-0 size-3 cursor-nwse-resize" },
+  { handle: "ne", label: "Resize top-right corner", className: "right-0 top-0 size-3 cursor-nesw-resize" },
+  { handle: "sw", label: "Resize bottom-left corner", className: "bottom-0 left-0 size-3 cursor-nesw-resize" },
+  { handle: "se", label: "Resize bottom-right corner", className: "bottom-0 right-0 size-3 cursor-nwse-resize" },
 ];
 
 /**
- * Single immutable DOM host for the live `<video>` / YouTube `<iframe>` inside `ReaderView`.
- * Keeps `<div key="slot" id={slotId}>` as child #0 across `hidden`, `inline`, `pip`, and `split`
- * modes so WebKit never detaches or reloads the underlying iframe.
- *
- * In `pip` mode, renders a frameless 16:9 floating window: drag from anywhere on the surface to
- * park at any free coordinate, hover to reveal playback and layout controls, and drag any edge or
- * corner to scale smoothly while preserving 16:9 aspect ratio.
+ * Single immutable DOM host for the companion video stage inside `ReaderView`.
+ * Places window chrome (drag bar, layout toggles, perimeter resize handles) cleanly OUTSIDE
+ * `<div key="slot" id={slotId}>` so a native child `WKWebView` docked to `slotId` never
+ * occludes HTML controls and HTML controls never overlap YouTube's native player UI.
  */
 export function VideoStageChrome({
   containerRef,
@@ -748,18 +746,12 @@ export function VideoStageChrome({
   slotId,
   mode,
   title,
-  playing = false,
   pipZoomed = false,
   pipPinned = false,
-  pipPassthrough = false,
   interactingCursor,
   onPipDragStart,
   onPipResizeStart,
-  onPipPointerLeave,
-  onTogglePlay,
-  onSkip,
   onTogglePipZoom,
-  onTogglePipPassthrough,
   onToggleSplit,
   onPinPip,
   onUnpinPip,
@@ -777,196 +769,129 @@ export function VideoStageChrome({
       aria-label={isHidden ? undefined : "Companion video"}
       aria-hidden={isHidden ? "true" : undefined}
       data-stage-mode={mode}
-      onPointerLeave={isPip ? onPipPointerLeave : undefined}
       className={cx(
-        "group/vstage absolute overflow-hidden rounded-card bg-[#0b0c0f]",
+        "group/vstage absolute flex flex-col overflow-hidden rounded-card bg-[#111318]",
         isHidden && "pointer-events-none -left-[9999px] top-0 h-[200px] w-[356px] opacity-0",
-        isPip && "z-30 shadow-window ring-1 ring-white/14",
+        isPip && "z-30 p-[3px] shadow-window ring-1 ring-white/14 select-none",
         (isInline || mode === "split") && "z-[12] shadow-sm",
         !interacting && !isHidden && "transition-[width,height,border-radius,box-shadow] duration-(--duration-fast) ease-(--ease-smooth-out) motion-reduce:transition-none",
       )}
     >
-      <div key="slot" ref={slotRef} id={slotId} className="relative h-full w-full bg-[#0b0c0f]" />
-
-      <div
-        key="inline-actions"
-        className={
-          isInline
-            ? "pointer-events-none absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-0.5 rounded-pill bg-black/60 p-0.5 opacity-0 ring-1 ring-white/14 backdrop-blur-md transition-opacity duration-(--duration-quick) group-hover/vstage:opacity-100 focus-within:opacity-100"
-            : "hidden"
-        }
-      >
-        {onPinPip ? (
-          <Button
-            size="sm"
-            variant="quiet"
-            aria-label="Float video in window"
-            onPress={onPinPip}
-            className="pointer-events-auto h-6 px-2 text-[11.5px] text-white/90 data-[hovered]:bg-white/16 data-[hovered]:text-white"
-          >
-            <Icon of={PictureInPicture2} size="sm" />
-            Float
-          </Button>
-        ) : null}
-        <Button
-          size="sm"
-          variant="quiet"
-          aria-label="Split video beside transcript"
-          onPress={onToggleSplit}
-          className="pointer-events-auto h-6 px-2 text-[11.5px] text-white/90 data-[hovered]:bg-white/16 data-[hovered]:text-white"
-        >
-          <Icon of={Columns2} size="sm" />
-          Split
-        </Button>
-      </div>
-
-      <div
-        key="pip-chrome"
-        className={isPip ? "pointer-events-none absolute inset-0 z-10 select-none" : "hidden"}
-      >
-        {!pipPassthrough ? (
-          <div
-            data-pip-drag-surface=""
-            onPointerDown={onPipDragStart}
-            onDoubleClick={onTogglePipZoom}
-            className="pointer-events-auto absolute inset-0 cursor-grab active:cursor-grabbing"
-          />
-        ) : null}
-
+      {isInline ? (
         <div
-          className={cx(
-            "pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-2 transition-opacity duration-(--duration-quick)",
-            interacting ? "opacity-0" : "opacity-0 group-hover/vstage:opacity-100 focus-within:opacity-100",
-            !pipPassthrough && "bg-gradient-to-b from-black/65 via-transparent to-black/50",
-          )}
+          key="inline-header"
+          className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-white/8 bg-[#12141a] px-2.5 text-[11.5px] text-white/75 select-none"
         >
-          <div className={cx("flex items-center gap-1.5", pipPassthrough ? "justify-center" : "justify-between")}>
-            {!pipPassthrough ? (
-              <span className="min-w-0 flex-1 truncate pl-1 text-[11.5px] font-medium text-white/90 drop-shadow-xs">
-                {title ?? "Video"}
-              </span>
+          <span className="min-w-0 truncate font-medium">{title ?? "Video"}</span>
+          <div className="flex shrink-0 items-center gap-0.5">
+            {onPinPip ? (
+              <Button
+                size="sm"
+                variant="quiet"
+                aria-label="Float video in window"
+                onPress={onPinPip}
+                className="h-5.5 px-2 text-[11px] text-white/85 data-[hovered]:bg-white/14 data-[hovered]:text-white"
+              >
+                <Icon of={PictureInPicture2} size="sm" />
+                Float
+              </Button>
             ) : null}
-            <div
-              onPointerDown={(e) => e.stopPropagation()}
-              className="pointer-events-auto flex shrink-0 items-center gap-0.5 rounded-pill bg-black/55 p-0.5 backdrop-blur-md"
+            <Button
+              size="sm"
+              variant="quiet"
+              aria-label="Split video beside transcript"
+              onPress={onToggleSplit}
+              className="h-5.5 px-2 text-[11px] text-white/85 data-[hovered]:bg-white/14 data-[hovered]:text-white"
             >
-              {pipPinned && onUnpinPip ? (
-                <Button
-                  size="sm"
-                  variant="quiet"
-                  aria-label="Dock video in article"
-                  onPress={onUnpinPip}
-                  className="h-6 min-w-6 px-1.5 text-[11px] text-white/85 data-[hovered]:bg-white/15 data-[hovered]:text-white"
-                >
-                  Dock
-                </Button>
-              ) : null}
-              {onTogglePipPassthrough ? (
-                <Button
-                  size="sm"
-                  variant="quiet"
-                  aria-label={pipPassthrough ? "Enable drag anywhere" : "Use embedded player controls"}
-                  onPress={onTogglePipPassthrough}
-                  className={cx(
-                    "h-6 min-w-6 px-1 text-white/80 data-[hovered]:bg-white/15 data-[hovered]:text-white",
-                    pipPassthrough && "bg-white/20 text-white",
-                  )}
-                >
-                  <Icon of={SlidersHorizontal} size="sm" />
-                </Button>
-              ) : null}
-              <Button
-                size="sm"
-                variant="quiet"
-                aria-label={pipZoomed ? "Compact floating video" : "Larger floating video"}
-                onPress={onTogglePipZoom}
-                className="h-6 min-w-6 px-1 text-white/80 data-[hovered]:bg-white/15 data-[hovered]:text-white"
-              >
-                <Icon of={pipZoomed ? Minimize2 : Maximize2} size="sm" />
-              </Button>
-              <Button
-                size="sm"
-                variant="quiet"
-                aria-label="Split video beside transcript"
-                onPress={onToggleSplit}
-                className="h-6 min-w-6 px-1 text-white/80 data-[hovered]:bg-white/15 data-[hovered]:text-white"
-              >
-                <Icon of={Columns2} size="sm" />
-              </Button>
-              <Button
-                size="sm"
-                variant="quiet"
-                aria-label="Hide video (m)"
-                onPress={onClose}
-                className="h-6 min-w-6 px-1 text-white/80 data-[hovered]:bg-white/15 data-[hovered]:text-white"
-              >
-                <Icon of={X} size="sm" />
-              </Button>
-            </div>
-          </div>
-
-          {!pipPassthrough && onTogglePlay ? (
-            <div
-              onPointerDown={(e) => e.stopPropagation()}
-              className="pointer-events-auto flex items-center gap-1.5 self-center rounded-pill bg-black/55 px-1.5 py-1 backdrop-blur-md"
-            >
-              {onSkip ? (
-                <Button
-                  size="sm"
-                  variant="quiet"
-                  aria-label="Skip back 10 seconds"
-                  onPress={() => onSkip(-10)}
-                  className="h-7 min-w-7 px-0 text-white/85 data-[hovered]:bg-white/15 data-[hovered]:text-white"
-                >
-                  <Icon of={RotateCcw} size="sm" />
-                </Button>
-              ) : null}
-              <Button
-                size="sm"
-                variant="quiet"
-                aria-label={playing ? "Pause floating video" : "Play floating video"}
-                onPress={onTogglePlay}
-                className="h-7 min-w-7 px-0 text-white data-[hovered]:bg-white/18"
-              >
-                <Icon of={playing ? Pause : Play} size="sm" />
-              </Button>
-              {onSkip ? (
-                <Button
-                  size="sm"
-                  variant="quiet"
-                  aria-label="Skip forward 10 seconds"
-                  onPress={() => onSkip(10)}
-                  className="h-7 min-w-7 px-0 text-white/85 data-[hovered]:bg-white/15 data-[hovered]:text-white"
-                >
-                  <Icon of={RotateCw} size="sm" />
-                </Button>
-              ) : null}
-            </div>
-          ) : (
-            <div />
-          )}
-
-          <div className="flex items-end justify-end">
-            <span
-              aria-hidden="true"
-              className="block size-2.5 rounded-br-[3px] border-b-2 border-r-2 border-white/55"
-            />
+              <Icon of={Columns2} size="sm" />
+              Split
+            </Button>
           </div>
         </div>
+      ) : null}
 
-        {RESIZE_HANDLES.map(({ handle, label, className: handleCls }) => (
+      {isPip ? (
+        <div
+          key="pip-header"
+          data-pip-drag-surface=""
+          onPointerDown={onPipDragStart}
+          onDoubleClick={onTogglePipZoom}
+          className="flex h-7 shrink-0 cursor-grab items-center justify-between gap-1.5 rounded-t-[10px] bg-[#161820] px-2 active:cursor-grabbing"
+        >
+          <span className="min-w-0 flex-1 truncate pl-0.5 text-[11.5px] font-medium text-white/85">
+            {title ?? "Video"}
+          </span>
           <div
-            key={handle}
-            data-pip-resize={handle}
-            aria-label={label}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              onPipResizeStart?.(handle, e);
-            }}
-            className={cx("pointer-events-auto absolute z-20", handleCls)}
-          />
-        ))}
-      </div>
+            onPointerDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            className="flex shrink-0 items-center gap-0.5"
+          >
+            {pipPinned && onUnpinPip ? (
+              <Button
+                size="sm"
+                variant="quiet"
+                aria-label="Dock video in article"
+                onPress={onUnpinPip}
+                className="h-5.5 min-w-5.5 px-1.5 text-[11px] text-white/80 data-[hovered]:bg-white/14 data-[hovered]:text-white"
+              >
+                Dock
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant="quiet"
+              aria-label={pipZoomed ? "Compact floating video" : "Larger floating video"}
+              onPress={onTogglePipZoom}
+              className="h-5.5 min-w-5.5 px-1 text-white/80 data-[hovered]:bg-white/14 data-[hovered]:text-white"
+            >
+              <Icon of={pipZoomed ? Minimize2 : Maximize2} size="sm" />
+            </Button>
+            <Button
+              size="sm"
+              variant="quiet"
+              aria-label="Split video beside transcript"
+              onPress={onToggleSplit}
+              className="h-5.5 min-w-5.5 px-1 text-white/80 data-[hovered]:bg-white/14 data-[hovered]:text-white"
+            >
+              <Icon of={Columns2} size="sm" />
+            </Button>
+            <Button
+              size="sm"
+              variant="quiet"
+              aria-label="Hide video (m)"
+              onPress={onClose}
+              className="h-5.5 min-w-5.5 px-1 text-white/80 data-[hovered]:bg-white/14 data-[hovered]:text-white"
+            >
+              <Icon of={X} size="sm" />
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      <div
+        key="slot"
+        ref={slotRef}
+        id={slotId}
+        className={cx(
+          "relative min-h-0 w-full flex-1 bg-[#000]",
+          isPip && "overflow-hidden rounded-b-[10px]",
+        )}
+      />
+
+      {isPip
+        ? RESIZE_HANDLES.map(({ handle, label, className: handleCls }) => (
+            <div
+              key={handle}
+              data-pip-resize={handle}
+              aria-label={label}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onPipResizeStart?.(handle, e);
+              }}
+              className={cx("pointer-events-auto absolute z-20", handleCls)}
+            />
+          ))
+        : null}
 
       {interacting ? (
         <div

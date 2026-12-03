@@ -153,6 +153,9 @@ const browserPreview: ReadApi = {
   testAsrConnection: async () => { throw new Error("Testing ASR endpoints requires the desktop app."); },
   signInYoutube: async () => { throw new Error("Signing in to YouTube requires the desktop app."); },
   signOutYoutube: async () => previewM3.getSettings(),
+  youtubeStageSync: async () => undefined,
+  youtubeStageCommand: async () => undefined,
+  onYoutubeStageState: () => () => undefined,
 };
 
 export const read: ReadApi = typeof window !== "undefined" && "read" in window && window.read ? window.read : browserPreview;

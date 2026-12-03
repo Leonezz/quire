@@ -38,9 +38,9 @@ use transcribe::TranscriptionService;
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::window::{Effect, EffectState, EffectsBuilder};
 use tauri::{Emitter, Manager, RunEvent};
-use types::{AgentEvent, FeedbackAppInfo, ARTIFACT_SCHEME, IMAGE_SCHEME, MEDIA_SCHEME, PLAYER_SCHEME};
+use types::{AgentEvent, FeedbackAppInfo, ARTIFACT_SCHEME, IMAGE_SCHEME, MEDIA_SCHEME};
 use updates::UpdateService;
-use youtube::player_protocol_response;
+use youtube::YoutubeStageManager;
 
 fn default_data_dir(home: &str) -> PathBuf {
     if let Ok(custom) = std::env::var("QUIRE_DATA_DIR") {
@@ -146,15 +146,6 @@ pub fn run() {
                 responder.respond(resp);
             });
         })
-        .register_asynchronous_uri_scheme_protocol(PLAYER_SCHEME, |ctx, request, responder| {
-            let url = request.uri().to_string();
-            let connected = ctx
-                .app_handle()
-                .try_state::<AppState>()
-                .map(|s| s.settings.get().youtube_connected)
-                .unwrap_or(false);
-            responder.respond(player_protocol_response(&url, connected));
-        })
         .setup(|app| {
             let handle = app.handle().clone();
             let app_version = app.package_info().version.to_string();
@@ -205,11 +196,7 @@ pub fn run() {
             let sessions = SessionStore::new(db.clone());
             let media_states = MediaStateStore::new(db.clone());
             let images = ImageCache::new(&data_dir);
-            let settings_yt_media = settings.clone();
-            let handle_yt_media = handle.clone();
-            let media_cache = MediaCache::new(&data_dir).with_youtube_cookies(Arc::new(move || {
-                crate::youtube::active_youtube_cookies_json(&handle_yt_media, &settings_yt_media)
-            }));
+            let media_cache = MediaCache::new(&data_dir);
             let annotations = AnnotationStore::new(&data_dir);
 
             let settings_keep = settings.clone();
@@ -238,16 +225,7 @@ pub fn run() {
                 })),
             );
 
-            let settings_player = settings.clone();
-            if let Some(player_base_url) = crate::media::start_loopback_media_server(
-                store.clone(),
-                media_cache.clone(),
-                Arc::new(move || settings_player.get().youtube_connected),
-            ) {
-                settings.set_youtube_player_base_url(player_base_url);
-            } else {
-                tracing::error!("failed to bind loopback media server");
-            }
+            let youtube_stage = Arc::new(YoutubeStageManager::new());
 
             let sync_coord = Arc::new(SyncCoordinator::new());
 
@@ -289,19 +267,26 @@ pub fn run() {
 
             let handle_asr_ev = handle.clone();
             let handle_asr_lib = handle.clone();
-            let transcribe = Arc::new(TranscriptionService::new(
-                &data_dir,
-                store.clone(),
-                media_cache.clone(),
-                normalizer.clone(),
-                settings.clone(),
-                Arc::new(move |ev| {
-                    let _ = handle_asr_ev.emit("transcribe:event", &ev);
-                }),
-                Arc::new(move || {
-                    let _ = handle_asr_lib.emit("library:changed", ());
-                }),
-            ));
+            let settings_yt_asr = settings.clone();
+            let handle_yt_asr = handle.clone();
+            let transcribe = Arc::new(
+                TranscriptionService::new(
+                    &data_dir,
+                    store.clone(),
+                    media_cache.clone(),
+                    normalizer.clone(),
+                    settings.clone(),
+                    Arc::new(move |ev| {
+                        let _ = handle_asr_ev.emit("transcribe:event", &ev);
+                    }),
+                    Arc::new(move || {
+                        let _ = handle_asr_lib.emit("library:changed", ());
+                    }),
+                )
+                .with_youtube_cookies(Arc::new(move || {
+                    crate::youtube::active_youtube_cookies_json(&handle_yt_asr, &settings_yt_asr)
+                })),
+            );
 
             let settings_upd = settings.clone();
             let handle_upd = handle.clone();
@@ -447,6 +432,7 @@ pub fn run() {
                 codex,
                 agent,
                 transcribe,
+                youtube_stage,
                 updates,
                 feedback,
             });
@@ -511,6 +497,8 @@ pub fn run() {
             commands::asr_test_connection,
             commands::youtube_sign_in,
             commands::youtube_sign_out,
+            commands::youtube_stage_sync,
+            commands::youtube_stage_command,
             commands::agent_sessions_list,
             commands::agent_sessions_get,
             commands::agent_sessions_delete,

@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
-import type { MaterialRecord } from "../../shared/contracts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render } from "@testing-library/react";
+import type {
+  MaterialRecord,
+  YoutubeStageCommand,
+  YoutubeStageSyncInput,
+  YoutubeStageTelemetry,
+} from "../../shared/contracts";
 import { flush, mockRead } from "./testApi";
 
 const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi").mockRead> }));
@@ -17,7 +22,6 @@ import { mediaStore } from "./mediaStore";
 
 const VID_MAT_ID = "a071a78611f1ad41";
 const VIDEO_ID = "nqEwi-DU2oo";
-const LOOPBACK_BASE = "http://localhost:55018/0123456789abcdef0123456789abcdef";
 
 const videoMaterial: MaterialRecord = {
   id: VID_MAT_ID,
@@ -77,37 +81,42 @@ const videoMaterial: MaterialRecord = {
   },
 };
 
-describe("YoutubeBridgeHost native <video> gesture and persistence lifecycle", () => {
-  const origFetch = globalThis.fetch;
+function makeDomRect(left: number, top: number, width: number, height: number): DOMRect {
+  return {
+    x: left,
+    y: top,
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+    toJSON: () => ({}),
+  } as DOMRect;
+}
+
+describe("YoutubeBridgeHost native child Webview lifecycle", () => {
+  beforeEach(() => {
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      cb(0);
+      return 1;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+  });
 
   afterEach(() => {
     mediaStore.stop();
     mediaStore.setMountedReader(undefined);
     cleanup();
-    globalThis.fetch = origFetch;
     vi.restoreAllMocks();
   });
 
-  it("assigns HLS .m3u8 src and invokes video.play() synchronously inside the user click gesture, survives readyState=0 rejections, and keeps one <video> across article switches", async () => {
+  it("drives native youtube-stage sync, direct play/seek/rate commands, toolbar clipping, ad/seek guards, modal occlusion, and article switches", async () => {
+    let stageListener: ((state: YoutubeStageTelemetry) => void) | undefined;
+    const syncCalls: YoutubeStageSyncInput[] = [];
+    const cmdCalls: Array<{ cmd: YoutubeStageCommand; value?: number | undefined }> = [];
+
     api.read = mockRead({
-      getSettings: vi.fn(async () => ({
-        keepCapture: true,
-        reflowJudge: "rules" as const,
-        typesafeApiKeySet: false,
-        codexPath: "codex",
-        agentModel: "",
-        agentReasoningEffort: "" as const,
-        syncIntervalMinutes: 30,
-        checkUpdatesAutomatically: false,
-        asrProvider: "local" as const,
-        asrBaseUrl: "",
-        asrModel: "whisper-1",
-        asrApiKeySet: false,
-        localWhisperModel: "large-v3-turbo",
-        youtubeConnected: true,
-        youtubePlayerBaseUrl: LOOPBACK_BASE,
-        dataDirectory: "/tmp/quire-test",
-      })),
       getMediaState: vi.fn(async () => ({
         materialId: VID_MAT_ID,
         positionSec: 164,
@@ -115,59 +124,50 @@ describe("YoutubeBridgeHost native <video> gesture and persistence lifecycle", (
         updatedAt: "2026-12-03T00:00:00.000Z",
       })),
       saveMediaState: vi.fn(async () => undefined),
+      youtubeStageSync: vi.fn(async (input: YoutubeStageSyncInput) => {
+        syncCalls.push(input);
+      }),
+      youtubeStageCommand: vi.fn(async (cmd: YoutubeStageCommand, value?: number) => {
+        cmdCalls.push({ cmd, value });
+      }),
+      onYoutubeStageState: (listener) => {
+        stageListener = listener;
+        return () => {
+          stageListener = undefined;
+        };
+      },
     });
 
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes(`/prewarm/${VID_MAT_ID}`)) {
-        return new Response(JSON.stringify({ ok: true, hls: true }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-      return new Response("{}", { status: 200 });
-    }) as typeof fetch;
-
-    let synchronousPlayCallsInClick = 0;
-    let synchronousSrcAtPlay: string | null = null;
-    let rejectFirstPlay = true;
-
-    const playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (this: HTMLMediaElement) {
-      synchronousSrcAtPlay = this.getAttribute("src");
-      if (rejectFirstPlay) {
-        rejectFirstPlay = false;
-        return Promise.reject(new DOMException("Early load race", "NotAllowedError"));
-      }
-      Object.defineProperty(this, "paused", { configurable: true, value: false });
-      return Promise.resolve();
-    });
-    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function (this: HTMLMediaElement) {
-      Object.defineProperty(this, "paused", { configurable: true, value: true });
-    });
-    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
-
-    function Harness({ activeReaderId }: { activeReaderId: string }) {
+    // Slot starts at y=30 (partially scrolled under the 52px ReaderToolbar): bounds MUST clamp to y=52!
+    let slotTop = 30;
+    function Harness({ activeReaderId, modalOpen = false }: { activeReaderId: string; modalOpen?: boolean }) {
       return (
         <div>
-          {activeReaderId === VID_MAT_ID ? (
-            <div
-              data-testid="dock-slot"
-              ref={(el) => mediaStore.setVideoSlotElement(el, VID_MAT_ID)}
-            />
-          ) : (
-            <div data-testid="other-article">Other article</div>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              mediaStore.unlockMediaGesture();
-              mediaStore.setVideoOpen(true);
-              void mediaStore.play(videoMaterial);
-              synchronousPlayCallsInClick = playSpy.mock.calls.length;
+          <div
+            data-testid="body-area"
+            ref={(el) => {
+              if (el) {
+                el.getBoundingClientRect = () => makeDomRect(240, 52, 960, 748);
+              }
             }}
           >
-            Trigger Play
-          </button>
+            {activeReaderId === VID_MAT_ID ? (
+              <div data-stage-mode="inline">
+                <div
+                  data-testid="dock-slot"
+                  ref={(el) => {
+                    if (el) {
+                      el.getBoundingClientRect = () => makeDomRect(320, slotTop, 680, 354);
+                    }
+                    mediaStore.setVideoSlotElement(el, VID_MAT_ID);
+                  }}
+                />
+              </div>
+            ) : (
+              <div data-testid="other-article">Other article</div>
+            )}
+          </div>
+          {modalOpen ? <div className="t-scrim" role="dialog" /> : null}
           <YoutubeBridgeHost />
         </div>
       );
@@ -176,52 +176,115 @@ describe("YoutubeBridgeHost native <video> gesture and persistence lifecycle", (
     mediaStore.setMountedReader(VID_MAT_ID);
     await mediaStore.hydrateMaterial(videoMaterial);
 
-    const { getByTestId, getByText, rerender } = render(<Harness activeReaderId={VID_MAT_ID} />);
+    const { rerender } = render(<Harness activeReaderId={VID_MAT_ID} />);
     await act(async () => {
-      await flush();
       await flush();
     });
 
-    const dockSlot = getByTestId("dock-slot");
-    const videoBeforePlay = dockSlot.querySelector("video") as HTMLVideoElement;
-    expect(videoBeforePlay).toBeTruthy();
-    expect(videoBeforePlay.getAttribute("src")).toBeNull();
+    // Before clicking Play or opening video, no active stage video is loaded
+    expect(syncCalls.every((c) => c.visible === false && c.videoId === undefined)).toBe(true);
 
-    // User clicks Play: src + video.play() MUST execute synchronously inside the click handler!
+    // Clicking Play creates/syncs the native stage with clamped bounds (y clamped from 30 -> 52!)
+    syncCalls.length = 0;
     await act(async () => {
-      fireEvent.click(getByText("Trigger Play"));
+      mediaStore.setVideoOpen(true);
+      await mediaStore.play(videoMaterial);
       await flush();
     });
 
-    expect(synchronousPlayCallsInClick).toBe(1);
-    expect(synchronousSrcAtPlay).toBe(
-      `http://127.0.0.1:55018/0123456789abcdef0123456789abcdef/hls/${VID_MAT_ID}/index.m3u8?kind=video`,
-    );
-    // Even though the first readyState=0 play() rejected with NotAllowedError, mediaStore.playing stays true
-    // so when the 1.3 MB .m3u8 finishes parsing and fires onCanPlay, playback resumes automatically!
+    const launchCall = syncCalls.find((c) => c.videoId === VIDEO_ID && c.visible);
+    expect(launchCall).toBeTruthy();
+    expect(launchCall?.startSec).toBe(164);
+    expect(launchCall?.playbackRate).toBe(1.25);
+    expect(launchCall?.autoplay).toBe(true);
+    expect(launchCall?.bounds).toEqual({
+      x: 320,
+      y: 52,
+      width: 680,
+      height: 332,
+    });
+
+    // Direct seek, rate, and pause commands dispatch straight to youtubeStageCommand (zero yt-dlp / fetch)
+    cmdCalls.length = 0;
+    await act(async () => {
+      await mediaStore.seekTo(600);
+      mediaStore.setPlaybackSpeed(1.5);
+      await flush();
+    });
+    expect(cmdCalls).toEqual([
+      { cmd: "seek", value: 600 },
+      { cmd: "rate", value: 1.5 },
+    ]);
+
+    // Stale pre-seek time tick (165s) arriving immediately after seek(600) is ignored by seek guard
+    act(() => {
+      stageListener?.({
+        event: "time",
+        videoId: VIDEO_ID,
+        playing: true,
+        currentTime: 165,
+        duration: 3823,
+      });
+    });
+    expect(mediaStore.getState().positionSec).toBe(600);
+
+    // Post-seek tick (600.4s) clears guard and updates progress; adShowing ticks never overwrite position/duration
+    act(() => {
+      stageListener?.({
+        event: "seeked",
+        videoId: VIDEO_ID,
+        playing: true,
+        currentTime: 600.4,
+        duration: 3823,
+      });
+      stageListener?.({
+        event: "time",
+        videoId: VIDEO_ID,
+        playing: true,
+        adShowing: true,
+        currentTime: 2.0,
+        duration: 15.0,
+      });
+    });
+    expect(mediaStore.getState().positionSec).toBeCloseTo(600.4, 1);
+    expect(mediaStore.getState().durationSec).toBe(3823);
+
+    // Opening any `.t-scrim` modal immediately hides the native WKWebView while keeping audio playing
+    syncCalls.length = 0;
+    rerender(<Harness activeReaderId={VID_MAT_ID} modalOpen={true} />);
+    await act(async () => {
+      await flush();
+    });
+    expect(syncCalls.some((c) => c.videoId === VIDEO_ID && c.visible === false)).toBe(true);
     expect(mediaStore.getState().playing).toBe(true);
 
+    // Closing the modal restores native stage visibility
+    slotTop = 80;
+    syncCalls.length = 0;
+    rerender(<Harness activeReaderId={VID_MAT_ID} modalOpen={false} />);
     await act(async () => {
-      fireEvent.canPlay(videoBeforePlay);
       await flush();
     });
-    expect(playSpy.mock.calls.length).toBe(2);
-    expect(dockSlot.querySelector("video")).toBe(videoBeforePlay);
+    expect(syncCalls.some((c) => c.videoId === VIDEO_ID && c.visible === true && c.bounds?.y === 80)).toBe(true);
 
-    // Switch to another article while playing: the exact same <video> element parks offscreen without unmounting
+    // Switching to another article hides the visual stage while keeping background audio alive
+    syncCalls.length = 0;
     mediaStore.setMountedReader("fedcba9876543210");
     rerender(<Harness activeReaderId="fedcba9876543210" />);
     await act(async () => {
       await flush();
     });
-    expect(videoBeforePlay.isConnected).toBe(true);
+    expect(syncCalls.some((c) => c.videoId === VIDEO_ID && c.visible === false)).toBe(true);
+    expect(mediaStore.getState().playing).toBe(true);
 
-    // Switch back to the video article: the exact same <video> element re-docks into the slot
-    mediaStore.setMountedReader(VID_MAT_ID);
-    rerender(<Harness activeReaderId={VID_MAT_ID} />);
+    // Stopping playback tears down stage visibility completely
+    syncCalls.length = 0;
+    act(() => {
+      mediaStore.stop();
+    });
     await act(async () => {
       await flush();
     });
-    expect(getByTestId("dock-slot").querySelector("video")).toBe(videoBeforePlay);
+    expect(syncCalls.some((c) => c.videoId === undefined && c.visible === false)).toBe(true);
   });
 });

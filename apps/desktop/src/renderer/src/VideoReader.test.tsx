@@ -190,9 +190,7 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
     expect(liveStage.getAttribute("data-stage-mode")).toBe("inline");
     expect(document.getElementById(VIDEO_DOCK_SLOT_ID)).toBe(initialSlot);
     expect(initialSlot?.className).toContain("relative");
-    expect(initialSlot?.className).toContain("h-full");
-    expect(initialSlot?.firstElementChild?.className).toContain("absolute");
-    expect(initialSlot?.firstElementChild?.className).toContain("inset-0");
+    expect(initialSlot?.className).toContain("flex-1");
 
     // Scrolling past the inline hero automatically shrinks into the floating PiP without detaching the slot DOM node
     const viewport = document.querySelector<HTMLElement>(".reader-viewport")!;
@@ -384,16 +382,16 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
     expect(screen.getByText(p0)).toBeTruthy();
   });
 
-  it("permits loopback HTTP YouTube bridge and HLS media origins in renderer index.html CSP", () => {
+  it("enforces strict least-privilege renderer CSP without loopback proxy or custom player iframe wildcards", () => {
     const frameSrc = indexHtml.match(/frame-src\s+([^;"]+)/)?.[1] ?? "";
     const mediaSrc = indexHtml.match(/media-src\s+([^;"]+)/)?.[1] ?? "";
     const connectSrc = indexHtml.match(/connect-src\s+([^;"]+)/)?.[1] ?? "";
-    expect(frameSrc).toContain("http://127.0.0.1:*");
-    expect(frameSrc).toContain("http://localhost:*");
-    expect(mediaSrc).toContain("http://127.0.0.1:*");
-    expect(mediaSrc).toContain("http://localhost:*");
-    expect(connectSrc).toContain("http://127.0.0.1:*");
-    expect(connectSrc).toContain("http://localhost:*");
+    expect(frameSrc).toContain("quire-artifact:");
+    expect(frameSrc).not.toContain("quire-player:");
+    expect(frameSrc).not.toContain("http://127.0.0.1:*");
+    expect(mediaSrc).toContain("quire-media:");
+    expect(mediaSrc).not.toContain("http://127.0.0.1:*");
+    expect(connectSrc).not.toContain("http://127.0.0.1:*");
   });
 
   it("preserves the single live video player across article switches without flashing NowPlayingBar when paused or overlapping native controls", async () => {
@@ -469,27 +467,24 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
     const stage1 = screen.getByRole("region", { name: "Companion video" });
     expect(stage1.getAttribute("data-stage-mode")).toBe("inline");
     expect(mediaStore.getState().videoNativeControls).toBe(true);
-    // Inline action pill is centered (`left-1/2 -translate-x-1/2`), avoiding Safari's top-right volume slider
+    // Inline action bar sits in a dedicated header strip above the video slot so HTML buttons never overlap native player controls
     const floatBtn = within(stage1).getByRole("button", { name: "Float video in window" });
-    expect(floatBtn.parentElement?.className).toContain("left-1/2");
-    expect(floatBtn.parentElement?.className).toContain("-translate-x-1/2");
+    const slotBeforeSwitch = document.getElementById(VIDEO_DOCK_SLOT_ID)!;
+    expect(floatBtn.closest(`#${VIDEO_DOCK_SLOT_ID}`)).toBeNull();
 
-    // In floating PiP mode (`!pipPassthrough`), native `<video controls>` are suppressed so center buttons never overlap
+    // Floating PiP mode places the drag header above the 16:9 slot without suppressing native YouTube controls
     await act(async () => {
       fireEvent.click(floatBtn);
       await flush();
     });
     expect(stage1.getAttribute("data-stage-mode")).toBe("pip");
-    expect(mediaStore.getState().videoNativeControls).toBe(false);
+    expect(mediaStore.getState().videoNativeControls).toBe(true);
+    expect(stage1.querySelector("[data-pip-drag-surface]")?.contains(slotBeforeSwitch)).toBe(false);
     // Unpin back to inline before testing article switch
     await act(async () => {
       fireEvent.click(within(stage1).getByRole("button", { name: "Dock video in article" }));
       await flush();
     });
-
-    const slotBeforeSwitch = document.getElementById(VIDEO_DOCK_SLOT_ID)!;
-    const persistentPortalHost = slotBeforeSwitch.firstElementChild;
-    expect(persistentPortalHost).toBeTruthy();
 
     // Switch to OTHER_MAT_ID while Video 1 is actively playing: Video 1 keeps playing in NowPlayingBar (not hijacked by Video 2)
     rerender(renderShell(OTHER_MAT_ID));
@@ -502,7 +497,7 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
     expect(mediaStore.getState().videoOpen).toBe(true);
     expect(screen.getByRole("region", { name: "Now playing" })).toBeTruthy();
 
-    // Switch back to VID_MAT_ID: NowPlayingBar disappears without flicker and the EXACT SAME persistent portal host re-docks live!
+    // Switch back to VID_MAT_ID: NowPlayingBar disappears without flicker and the stage re-docks live!
     rerender(renderShell(VID_MAT_ID));
     expect(screen.queryByRole("region", { name: "Now playing" })).toBeNull();
     await act(async () => {
@@ -511,7 +506,6 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
     });
     const stageAfterReturn = screen.getByRole("region", { name: "Companion video" });
     expect(stageAfterReturn.getAttribute("data-stage-mode")).toBe("inline");
-    const slotAfterReturn = document.getElementById(VIDEO_DOCK_SLOT_ID)!;
-    expect(slotAfterReturn.firstElementChild).toBe(persistentPortalHost);
+    expect(document.getElementById(VIDEO_DOCK_SLOT_ID)).toBeTruthy();
   });
 });

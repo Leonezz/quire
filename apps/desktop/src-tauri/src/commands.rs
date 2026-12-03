@@ -27,6 +27,7 @@ use crate::types::{
     SyncSourceResult, TagCount, TranscribeJobSnapshot, UpdateState,
 };
 use crate::updates::UpdateService;
+use crate::youtube::{YoutubeStageManager, YoutubeStageSyncInput};
 use base64::Engine;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -54,6 +55,7 @@ pub struct AppState {
     pub codex: Arc<CodexClient>,
     pub agent: Arc<AgentService>,
     pub transcribe: Arc<TranscriptionService>,
+    pub youtube_stage: Arc<YoutubeStageManager>,
     pub updates: Arc<UpdateService>,
     pub feedback: Arc<FeedbackStore>,
 }
@@ -842,6 +844,10 @@ pub async fn youtube_sign_in(
     state: State<'_, AppState>,
 ) -> Result<Settings, String> {
     let updated = crate::youtube::sign_in_youtube_window(&app, &state.settings).await?;
+    state
+        .youtube_stage
+        .reload_after_auth_change(&app, &state.settings)
+        .await;
     let _ = app.emit("library:changed", ());
     Ok(updated)
 }
@@ -852,8 +858,34 @@ pub async fn youtube_sign_out(
     state: State<'_, AppState>,
 ) -> Result<Settings, String> {
     let updated = crate::youtube::disconnect_youtube_session(&app, &state.settings).await?;
+    state
+        .youtube_stage
+        .reload_after_auth_change(&app, &state.settings)
+        .await;
     let _ = app.emit("library:changed", ());
     Ok(updated)
+}
+
+#[tauri::command]
+pub async fn youtube_stage_sync(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: YoutubeStageSyncInput,
+) -> Result<(), String> {
+    state
+        .youtube_stage
+        .sync(&app, &state.settings, input)
+        .await
+}
+
+#[tauri::command]
+pub async fn youtube_stage_command(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    cmd: String,
+    value: Option<f64>,
+) -> Result<(), String> {
+    state.youtube_stage.command(&app, cmd.trim(), value).await
 }
 
 #[tauri::command]

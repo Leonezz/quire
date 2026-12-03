@@ -14,6 +14,7 @@ import type {
   ReadApiFeedback,
   TranscribeEvent,
   UpdateState,
+  YoutubeStageTelemetry,
 } from "../../shared/contracts";
 import { startNormalizerHost } from "./normalizerHost";
 
@@ -225,6 +226,10 @@ if (isTauriRuntime() && !window.read) {
     testAsrConnection: () => call("asr_test_connection"),
     signInYoutube: () => call("youtube_sign_in"),
     signOutYoutube: () => call("youtube_sign_out"),
+    youtubeStageSync: (input) => call("youtube_stage_sync", { input }),
+    youtubeStageCommand: (cmd, value) =>
+      call("youtube_stage_command", { cmd, ...(value !== undefined ? { value } : {}) }),
+    onYoutubeStageState: (listener) => subscribePayload<YoutubeStageTelemetry>("youtube:stage-state", listener),
   };
 
   window.read = api;
