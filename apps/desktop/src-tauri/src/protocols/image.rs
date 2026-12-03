@@ -21,7 +21,7 @@ pub fn image_protocol_response(url: &str, cache: &ImageCache) -> Response<Vec<u8
             Ok(Some(img)) => make(StatusCode::OK, &img.media_type, img.bytes),
             Ok(None) => make(StatusCode::NOT_FOUND, "text/plain; charset=utf-8", b"Not found".to_vec()),
             Err(err) => {
-                eprintln!("[images] {url}: {err}");
+                tracing::warn!(url = %url, error = %err, "failed to load cached image");
                 make(StatusCode::INTERNAL_SERVER_ERROR, "text/plain; charset=utf-8", err.into_bytes())
             }
         },
@@ -29,7 +29,7 @@ pub fn image_protocol_response(url: &str, cache: &ImageCache) -> Response<Vec<u8
             Ok(Some(png)) => make(StatusCode::OK, "image/png", png),
             Ok(None) => make(StatusCode::NOT_FOUND, "text/plain; charset=utf-8", b"Not found".to_vec()),
             Err(err) => {
-                eprintln!("[images] {url}: {err}");
+                tracing::warn!(url = %url, error = %err, "failed to render cached figure");
                 make(StatusCode::INTERNAL_SERVER_ERROR, "text/plain; charset=utf-8", err.into_bytes())
             }
         },

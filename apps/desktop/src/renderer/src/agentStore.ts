@@ -1,5 +1,5 @@
 import { useSyncExternalStore, type RefObject } from "react";
-import type { AgentEvent, AgentFailureCode, AgentRequest, AgentResult, AgentRun, AgentStatus, AgentTask } from "../../shared/contracts";
+import type { AgentContext, AgentEvent, AgentFailureCode, AgentRequest, AgentResult, AgentRun, AgentStatus, AgentTask } from "../../shared/contracts";
 import { applyToolProgress } from "../../shared/agent-tool-rows";
 import { read } from "./api";
 
@@ -24,6 +24,7 @@ export interface RunState {
   sessionId: string;
   turnId?: string | undefined;
   threadId?: string | undefined;
+  context?: AgentContext | undefined;
   task: AgentTask;
   prompt: string;
   answer: string;
@@ -156,7 +157,7 @@ export function createAgentStore(api: AgentStoreApi) {
   /** Shows the turn at once, under its session id or under `key` until the bridge names the session. */
   const begin = (key: string, request: AgentRequest) => {
     clearTimer(key);
-    const run: RunState = { sessionId: key, task: request.task, prompt: request.text, answer: "", tools: [], startedAt: new Date().toISOString(), pending: true, ...(request.threadId ? { threadId: request.threadId } : {}) };
+    const run: RunState = { sessionId: key, context: request.context, task: request.task, prompt: request.text, answer: "", tools: [], startedAt: new Date().toISOString(), pending: true, ...(request.threadId ? { threadId: request.threadId } : {}) };
     setRuns(new Map(state.runs).set(key, run));
   };
   /** The bridge refused (or broke): the shown turn goes, and the finished run it replaced comes back for its remaining grace. */
@@ -259,20 +260,48 @@ export function useAgentStore<T>(selector: (state: AgentStoreState) => T): T {
   return useSyncExternalStore(agentStore.subscribe, () => selector(agentStore.getState()), () => selector(agentStore.getState()));
 }
 
-function runOf(state: AgentStoreState, sessionId: string | undefined, pendingKey: string | undefined): RunState | undefined {
+function sameRunContext(a: AgentContext | undefined, b: AgentContext | undefined): boolean {
+  if (!a || !b) return false;
+  if (a.kind === "library" && b.kind === "library") return true;
+  if (a.kind !== "library" && b.kind !== "library") return a.materialId === b.materialId;
+  return false;
+}
+
+function runOf(
+  state: AgentStoreState,
+  sessionId: string | undefined,
+  pendingKey: string | undefined,
+  context?: AgentContext | undefined,
+): RunState | undefined {
   const own = sessionId ? state.runs.get(sessionId) : undefined;
-  if (own || !pendingKey) return own;
-  const adopted = state.adopted.get(pendingKey);
-  return state.runs.get(pendingKey) ?? (adopted ? state.runs.get(adopted) : undefined);
+  if (own) return own;
+  if (pendingKey) {
+    const adopted = state.adopted.get(pendingKey);
+    const found = state.runs.get(pendingKey) ?? (adopted ? state.runs.get(adopted) : undefined);
+    if (found) return found;
+  }
+  if (context) {
+    for (const candidate of state.runs.values()) {
+      if (candidate.pending && !candidate.outcome && sameRunContext(candidate.context, context)) {
+        return candidate;
+      }
+    }
+  }
+  return undefined;
 }
 
 /**
  * The run in flight (or just finished) for a session; undefined when there is none. A panel that asked
- * before it had a session passes the pending key it holds in a ref: the run is found under that key, and
- * still under the session the bridge then named, until the panel adopts that session itself.
+ * before it had a session passes the pending key it holds in a ref (or matches an externally started
+ * pending run for the same material/library context, such as ReaderView's Clean up / Rebuild buttons)
+ * so an unanswered SQLite user turn never flashes "No answer was recorded" while Codex starts up.
  */
-export function useAgentRun(sessionId: string | undefined, pendingKey?: RefObject<string | undefined>): RunState | undefined {
-  return useAgentStore((state) => runOf(state, sessionId, pendingKey?.current));
+export function useAgentRun(
+  sessionId: string | undefined,
+  pendingKey?: RefObject<string | undefined>,
+  context?: AgentContext | undefined,
+): RunState | undefined {
+  return useAgentStore((state) => runOf(state, sessionId, pendingKey?.current, context));
 }
 
 export function runningCount(runs: ReadonlyMap<string, RunState>): number {

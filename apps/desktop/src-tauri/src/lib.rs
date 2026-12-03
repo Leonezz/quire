@@ -5,14 +5,18 @@ pub mod db;
 pub mod feedback;
 pub mod http;
 pub mod images;
+pub mod logging;
 pub mod materials;
+pub mod media;
 pub mod normalizer_bridge;
 pub mod protocols;
 pub mod settings;
 pub mod sqlite_stores;
 pub mod sync;
+pub mod transcribe;
 pub mod types;
 pub mod updates;
+pub mod youtube;
 
 use agent::AgentService;
 use codex::CodexClient;
@@ -22,18 +26,21 @@ use feedback::FeedbackStore;
 use http::build_http_client;
 use images::ImageCache;
 use materials::{AnnotationStore, MaterialStore};
+use media::{media_protocol_response, MediaCache};
 use normalizer_bridge::TauriNormalizerBridge;
 use protocols::{artifact_protocol_response, image_protocol_response};
 use settings::{KeychainAesEncryptor, SettingsStore};
-use sqlite_stores::{EventStore, ItemStore, MetaStore, SessionStore, SourceStore};
+use sqlite_stores::{EventStore, ItemStore, MediaStateStore, MetaStore, SessionStore, SourceStore};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use sync::SyncCoordinator;
+use transcribe::TranscriptionService;
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::window::{Effect, EffectState, EffectsBuilder};
 use tauri::{Emitter, Manager, RunEvent};
-use types::{AgentEvent, FeedbackAppInfo, ARTIFACT_SCHEME, IMAGE_SCHEME};
+use types::{AgentEvent, FeedbackAppInfo, ARTIFACT_SCHEME, IMAGE_SCHEME, MEDIA_SCHEME};
 use updates::UpdateService;
+use youtube::YoutubeStageManager;
 
 fn default_data_dir(home: &str) -> PathBuf {
     if let Ok(custom) = std::env::var("QUIRE_DATA_DIR") {
@@ -130,11 +137,27 @@ pub fn run() {
                 responder.respond(resp);
             });
         })
+        .register_asynchronous_uri_scheme_protocol(MEDIA_SCHEME, |ctx, request, responder| {
+            let state = ctx.app_handle().state::<AppState>();
+            let store = state.store.clone();
+            let media_cache = state.media_cache.clone();
+            tauri::async_runtime::spawn(async move {
+                let resp = media_protocol_response(&request, &store, &media_cache).await;
+                responder.respond(resp);
+            });
+        })
         .setup(|app| {
             let handle = app.handle().clone();
             let app_version = app.package_info().version.to_string();
             let home = std::env::var("HOME").unwrap_or_else(|_| "/Users".into());
             let data_dir = default_data_dir(&home);
+            let log_file = logging::init_logging(&data_dir);
+            tracing::info!(
+                version = %app_version,
+                data_dir = %data_dir.display(),
+                log_file = %log_file.display(),
+                "starting Quire desktop backend"
+            );
             let downloads_dir = Path::new(&home).join("Downloads");
 
             let mut runtime_dirs = Vec::new();
@@ -171,27 +194,38 @@ pub fn run() {
             let sources = SourceStore::new(db.clone());
             let events = EventStore::new(db.clone());
             let sessions = SessionStore::new(db.clone());
+            let media_states = MediaStateStore::new(db.clone());
             let images = ImageCache::new(&data_dir);
+            let media_cache = MediaCache::new(&data_dir);
             let annotations = AnnotationStore::new(&data_dir);
 
             let settings_keep = settings.clone();
             let settings_judge = settings.clone();
-            let store = Arc::new(MaterialStore::new(
-                &data_dir,
-                http.clone(),
-                meta.clone(),
-                normalizer.clone(),
-                Arc::new(move || settings_keep.get().keep_capture),
-                Arc::new(move || {
-                    let s = settings_judge.get();
-                    if s.reflow_judge == "jev" {
-                        let key = settings_judge.secret("typesafeApiKey")?;
-                        Ok(("jev".into(), Some(key)))
-                    } else {
-                        Ok(("rules".into(), None))
-                    }
-                }),
-            ));
+            let settings_yt_store = settings.clone();
+            let handle_yt_store = handle.clone();
+            let store = Arc::new(
+                MaterialStore::new(
+                    &data_dir,
+                    http.clone(),
+                    meta.clone(),
+                    normalizer.clone(),
+                    Arc::new(move || settings_keep.get().keep_capture),
+                    Arc::new(move || {
+                        let s = settings_judge.get();
+                        if s.reflow_judge == "jev" {
+                            let key = settings_judge.secret("typesafeApiKey")?;
+                            Ok(("jev".into(), Some(key)))
+                        } else {
+                            Ok(("rules".into(), None))
+                        }
+                    }),
+                )
+                .with_youtube_cookies(Arc::new(move || {
+                    crate::youtube::active_youtube_cookies_json(&handle_yt_store, &settings_yt_store)
+                })),
+            );
+
+            let youtube_stage = Arc::new(YoutubeStageManager::new());
 
             let sync_coord = Arc::new(SyncCoordinator::new());
 
@@ -230,6 +264,29 @@ pub fn run() {
                 }),
                 Arc::new(open_external_url),
             ));
+
+            let handle_asr_ev = handle.clone();
+            let handle_asr_lib = handle.clone();
+            let settings_yt_asr = settings.clone();
+            let handle_yt_asr = handle.clone();
+            let transcribe = Arc::new(
+                TranscriptionService::new(
+                    &data_dir,
+                    store.clone(),
+                    media_cache.clone(),
+                    normalizer.clone(),
+                    settings.clone(),
+                    Arc::new(move |ev| {
+                        let _ = handle_asr_ev.emit("transcribe:event", &ev);
+                    }),
+                    Arc::new(move || {
+                        let _ = handle_asr_lib.emit("library:changed", ());
+                    }),
+                )
+                .with_youtube_cookies(Arc::new(move || {
+                    crate::youtube::active_youtube_cookies_json(&handle_yt_asr, &settings_yt_asr)
+                })),
+            );
 
             let settings_upd = settings.clone();
             let handle_upd = handle.clone();
@@ -346,7 +403,7 @@ pub fn run() {
                         })
                         .await;
                         for (loc, msg) in failures {
-                            eprintln!("[sources] sync of {loc}: {msg}");
+                            tracing::warn!(source = %loc, error = %msg, "background source sync failed");
                         }
                     })
                 }),
@@ -364,6 +421,8 @@ pub fn run() {
                 meta,
                 store,
                 images,
+                media_cache,
+                media_states,
                 annotations,
                 items,
                 sources,
@@ -372,6 +431,8 @@ pub fn run() {
                 sync_coord,
                 codex,
                 agent,
+                transcribe,
+                youtube_stage,
                 updates,
                 feedback,
             });
@@ -423,6 +484,21 @@ pub fn run() {
             commands::settings_get,
             commands::settings_update,
             commands::storage_usage_get,
+            commands::media_state_get,
+            commands::media_state_save,
+            commands::media_cache_download,
+            commands::media_cache_remove,
+            commands::media_cache_clear_all,
+            commands::transcribe_start,
+            commands::transcribe_cancel,
+            commands::transcribe_jobs,
+            commands::asr_model_status,
+            commands::asr_model_download,
+            commands::asr_test_connection,
+            commands::youtube_sign_in,
+            commands::youtube_sign_out,
+            commands::youtube_stage_sync,
+            commands::youtube_stage_command,
             commands::agent_sessions_list,
             commands::agent_sessions_get,
             commands::agent_sessions_delete,
@@ -445,6 +521,7 @@ pub fn run() {
             commands::feedback_open_issue,
             commands::feedback_set_issue_url,
             commands::feedback_reveal,
+            commands::client_log,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Quire Tauri application")

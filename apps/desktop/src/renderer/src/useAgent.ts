@@ -95,7 +95,7 @@ export function useAgent(context: AgentContext, { sessionId: namedSessionId, lab
   const [stopError, setStopError] = useState<string | undefined>(undefined);
   // A question asked before this panel had a session: the store shows it under this key until the bridge names one.
   const pendingKey = useRef<string | undefined>(undefined);
-  const run = useAgentRun(sessionId, pendingKey);
+  const run = useAgentRun(sessionId, pendingKey, context);
   const threadKey = contextKeyOf(context);
   const contextRef = useRef(context);
   contextRef.current = context;
