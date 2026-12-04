@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
 
-pub const SCHEMA_VERSION: i32 = 5;
+pub const SCHEMA_VERSION: i32 = 6;
 pub const DATABASE_FILE: &str = "quire.sqlite";
 
 pub struct Db {
@@ -114,6 +114,23 @@ CREATE TABLE IF NOT EXISTS media_states (
   playback_speed REAL NOT NULL DEFAULT 1.0,
   updated_at TEXT NOT NULL
 );
+";
+
+/// v6: newsletter mail pulled from the Quire server. One row per server message; the raw
+/// message is kept gzipped under `<data>/mail/` as the item's original.
+const SCHEMA_V6_MAIL: &str = "
+CREATE TABLE IF NOT EXISTS mail_messages (
+  server_id TEXT PRIMARY KEY,
+  seq INTEGER NOT NULL,
+  source_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  message_id TEXT,
+  received_at TEXT NOT NULL,
+  raw_path TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  flags TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS mail_messages_item ON mail_messages (item_id);
 ";
 
 fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, String> {
@@ -288,6 +305,9 @@ impl Db {
         }
         if version < 5 {
             migrate_to_v5(&conn)?;
+        }
+        if version < 6 {
+            conn.execute_batch(SCHEMA_V6_MAIL).map_err(|e| e.to_string())?;
         }
         if version < SCHEMA_VERSION {
             conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))

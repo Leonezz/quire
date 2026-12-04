@@ -14,6 +14,9 @@ export function mockRead(overrides: Partial<ReadApi> = {}): ReadApi {
     "getMediaState", "saveMediaState", "downloadMediaCache", "removeMediaCache", "clearMediaCache", "onMediaCacheProgress",
     "startTranscription", "cancelTranscription", "listTranscriptionJobs", "onTranscribeEvent", "asrModelStatus", "downloadAsrModel", "onAsrModelProgress", "testAsrConnection", "signInYoutube", "signOutYoutube",
     "youtubeStageSync", "youtubeStageCommand", "onYoutubeStageState",
+    "accountStatus", "accountRefresh", "accountSignIn", "accountCancelSignIn", "accountSignOut", "accountDelete", "accountDevices", "accountRemoveDevice",
+    "mailAddresses", "mailEnable", "mailCreateAlias", "mailDisableAddress", "mailRotatePrimary", "mailSetAliasPolicy", "mailSyncNow",
+    "mailSenderForSource", "mailBlockSender", "mailUnsubscribe", "onAccountChanged",
   ];
   const base = Object.fromEntries(names.map((name) => [name, vi.fn(async () => { throw new Error(`read.${name} is not stubbed in this test`); })])) as unknown as ReadApi;
   const subscriptions = {
@@ -30,6 +33,7 @@ export function mockRead(overrides: Partial<ReadApi> = {}): ReadApi {
     onTranscribeEvent: () => () => undefined,
     onAsrModelProgress: () => () => undefined,
     onYoutubeStageState: () => () => undefined,
+    onAccountChanged: () => () => undefined,
     youtubeStageSync: vi.fn(async () => undefined),
     youtubeStageCommand: vi.fn(async () => undefined),
   };

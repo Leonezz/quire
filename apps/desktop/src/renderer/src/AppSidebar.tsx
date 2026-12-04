@@ -1,9 +1,10 @@
 import { useMemo, useRef, useState } from "react";
-import { BookOpen, FileText, Headphones, Inbox as InboxIcon, ListOrdered, PanelLeft, Settings as SettingsIcon, Sparkles, Tag, Video } from "lucide-react";
-import { Button, Icon, NowPlayingBar, Popover, Sidebar, SidebarItem, SidebarSection, ToolbarButton, type SidebarHealth } from "@read/ui";
+import { BookOpen, FileText, Headphones, Inbox as InboxIcon, ListOrdered, PanelLeft, Sparkles, Tag, Video } from "lucide-react";
+import { Button, NowPlayingBar, Popover, Sidebar, SidebarItem, SidebarSection, ToolbarButton, type SidebarHealth } from "@read/ui";
 import type { ItemRecord, SourceRecord, TagCount } from "../../shared/contracts";
 import { sourceHealth } from "./format";
 import { mediaStore, useMediaPlayback } from "./mediaStore";
+import { SidebarAccount } from "./SidebarAccount";
 import { UpdateBanner } from "./UpdateBanner";
 import { CUT_LABELS, LIBRARY_CUTS, scopeKey, scopeOfKey, type LibraryCut, type Scope } from "./useScope";
 
@@ -32,7 +33,7 @@ export interface AppSidebarProps {
   tags: TagCount[];
   sources: SourceRecord[];
   onHide: () => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (section?: "account") => void;
   onOpenMaterial?: ((id: string) => void) | undefined;
 }
 
@@ -103,7 +104,7 @@ export function AppSidebar({ slideWidth, scope, onScope, inbox, queueCount, conv
           />
         ) : null}
         <UpdateBanner />
-        <Button variant="quiet" size="sm" className="mx-2.5 w-[calc(100%-20px)] justify-start gap-2 px-2.5 text-[13px] font-medium text-label" onPress={onOpenSettings}><Icon of={SettingsIcon} size="md" className="text-label-2" />Settings</Button>
+        <SidebarAccount onOpenAccount={() => onOpenSettings("account")} onOpenSettings={() => onOpenSettings()} />
       </div>
       <Popover triggerRef={allTagsRef} isOpen={tagsOpen} onOpenChange={setTagsOpen} placement="right top" aria-label="All tags" className="max-h-[420px] w-[240px] overflow-auto p-1.5">
         <ul className="m-0 grid list-none gap-px p-0">

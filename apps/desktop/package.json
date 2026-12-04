@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@read/core": "workspace:*",
+    "@read/protocol": "workspace:*",
     "@read/normalize": "workspace:*",
     "@read/reader": "workspace:*",
     "@read/reader-pdf": "workspace:*",

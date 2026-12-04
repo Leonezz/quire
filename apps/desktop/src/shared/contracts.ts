@@ -268,7 +268,7 @@ export const IMAGE_SCHEME = "quire-image";
 /** The scheme companion audio/video streams from, proxied with Range support by main. */
 export const MEDIA_SCHEME = "quire-media";
 
-export interface ReadApi extends ReadApiM1, ReadApiM2, ReadApiM3, ReadApiViews, ReadApiUpdates, ReadApiFeedback, ReadApiMedia {
+export interface ReadApi extends ReadApiM1, ReadApiM2, ReadApiM3, ReadApiViews, ReadApiUpdates, ReadApiFeedback, ReadApiMedia, ReadApiAccount {
   version: string;
   platform: string;
   /** Fires after the main process changed the library on its own (an import); the renderer reloads the list. */
@@ -299,7 +299,7 @@ export interface ReadApi extends ReadApiM1, ReadApiM2, ReadApiM3, ReadApiViews, 
 // M1: sources, the Inbox / Queue loop, reading events, search.
 // ---------------------------------------------------------------------------
 
-export type SourceKind = "feed" | "arxiv" | "podcast" | "youtube";
+export type SourceKind = "feed" | "arxiv" | "podcast" | "youtube" | "email";
 
 export interface SourceConfig {
   /** YouTube channels & playlists: skip Shorts (`<= 60s` or `/shorts/`) during sync (default `true`). */
@@ -985,4 +985,81 @@ export interface ReadApiFeedback {
   /** Reveals the bundle directory in Finder so it can be attached to the issue. */
   feedbackReveal: (id: string) => Promise<void>;
   onFeedbackChanged: (listener: () => void) => () => void;
+}
+
+// ---------------------------------------------------------------------------
+// Quire account and newsletter mail (docs/design/accounts-and-email.md)
+// ---------------------------------------------------------------------------
+
+export type {
+  AddressesResponse,
+  AddressRecord,
+  AddressLimits,
+  AddressUsage,
+  DeviceRecord,
+  SenderRecord,
+  UnsubscribeResponse,
+} from "@read/protocol";
+import type { AddressesResponse, DeviceRecord, SenderRecord, UnsubscribeResponse } from "@read/protocol";
+
+export interface AccountUser {
+  id: string;
+  githubLogin: string;
+  avatarUrl?: string | null;
+  email?: string | null;
+  plan: string;
+  createdAt: string;
+  deleteRequestedAt?: string | null;
+  mailEnabled: boolean;
+}
+
+export interface AccountStatus {
+  signedIn: boolean;
+  user?: AccountUser;
+  deviceId?: string;
+  /** A browser sign-in is under way (the callback has not come back yet). */
+  signingIn: boolean;
+  /** Why the last sign-in failed, or why this Mac was signed out. */
+  lastError?: string;
+}
+
+export interface MailPullReport {
+  skipped: boolean;
+  fetched: number;
+  added: number;
+  failed: number;
+}
+
+/** What account and mail calls reject with: the server's error code and sentence. */
+export interface AccountErrorInfo {
+  code: string;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+export interface ReadApiAccount {
+  accountStatus: () => Promise<AccountStatus>;
+  /** Re-reads the profile from the server (mail enabled, pending deletion). */
+  accountRefresh: () => Promise<AccountStatus>;
+  /** Opens GitHub in the browser; completion arrives through onAccountChanged. */
+  accountSignIn: () => Promise<void>;
+  accountCancelSignIn: () => Promise<void>;
+  accountSignOut: () => Promise<void>;
+  /** Starts the 7-day deletion grace period and signs every device out. */
+  accountDelete: () => Promise<void>;
+  accountDevices: () => Promise<{ devices: DeviceRecord[] }>;
+  accountRemoveDevice: (id: string) => Promise<void>;
+  mailAddresses: () => Promise<AddressesResponse>;
+  mailEnable: () => Promise<AddressesResponse>;
+  mailCreateAlias: (tag: string, label?: string) => Promise<AddressesResponse>;
+  mailDisableAddress: (id: string) => Promise<AddressesResponse>;
+  mailRotatePrimary: () => Promise<AddressesResponse>;
+  mailSetAliasPolicy: (acceptOnlyRegistered: boolean) => Promise<AddressesResponse>;
+  mailSyncNow: () => Promise<MailPullReport>;
+  /** The server's record for an `email` source (unsubscribe options, blocked state). */
+  mailSenderForSource: (sourceId: string) => Promise<SenderRecord>;
+  mailBlockSender: (sourceId: string, blocked: boolean) => Promise<SenderRecord>;
+  /** One-click when the sender supports it; otherwise its unsubscribe page opens in the browser. */
+  mailUnsubscribe: (sourceId: string) => Promise<UnsubscribeResponse>;
+  onAccountChanged: (listener: (status: AccountStatus) => void) => () => void;
 }

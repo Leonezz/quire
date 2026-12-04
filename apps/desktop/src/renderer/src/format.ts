@@ -60,13 +60,15 @@ export function sourceKindLabel(kind: SourceRecord["kind"]): string {
     case "arxiv": return "arXiv";
     case "podcast": return "podcast";
     case "youtube": return "YouTube";
+    case "email": return "newsletter";
     default: return "feed";
   }
 }
 
-/** The host of a feed URL, or the arXiv category. */
+/** The host of a feed URL, the arXiv category, or the newsletter sender key. */
 export function sourceLocatorLabel(source: SourceRecord): string {
   if (source.kind === "arxiv") return source.locator;
+  if (source.kind === "email") return source.locator.replace(/^email:/, "");
   try { return new URL(source.locator).hostname; } catch { return source.locator; }
 }
 
@@ -75,6 +77,9 @@ export function weeklyRateLabel(rate: number): string { return `~${rate < 1 ? ra
 export type SourceHealth = { tone: "ok" | "paused" | "failing"; text: string };
 export function sourceHealth(source: SourceRecord, now = Date.now()): SourceHealth {
   if (source.pausedAt) return { tone: "paused", text: "paused" };
+  if (source.kind === "email") {
+    return { tone: "ok", text: source.lastSuccessAt ? `last issue ${relativeTime(source.lastSuccessAt, now)}` : "waiting for mail" };
+  }
   if (source.failureCount > 0) return { tone: "failing", text: source.lastError ?? `${source.failureCount} failed syncs` };
   const stale = source.lastSuccessAt ? now - new Date(source.lastSuccessAt).getTime() > 3 * source.intervalMinutes * 60_000 : true;
   return { tone: "ok", text: stale ? (source.lastSuccessAt ? "waiting for the next sync" : "not synced yet") : "healthy" };

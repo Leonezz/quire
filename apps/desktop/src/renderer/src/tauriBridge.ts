@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
+  AccountStatus,
   AgentEvent,
   AgentSession,
   AsrModelDownloadProgress,
@@ -230,6 +231,27 @@ if (isTauriRuntime() && !window.read) {
     youtubeStageCommand: (cmd, value) =>
       call("youtube_stage_command", { cmd, ...(value !== undefined ? { value } : {}) }),
     onYoutubeStageState: (listener) => subscribePayload<YoutubeStageTelemetry>("youtube:stage-state", listener),
+
+    // Quire account and newsletter mail
+    accountStatus: () => call("account_status"),
+    accountRefresh: () => call("account_refresh"),
+    accountSignIn: () => call("account_sign_in"),
+    accountCancelSignIn: () => call("account_cancel_sign_in"),
+    accountSignOut: () => call("account_sign_out"),
+    accountDelete: async () => { await call("account_delete"); },
+    accountDevices: () => call("account_devices"),
+    accountRemoveDevice: (id) => call("account_remove_device", { id }),
+    mailAddresses: () => call("mail_addresses"),
+    mailEnable: () => call("mail_enable"),
+    mailCreateAlias: (tag, label) => call("mail_create_alias", { tag, label: label ?? null }),
+    mailDisableAddress: (id) => call("mail_disable_address", { id }),
+    mailRotatePrimary: () => call("mail_rotate_primary"),
+    mailSetAliasPolicy: (acceptOnlyRegistered) => call("mail_set_alias_policy", { acceptOnlyRegistered }),
+    mailSyncNow: () => call("mail_sync_now"),
+    mailSenderForSource: (sourceId) => call("mail_sender_for_source", { sourceId }),
+    mailBlockSender: (sourceId, blocked) => call("mail_block_sender", { sourceId, blocked }),
+    mailUnsubscribe: (sourceId) => call("mail_unsubscribe", { sourceId }),
+    onAccountChanged: (listener) => subscribePayload<AccountStatus>("account:changed", listener),
   };
 
   window.read = api;
