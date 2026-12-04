@@ -11,12 +11,17 @@
     "MAIL_DOMAIN": "quire.zhuwenq.cc",
     "WORKER_NAME": "quire-server",
     // Routing rules this Worker may own on the subdomain (200 per domain, minus headroom).
-    "ROUTING_RULE_BUDGET": "150"
-    // CF_ZONE_ID is set per environment; secrets: GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET,
-    // JWT_PRIVATE_JWK, MAIL_MASTER_KEY, CF_API_TOKEN (wrangler secret put …).
+    "ROUTING_RULE_BUDGET": "150",
+    // "cloudflare": manage one Email Routing rule per primary (needs CF_API_TOKEN);
+    // "none": local dev only, addresses get no rule.
+    "ROUTING_MODE": "cloudflare",
+    "CF_ZONE_ID": "bb158186eb84d43fb4a3932f1d7a8cec",
+    // GitHub OAuth App client id (public). Secrets: GITHUB_CLIENT_SECRET, JWT_PRIVATE_JWK,
+    // MAIL_MASTER_KEY, CF_API_TOKEN (Zone › Email Routing Rules › Edit) via `wrangler secret put`.
+    "GITHUB_CLIENT_ID": "Ov23liB4A15URg4NjMt8"
   },
   "d1_databases": [
-    { "binding": "DB", "database_name": "quire", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "quire", "database_id": "20234f78-9b43-48fc-9e07-7bb7e670bd68", "migrations_dir": "migrations" }
   ],
   "r2_buckets": [{ "binding": "MAIL", "bucket_name": "quire-mail" }],
   "ratelimits": [

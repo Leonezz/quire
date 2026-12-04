@@ -46,11 +46,12 @@ export function routingClient(env: Bindings, f: typeof fetch = fetch): RoutingCl
   const token = env.CF_API_TOKEN;
   const zone = env.CF_ZONE_ID;
   if (!token || !zone) {
-    return { createRule: async () => null, deleteRule: async () => {} };
+    return { configured: false, createRule: async () => null, deleteRule: async () => {} };
   }
   const base = `https://api.cloudflare.com/client/v4/zones/${zone}/email/routing/rules`;
   const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
   return {
+    configured: true,
     async createRule(address) {
       const res = await f(base, {
         method: "POST",

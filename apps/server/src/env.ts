@@ -10,6 +10,8 @@ export interface Bindings {
   MAIL_DOMAIN: string;
   WORKER_NAME: string;
   ROUTING_RULE_BUDGET: string;
+  /** "cloudflare" (default) or "none" for local dev without routing rules. */
+  ROUTING_MODE?: string;
   CF_ZONE_ID?: string;
 
   GITHUB_CLIENT_ID: string;
@@ -37,6 +39,8 @@ export interface GitHubClient {
 }
 
 export interface RoutingClient {
+  /** False when no API token / zone is configured: primaries cannot receive mail, so allocation must refuse. */
+  readonly configured: boolean;
   /** Creates a literal "address → this Worker" rule; returns the rule id (null when routing is not managed, e.g. local dev). */
   createRule(address: string): Promise<string | null>;
   deleteRule(ruleId: string): Promise<void>;

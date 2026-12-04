@@ -111,6 +111,16 @@ describe("addresses", () => {
     expect((await api<Err>(w, s.accessToken, "POST", "/v1/addresses", { tag: "two" })).body.error.code).toBe("ADDRESS_LIMIT");
   });
 
+  it("refuses to hand out addresses when routing is not configured (they would never receive mail)", async () => {
+    const w = world();
+    w.deps.routing = { configured: false, createRule: async () => null, deleteRule: async () => {} };
+    const s = await signIn(w);
+    const res = await api<Err>(w, s.accessToken, "POST", "/v1/addresses/enable");
+    expect(res.status).toBe(503);
+    const dev = await api<AddressesResponse>(w, s.accessToken, "POST", "/v1/addresses/enable", undefined, { ROUTING_MODE: "none" });
+    expect(dev.status).toBe(201);
+  });
+
   it("stops enabling mail when the routing-rule budget is used up", async () => {
     const w = world();
     const s = await signIn(w);

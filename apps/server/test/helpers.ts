@@ -51,6 +51,7 @@ export function world(): FakeWorld {
       getPrimaryEmail: async () => `${w.githubUser.login}@example.com`,
     },
     routing: {
+      configured: true,
       createRule: async (address) => {
         const id = `rule-${rules.size + 1}-${address}`;
         rules.set(id, address);

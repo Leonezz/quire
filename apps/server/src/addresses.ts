@@ -101,6 +101,10 @@ async function assertQuota(db: D1Database, user: UserRow, now: Date, { needsActi
 
 /** Creates a primary with a fresh, never-used local part and its routing rule. */
 async function createPrimary(env: Bindings, deps: Deps, userId: string, now: Date, countsTowardLimit = true): Promise<AddressRow> {
+  if (!deps.routing.configured && env.ROUTING_MODE !== "none") {
+    // Without a routing rule the address would silently never receive mail.
+    throw fail(503, "MAIL_CAPACITY_FULL", "Mail addresses are not available yet. Everything else in Quire keeps working.");
+  }
   const budget = Number(env.ROUTING_RULE_BUDGET) || 150;
   if ((await rulesInUse(env.DB)) >= budget) {
     throw fail(503, "MAIL_CAPACITY_FULL", "Mail addresses are full for now. Everything else in Quire keeps working; try again later.");
