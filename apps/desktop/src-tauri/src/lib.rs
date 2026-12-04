@@ -1,5 +1,4 @@
 pub mod account;
-pub mod account_commands;
 pub mod agent;
 pub mod codex;
 pub mod commands;
@@ -590,24 +589,24 @@ pub fn run() {
             commands::feedback_set_issue_url,
             commands::feedback_reveal,
             commands::client_log,
-            account_commands::account_status,
-            account_commands::account_refresh,
-            account_commands::account_sign_in,
-            account_commands::account_cancel_sign_in,
-            account_commands::account_sign_out,
-            account_commands::account_delete,
-            account_commands::account_devices,
-            account_commands::account_remove_device,
-            account_commands::mail_addresses,
-            account_commands::mail_enable,
-            account_commands::mail_create_alias,
-            account_commands::mail_disable_address,
-            account_commands::mail_rotate_primary,
-            account_commands::mail_set_alias_policy,
-            account_commands::mail_sync_now,
-            account_commands::mail_sender_for_source,
-            account_commands::mail_block_sender,
-            account_commands::mail_unsubscribe,
+            account::commands::account_status,
+            account::commands::account_refresh,
+            account::commands::account_sign_in,
+            account::commands::account_cancel_sign_in,
+            account::commands::account_sign_out,
+            account::commands::account_delete,
+            account::commands::account_devices,
+            account::commands::account_remove_device,
+            mail::commands::mail_addresses,
+            mail::commands::mail_enable,
+            mail::commands::mail_create_alias,
+            mail::commands::mail_disable_address,
+            mail::commands::mail_rotate_primary,
+            mail::commands::mail_set_alias_policy,
+            mail::commands::mail_sync_now,
+            mail::commands::mail_sender_for_source,
+            mail::commands::mail_block_sender,
+            mail::commands::mail_unsubscribe,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Quire Tauri application")
