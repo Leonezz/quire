@@ -320,7 +320,7 @@ export function App() {
           const collapsed = size.inPixels === 0;
           setUserSidebarCollapsed(collapsed); saveSidebarCollapsed(collapsed);
         }}>
-        <AppSidebar slideWidth={slideWidth} scope={scope} onScope={chooseScope} inbox={lists.inbox} queueCount={lists.queue.length} conversationCount={agentSessions.sessions.length} runningCount={agentRunning} tags={library.tags} sources={lists.sources} onHide={toggleSidebar} onOpenSettings={() => openSettings()} onOpenMaterial={(id) => showMaterial(id)} />
+        <AppSidebar slideWidth={slideWidth} scope={scope} onScope={chooseScope} inbox={lists.inbox} queueCount={lists.queue.length} conversationCount={agentSessions.sessions.length} runningCount={agentRunning} tags={library.tags} sources={lists.sources} onHide={toggleSidebar} onOpenSettings={(section) => openSettings(section)} onOpenMaterial={(id) => showMaterial(id)} />
       </SplitPanel>
       {/* With the sidebar hidden the separator takes no room, so the list segment starts at the window's edge. */}
       <SplitSeparator aria-label="Resize sidebar" hit={inlineSidebarCollapsed ? 0 : 10} footprint={inlineSidebarCollapsed ? 0 : 1} line="always" className={inlineSidebarCollapsed ? "invisible" : ""} />
@@ -340,7 +340,7 @@ export function App() {
       <div className="fixed inset-0 z-40 flex" role="dialog" aria-modal="true" aria-label="Sidebar">
         <div className="drawer-backdrop-in absolute inset-0 bg-black/20 backdrop-blur-[1px]" onClick={() => setSidebarDrawerOpen(false)} />
         <div className="drawer-left-in relative z-10 h-full w-[240px] max-w-[82vw] border-r border-separator bg-content shadow-window">
-          <AppSidebar scope={scope} onScope={chooseScope} inbox={lists.inbox} queueCount={lists.queue.length} conversationCount={agentSessions.sessions.length} runningCount={agentRunning} tags={library.tags} sources={lists.sources} onHide={() => setSidebarDrawerOpen(false)} onOpenSettings={() => { setSidebarDrawerOpen(false); openSettings(); }} onOpenMaterial={(id) => { setSidebarDrawerOpen(false); showMaterial(id); }} />
+          <AppSidebar scope={scope} onScope={chooseScope} inbox={lists.inbox} queueCount={lists.queue.length} conversationCount={agentSessions.sessions.length} runningCount={agentRunning} tags={library.tags} sources={lists.sources} onHide={() => setSidebarDrawerOpen(false)} onOpenSettings={(section) => { setSidebarDrawerOpen(false); openSettings(section); }} onOpenMaterial={(id) => { setSidebarDrawerOpen(false); showMaterial(id); }} />
         </div>
       </div>
     ) : null}

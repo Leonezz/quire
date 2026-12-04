@@ -8,6 +8,7 @@ const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi"
 vi.mock("./api", () => ({ get read() { return api.read; }, isPreview: false }));
 
 import { ACCOUNT_PITCH, AccountSection } from "./AccountSection";
+import { SidebarAccount } from "./SidebarAccount";
 
 const limits = { activeAddresses: 5, creationsPer30Days: 10, primaryRotationDays: 30, hourlyMessagesPerAddress: 200, maxMessageBytes: 10_485_760, storageBytes: 524_288_000 };
 
@@ -109,5 +110,30 @@ describe("AccountSection", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Check mail now" })); await flush(); });
     expect(mailSyncNow).toHaveBeenCalledTimes(1);
     expect(screen.getByText("2 new in the Inbox.")).toBeTruthy();
+  });
+});
+
+describe("SidebarAccount", () => {
+  it("shows Sign in when signed out, updates live to the GitHub login, and routes clicks to account vs settings", async () => {
+    let notify: ((s: AccountStatus) => void) | undefined;
+    const onOpenAccount = vi.fn();
+    const onOpenSettings = vi.fn();
+    api.read = mockRead({
+      accountStatus: vi.fn(async () => ({ signedIn: false, signingIn: false })),
+      onAccountChanged: (listener) => { notify = listener; return () => { notify = undefined; }; },
+    });
+
+    render(<SidebarAccount onOpenAccount={onOpenAccount} onOpenSettings={onOpenSettings} />);
+    await act(flush);
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(onOpenAccount).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings (⌘,)" }));
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+
+    await act(async () => { notify?.(signedInStatus); await flush(); });
+    expect(screen.getByText("Leonezz")).toBeTruthy();
+    expect(screen.getByText("me@example.com")).toBeTruthy();
   });
 });
