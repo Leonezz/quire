@@ -4,6 +4,7 @@ import { Button, Chip, ConfirmSheet, Switch, TextField } from "@read/ui";
 import type { AccountStatus, AddressesResponse, AddressRecord, DeviceRecord } from "../../shared/contracts";
 import { accountErrorOf } from "./accountErrors";
 import { read } from "./api";
+import { useResolvedImage } from "./useResolvedImage";
 
 // Settings › Account: GitHub sign-in through the Quire server, the newsletter addresses it unlocks,
 // and the Macs signed in to it. Everything else in Quire works signed out; this section says so.
@@ -147,6 +148,7 @@ export function AccountSection() {
   const [error, setError] = useState<string | undefined>(undefined);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
+  const avatarSrc = useResolvedImage(status?.signedIn ? status.user?.avatarUrl : undefined);
 
   useEffect(() => {
     let cancelled = false;
@@ -194,7 +196,7 @@ export function AccountSection() {
   return (
     <div className="grid gap-4">
       <div className="flex items-center gap-3">
-        {user.avatarUrl ? <img src={user.avatarUrl} alt="" className="size-9 rounded-full" /> : null}
+        {avatarSrc ? <img src={avatarSrc} alt="" className="size-9 rounded-full object-cover" /> : null}
         <div className="grid min-w-0">
           <strong className="truncate text-[13.5px] font-semibold text-label">{user.githubLogin}</strong>
           <span className="truncate text-[12px] text-label-3">{user.email ?? "GitHub account"}</span>
