@@ -67,7 +67,7 @@ pub struct ItemStore {
 
 const ITEM_COLS: &str = "id, source_id, source_title, source_kind, external_id, title, gist, link, published_at, fetched_at, reading_minutes, signals, summary_only, opened_at, finished_at, queued_at, queue_position, dismissed_at, material_id, introduced_by, kept_at";
 
-fn item_id_for(source_id: &str, external_id: &str) -> String {
+pub fn item_id_for(source_id: &str, external_id: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(format!("{source_id}\0{external_id}").as_bytes());
     hex::encode(hasher.finalize())[..16].to_string()

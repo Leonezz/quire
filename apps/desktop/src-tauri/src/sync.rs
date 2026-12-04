@@ -22,6 +22,10 @@ pub async fn sync_source(
     sources: &SourceStore,
     items: &ItemStore,
 ) -> SyncSourceResult {
+    if source.kind == crate::mail::EMAIL_KIND {
+        // Newsletter sources are fed by mail pulls, never fetched.
+        return SyncSourceResult::Ok { ok: true, source: source.clone(), added: 0 };
+    }
     let outcome: Result<(String, Option<String>, Vec<_>), (String, String)> = async {
         if source.kind == "arxiv" {
             let query_url = arxiv_query_url(&source.locator);
@@ -127,7 +131,7 @@ pub async fn sync_source(
 }
 
 pub fn is_due(source: &SourceRecord, now: DateTime<Utc>, interval_minutes: u32) -> bool {
-    if source.paused_at.is_some() {
+    if source.paused_at.is_some() || source.kind == crate::mail::EMAIL_KIND {
         return false;
     }
     let Some(last) = &source.last_sync_at else {
@@ -358,6 +362,31 @@ async fn materialize_feed_item(
     }
 }
 
+/// A newsletter issue is read from the mail itself, never re-fetched: the "view in browser"
+/// page is often tracked, paywalled or missing.
+fn materialize_email_item(item: &ItemRecord, items: &ItemStore, store: &MaterialStore, meta: Option<MaterialMeta>) -> OpenUrlResult {
+    let Some(content) = items.content(&item.id).ok().flatten() else {
+        return OpenUrlResult::failure("ITEM_NOT_FOUND", "This newsletter issue has no stored content.");
+    };
+    let byline = meta
+        .as_ref()
+        .and_then(|m| m.creators.as_ref())
+        .and_then(|c| c.first())
+        .map(|c| c.name.clone());
+    match store.save_from_feed(FeedMaterialInput {
+        url: item.link.clone(),
+        title: item.title.clone(),
+        byline,
+        published_at: Some(item.published_at.clone()),
+        lang: item.signals.lang.clone(),
+        meta,
+        content,
+    }) {
+        Ok(mat) => OpenUrlResult::success(mat, false),
+        Err(msg) => OpenUrlResult::failure("NORMALIZE_FAILED", msg),
+    }
+}
+
 async fn material_of_item(
     item: &ItemRecord,
     items: &ItemStore,
@@ -377,6 +406,8 @@ async fn material_of_item(
     } else if item.signals.enclosure_url.is_some() && item.signals.media.as_deref() == Some("audio") {
         let content = items.content(&item.id).ok().flatten();
         store.materialize_podcast_item(item, content, meta).await
+    } else if item.source_kind == crate::mail::EMAIL_KIND {
+        materialize_email_item(item, items, store, meta)
     } else {
         materialize_feed_item(item, items, store, meta).await
     };

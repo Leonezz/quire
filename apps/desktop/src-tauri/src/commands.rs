@@ -58,6 +58,7 @@ pub struct AppState {
     pub youtube_stage: Arc<YoutubeStageManager>,
     pub updates: Arc<UpdateService>,
     pub feedback: Arc<FeedbackStore>,
+    pub account: Arc<crate::account::AccountService>,
 }
 
 pub fn open_external_url(url: &str) -> Result<(), String> {
@@ -386,13 +387,24 @@ pub async fn source_sync_all(app: AppHandle, state: State<'_, AppState>) -> Resu
     let items = state.items.clone();
     let interval = state.settings.get().sync_interval_minutes;
     let app_c = app.clone();
+    let account = state.account.clone();
+    let db = state.db.clone();
+    let data_dir = state.data_dir.clone();
     state
         .sync_coord
         .tick(|| async move {
-            let _ = crate::sync::sync_due(&http, norm, &sources, &items, interval, &move || {
+            let _ = crate::sync::sync_due(&http, norm.clone(), &sources, &items, interval, &move || {
                 let _ = app_c.emit("sources:changed", ());
             })
             .await;
+            let ingest = crate::mail::MailIngest { normalizer: norm.as_ref(), sources: &sources, items: &items, db: &db, data_dir: &data_dir };
+            match crate::mail::pull(&account, &ingest).await {
+                Ok(r) if r.fetched > 0 => {
+                    let _ = app.emit("sources:changed", ());
+                }
+                Err(e) => eprintln!("[mail] pull failed: {}", e.message),
+                _ => {}
+            }
         })
         .await;
     Ok(())

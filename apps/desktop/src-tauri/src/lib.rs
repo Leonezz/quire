@@ -1,3 +1,5 @@
+pub mod account;
+pub mod account_commands;
 pub mod agent;
 pub mod codex;
 pub mod commands;
@@ -6,6 +8,7 @@ pub mod feedback;
 pub mod http;
 pub mod images;
 pub mod logging;
+pub mod mail;
 pub mod materials;
 pub mod media;
 pub mod normalizer_bridge;
@@ -38,6 +41,7 @@ use transcribe::TranscriptionService;
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::window::{Effect, EffectState, EffectsBuilder};
 use tauri::{Emitter, Manager, RunEvent};
+use tauri_plugin_deep_link::DeepLinkExt;
 use types::{AgentEvent, FeedbackAppInfo, ARTIFACT_SCHEME, IMAGE_SCHEME, MEDIA_SCHEME};
 use updates::UpdateService;
 use youtube::YoutubeStageManager;
@@ -72,6 +76,19 @@ fn current_platform() -> &'static str {
         "windows" => "win32",
         other => other,
     }
+}
+
+fn device_name() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("/usr/sbin/scutil").args(["--get", "ComputerName"]).output() {
+            let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !name.is_empty() {
+                return name;
+            }
+        }
+    }
+    "Mac".into()
 }
 
 fn notify_if_unfocused(app: &tauri::AppHandle, sessions: &SessionStore, event: &AgentEvent) {
@@ -118,6 +135,7 @@ fn notify_if_unfocused(app: &tauri::AppHandle, sessions: &SessionStore, event: &
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_deep_link::init())
         .register_asynchronous_uri_scheme_protocol(IMAGE_SCHEME, |ctx, request, responder| {
             let url = request.uri().to_string();
             let cache = ctx.app_handle().state::<AppState>().images.clone();
@@ -380,6 +398,40 @@ pub fn run() {
             });
 
             // Start background scheduler & update checker
+            let handle_acc = handle.clone();
+            let account = Arc::new(account::AccountService::new(
+                std::env::var("QUIRE_API_URL").unwrap_or_else(|_| account::DEFAULT_API_URL.to_string()),
+                data_dir.join("account.json"),
+                Arc::new(KeychainAesEncryptor::default()),
+                device_name(),
+                app.package_info().version.to_string(),
+                Arc::new(move |status| {
+                    let _ = handle_acc.emit("account:changed", status);
+                }),
+                Arc::new(open_external_url),
+            ));
+            {
+                let account_dl = account.clone();
+                let handle_dl = handle.clone();
+                app.deep_link().on_open_url(move |event| {
+                    for url in event.urls() {
+                        if url.scheme() == "quire" && url.host_str() == Some("auth") {
+                            let acc = account_dl.clone();
+                            let h = handle_dl.clone();
+                            let link = url.to_string();
+                            tauri::async_runtime::spawn(async move {
+                                if let Err(e) = acc.complete_sign_in(&link).await {
+                                    eprintln!("[account] sign-in callback: {}", e.message);
+                                }
+                                if let Some(w) = h.get_webview_window("main") {
+                                    let _ = w.set_focus();
+                                }
+                            });
+                        }
+                    }
+                });
+            }
+
             let settings_sched = settings.clone();
             let http_sched = http.clone();
             let norm_sched = normalizer.clone();
@@ -387,6 +439,9 @@ pub fn run() {
             let items_sched = items.clone();
             let settings_sched_due = settings.clone();
             let handle_sched = handle.clone();
+            let account_sched = account.clone();
+            let db_sched = db.clone();
+            let data_dir_sched = data_dir.clone();
 
             sync_coord.start(
                 Arc::new(move || settings_sched.get().sync_interval_minutes),
@@ -397,13 +452,25 @@ pub fn run() {
                     let i = items_sched.clone();
                     let iv = settings_sched_due.get().sync_interval_minutes;
                     let hc = handle_sched.clone();
+                    let acc = account_sched.clone();
+                    let dbc = db_sched.clone();
+                    let dir = data_dir_sched.clone();
                     Box::pin(async move {
-                        let (_, _, failures) = crate::sync::sync_due(&h, n, &s, &i, iv, &move || {
-                            let _ = hc.emit("sources:changed", ());
+                        let hc2 = hc.clone();
+                        let (_, _, failures) = crate::sync::sync_due(&h, n.clone(), &s, &i, iv, &move || {
+                            let _ = hc2.emit("sources:changed", ());
                         })
                         .await;
                         for (loc, msg) in failures {
                             tracing::warn!(source = %loc, error = %msg, "background source sync failed");
+                        }
+                        let ingest = crate::mail::MailIngest { normalizer: n.as_ref(), sources: &s, items: &i, db: &dbc, data_dir: &dir };
+                        match crate::mail::pull(&acc, &ingest).await {
+                            Ok(r) if r.fetched > 0 => {
+                                let _ = hc.emit("sources:changed", ());
+                            }
+                            Err(e) => eprintln!("[mail] pull failed: {}", e.message),
+                            _ => {}
                         }
                     })
                 }),
@@ -435,6 +502,7 @@ pub fn run() {
                 youtube_stage,
                 updates,
                 feedback,
+                account,
             });
 
             Ok(())
@@ -522,6 +590,24 @@ pub fn run() {
             commands::feedback_set_issue_url,
             commands::feedback_reveal,
             commands::client_log,
+            account_commands::account_status,
+            account_commands::account_refresh,
+            account_commands::account_sign_in,
+            account_commands::account_cancel_sign_in,
+            account_commands::account_sign_out,
+            account_commands::account_delete,
+            account_commands::account_devices,
+            account_commands::account_remove_device,
+            account_commands::mail_addresses,
+            account_commands::mail_enable,
+            account_commands::mail_create_alias,
+            account_commands::mail_disable_address,
+            account_commands::mail_rotate_primary,
+            account_commands::mail_set_alias_policy,
+            account_commands::mail_sync_now,
+            account_commands::mail_sender_for_source,
+            account_commands::mail_block_sender,
+            account_commands::mail_unsubscribe,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Quire Tauri application")
