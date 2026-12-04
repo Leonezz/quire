@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { Button, ConfirmSheet, ItemList, ItemRow } from "@read/ui";
-import type { SourceRecord } from "../../shared/contracts";
+import type { SenderRecord, SourceRecord } from "../../shared/contracts";
+import { accountErrorOf } from "./accountErrors";
 import { read } from "./api";
 import { ContentToolbar } from "./AppToolbar";
 import { ContentColumn, ContentPane, EmptySentence, ListColumn, type ShellSlots } from "./ContentPane";
@@ -30,22 +31,60 @@ export interface SourcesViewProps {
 /** Source management ("Manage sources…"): every subscription on the left, the chosen one's health and actions (Sync now / Pause / Disconnect) on the right. */
 export function SourcesView({ sources, selectedId, onSelect, refresh, onOpenLink, onAdd, shell }: SourcesViewProps) {
   const { mode, showContent } = useLayout();
-  const [busy, setBusy] = useState<"sync" | "pause" | "remove" | undefined>(undefined);
+  const [busy, setBusy] = useState<"sync" | "pause" | "remove" | "unsub" | "block" | undefined>(undefined);
   const [outcome, setOutcome] = useState<SyncOutcome | undefined>(undefined);
   const [actionError, setActionError] = useState<string | undefined>(undefined);
   const [confirming, setConfirming] = useState(false);
   // A failed Disconnect is shown inside the still-open confirm sheet, never behind it.
   const [removeError, setRemoveError] = useState<string | undefined>(undefined);
+  const [sender, setSender] = useState<SenderRecord | undefined>(undefined);
   const current = sources.find((source) => source.id === selectedId);
-  const messageOf = (cause: unknown, fallback: string) => (cause instanceof Error ? cause.message : fallback);
+  const messageOf = (cause: unknown, fallback: string) => accountErrorOf(cause, fallback).message;
+
+  useEffect(() => {
+    setSender(undefined);
+    if (!current || current.kind !== "email") return;
+    let cancelled = false;
+    read.mailSenderForSource(current.id).then((s) => { if (!cancelled) setSender(s); }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [current?.id, current?.kind]);
 
   const sync = async (source: SourceRecord) => {
     setBusy("sync"); setOutcome(undefined); setActionError(undefined);
     try {
-      const result = await read.syncSource(source.id);
-      setOutcome(result.ok ? { id: source.id, text: `+${result.added} new`, isError: false } : { id: source.id, text: result.message, isError: true });
+      if (source.kind === "email") {
+        const r = await read.mailSyncNow();
+        setOutcome({ id: source.id, text: r.fetched === 0 ? "No new mail" : `+${r.added} new`, isError: false });
+      } else {
+        const result = await read.syncSource(source.id);
+        setOutcome(result.ok ? { id: source.id, text: `+${result.added} new`, isError: false } : { id: source.id, text: result.message, isError: true });
+      }
       await refresh();
     } catch (cause: unknown) { setActionError(messageOf(cause, "Sync failed.")); }
+    finally { setBusy(undefined); }
+  };
+  const unsubscribe = async (source: SourceRecord) => {
+    setBusy("unsub"); setOutcome(undefined); setActionError(undefined);
+    try {
+      const res = await read.mailUnsubscribe(source.id);
+      if (res.method === "one-click") {
+        setOutcome({ id: source.id, text: res.ok ? "Unsubscribed." : "Unsubscribe request did not succeed.", isError: !res.ok });
+        if (res.ok) setSender((s) => (s ? { ...s, unsubscribedAt: new Date().toISOString() } : s));
+      } else if (res.method === "browser") {
+        setOutcome({ id: source.id, text: "Opened the unsubscribe page in your browser.", isError: false });
+      } else {
+        setOutcome({ id: source.id, text: "This sender has no web unsubscribe link; use Block instead.", isError: true });
+      }
+    } catch (cause: unknown) { setActionError(messageOf(cause, "Could not unsubscribe.")); }
+    finally { setBusy(undefined); }
+  };
+  const toggleBlock = async (source: SourceRecord) => {
+    setBusy("block"); setOutcome(undefined); setActionError(undefined);
+    try {
+      const next = await read.mailBlockSender(source.id, !sender?.blockedAt);
+      setSender(next);
+      setOutcome({ id: source.id, text: next.blockedAt ? "Blocked. Future mail will be dropped." : "Unblocked.", isError: false });
+    } catch (cause: unknown) { setActionError(messageOf(cause, "Could not update block state.")); }
     finally { setBusy(undefined); }
   };
   const pause = async (source: SourceRecord) => {
@@ -100,20 +139,38 @@ export function SourcesView({ sources, selectedId, onSelect, refresh, onOpenLink
                 <h1 className="mb-1.5 mt-2.5 text-[24px] font-bold leading-[29px] tracking-[-.02em] text-balance">{current.title}</h1>
                 <div className="flex items-center gap-2 text-[12.5px] text-label-2"><i aria-hidden="true" className={`size-[7px] rounded-full ${tone}`} /><span className={health.tone === "failing" ? "text-red-text" : health.tone === "paused" ? "text-orange-text" : ""}>{health.text}</span></div>
                 <div className="flex flex-wrap items-center gap-2 py-[18px]">
-                  <Button variant="primary" onPress={() => void sync(current)} isDisabled={busy !== undefined || Boolean(current.pausedAt)}>{busy === "sync" ? "Syncing…" : "Sync now"}</Button>
+                  <Button variant="primary" onPress={() => void sync(current)} isDisabled={busy !== undefined || (current.kind !== "email" && Boolean(current.pausedAt))}>
+                    {busy === "sync" ? (current.kind === "email" ? "Checking…" : "Syncing…") : (current.kind === "email" ? "Check mail" : "Sync now")}
+                  </Button>
                   <Button onPress={() => void pause(current)} isDisabled={busy !== undefined}>{current.pausedAt ? "Resume" : "Pause"}</Button>
+                  {current.kind === "email" ? (
+                    <>
+                      <Button onPress={() => void unsubscribe(current)} isDisabled={busy !== undefined || Boolean(sender?.unsubscribedAt)}>
+                        {busy === "unsub" ? "Unsubscribing…" : sender?.unsubscribedAt ? "Unsubscribed" : "Unsubscribe"}
+                      </Button>
+                      <Button variant="quiet" onPress={() => void toggleBlock(current)} isDisabled={busy !== undefined}>
+                        {busy === "block" ? "Updating…" : sender?.blockedAt ? "Unblock" : "Block"}
+                      </Button>
+                    </>
+                  ) : null}
                   <Button variant="quiet" onPress={() => { setRemoveError(undefined); setConfirming(true); }} isDisabled={busy !== undefined}>Disconnect</Button>
                   {outcome?.id === current.id ? <span role={outcome.isError ? "alert" : "status"} className={`text-[12.5px] ${outcome.isError ? "text-red-text" : "text-label-2"}`}>{outcome.text}</span> : null}
                 </div>
                 {actionError ? <div className="mb-4 max-w-[560px]"><InlineError title="That did not go through." message={actionError} /></div> : null}
                 <dl className="m-0 grid max-w-[560px] gap-2">
-                  <Detail label="Locator">{current.kind !== "arxiv" ? <a href={current.locator} className="text-accent-text" onClick={(event) => { event.preventDefault(); onOpenLink(current.locator); }}>{current.locator}</a> : current.locator}</Detail>
+                  <Detail label={current.kind === "email" ? "Sender" : "Locator"}>{current.kind !== "arxiv" && current.kind !== "email" ? <a href={current.locator} className="text-accent-text" onClick={(event) => { event.preventDefault(); onOpenLink(current.locator); }}>{current.locator}</a> : sourceLocatorLabel(current)}</Detail>
                   {current.siteUrl ? <Detail label="Site"><a href={current.siteUrl} className="text-accent-text" onClick={(event) => { event.preventDefault(); onOpenLink(current.siteUrl!); }}>{current.siteUrl}</a></Detail> : null}
                   <Detail label="Rate">{weeklyRateLabel(current.weeklyRate)}</Detail>
                   <Detail label="Items">{current.itemCount} received · {current.keptCount} kept</Detail>
-                  <Detail label="Refresh">every {current.intervalMinutes >= 60 ? `${Math.round(current.intervalMinutes / 60)} h` : `${current.intervalMinutes} min`}</Detail>
-                  <Detail label="Last sync">{relativeTime(current.lastSyncAt)}</Detail>
-                  <Detail label="Last success">{relativeTime(current.lastSuccessAt)}</Detail>
+                  {current.kind !== "email" ? (
+                    <>
+                      <Detail label="Refresh">every {current.intervalMinutes >= 60 ? `${Math.round(current.intervalMinutes / 60)} h` : `${current.intervalMinutes} min`}</Detail>
+                      <Detail label="Last sync">{relativeTime(current.lastSyncAt)}</Detail>
+                      <Detail label="Last success">{relativeTime(current.lastSuccessAt)}</Detail>
+                    </>
+                  ) : (
+                    <Detail label="Last received">{relativeTime(current.lastSuccessAt)}</Detail>
+                  )}
                   {current.failureCount > 0 ? <Detail label="Failures"><span className="text-red-text">{current.failureCount} in a row{current.lastError ? ` — ${current.lastError}` : ""}</span></Detail> : null}
                   <Detail label="Added">{new Date(current.addedAt).toLocaleDateString()}</Detail>
                 </dl>

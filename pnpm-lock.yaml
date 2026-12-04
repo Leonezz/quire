@@ -20,6 +20,9 @@ importers:
       '@read/normalize':
         specifier: workspace:*
         version: link:../../packages/normalize
+      '@read/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
       '@read/reader':
         specifier: workspace:*
         version: link:../../packages/reader

@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { Button, Kbd, NumberField, Segment, Segmented, Sheet, SheetDialog, Switch, TextField } from "@read/ui";
 import type { AgentStatus, AsrModelDownloadProgress, AsrModelStatus, AsrProvider, Settings, SettingsPatch, StorageUsage } from "../../shared/contracts";
 import { AboutSection } from "./AboutSection";
+import { AccountSection } from "./AccountSection";
 import { FeedbackSection } from "./FeedbackSection";
 import { agentStore, needsSignIn, useAgentStatus } from "./agentStore";
 import { read } from "./api";
@@ -15,10 +16,10 @@ type Field = keyof Patch;
 /** The one-line privacy note of the Jev judge, from the Settings contract. */
 export const JEV_PRIVACY_NOTE = "Jev refines the blocks the rules are unsure about over the network; the page text of those blocks leaves the machine.";
 type FieldErrors = Partial<Record<Field, string>>;
-export type SettingsSection = "reading" | "sources" | "agent" | "transcription" | "storage" | "feedback" | "keyboard" | "about";
+export type SettingsSection = "reading" | "sources" | "account" | "agent" | "transcription" | "storage" | "feedback" | "keyboard" | "about";
 
 const SECTIONS: { id: SettingsSection; title: string }[] = [
-  { id: "reading", title: "Reading" }, { id: "sources", title: "Sources" }, { id: "agent", title: "Agent" }, { id: "transcription", title: "Transcription" }, { id: "storage", title: "Storage" }, { id: "feedback", title: "Feedback" }, { id: "keyboard", title: "Keyboard" }, { id: "about", title: "About" },
+  { id: "reading", title: "Reading" }, { id: "sources", title: "Sources" }, { id: "account", title: "Account" }, { id: "agent", title: "Agent" }, { id: "transcription", title: "Transcription" }, { id: "storage", title: "Storage" }, { id: "feedback", title: "Feedback" }, { id: "keyboard", title: "Keyboard" }, { id: "about", title: "About" },
 ];
 
 function Section({ id, title, children }: { id: SettingsSection; title: string; children: React.ReactNode }) {
@@ -319,6 +320,10 @@ export function SettingsSheet({ open, onClose, section, onOpenLink }: { open: bo
               ) : null}
               {youtubeAuth?.error ? <p role="alert" className="t-text-in m-0 text-[12px] text-red-text">{youtubeAuth.error}</p> : null}
             </Row>
+          </Section>
+
+          <Section id="account" title="Account">
+            <AccountSection />
           </Section>
 
           <Section id="agent" title="Agent">
