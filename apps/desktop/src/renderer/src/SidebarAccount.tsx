@@ -3,6 +3,7 @@ import { Settings as SettingsIcon, User } from "lucide-react";
 import { Button, Icon } from "@read/ui";
 import type { AccountStatus } from "../../shared/contracts";
 import { read } from "./api";
+import { useResolvedImage } from "./useResolvedImage";
 
 export interface SidebarAccountProps {
   onOpenAccount: () => void;
@@ -24,6 +25,7 @@ export function SidebarAccount({ onOpenAccount, onOpenSettings }: SidebarAccount
   }, []);
 
   const user = status?.signedIn ? status.user : undefined;
+  const avatarSrc = useResolvedImage(user?.avatarUrl);
   const subtitle = user
     ? (user.email ?? (user.mailEnabled ? "Newsletter mail" : "GitHub account"))
     : status?.signingIn
@@ -41,8 +43,8 @@ export function SidebarAccount({ onOpenAccount, onOpenSettings }: SidebarAccount
         className="h-auto min-w-0 flex-1 justify-start gap-2 px-2 py-1.5 text-left"
         onPress={onOpenAccount}
       >
-        {user?.avatarUrl ? (
-          <img src={user.avatarUrl} alt="" className="size-6 shrink-0 rounded-full object-cover" />
+        {avatarSrc ? (
+          <img src={avatarSrc} alt="" className="size-6 shrink-0 rounded-full object-cover" />
         ) : (
           <span className="relative flex size-6 shrink-0 items-center justify-center rounded-full bg-fill text-label-2">
             <Icon of={User} size="sm" />
