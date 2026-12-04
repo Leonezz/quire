@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { Copy, LogOut, Mail, RefreshCw, Trash2 } from "lucide-react";
-import { Button, Chip, ConfirmSheet, Switch, TextField } from "@read/ui";
-import type { AccountStatus, AddressesResponse, AddressRecord, DeviceRecord } from "../../shared/contracts";
+import { Check, Copy, Laptop, LogOut, Mail, RefreshCw, Trash2, User } from "lucide-react";
+import { Button, Chip, ConfirmSheet, Icon, Switch, TextField } from "@read/ui";
+import type { AccountStatus, AddressRecord, AddressesResponse, DeviceRecord } from "../../shared/contracts";
 import { accountErrorOf } from "./accountErrors";
 import { read } from "./api";
+import { SettingsFieldRow, SettingsGroup, SettingsRow, StatusBadge } from "./SettingsLayout";
 import { useResolvedImage } from "./useResolvedImage";
 
 // Settings › Account: GitHub sign-in through the Quire server, the newsletter addresses it unlocks,
@@ -15,28 +16,43 @@ const TAG_RE = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const dateOf = (iso: string) => new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
 
 function Alert({ children }: { children: React.ReactNode }) {
-  return <p role="alert" className="t-text-in m-0 rounded-card bg-red-soft px-3 py-2 text-[12.5px] text-red-text">{children}</p>;
+  return <p role="alert" className="t-text-in m-0 rounded-card bg-red-soft px-3.5 py-2.5 text-[12.5px] text-red-text">{children}</p>;
 }
 
-function Note({ children }: { children: React.ReactNode }) {
-  return <p className="m-0 text-[12px] text-label-3">{children}</p>;
-}
-
-function AddressRow({ address, onCopy, copied, onDisable }: { address: AddressRecord; onCopy: () => void; copied: boolean; onDisable?: (() => void) | undefined }) {
+function AddressRow({
+  address,
+  onCopy,
+  copied,
+  onDisable,
+}: {
+  address: AddressRecord;
+  onCopy: () => void;
+  copied: boolean;
+  onDisable?: (() => void) | undefined;
+}) {
   const off = Boolean(address.disabledAt);
   return (
-    <li className="grid gap-1 border-t border-separator-soft py-2 first:border-t-0 first:pt-0">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <code className={`min-w-0 break-all font-mono text-[12.5px] ${off ? "text-label-3 line-through" : "text-label"}`}>{address.address}</code>
+    <li className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+      <div className="flex min-w-[200px] flex-1 flex-wrap items-center gap-2">
+        <code className={`min-w-0 break-words font-mono text-[12.5px] ${off ? "text-label-3 line-through" : "text-label"}`}>
+          {address.address}
+        </code>
         {address.kind === "primary" ? <Chip tone="accent">Primary</Chip> : null}
         {address.label ? <Chip>{address.label}</Chip> : null}
         {address.retiresAt && !off ? <Chip>stops {dateOf(address.retiresAt)}</Chip> : null}
         {off ? <Chip>disabled</Chip> : null}
       </div>
       {!off ? (
-        <div className="flex flex-wrap gap-1.5">
-          <Button size="sm" variant="plain" className="gap-1" onPress={onCopy}><Copy />{copied ? "Copied" : "Copy"}</Button>
-          {onDisable ? <Button size="sm" variant="quiet" className="gap-1 text-red-text" onPress={onDisable}>Disable</Button> : null}
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button size="sm" variant="default" className="gap-1" onPress={onCopy}>
+            {copied ? <Check /> : <Copy />}
+            {copied ? "Copied" : "Copy"}
+          </Button>
+          {onDisable ? (
+            <Button size="sm" variant="quiet" className="gap-1 text-red-text data-[hovered]:bg-red-soft data-[hovered]:text-red-text" onPress={onDisable}>
+              Disable
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </li>
@@ -53,7 +69,9 @@ function MailAddresses({ onError }: { onError: (message: string | undefined) => 
 
   useEffect(() => {
     let cancelled = false;
-    read.mailAddresses().then((d) => { if (!cancelled) setData(d); }).catch((cause: unknown) => { if (!cancelled) onError(accountErrorOf(cause, "Could not load your addresses.").message); });
+    read.mailAddresses()
+      .then((d) => { if (!cancelled) setData(d); })
+      .catch((cause: unknown) => { if (!cancelled) onError(accountErrorOf(cause, "Could not load your addresses.").message); });
     return () => { cancelled = true; };
   }, [onError]);
 
@@ -79,67 +97,138 @@ function MailAddresses({ onError }: { onError: (message: string | undefined) => 
     } catch (cause: unknown) { onError(accountErrorOf(cause).message); } finally { setBusy(undefined); }
   };
 
-  if (!data) return <Note>Reading your addresses…</Note>;
+  if (!data) {
+    return (
+      <SettingsGroup title="Newsletter mail">
+        <div className="px-4 py-4 text-[13px] text-label-3">Reading your addresses…</div>
+      </SettingsGroup>
+    );
+  }
+
   const active = data.addresses.filter((a) => !a.disabledAt);
   const primary = active.find((a) => a.kind === "primary" && !a.retiresAt);
 
   if (!primary) {
     return (
-      <div className="grid gap-2">
-        <Note>Get an address, then subscribe to newsletters with it. New issues arrive in the Inbox.</Note>
-        <div><Button variant="primary" className="gap-1" isDisabled={busy !== undefined} onPress={() => void run("enable", () => read.mailEnable())}><Mail />{busy === "enable" ? "Getting an address…" : "Get a newsletter address"}</Button></div>
-      </div>
+      <SettingsGroup title="Newsletter mail">
+        <SettingsRow
+          label="Newsletter address"
+          hint="Get an address, then subscribe to newsletters with it. New issues arrive directly in your Inbox."
+        >
+          <Button variant="primary" size="sm" className="gap-1" isDisabled={busy !== undefined} onPress={() => void run("enable", () => read.mailEnable())}>
+            <Mail />{busy === "enable" ? "Getting an address…" : "Get a newsletter address"}
+          </Button>
+        </SettingsRow>
+      </SettingsGroup>
     );
   }
 
   const aliases = data.addresses.filter((a) => a.kind === "alias");
   const retiring = active.filter((a) => a.kind === "primary" && a.retiresAt);
+
   return (
-    <div className="grid gap-3">
-      <ul aria-label="Newsletter addresses" className="m-0 grid list-none p-0">
+    <SettingsGroup
+      title="Newsletter mail"
+      footer={
+        <>
+          {data.usage.active} of {data.limits.activeAddresses} active · {data.usage.createdLast30Days} of {data.limits.creationsPer30Days} created in the last 30 days. Any <code>+word</code> after the address works too and needs no slot.
+        </>
+      }
+    >
+      <ul aria-label="Newsletter addresses" className="m-0 grid list-none divide-y divide-separator-soft p-0">
         <AddressRow address={primary} copied={copied === primary.id} onCopy={() => copy(primary)} />
         {retiring.map((a) => <AddressRow key={a.id} address={a} copied={copied === a.id} onCopy={() => copy(a)} />)}
         {aliases.map((a) => <AddressRow key={a.id} address={a} copied={copied === a.id} onCopy={() => copy(a)} onDisable={() => setDisabling(a)} />)}
       </ul>
-      <Note>
-        {data.usage.active} of {data.limits.activeAddresses} active · {data.usage.createdLast30Days} of {data.limits.creationsPer30Days} created in the last 30 days.
-        {" "}Any <code>+word</code> after the address works too and needs no slot.
-      </Note>
-      <div className="flex items-start gap-2">
-        <TextField aria-label="New alias" placeholder="alias, e.g. stratechery" value={tag} onChange={setTag} className="min-w-0 flex-1"
-          onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addAlias(); } }} />
-        <Button isDisabled={busy !== undefined || !tag.trim()} onPress={() => void addAlias()}>{busy === "alias" ? "Adding…" : "Add alias"}</Button>
-      </div>
-      <Switch aria-label="Only accept registered aliases" isSelected={data.acceptOnlyRegisteredAliases} isDisabled={busy !== undefined}
-        onChange={(value) => void run("policy", () => read.mailSetAliasPolicy(value))}>
-        {data.acceptOnlyRegisteredAliases ? "Only the aliases above receive mail" : "Any +word receives mail"}
-      </Switch>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" className="gap-1" isDisabled={busy !== undefined} onPress={() => void checkMail()}><RefreshCw />{busy === "sync" ? "Checking…" : "Check mail now"}</Button>
-        {syncNote ? <span role="status" className="text-[12px] text-label-2">{syncNote}</span> : null}
-      </div>
-      <ConfirmSheet isOpen={disabling !== undefined} title="Disable this alias?" message={`Mail to ${disabling?.address ?? ""} will bounce from now on. A disabled alias cannot be turned back on.`}
-        confirmLabel="Disable" busyLabel="Disabling…" busy={busy === "disable"} onConfirm={() => { const a = disabling; if (a) void run("disable", () => read.mailDisableAddress(a.id)).then(() => setDisabling(undefined)); }}
-        onCancel={() => { if (busy !== "disable") setDisabling(undefined); }} />
-    </div>
+
+      <SettingsFieldRow label="Add alias" hint="Create a dedicated +tag address that can be disabled independently.">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+          <TextField
+            aria-label="New alias"
+            placeholder="alias, e.g. stratechery"
+            value={tag}
+            onChange={setTag}
+            className="[&_input]:font-mono [&_input]:text-[13px]"
+            onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addAlias(); } }}
+          />
+          <Button isDisabled={busy !== undefined || !tag.trim()} onPress={() => void addAlias()}>
+            {busy === "alias" ? "Adding…" : "Add alias"}
+          </Button>
+        </div>
+      </SettingsFieldRow>
+
+      <SettingsRow
+        label="Only accept registered aliases"
+        hint={data.acceptOnlyRegisteredAliases ? "Only the aliases listed above receive mail." : "Any +word tag after your primary address receives mail."}
+      >
+        <Switch
+          aria-label="Only accept registered aliases"
+          isSelected={data.acceptOnlyRegisteredAliases}
+          isDisabled={busy !== undefined}
+          onChange={(value) => void run("policy", () => read.mailSetAliasPolicy(value))}
+        />
+      </SettingsRow>
+
+      <SettingsRow
+        label="Mail sync"
+        hint="Fetch held newsletter issues into this Mac’s Inbox."
+        detail={syncNote ? <span role="status" className="text-[12px] text-label-2">{syncNote}</span> : undefined}
+      >
+        <Button size="sm" variant="default" className="gap-1" isDisabled={busy !== undefined} onPress={() => void checkMail()}>
+          <RefreshCw />{busy === "sync" ? "Checking…" : "Check mail now"}
+        </Button>
+      </SettingsRow>
+
+      <ConfirmSheet
+        isOpen={disabling !== undefined}
+        title="Disable this alias?"
+        message={`Mail to ${disabling?.address ?? ""} will bounce from now on. A disabled alias cannot be turned back on.`}
+        confirmLabel="Disable"
+        busyLabel="Disabling…"
+        busy={busy === "disable"}
+        onConfirm={() => { const a = disabling; if (a) void run("disable", () => read.mailDisableAddress(a.id)).then(() => setDisabling(undefined)); }}
+        onCancel={() => { if (busy !== "disable") setDisabling(undefined); }}
+      />
+    </SettingsGroup>
   );
 }
 
 function Devices({ onError }: { onError: (message: string | undefined) => void }) {
   const [devices, setDevices] = useState<DeviceRecord[] | undefined>(undefined);
-  const load = useCallback(() => read.accountDevices().then((d) => setDevices(d.devices)).catch((cause: unknown) => onError(accountErrorOf(cause, "Could not list your Macs.").message)), [onError]);
+  const load = useCallback(
+    () => read.accountDevices().then((d) => setDevices(d.devices)).catch((cause: unknown) => onError(accountErrorOf(cause, "Could not list your Macs.").message)),
+    [onError],
+  );
   useEffect(() => { void load(); }, [load]);
   if (!devices) return null;
+
   return (
-    <ul aria-label="Signed-in Macs" className="m-0 grid list-none gap-1 p-0">
-      {devices.map((d) => (
-        <li key={d.id} className="flex items-center gap-2 text-[13px]">
-          <span className="min-w-0 truncate text-label">{d.name}</span>
-          <span className="text-[12px] text-label-3">{d.current ? "this Mac" : `last seen ${dateOf(d.lastSeenAt)}`}</span>
-          {!d.current ? <Button size="sm" variant="quiet" className="ml-auto" onPress={() => void read.accountRemoveDevice(d.id).then(load, (cause: unknown) => onError(accountErrorOf(cause).message))}>Sign out</Button> : null}
-        </li>
-      ))}
-    </ul>
+    <SettingsGroup title="Signed-in Macs">
+      <ul aria-label="Signed-in Macs" className="m-0 grid list-none divide-y divide-separator-soft p-0">
+        {devices.map((d) => (
+          <li key={d.id} className="flex items-center justify-between gap-3 px-4 py-3 text-[13px]">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Icon of={Laptop} size="md" className="text-label-3" />
+              <span className="min-w-0 truncate font-medium text-label">{d.name}</span>
+              {d.current ? (
+                <StatusBadge tone="ok">this Mac</StatusBadge>
+              ) : (
+                <span className="text-[12px] text-label-3">last seen {dateOf(d.lastSeenAt)}</span>
+              )}
+            </div>
+            {!d.current ? (
+              <Button
+                size="sm"
+                variant="quiet"
+                onPress={() => void read.accountRemoveDevice(d.id).then(load, (cause: unknown) => onError(accountErrorOf(cause).message))}
+              >
+                Sign out
+              </Button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </SettingsGroup>
   );
 }
 
@@ -152,11 +241,13 @@ export function AccountSection() {
 
   useEffect(() => {
     let cancelled = false;
-    read.accountStatus().then((s) => {
-      if (cancelled) return;
-      setStatus(s);
-      if (s.signedIn) void read.accountRefresh().then((fresh) => { if (!cancelled) setStatus(fresh); }).catch(() => undefined);
-    }).catch(() => undefined);
+    read.accountStatus()
+      .then((s) => {
+        if (cancelled) return;
+        setStatus(s);
+        if (s.signedIn) void read.accountRefresh().then((fresh) => { if (!cancelled) setStatus(fresh); }).catch(() => undefined);
+      })
+      .catch(() => undefined);
     const unsubscribe = read.onAccountChanged((s) => { if (!cancelled) setStatus(s); });
     return () => { cancelled = true; unsubscribe(); };
   }, []);
@@ -170,51 +261,105 @@ export function AccountSection() {
     try { await read.accountDelete(); setConfirmDelete(false); } catch (cause: unknown) { setError(accountErrorOf(cause).message); } finally { setBusy(false); }
   };
 
-  if (!status) return <Note>Checking the account…</Note>;
+  if (!status) {
+    return (
+      <div className="rounded-card border border-separator bg-content px-5 py-8 text-center text-[13px] text-label-3">
+        Checking the account…
+      </div>
+    );
+  }
 
   if (!status.signedIn) {
     return (
-      <div className="grid gap-2.5">
-        <p className="m-0 text-[13px] text-label-2">{ACCOUNT_PITCH}</p>
+      <div className="grid gap-4">
         {status.lastError ? <Alert>{status.lastError}</Alert> : null}
         {error ? <Alert>{error}</Alert> : null}
-        {status.signingIn ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span role="status" className="text-[13px] text-label-2">Finish signing in in your browser…</span>
-            <Button size="sm" variant="quiet" onPress={() => void read.accountCancelSignIn()}>Cancel</Button>
-            <Button size="sm" variant="plain" onPress={() => void signIn()}>Open the browser again</Button>
+        <SettingsGroup
+          title="Quire account"
+          footer="Quire keeps your library, notes, and reading on this Mac. The server only holds newsletter mail until your Macs fetch it, for up to 30 days."
+        >
+          <div className="grid gap-3.5 px-5 py-5">
+            <div className="flex items-start gap-3.5">
+              <div className="grid size-10 shrink-0 place-items-center rounded-full bg-accent-soft text-accent-text">
+                <Icon of={User} size="md" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[14px] font-semibold text-label">Optional newsletter inbox</div>
+                <p className="m-0 mt-0.5 text-[12.5px] leading-[17.5px] text-label-2">{ACCOUNT_PITCH}</p>
+              </div>
+            </div>
+            {status.signingIn ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-control bg-content-2 px-3.5 py-2.5">
+                <span role="status" className="text-[13px] text-label-2">Finish signing in in your browser…</span>
+                <div className="ml-auto flex items-center gap-1.5">
+                  <Button size="sm" variant="quiet" onPress={() => void read.accountCancelSignIn()}>Cancel</Button>
+                  <Button size="sm" variant="plain" onPress={() => void signIn()}>Open the browser again</Button>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <Button variant="primary" onPress={() => void signIn()}>Sign in with GitHub</Button>
+              </div>
+            )}
           </div>
-        ) : (
-          <div><Button variant="primary" onPress={() => void signIn()}>Sign in with GitHub</Button></div>
-        )}
-        <Note>Quire keeps your library, notes and reading on this Mac. The server only holds newsletter mail until your Macs fetch it, for up to 30 days.</Note>
+        </SettingsGroup>
       </div>
     );
   }
 
   const user = status.user!;
   return (
-    <div className="grid gap-4">
-      <div className="flex items-center gap-3">
-        {avatarSrc ? <img src={avatarSrc} alt="" className="size-9 rounded-full object-cover" /> : null}
-        <div className="grid min-w-0">
-          <strong className="truncate text-[13.5px] font-semibold text-label">{user.githubLogin}</strong>
-          <span className="truncate text-[12px] text-label-3">{user.email ?? "GitHub account"}</span>
+    <div className="grid gap-5">
+      <div className="flex items-center justify-between gap-4 rounded-card border border-separator bg-content px-4 py-3.5">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          {avatarSrc ? (
+            <img src={avatarSrc} alt="" className="size-10 shrink-0 rounded-full object-cover ring-1 ring-separator" />
+          ) : (
+            <div className="grid size-10 shrink-0 place-items-center rounded-full bg-accent-soft text-accent-text">
+              <Icon of={User} size="md" />
+            </div>
+          )}
+          <div className="grid min-w-0">
+            <strong className="truncate text-[14px] font-semibold leading-5 text-label">{user.githubLogin}</strong>
+            <span className="truncate text-[12px] text-label-3">{user.email ?? "GitHub account"}</span>
+          </div>
         </div>
-        <Button size="sm" variant="quiet" className="ml-auto gap-1" onPress={() => void read.accountSignOut()}><LogOut />Sign out</Button>
+        <Button size="sm" variant="default" className="shrink-0 gap-1" onPress={() => void read.accountSignOut()}>
+          <LogOut />Sign out
+        </Button>
       </div>
+
       {error ? <Alert>{error}</Alert> : null}
-      <div className="grid gap-2">
-        <h4 className="m-0 text-[12.5px] font-semibold text-label-2">Newsletter mail</h4>
-        <MailAddresses onError={setError} />
-      </div>
-      <div className="grid gap-2">
-        <h4 className="m-0 text-[12.5px] font-semibold text-label-2">Signed-in Macs</h4>
-        <Devices onError={setError} />
-      </div>
-      <div><Button size="sm" variant="quiet" className="gap-1 text-red-text" onPress={() => setConfirmDelete(true)}><Trash2 />Delete account…</Button></div>
-      <ConfirmSheet isOpen={confirmDelete} title="Delete your Quire account?" message="Mail stops arriving and every Mac is signed out. Signing in again within 7 days undoes this; after that the account and any held mail are erased. Your library on this Mac is not touched."
-        confirmLabel="Delete account" busyLabel="Deleting…" busy={busy} onConfirm={() => void deleteAccount()} onCancel={() => { if (!busy) setConfirmDelete(false); }} />
+
+      <MailAddresses onError={setError} />
+      <Devices onError={setError} />
+
+      <SettingsGroup title="Danger zone">
+        <SettingsRow
+          label="Delete Quire account"
+          hint="Stops incoming newsletter mail and signs out every Mac. Your local library on this Mac is untouched."
+        >
+          <Button
+            size="sm"
+            variant="quiet"
+            className="gap-1 text-red-text data-[hovered]:bg-red-soft data-[hovered]:text-red-text"
+            onPress={() => setConfirmDelete(true)}
+          >
+            <Trash2 />Delete account…
+          </Button>
+        </SettingsRow>
+      </SettingsGroup>
+
+      <ConfirmSheet
+        isOpen={confirmDelete}
+        title="Delete your Quire account?"
+        message="Mail stops arriving and every Mac is signed out. Signing in again within 7 days undoes this; after that the account and any held mail are erased. Your library on this Mac is not touched."
+        confirmLabel="Delete account"
+        busyLabel="Deleting…"
+        busy={busy}
+        onConfirm={() => void deleteAccount()}
+        onCancel={() => { if (!busy) setConfirmDelete(false); }}
+      />
     </div>
   );
 }
