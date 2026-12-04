@@ -25,7 +25,7 @@
     "@read/reader": "workspace:*",
     "@read/reader-pdf": "workspace:*",
     "@read/ui": "workspace:*",
-    "@tauri-apps/api": "^2.9.0",
+    "@tauri-apps/api": "^2.13.0",
     "fflate": "0.8.3",
     "linkedom": "0.18.13",
     "lucide-react": "1.46.0",
@@ -39,7 +39,7 @@
   "devDependencies": {
     "@tailwindcss/browser": "4.3.3",
     "@tailwindcss/vite": "4.3.3",
-    "@tauri-apps/cli": "^2.9.0",
+    "@tauri-apps/cli": "^2.13.0",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.2",
     "@types/node": "^22",

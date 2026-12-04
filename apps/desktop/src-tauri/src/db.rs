@@ -11,6 +11,24 @@ pub struct Db {
     conn: Mutex<Connection>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DbOpenError {
+    NewerSchema { found: i32, supported: i32 },
+    Other(String),
+}
+
+impl std::fmt::Display for DbOpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NewerSchema { found, supported } => write!(
+                f,
+                "The library database is schema version {found}, newer than this build understands ({supported}). Update Quire or restore an older database."
+            ),
+            Self::Other(msg) => f.write_str(msg),
+        }
+    }
+}
+
 const SCHEMA_V1: &str = "
 CREATE TABLE IF NOT EXISTS sources (
   id TEXT PRIMARY KEY,
@@ -266,52 +284,59 @@ fn migrate_to_v5(conn: &Connection) -> Result<(), String> {
 
 impl Db {
     pub fn open(path: &Path) -> Result<Self, String> {
+        Self::open_checked(path).map_err(|e| e.to_string())
+    }
+
+    pub fn open_checked(path: &Path) -> Result<Self, DbOpenError> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            fs::create_dir_all(parent).map_err(|e| DbOpenError::Other(e.to_string()))?;
         }
-        let conn = Connection::open(path).map_err(|e| e.to_string())?;
+        let conn = Connection::open(path).map_err(|e| DbOpenError::Other(e.to_string()))?;
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
-            .map_err(|e| e.to_string())?;
-        Self::init(conn)
+            .map_err(|e| DbOpenError::Other(e.to_string()))?;
+        Self::init_checked(conn)
     }
 
     pub fn open_in_memory() -> Result<Self, String> {
         let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")
             .map_err(|e| e.to_string())?;
-        Self::init(conn)
+        Self::init_checked(conn).map_err(|e| e.to_string())
     }
 
-    fn init(conn: Connection) -> Result<Self, String> {
+    fn init_checked(conn: Connection) -> Result<Self, DbOpenError> {
         let version: i32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| DbOpenError::Other(e.to_string()))?;
         if version > SCHEMA_VERSION {
-            return Err(format!(
-                "The library database is schema version {version}, newer than this build understands ({SCHEMA_VERSION}). Update Quire or restore an older database."
-            ));
+            return Err(DbOpenError::NewerSchema {
+                found: version,
+                supported: SCHEMA_VERSION,
+            });
         }
         if version < 1 {
-            conn.execute_batch(SCHEMA_V1).map_err(|e| e.to_string())?;
+            conn.execute_batch(SCHEMA_V1)
+                .map_err(|e| DbOpenError::Other(e.to_string()))?;
         }
         if version < 2 {
-            migrate_to_v2(&conn)?;
+            migrate_to_v2(&conn).map_err(DbOpenError::Other)?;
         }
         if version < 3 {
-            migrate_to_v3(&conn)?;
+            migrate_to_v3(&conn).map_err(DbOpenError::Other)?;
         }
         if version < 4 {
-            migrate_to_v4(&conn)?;
+            migrate_to_v4(&conn).map_err(DbOpenError::Other)?;
         }
         if version < 5 {
-            migrate_to_v5(&conn)?;
+            migrate_to_v5(&conn).map_err(DbOpenError::Other)?;
         }
         if version < 6 {
-            conn.execute_batch(SCHEMA_V6_MAIL).map_err(|e| e.to_string())?;
+            conn.execute_batch(SCHEMA_V6_MAIL)
+                .map_err(|e| DbOpenError::Other(e.to_string()))?;
         }
         if version < SCHEMA_VERSION {
             conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| DbOpenError::Other(e.to_string()))?;
         }
         Ok(Self {
             conn: Mutex::new(conn),
@@ -340,7 +365,7 @@ mod tests {
             params!["0123456789abcdef", "Custom Title", "Ada Lovelace and Alan Turing", "2026-09-19", "[\"ml\",\"systems\"]", "Great paper", "2026-09-19T00:00:00Z"],
         ).unwrap();
 
-        let db = Db::init(conn).unwrap();
+        let db = Db::init_checked(conn).unwrap();
         db.with_conn(|c| {
             let v: i32 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
             assert_eq!(v, SCHEMA_VERSION);
@@ -353,5 +378,33 @@ mod tests {
             assert_eq!(parsed.tags.as_ref().unwrap(), &vec!["ml".to_string(), "systems".to_string()]);
             Ok(())
         }).unwrap();
+    }
+
+    #[test]
+    fn refuses_newer_schema_with_structured_error_without_modifying_db() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join(DATABASE_FILE);
+        let future_version = SCHEMA_VERSION + 1;
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(&format!("PRAGMA user_version = {future_version};"))
+                .unwrap();
+        }
+
+        let err = match Db::open_checked(&db_path) {
+            Ok(_) => panic!("expected newer schema to be refused"),
+            Err(err) => err,
+        };
+        assert_eq!(
+            err,
+            DbOpenError::NewerSchema {
+                found: future_version,
+                supported: SCHEMA_VERSION,
+            }
+        );
+
+        let conn = Connection::open(&db_path).unwrap();
+        let preserved: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(preserved, future_version);
     }
 }

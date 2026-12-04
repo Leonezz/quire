@@ -23,7 +23,7 @@ pub mod youtube;
 use agent::AgentService;
 use codex::CodexClient;
 use commands::{open_external_url, open_local_path, run_import_corpus, AppState};
-use db::{Db, DATABASE_FILE};
+use db::{Db, DbOpenError, DATABASE_FILE};
 use feedback::FeedbackStore;
 use http::build_http_client;
 use images::ImageCache;
@@ -132,7 +132,109 @@ fn notify_if_unfocused(app: &tauri::AppHandle, sessions: &SessionStore, event: &
     }
 }
 
+const RELEASES_URL: &str = "https://github.com/Leonezz/quire/releases";
+
+fn show_newer_schema_prompt(app_version: &str, found: i32, supported: i32) {
+    let title = "Update Quire to Open Your Library";
+    let message = format!(
+        "Your local library database uses format v{found}, which is newer than Quire {app_version} supports (up to v{supported}).\n\nYour library data has not been modified. Download and install the latest Quire release to continue."
+    );
+    #[cfg(target_os = "macos")]
+    {
+        let script = r#"on run argv
+set alertTitle to item 1 of argv
+set alertMessage to item 2 of argv
+display alert alertTitle message alertMessage as warning buttons {"Quit", "Download Update"} default button "Download Update" cancel button "Quit"
+end run"#;
+        if let Ok(output) = std::process::Command::new("/usr/bin/osascript")
+            .arg("-e")
+            .arg(script)
+            .arg(title)
+            .arg(&message)
+            .output()
+        {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            if output.status.success() && stdout.contains("Download Update") {
+                let _ = open_external_url(RELEASES_URL);
+            }
+            return;
+        }
+    }
+    eprintln!("{title}: {message}\nDownload update: {RELEASES_URL}");
+}
+
+fn show_startup_error_prompt(title: &str, message: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let script = r#"on run argv
+set alertTitle to item 1 of argv
+set alertMessage to item 2 of argv
+display alert alertTitle message alertMessage as critical buttons {"Quit"} default button "Quit"
+end run"#;
+        let _ = std::process::Command::new("/usr/bin/osascript")
+            .arg("-e")
+            .arg(script)
+            .arg(title)
+            .arg(message)
+            .status();
+        return;
+    }
+    #[cfg(not(target_os = "macos"))]
+    eprintln!("{title}: {message}");
+}
+
 pub fn run() {
+    let startup_version = env!("CARGO_PKG_VERSION").to_string();
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/Users".into());
+    let data_dir = default_data_dir(&home);
+    let log_file = logging::init_logging(&data_dir);
+    tracing::info!(
+        version = %startup_version,
+        data_dir = %data_dir.display(),
+        log_file = %log_file.display(),
+        "starting Quire desktop backend"
+    );
+
+    let settings = match SettingsStore::open(
+        data_dir.join("settings.json"),
+        data_dir.to_string_lossy().to_string(),
+        &home,
+        Arc::new(KeychainAesEncryptor::default()),
+    ) {
+        Ok(store) => Arc::new(store),
+        Err(err) => {
+            tracing::error!(error = %err, data_dir = %data_dir.display(), "failed to open settings store");
+            show_startup_error_prompt(
+                "Quire Could Not Open Settings",
+                &format!("{err}\n\nData directory: {}", data_dir.display()),
+            );
+            return;
+        }
+    };
+
+    let db = match Db::open_checked(&data_dir.join(DATABASE_FILE)) {
+        Ok(db) => Arc::new(db),
+        Err(DbOpenError::NewerSchema { found, supported }) => {
+            tracing::error!(
+                found,
+                supported,
+                version = %startup_version,
+                data_dir = %data_dir.display(),
+                "library database schema is newer than this build supports"
+            );
+            show_newer_schema_prompt(&startup_version, found, supported);
+            return;
+        }
+        Err(DbOpenError::Other(err)) => {
+            tracing::error!(error = %err, data_dir = %data_dir.display(), "failed to open library database");
+            show_startup_error_prompt(
+                "Quire Could Not Open Your Library",
+                &format!("{err}\n\nData directory: {}", data_dir.display()),
+            );
+            return;
+        }
+    };
+
     tauri::Builder::default()
         .plugin(tauri_plugin_deep_link::init())
         .register_asynchronous_uri_scheme_protocol(IMAGE_SCHEME, |ctx, request, responder| {
@@ -163,18 +265,9 @@ pub fn run() {
                 responder.respond(resp);
             });
         })
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle().clone();
             let app_version = app.package_info().version.to_string();
-            let home = std::env::var("HOME").unwrap_or_else(|_| "/Users".into());
-            let data_dir = default_data_dir(&home);
-            let log_file = logging::init_logging(&data_dir);
-            tracing::info!(
-                version = %app_version,
-                data_dir = %data_dir.display(),
-                log_file = %log_file.display(),
-                "starting Quire desktop backend"
-            );
             let downloads_dir = Path::new(&home).join("Downloads");
 
             let mut runtime_dirs = Vec::new();
@@ -186,21 +279,6 @@ pub fn run() {
 
             let corpus_candidate = manifest_dir.join("../../../eval/corpus");
             let corpus_dir = corpus_candidate.canonicalize().ok().filter(|p| p.is_dir());
-
-            let settings = Arc::new(
-                SettingsStore::open(
-                    data_dir.join("settings.json"),
-                    data_dir.to_string_lossy().to_string(),
-                    &home,
-                    Arc::new(KeychainAesEncryptor::default()),
-                )
-                .map_err(|e| std::io::Error::other(e))?,
-            );
-
-            let db = Arc::new(
-                Db::open(&data_dir.join(DATABASE_FILE))
-                    .map_err(|e| std::io::Error::other(e))?,
-            );
 
             let http = build_http_client();
             let normalizer = Arc::new(TauriNormalizerBridge::new());
