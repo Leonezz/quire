@@ -12,6 +12,7 @@ import { InlineError } from "./ItemPreview";
 import { isTypingTarget, relativeTime } from "./format";
 import type { AgentSessions } from "./useAgentSessions";
 import { sessionContextLabel } from "./useAgentSessions";
+import { useLayout } from "./useLayoutMode";
 import { useMaterialTitles } from "./useMaterialTitles";
 
 const LIBRARY: AgentContext = { kind: "library" };
@@ -40,6 +41,7 @@ export function orderSessions(sessions: readonly AgentSessionSummary[], running:
  * toolbar. ⌫ deletes the selected conversation after asking.
  */
 export function AgentView({ sessions, requestedSession, onOpenMaterial, onOpenLink, onOpenSettings, shell }: AgentViewProps) {
+  const { mode, showContent } = useLayout();
   const { titles, titleOf } = useMaterialTitles();
   const runs = useAgentRuns();
   const [selected, setSelected] = useState<string | undefined>(undefined);
@@ -67,7 +69,8 @@ export function AgentView({ sessions, requestedSession, onOpenMaterial, onOpenLi
     if (!session) return;
     handledRequest.current = requestedSession.nonce;
     show(session);
-  }, [requestedSession, byId]);
+    if (mode === "compact") showContent();
+  }, [requestedSession, byId, mode, showContent]);
 
   // ⌫ / Delete on the selected conversation asks to delete it, unless the focus is in a text field.
   useEffect(() => {
@@ -89,7 +92,7 @@ export function AgentView({ sessions, requestedSession, onOpenMaterial, onOpenLi
   const footer = current ? (
     <div className="flex items-center gap-2 border-t border-separator px-3 py-1.5 text-[12.5px] text-label-2">
       <span className="min-w-0 truncate">{sessionMeta(current)}</span>
-      <Button size="sm" variant="quiet" className="ml-auto text-red-text" onPress={() => setDeleting(current)}><Trash2 />Delete <Kbd>⌫</Kbd></Button>
+      <Button size="sm" variant="quiet" className="ml-auto shrink-0 whitespace-nowrap text-red-text" onPress={() => setDeleting(current)}><Trash2 />Delete <Kbd className="@max-[299px]/list:hidden">⌫</Kbd></Button>
     </div>
   ) : undefined;
   const toolbar = <ContentToolbar actions={<Button size="sm" variant={shown.sessionId === undefined ? "plain" : "quiet"} className="gap-1" onPress={fresh}><Plus />New conversation</Button>} trailing={shell.trailing} />;
@@ -101,7 +104,7 @@ export function AgentView({ sessions, requestedSession, onOpenMaterial, onOpenLi
         {/* `dependencies`: the collection caches rows by item, so the context label must be told when the titles arrive. */}
         {sessions.sessions.length ? (
           <ItemList aria-label="Conversations" items={ordered} dependencies={[titles, running]} selectionMode="single" selectionBehavior="replace" selectedKeys={selected ? new Set([selected]) : new Set()}
-            onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; const session = key === undefined ? undefined : byId.get(String(key)); if (session && session.id !== selected) show(session); }} className="flex-1">
+            onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; const session = key === undefined ? undefined : byId.get(String(key)); if (session && session.id !== selected) { show(session); if (mode === "compact") showContent(); } }} className="flex-1">
             {(session) => (
               <ItemRow id={session.id} title={session.title} source={sessionContextLabel(session.context, titleOf)} time={relativeTime(session.updatedAt)} state="read" signals={[`${session.turnCount} ${session.turnCount === 1 ? "turn" : "turns"}`]}
                 detail={running.has(session.id) ? <span role="status" className="t-text-in text-[12px] [--shimmer-base:var(--purple-text)]"><ShimmerText>answering…</ShimmerText></span> : undefined} />

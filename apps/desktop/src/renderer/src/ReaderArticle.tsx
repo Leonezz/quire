@@ -275,11 +275,14 @@ export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLi
   }, [onSelectKeyframeTime]);
 
   const hasMarginTimestamps = Boolean(timeAnchors && timeAnchors.length > 0);
+  const horizontalPad = hasMarginTimestamps
+    ? "pl-22 pr-14 @max-[719px]/page:pl-18 @max-[719px]/page:pr-7 @max-[519px]/page:pl-14 @max-[519px]/page:pr-4"
+    : "px-14 @max-[719px]/page:px-8 @max-[519px]/page:px-5";
   return (
-    <div ref={viewportRef} className={`reader-viewport ${hasMarginTimestamps ? "pl-22 pr-14" : "px-14"} ${material.media ? "pb-[156px]" : "pb-[120px]"} pt-12${scrolls ? " overflow-auto" : ""}`} style={prefsStyle(prefs)}>
+    <div ref={viewportRef} className={`reader-viewport ${horizontalPad} ${material.media ? "pb-[156px]" : "pb-[120px]"} pt-12 @max-[519px]/page:pt-8${scrolls ? " overflow-y-auto overflow-x-hidden" : ""}`} style={prefsStyle(prefs)}>
       <article ref={setBodyRefs} onClick={onSelectKeyframeTime ? handleArticleClick : undefined} data-view={content.view} data-video-figures={onSelectKeyframeTime ? "true" : undefined} className="reader-body relative" style={{ textAlign: prefs.justify ? "justify" : "start" }}>
         {stamps.length > 0 ? (
-          <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-[calc(100%+18px)] select-none">
+          <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-[calc(100%+18px)] select-none @max-[519px]/page:right-[calc(100%+8px)]">
             {stamps.map((stamp) => {
               const isActive = activeParagraphIndex === stamp.paragraphIndex;
               return (
@@ -289,7 +292,7 @@ export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLi
                   tabIndex={-1}
                   onClick={() => onSeekTime?.(stamp.startSec)}
                   style={{ top: stamp.top }}
-                  className={`pointer-events-auto absolute right-0 inline-flex h-[18px] cursor-pointer items-center whitespace-nowrap rounded-control border-0 bg-transparent px-1 py-0 font-mono text-[11.5px] leading-[18px] tabular-nums transition-colors hover:bg-fill hover:text-label ${isActive ? "font-semibold text-accent-text" : "text-label-3"}`}
+                  className={`pointer-events-auto absolute right-0 inline-flex h-[18px] cursor-pointer items-center whitespace-nowrap rounded-control border-0 bg-transparent px-1 py-0 font-mono text-[11.5px] leading-[18px] tabular-nums transition-colors hover:bg-fill hover:text-label @max-[519px]/page:text-[10.5px] ${isActive ? "font-semibold text-accent-text" : "text-label-3"}`}
                 >
                   {formatMediaClock(stamp.startSec)}
                 </button>

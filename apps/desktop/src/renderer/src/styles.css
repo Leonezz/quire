@@ -64,6 +64,22 @@ html[data-render] body { overflow: visible; }
 .toolbar-pop[data-side="below"] { animation-name: toolbar-pop-below; }
 @media (prefers-reduced-motion: reduce) { .reader-enter, .toolbar-pop { animation: none; } }
 
+/* Adaptive layout: compact single-pane mode hides the inactive panel (never the outer SplitGroup, which also has id="content") without unmounting it so playback and scroll state survive window resizes. */
+[data-compact-pane="list"] [data-panel]#content,
+[data-compact-pane="content"] [data-panel]#list,
+[data-compact-pane] [role="separator"][aria-label="Resize list"] { display: none !important; }
+[data-compact-pane="list"] [data-panel]#list,
+[data-compact-pane="content"] [data-panel]#content { flex: 1 1 100% !important; max-width: none !important; min-width: 0 !important; }
+
+/* Overlay drawers (sidebar in medium/compact mode, right-side inspector/video when content is narrow). */
+@keyframes drawer-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes drawer-left-in { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+@keyframes drawer-right-in { from { transform: translateX(100%); } to { transform: translateX(0); } }
+.drawer-backdrop-in { animation: drawer-backdrop-in var(--duration-quick, 140ms) var(--ease-smooth-out, ease-out) both; }
+.drawer-left-in { animation: drawer-left-in var(--duration-fast, 200ms) var(--ease-smooth-out, ease-out) both; }
+.drawer-right-in { animation: drawer-right-in var(--duration-fast, 200ms) var(--ease-smooth-out, ease-out) both; }
+@media (prefers-reduced-motion: reduce) { .drawer-backdrop-in, .drawer-left-in, .drawer-right-in { animation: none; } }
+
 /* Scrollbars: the reader's position lives in the contents rail and the progress line, so its
    viewport hides the native bar; lists get a thin overlay thumb with no track or border. */
 .reader-viewport, .pdf-canvas-viewer__page-scroll { scrollbar-width: none; }

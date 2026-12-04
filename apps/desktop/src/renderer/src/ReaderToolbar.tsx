@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
-import { Highlighter, Info, List, Sparkles } from "lucide-react";
-import { AskButton, Kbd, Menu, MenuItem, MenuTrigger, Toolbar, ToolbarButton, ToolbarGroup, ToolbarPill, ToolbarTitle } from "@read/ui";
+import { Ellipsis, Highlighter, Info, List, Sparkles } from "lucide-react";
+import { AskButton, Button, Kbd, Menu, MenuItem, MenuTrigger, Toolbar, ToolbarButton, ToolbarGroup, ToolbarPill, ToolbarTitle } from "@read/ui";
+import { CompactNavCluster } from "./AppToolbar";
 import type { ReaderPanel } from "./ReaderInspector";
 import { ReadingSettings } from "./ReadingSettings";
 import type { ReadingPrefs } from "./readingPrefs";
+import { useLayout } from "./useLayoutMode";
 import { ViewSwitch, type ViewSwitchProps } from "./ViewSwitch";
 
 export interface ReaderToolbarProps {
@@ -30,16 +32,19 @@ export interface ReaderToolbarProps {
 
 /** The toolbar's content segment while a material is open: title · where · progress, then the view switch (v) · Contents (t) · Info (i) · Notes (n) · Aa · Ask (⌘J), then the shell's icons. */
 export function ReaderToolbar({ title, subtitle, badge, onReport, onRebuild, tocPinned, tocDisabled = false, onTocChange, panel, onPanelChange, prefs, onPrefsChange, trailing, views }: ReaderToolbarProps) {
+  const { contentInset } = useLayout();
   const toggle = (which: ReaderPanel) => (on: boolean) => onPanelChange(on ? which : null);
   const qualityActions = [{ id: "report", label: "Report rendering problem…" }, ...(onRebuild ? [{ id: "rebuild", label: "Rebuild with the agent" }] : [])];
   const onQualityAction = (key: React.Key) => { if (key === "report") onReport(); else if (key === "rebuild") onRebuild?.(); };
+  const hideSecondaryClass = contentInset ? "@max-[699px]/reader:hidden" : "@max-[559px]/reader:hidden";
+  const showOverflowClass = contentInset ? "hidden @max-[699px]/reader:inline-flex" : "hidden @max-[559px]/reader:inline-flex";
   return (
-    <Toolbar aria-label="Reader toolbar" className="titlebar-drag">
-      <span />
+    <Toolbar aria-label="Reader toolbar" className={`titlebar-drag ${contentInset ? "pl-[92px]" : ""}`}>
+      <CompactNavCluster />
       <ToolbarTitle title={title} subtitle={subtitle} />
       <ToolbarGroup>
         <MenuTrigger>
-          <ToolbarPill aria-label={`Quality: ${badge.text}`} tone={badge.low ? "warning" : "neutral"} className="mr-1.5">{badge.text}</ToolbarPill>
+          <ToolbarPill aria-label={`Quality: ${badge.text}`} tone={badge.low ? "warning" : "neutral"} className={`mr-1.5 ${hideSecondaryClass}`}>{badge.text}</ToolbarPill>
           <Menu aria-label="Quality" items={qualityActions} onAction={onQualityAction}>
             {(item) => <MenuItem id={item.id} textValue={item.label}>{item.label}</MenuItem>}
           </Menu>
@@ -49,9 +54,25 @@ export function ReaderToolbar({ title, subtitle, badge, onReport, onRebuild, toc
         <ToolbarButton aria-label="Info (i)" isSelected={panel === "info"} onChange={toggle("info")}><Info /></ToolbarButton>
         <ToolbarButton aria-label="Notes (n)" isSelected={panel === "notes"} onChange={toggle("notes")}><Highlighter /></ToolbarButton>
         <ReadingSettings prefs={prefs} onChange={onPrefsChange} />
-        <AskButton aria-label="Ask" isSelected={panel === "agent"} onChange={toggle("agent")}><Sparkles />Ask<Kbd>⌘J</Kbd></AskButton>
-        {trailing ? <i aria-hidden="true" className="mx-1.5 h-4 w-px bg-separator" /> : null}
-        {trailing}
+        <AskButton aria-label="Ask" isSelected={panel === "agent"} onChange={toggle("agent")} className="@max-[539px]/reader:px-2">
+          <Sparkles />
+          <span className="@max-[539px]/reader:hidden">Ask</span>
+          <Kbd className="@max-[679px]/reader:hidden">⌘J</Kbd>
+        </AskButton>
+        <MenuTrigger>
+          <Button size="sm" variant="quiet" aria-label="More reader actions" className={`h-7 min-w-7 px-1.5 text-label-2 ${showOverflowClass}`}>
+            <Ellipsis />
+          </Button>
+          <Menu aria-label="More reader actions" items={qualityActions} onAction={onQualityAction}>
+            {(item) => <MenuItem id={item.id} textValue={item.label}>{item.label}</MenuItem>}
+          </Menu>
+        </MenuTrigger>
+        {trailing ? (
+          <span className={`inline-flex shrink-0 items-center gap-0.5 ${hideSecondaryClass}`}>
+            <i aria-hidden="true" className="mx-1.5 h-4 w-px bg-separator" />
+            {trailing}
+          </span>
+        ) : null}
       </ToolbarGroup>
     </Toolbar>
   );

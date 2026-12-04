@@ -52,7 +52,7 @@ export function Segment({ className, ...props }: ToggleButtonProps) {
     <ToggleButton
       {...props}
       className={composeRenderProps(className, (cls) => cx(
-        "relative h-[26px] rounded-pill px-3 text-[12.5px] font-medium leading-4 text-label-2 outline-none transition-colors duration-(--tabs-dur) ease-(--ease-smooth-out) motion-reduce:transition-none",
+        "relative h-[26px] shrink-0 whitespace-nowrap rounded-pill px-3 text-[12.5px] font-medium leading-4 text-label-2 outline-none transition-colors duration-(--tabs-dur) ease-(--ease-smooth-out) motion-reduce:transition-none",
         "data-[hovered]:text-label data-[selected]:text-label",
         "data-[focus-visible]:ring-[3px] data-[focus-visible]:ring-accent-ring",
         cls,

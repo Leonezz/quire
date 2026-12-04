@@ -8,6 +8,7 @@ import { ContentColumn, ContentPane, EmptySentence, ListColumn, type ShellSlots 
 import { InlineError } from "./ItemPreview";
 import { relativeTime, sourceHealth, sourceKindLabel, sourceLocatorLabel, weeklyRateLabel } from "./format";
 import { neighbourOf } from "./useItemReader";
+import { useLayout } from "./useLayoutMode";
 
 type SyncOutcome = { id: string; text: string; isError: boolean };
 
@@ -28,6 +29,7 @@ export interface SourcesViewProps {
 
 /** Source management ("Manage sources…"): every subscription on the left, the chosen one's health and actions (Sync now / Pause / Disconnect) on the right. */
 export function SourcesView({ sources, selectedId, onSelect, refresh, onOpenLink, onAdd, shell }: SourcesViewProps) {
+  const { mode, showContent } = useLayout();
   const [busy, setBusy] = useState<"sync" | "pause" | "remove" | undefined>(undefined);
   const [outcome, setOutcome] = useState<SyncOutcome | undefined>(undefined);
   const [actionError, setActionError] = useState<string | undefined>(undefined);
@@ -70,7 +72,7 @@ export function SourcesView({ sources, selectedId, onSelect, refresh, onOpenLink
       <ListColumn family="sources" toolbar={shell.listToolbar}>
         {sources.length ? (
           <ItemList aria-label="Sources" items={sources} selectionMode="single" selectionBehavior="replace" disallowEmptySelection selectedKeys={selectedId ? new Set([selectedId]) : new Set()}
-            onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; if (key !== undefined) onSelect(String(key)); }} className="flex-1">
+            onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; if (key !== undefined) { onSelect(String(key)); if (mode === "compact") showContent(); } }} className="flex-1">
             {(source) => {
               const health = sourceHealth(source);
               return (

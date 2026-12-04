@@ -10,6 +10,7 @@ import { MaterialReader } from "./MaterialReader";
 import { InlineError, ItemPreview, KeptNoticeLine } from "./ItemPreview";
 import { signalsOf, timeOf } from "./format";
 import { useItemReader } from "./useItemReader";
+import { useLayout } from "./useLayoutMode";
 import { useQueueOrder, type Reorder } from "./useQueueOrder";
 
 /** Letter keys are reserved for decisions here, so the list turns typeahead off: it would take them first and jump to a row. */
@@ -41,12 +42,14 @@ function QueueGroup({ title, items, selectedId, onSelect, onAction, onReorder }:
 
 /** The Queue: Continue and Up next on the left (drag to reorder), the preview or the reader on the right. */
 export function QueueView({ items, selectedId, onSelect, refresh, onOpenLink, onOpenMaterial, shell, error }: ItemViewProps) {
+  const { mode, showContent } = useLayout();
   const { continuing, upNext, reorderContinuing, reorderUpNext, error: reorderError } = useQueueOrder(items, refresh);
   const orderedIds = useMemo(() => [...continuing, ...upNext].map((item) => item.id), [continuing, upNext]);
   const { reading, failure, decisionError, busy, kept, listRef, select, readNow, keep, decide, closeReader } = useItemReader({ orderedIds, selectedId, onSelect, refresh, leavesOnRead: false, leavesOnKeep: false, shortcuts });
   const current = items.find((item) => item.id === selectedId);
   const keptLine = kept ? <KeptNoticeLine title={kept.title} onOpen={() => onOpenMaterial(kept.materialId)} /> : undefined;
-  const onAction = (id: string) => void readNow(id);
+  const onSelectItem = (id: string) => { select(id); if (mode === "compact") showContent(); };
+  const onAction = (id: string) => { if (mode === "compact") showContent(); void readNow(id); };
 
   return (
     <>
@@ -56,8 +59,8 @@ export function QueueView({ items, selectedId, onSelect, refresh, onOpenLink, on
           {reorderError ? <div className="px-3 pb-2"><InlineError title="The order was not saved." message={reorderError} /></div> : null}
           {items.length ? (
             <>
-              {continuing.length ? <QueueGroup title="Continue" items={continuing} selectedId={selectedId} onSelect={select} onAction={onAction} onReorder={reorderContinuing} /> : null}
-              {upNext.length ? <QueueGroup title="Up next" items={upNext} selectedId={selectedId} onSelect={select} onAction={onAction} onReorder={reorderUpNext} /> : null}
+              {continuing.length ? <QueueGroup title="Continue" items={continuing} selectedId={selectedId} onSelect={onSelectItem} onAction={onAction} onReorder={reorderContinuing} /> : null}
+              {upNext.length ? <QueueGroup title="Up next" items={upNext} selectedId={selectedId} onSelect={onSelectItem} onAction={onAction} onReorder={reorderUpNext} /> : null}
             </>
           ) : (
             <EmptySentence>Nothing queued — press q on an Inbox item to save it for later.</EmptySentence>

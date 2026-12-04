@@ -113,7 +113,7 @@ export function CompanionPlayer({
       role="region"
       aria-label="Media player"
       className={cx(
-        "glass-strong flex flex-col gap-1 rounded-card px-3 py-2 shadow-float",
+        "@container/player glass-strong flex flex-col gap-1 overflow-hidden rounded-card px-3 py-2 shadow-float",
         className,
       )}
     >
@@ -124,7 +124,7 @@ export function CompanionPlayer({
             <Button
               variant="plain"
               size="sm"
-              className="h-5 px-2 text-[11.5px]"
+              className="h-5 shrink-0 whitespace-nowrap px-2 text-[11.5px]"
               onPress={onJumpToCurrent}
             >
               <Icon of={LocateFixed} size="sm" />
@@ -134,11 +134,12 @@ export function CompanionPlayer({
         </div>
       ) : null}
 
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5 @max-[419px]/player:flex-wrap @max-[419px]/player:gap-x-1 @max-[419px]/player:gap-y-1.5">
         <Button
           variant="primary"
           size="sm"
           aria-label={playing ? "Pause (k)" : "Play (k)"}
+          className="shrink-0 @max-[419px]/player:order-4"
           onPress={onTogglePlay}
         >
           <Icon of={playing ? Pause : Play} size="sm" />
@@ -148,6 +149,7 @@ export function CompanionPlayer({
           variant="quiet"
           size="sm"
           aria-label={`Back ${skipBackSec} seconds (j)`}
+          className="shrink-0 @max-[419px]/player:order-4"
           onPress={() => onSkip(-skipBackSec)}
         >
           <Icon of={RotateCcw} size="sm" />
@@ -157,12 +159,13 @@ export function CompanionPlayer({
           variant="quiet"
           size="sm"
           aria-label={`Forward ${skipForwardSec} seconds (l)`}
+          className="shrink-0 @max-[419px]/player:order-4"
           onPress={() => onSkip(skipForwardSec)}
         >
           <Icon of={RotateCw} size="sm" />
         </Button>
 
-        <span className="min-w-[88px] px-1 text-center text-[12px] font-medium tabular-nums text-label-2">
+        <span className="shrink-0 whitespace-nowrap px-1 text-center text-[12px] font-medium tabular-nums text-label-2 @max-[419px]/player:order-2 @max-[419px]/player:px-0.5 @max-[419px]/player:text-[11px]">
           {formatMediaClock(effectivePos)}
           <span className="text-label-3"> / {durationSec > 0 ? formatMediaClock(durationSec) : "--:--"}</span>
         </span>
@@ -179,7 +182,7 @@ export function CompanionPlayer({
             setScrubPos(null);
             onSeek(target);
           }}
-          className="flex min-w-[96px] flex-1 items-center px-1.5"
+          className="flex min-w-[64px] flex-1 items-center px-1.5 @max-[419px]/player:order-1 @max-[419px]/player:min-w-0 @max-[419px]/player:px-0.5"
         >
           <SliderTrack className="relative h-5 w-full cursor-pointer">
             <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-pill bg-fill-2">
@@ -195,12 +198,14 @@ export function CompanionPlayer({
           </SliderTrack>
         </Slider>
 
+        <span aria-hidden="true" className="hidden @max-[419px]/player:order-3 @max-[419px]/player:block @max-[419px]/player:h-0 @max-[419px]/player:basis-full" />
+
         <MenuTrigger>
           <Button
             variant="quiet"
             size="sm"
             aria-label={`Playback speed: ${playbackSpeed}×`}
-            className="px-2 tabular-nums text-[12px]"
+            className="shrink-0 whitespace-nowrap px-2 tabular-nums text-[12px] @max-[419px]/player:order-5 @max-[419px]/player:ml-auto"
           >
             {playbackSpeed}×
           </Button>
@@ -230,14 +235,14 @@ export function CompanionPlayer({
             isSelected={videoOpen}
             onChange={() => onToggleVideo()}
             className={cx(
-              "inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-pill px-2.5 text-[11.5px] font-medium outline-none transition-colors duration-100",
+              "inline-flex h-7 min-w-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-pill px-2.5 text-[11.5px] font-medium outline-none transition-colors duration-100 @max-[559px]/player:px-2 @max-[419px]/player:order-5",
               "text-label-2 data-[hovered]:bg-fill data-[hovered]:text-label",
               "data-[selected]:bg-accent-soft data-[selected]:text-accent-text",
               "data-[focus-visible]:ring-[3px] data-[focus-visible]:ring-accent-ring",
             )}
           >
             <Icon of={MonitorPlay} size="sm" />
-            <span>Video</span>
+            <span className="@max-[559px]/player:hidden">Video</span>
           </ToggleButton>
         ) : null}
 
@@ -247,7 +252,7 @@ export function CompanionPlayer({
             isSelected={videoSplit && videoOpen}
             onChange={() => onToggleVideoSplit()}
             className={cx(
-              "inline-flex h-7 min-w-7 items-center justify-center rounded-pill px-2 text-[11.5px] font-medium outline-none transition-colors duration-100",
+              "inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-pill px-2 text-[11.5px] font-medium outline-none transition-colors duration-100 @max-[419px]/player:order-5",
               "text-label-2 data-[hovered]:bg-fill data-[hovered]:text-label",
               "data-[selected]:bg-accent-soft data-[selected]:text-accent-text",
               "data-[focus-visible]:ring-[3px] data-[focus-visible]:ring-accent-ring",
@@ -263,7 +268,7 @@ export function CompanionPlayer({
             isSelected={following && !drifted}
             onChange={() => onToggleFollow()}
             className={cx(
-              "inline-flex h-7 min-w-7 items-center justify-center rounded-pill px-2 text-[11.5px] font-medium outline-none transition-colors duration-100",
+              "inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-pill px-2 text-[11.5px] font-medium outline-none transition-colors duration-100 @max-[419px]/player:order-5",
               "text-label-2 data-[hovered]:bg-fill data-[hovered]:text-label",
               "data-[selected]:bg-accent-soft data-[selected]:text-accent-text",
               "data-[focus-visible]:ring-[3px] data-[focus-visible]:ring-accent-ring",
@@ -284,7 +289,7 @@ export function CompanionPlayer({
                     ? `Downloaded offline (${cacheState.sizeLabel})`
                     : "Downloaded offline"
                 }
-                className="text-accent-text"
+                className="shrink-0 text-accent-text @max-[419px]/player:order-5"
               >
                 <Icon of={Check} size="sm" />
               </Button>
@@ -319,6 +324,7 @@ export function CompanionPlayer({
                   ? "Downloading for offline playback"
                   : "Download for offline playback"
               }
+              className="shrink-0 @max-[419px]/player:order-5"
               onPress={onToggleCache}
             >
               {cacheState.status === "downloading" ? (

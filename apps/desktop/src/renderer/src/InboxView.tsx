@@ -9,6 +9,7 @@ import { MaterialReader } from "./MaterialReader";
 import { InlineError, ItemPreview, KeptNoticeLine } from "./ItemPreview";
 import { dayLabel, signalsOf, timeOf } from "./format";
 import { useItemReader } from "./useItemReader";
+import { useLayout } from "./useLayoutMode";
 
 interface Group { id: string; title: string; items: ItemRecord[] }
 
@@ -40,6 +41,7 @@ export interface ItemViewProps {
 
 /** The Inbox (or one source's undecided items): day groups on the left, the preview or the reader on the right. */
 export function InboxView({ items, selectedId, onSelect, refresh, onOpenLink, onOpenMaterial, shell, error, empty }: ItemViewProps & { empty: string }) {
+  const { mode, showContent } = useLayout();
   const groups = useMemo(() => groupByDay(items), [items]);
   const orderedIds = useMemo(() => groups.flatMap((group) => group.items.map((item) => item.id)), [groups]);
   const { reading, failure, decisionError, busy, kept, listRef, select, readNow, keep, decide, closeReader } = useItemReader({ orderedIds, selectedId, onSelect, refresh, leavesOnRead: true, leavesOnKeep: true, shortcuts });
@@ -52,8 +54,8 @@ export function InboxView({ items, selectedId, onSelect, refresh, onOpenLink, on
         {error ? <div className="p-3"><InlineError title="The lists could not be loaded." message={error} /></div> : null}
         {items.length ? (
           <ItemList aria-label="Inbox" items={groups} disallowTypeAhead selectionMode="single" selectionBehavior="replace" disallowEmptySelection selectedKeys={selectedId ? new Set([selectedId]) : new Set()}
-            onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; if (key !== undefined && String(key) !== selectedId) select(String(key)); }}
-            onAction={(key) => void readNow(String(key))} className="flex-1">
+            onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; if (key !== undefined && String(key) !== selectedId) { select(String(key)); if (mode === "compact") showContent(); } }}
+            onAction={(key) => { if (mode === "compact") showContent(); void readNow(String(key)); }} className="flex-1">
             {(group) => (
               <ItemSection id={group.id} title={group.title} items={group.items}>
                 {(item) => (

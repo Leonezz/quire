@@ -23,6 +23,7 @@ import { useAgentSessions } from "./useAgentSessions";
 import { useLibrary, type LibraryFocus } from "./useLibrary";
 import { useLists } from "./useLists";
 import type { MaterialQuoteJump } from "./quoteJump";
+import { LayoutContext, useWindowLayoutMode, type CompactPane } from "./useLayoutMode";
 import { CUT_LABELS, scopeFamily, useScope, type Scope } from "./useScope";
 
 const SIDEBAR_KEY = "read:layout:sidebar-collapsed";
@@ -78,11 +79,34 @@ export function App() {
   // A citation that quotes a passage: the reader of that material jumps to it once its body is up (see quoteJump.ts).
   const [quoteJump, setQuoteJump] = useState<MaterialQuoteJump | undefined>(undefined);
   const jumpNonce = useRef(0);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(loadSidebarCollapsed);
+  const layoutMode = useWindowLayoutMode();
+  const [userSidebarCollapsed, setUserSidebarCollapsed] = useState(loadSidebarCollapsed);
+  const [sidebarDrawerOpen, setSidebarDrawerOpen] = useState(false);
+  const [compactPane, setCompactPane] = useState<CompactPane>("list");
   const sidebarRef = useSplitPanelRef();
   const shellSizes = useSplitSizes("shell");
   const storedSidebar = shellSizes.sizeOf("sidebar", SIDEBAR_DEFAULT);
   const sidebarWidth = storedSidebar >= SIDEBAR_MIN ? storedSidebar : SIDEBAR_DEFAULT;
+  const inlineSidebarCollapsed = layoutMode !== "wide" || userSidebarCollapsed;
+  const autoCollapsingRef = useRef(false);
+
+  // Sync the inline sidebar panel when crossing the wide breakpoint without overwriting the user's wide-mode preference.
+  useEffect(() => {
+    const panel = sidebarRef.current;
+    if (layoutMode === "wide") {
+      setSidebarDrawerOpen(false);
+      if (panel) {
+        autoCollapsingRef.current = true;
+        if (userSidebarCollapsed) panel.collapse();
+        else if (panel.isCollapsed()) panel.resize(lastSidebarWidth.current);
+        window.setTimeout(() => { autoCollapsingRef.current = false; }, 50);
+      }
+    } else if (panel && !panel.isCollapsed()) {
+      autoCollapsingRef.current = true;
+      panel.collapse();
+      window.setTimeout(() => { autoCollapsingRef.current = false; }, 50);
+    }
+  }, [layoutMode, sidebarRef, userSidebarCollapsed]);
 
   // The reading theme applies to the whole window, whether or not a reader is open.
   useEffect(() => { applyTheme(loadPrefs().theme); }, []);
@@ -102,6 +126,10 @@ export function App() {
   // The width the sidebar comes back at: the last one the user dragged to, never a slide frame.
   const lastSidebarWidth = useRef(sidebarWidth);
   const toggleSidebar = useCallback(() => {
+    if (layoutMode !== "wide") {
+      setSidebarDrawerOpen((open) => !open);
+      return;
+    }
     const panel = sidebarRef.current;
     if (!panel || slidingRef.current) return;
     const expanding = panel.isCollapsed();
@@ -115,26 +143,31 @@ export function App() {
       window.setTimeout(() => {
         slidingRef.current = false; setSidebarSliding(false); setSlideWidth(undefined);
         const collapsed = panel.isCollapsed();
-        setSidebarCollapsed(collapsed); saveSidebarCollapsed(collapsed);
+        setUserSidebarCollapsed(collapsed); saveSidebarCollapsed(collapsed);
       }, reduced ? 0 : slideMs() + 40);
     }, reduced ? 0 : 16);
-  }, [sidebarRef]);
+  }, [layoutMode, sidebarRef]);
   const openSettings = useCallback((section?: SettingsSection) => setSettings({ open: true, section }), []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      // Esc closes the shell's Agent panel; a reader (listening on `document`, which fires first) closes its own panel instead.
-      if (event.key === "Escape" && !event.defaultPrevented && askOpen && !isTypingTarget(event.target)) { setAskOpen(false); return; }
+      // Esc closes the sidebar drawer first, then the shell's Agent panel, then returns to list in compact mode.
+      if (event.key === "Escape" && !event.defaultPrevented && !isTypingTarget(event.target)) {
+        if (sidebarDrawerOpen) { setSidebarDrawerOpen(false); return; }
+        if (askOpen) { setAskOpen(false); return; }
+        if (layoutMode === "compact" && compactPane === "content") { setCompactPane("list"); return; }
+      }
       if (!(event.metaKey || event.ctrlKey)) return;
+      if (event.key === "[" && layoutMode === "compact" && compactPane === "content") { event.preventDefault(); setCompactPane("list"); return; }
       if (event.key === "n") { event.preventDefault(); setAddOpen(true); }
       if (event.key === "k") { event.preventDefault(); setSearchOpen(true); }
       if (event.key === ",") { event.preventDefault(); openSettings(); }
       if (event.key === "\\") { event.preventDefault(); toggleSidebar(); }
-      if (event.key.toLowerCase() === "j" && event.shiftKey) { event.preventDefault(); setScope({ kind: "agent" }); }
+      if (event.key.toLowerCase() === "j" && event.shiftKey) { event.preventDefault(); setScope({ kind: "agent" }); setCompactPane("list"); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [askOpen, openSettings, setScope, toggleSidebar]);
+  }, [askOpen, compactPane, layoutMode, openSettings, setScope, sidebarDrawerOpen, toggleSidebar]);
   // ⌘J toggles the shell's Agent panel (the Library context); an open reader (listening on `document`, which fires
   // first) takes it for its material instead. In the Agent scope the conversation is the whole pane: ⌘J focuses its composer.
   useEffect(() => {
@@ -159,6 +192,7 @@ export function App() {
   // A quote rides along as a jump request; the same material stays mounted, so the jump happens in place.
   const showMaterial = useCallback((id: string, quote?: string) => {
     library.setQuery(""); setScope({ kind: "library", id: "all" }); setLibrarySelected(new Set([id])); setAddNotice(undefined);
+    setCompactPane("content");
     jumpNonce.current += 1;
     setQuoteJump(quote ? { materialId: id, quote, nonce: jumpNonce.current } : undefined);
   }, [library, setScope]);
@@ -194,8 +228,8 @@ export function App() {
     try {
       const item = await read.getItem(id);
       if (!item) { setRouteError("That item is no longer in the inbox."); return; }
-      if (item.queuedAt) { setQueueSelected(id); setScope({ kind: "queue" }); return; }
-      setInboxSelected(id); setScope({ kind: "inbox" });
+      if (item.queuedAt) { setQueueSelected(id); setScope({ kind: "queue" }); setCompactPane("content"); return; }
+      setInboxSelected(id); setScope({ kind: "inbox" }); setCompactPane("content");
     } catch (cause: unknown) { setRouteError(cause instanceof Error ? cause.message : "Could not open that item."); }
   };
   useEffect(() => {
@@ -226,7 +260,7 @@ export function App() {
   })();
   const shellError = lists.error ?? routeError ?? agentStartError;
   const shell: ShellSlots = {
-    listToolbar: <ListToolbar title={heading.title} count={heading.count} inset={sidebarCollapsed} onShowSidebar={toggleSidebar}
+    listToolbar: <ListToolbar title={heading.title} count={heading.count} inset={inlineSidebarCollapsed} onShowSidebar={toggleSidebar}
       sort={libraryScope ? { value: library.sort, onChange: library.setSort } : undefined} />,
     trailing: <ShellActions addOpen={addOpen} onAdd={setAddOpen} searchOpen={searchOpen} onSearch={setSearchOpen} />,
     // The shell's Agent (the Library context) stands wherever no reader with its own panel is open; the Agent scope is the conversation itself.
@@ -236,6 +270,22 @@ export function App() {
       </Panel>
     ) : undefined,
   };
+  const showContent = useCallback(() => setCompactPane("content"), []);
+  const showList = useCallback(() => setCompactPane("list"), []);
+  const layoutContext = useMemo(() => ({
+    mode: layoutMode,
+    compactPane,
+    contentInset: layoutMode === "compact" && compactPane === "content",
+    listTitle: heading.title,
+    showContent,
+    showList,
+    toggleSidebar,
+  }), [compactPane, heading.title, layoutMode, showContent, showList, toggleSidebar]);
+  const chooseScope = useCallback((next: Scope) => {
+    setScope(next);
+    setCompactPane("list");
+    setSidebarDrawerOpen(false);
+  }, [setScope]);
   const view = (() => {
     switch (scope.kind) {
       case "inbox": case "source":
@@ -253,37 +303,49 @@ export function App() {
   })();
 
   return (
-    // The panel library owns the panes' inline styles (no class hook), so the slide is a CSS rule keyed on this attribute.
-    <div className="h-full" data-sidebar-sliding={sidebarSliding ? "true" : undefined}>
+    <LayoutContext.Provider value={layoutContext}>
+    {/* The panel library owns the panes' inline styles (no class hook), so the slide is a CSS rule keyed on this attribute. */}
+    <div className="relative h-full" data-sidebar-sliding={sidebarSliding ? "true" : undefined} data-layout-mode={layoutMode}>
     <SplitGroup id="shell" aria-label="Window" className="h-full">
       {/* A collapsible panel mounted below its minimum starts collapsed: that is how the hidden sidebar comes back hidden. */}
-      <SplitPanel id="sidebar" panelRef={sidebarRef} defaultSize={sidebarCollapsed ? 0 : sidebarWidth} minSize={SIDEBAR_MIN} maxSize={320} collapsible collapsedSize={0} className="overflow-hidden"
+      <SplitPanel id="sidebar" panelRef={sidebarRef} defaultSize={inlineSidebarCollapsed ? 0 : sidebarWidth} minSize={SIDEBAR_MIN} maxSize={320} collapsible collapsedSize={0} className="overflow-hidden"
         onResize={(size, id, previous) => {
           // Only a settled width at or above the minimum is worth remembering.
           if (size.inPixels >= SIDEBAR_MIN) {
             shellSizes.onResize("sidebar")(size, id, previous);
             if (!slidingRef.current) lastSidebarWidth.current = Math.round(size.inPixels);
           }
-          // The mount report is a measurement in progress; the collapsed state follows real changes only.
-          if (previous === undefined) return;
+          // The mount report or breakpoint-driven auto-collapse never overwrites the user's wide-mode preference.
+          if (previous === undefined || autoCollapsingRef.current || layoutMode !== "wide") return;
           const collapsed = size.inPixels === 0;
-          setSidebarCollapsed(collapsed); saveSidebarCollapsed(collapsed);
+          setUserSidebarCollapsed(collapsed); saveSidebarCollapsed(collapsed);
         }}>
-        <AppSidebar slideWidth={slideWidth} scope={scope} onScope={setScope} inbox={lists.inbox} queueCount={lists.queue.length} conversationCount={agentSessions.sessions.length} runningCount={agentRunning} tags={library.tags} sources={lists.sources} onHide={toggleSidebar} onOpenSettings={() => openSettings()} onOpenMaterial={(id) => showMaterial(id)} />
+        <AppSidebar slideWidth={slideWidth} scope={scope} onScope={chooseScope} inbox={lists.inbox} queueCount={lists.queue.length} conversationCount={agentSessions.sessions.length} runningCount={agentRunning} tags={library.tags} sources={lists.sources} onHide={toggleSidebar} onOpenSettings={() => openSettings()} onOpenMaterial={(id) => showMaterial(id)} />
       </SplitPanel>
       {/* With the sidebar hidden the separator takes no room, so the list segment starts at the window's edge. */}
-      <SplitSeparator aria-label="Resize sidebar" hit={sidebarCollapsed ? 0 : 10} footprint={sidebarCollapsed ? 0 : 1} line="always" className={sidebarCollapsed ? "invisible" : ""} />
-      <SplitPanel id="main" minSize={640}>
+      <SplitSeparator aria-label="Resize sidebar" hit={inlineSidebarCollapsed ? 0 : 10} footprint={inlineSidebarCollapsed ? 0 : 1} line="always" className={inlineSidebarCollapsed ? "invisible" : ""} />
+      <SplitPanel id="main" minSize={320}>
         {/* Keyed by family: each family keeps its own list width, applied when its group mounts. */}
-        <SplitGroup key={scopeFamily(scope)} id="content" aria-label="Content" className="h-full min-h-0">
-          {view}
-        </SplitGroup>
+        <div className="h-full min-h-0" data-compact-pane={layoutMode === "compact" ? compactPane : undefined}>
+          <SplitGroup key={scopeFamily(scope)} id="content" aria-label="Content" className="h-full min-h-0">
+            {view}
+          </SplitGroup>
+        </div>
       </SplitPanel>
       <AddSheet open={addOpen} busy={addBusy} error={addError} onClose={() => { setAddOpen(false); setAddError(undefined); }} onSubmit={(url) => void submitUrl(url)} onSubscribed={(result) => void subscribed(result)} />
       <SearchPalette open={searchOpen} onOpenChange={setSearchOpen} onOpenMaterial={showMaterial} onOpenItem={(id) => void openItemHit(id)} />
       <SettingsSheet open={settings.open} section={settings.section} onClose={() => setSettings({ open: false })} onOpenLink={openLink} />
     </SplitGroup>
+    {layoutMode !== "wide" && sidebarDrawerOpen ? (
+      <div className="fixed inset-0 z-40 flex" role="dialog" aria-modal="true" aria-label="Sidebar">
+        <div className="drawer-backdrop-in absolute inset-0 bg-black/20 backdrop-blur-[1px]" onClick={() => setSidebarDrawerOpen(false)} />
+        <div className="drawer-left-in relative z-10 h-full w-[240px] max-w-[82vw] border-r border-separator bg-content shadow-window">
+          <AppSidebar scope={scope} onScope={chooseScope} inbox={lists.inbox} queueCount={lists.queue.length} conversationCount={agentSessions.sessions.length} runningCount={agentRunning} tags={library.tags} sources={lists.sources} onHide={() => setSidebarDrawerOpen(false)} onOpenSettings={() => { setSidebarDrawerOpen(false); openSettings(); }} onOpenMaterial={(id) => { setSidebarDrawerOpen(false); showMaterial(id); }} />
+        </div>
+      </div>
+    ) : null}
     <YoutubeBridgeHost />
     </div>
+    </LayoutContext.Provider>
   );
 }
