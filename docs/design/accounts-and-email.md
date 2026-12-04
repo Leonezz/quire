@@ -239,6 +239,8 @@ Free 计划每次调用 10 ms CPU；等待 D1 / R2 的时间不算。超限时�
 
 决策规则（第 0 刀）：用 20 封真实 Newsletter（含 2–3 封 > 2 MB）走一遍，在 Workers Logs 里看每次调用的 `cpuTime`。p99 < 5 ms → 留在 Free；否则上 Workers Paid（$5/月，每次 30 s 默认、最高 5 min CPU）。同时用一个故意空转耗尽 CPU 的测试 Worker，看发信方收到的是 4xx 还是 5xx。
 
+**实测（2026-12-04，线上 `quire-server`，`wrangler tail`）**：8 封入站，12 KB ×2、70–94 KB ×6，CPU 分别为 12 / 8 / 6 / 5 / 6 / 4 / 10 / 6 ms，中位数 6 ms，最大 12 ms，全部 `outcome: ok`。CPU 与信件大小无关，以固定开销为主——同一 Worker 上直接返回 404 的请求也要 2–7 ms。估算（1–3 ms）偏低，p99 < 5 ms 的门槛没有达到。
+
 ```sql
 senders  (id, user_id, key, display_name, first_seen_at, last_seen_at, message_count,
           list_unsubscribe, list_unsubscribe_post, blocked_at, unsubscribed_at)
