@@ -1,6 +1,5 @@
 use super::codex::{
-    CodexAccount, CodexClient, ToolCall, ToolCallHandler, ToolProgress, ToolReply, TurnOptions,
-    TurnOutcome,
+    CodexAccount, CodexClient, ToolCall, ToolCallHandler, ToolProgress, TurnOptions, TurnOutcome,
 };
 use super::model::{
     AgentContext, AgentEvent, AgentRequest, AgentResult, AgentRun, AgentStatus, AgentToolRow,
@@ -299,35 +298,7 @@ impl AgentService {
         let exec_for_handler = exec_ctx.clone();
         let on_tool_call: ToolCallHandler = Arc::new(move |call: ToolCall| {
             let ctx = exec_for_handler.clone();
-            Box::pin(async move {
-                if let Some(refused) = ctx.check_guard(&call) {
-                    return refused;
-                }
-                let tool_name = call.tool.clone();
-                match ctx.execute_one(call).await {
-                    Ok((mut val, summary)) => {
-                        if let Some(obj) = val.as_object_mut() {
-                            obj.insert("ok".into(), serde_json::Value::Bool(true));
-                        }
-                        ToolReply {
-                            success: true,
-                            text: val.to_string(),
-                            summary: Some(summary),
-                            stop_turn: None,
-                        }
-                    }
-                    Err((is_arg, msg)) => {
-                        let prefix = if is_arg { "Invalid arguments: " } else { "" };
-                        ToolReply {
-                            success: false,
-                            text: serde_json::json!({ "ok": false, "error": format!("{prefix}{msg}") })
-                                .to_string(),
-                            summary: Some(format!("{tool_name} failed: {msg}")),
-                            stop_turn: None,
-                        }
-                    }
-                }
-            })
+            Box::pin(async move { ctx.handle_call(call).await })
         });
 
         let (settle_tx, settle_rx) = oneshot::channel::<AgentResult>();
