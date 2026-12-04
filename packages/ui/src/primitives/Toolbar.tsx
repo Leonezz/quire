@@ -12,13 +12,13 @@ export function Toolbar({ className, ...props }: ToolbarProps) {
   return (
     <AriaToolbar
       {...props}
-      className={composeRenderProps(className, (cls) => cx("grid h-[52px] min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 border-b border-separator px-2.5", cls))}
+      className={composeRenderProps(className, (cls) => cx("grid h-[52px] min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 overflow-hidden border-b border-separator px-2.5", cls))}
     />
   );
 }
 
 export function ToolbarGroup({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <div className={cx("flex items-center gap-0.5", className)}>{children}</div>;
+  return <div className={cx("flex min-w-0 shrink-0 items-center gap-0.5", className)}>{children}</div>;
 }
 
 export function ToolbarTitle({ title, subtitle }: { title: string; subtitle?: string | undefined }) {
@@ -51,7 +51,7 @@ export function AskButton({ className, ...props }: ToggleButtonProps) {
     <ToggleButton
       {...props}
       className={composeRenderProps(className, (cls) => cx(
-        "inline-flex h-7 items-center gap-1.5 rounded-pill pl-2 pr-2.5 text-[12.5px] font-medium text-label-2 outline-none shadow-[inset_0_0_0_1px_var(--separator)] transition-colors duration-100",
+        "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-pill pl-2 pr-2.5 text-[12.5px] font-medium text-label-2 outline-none shadow-[inset_0_0_0_1px_var(--separator)] transition-colors duration-100",
         "data-[hovered]:bg-fill data-[hovered]:text-label data-[selected]:bg-purple-soft data-[selected]:text-purple-text data-[selected]:shadow-none",
         "data-[focus-visible]:ring-[3px] data-[focus-visible]:ring-accent-ring [&>svg:not(.icon)]:size-icon-md",
         cls,
@@ -72,7 +72,7 @@ export function ToolbarPill({ tone = "neutral", className, children, ...props }:
     <AriaButton
       {...props}
       className={composeRenderProps(className, (cls) => cx(
-        "inline-flex h-[20px] cursor-default select-none items-center gap-0.5 rounded-pill pl-2 pr-1.5 text-[11px] font-medium outline-none transition-colors duration-100",
+        "inline-flex h-[20px] shrink-0 cursor-default select-none items-center gap-0.5 whitespace-nowrap rounded-pill pl-2 pr-1.5 text-[11px] font-medium outline-none transition-colors duration-100",
         "data-[focus-visible]:ring-[3px] data-[focus-visible]:ring-accent-ring data-[disabled]:opacity-45",
         pillTones[tone],
         cls,

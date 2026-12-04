@@ -1,6 +1,6 @@
 import { useCallback, useEffect } from "react";
-import { ArrowDownToLine, Hammer, TriangleAlert } from "lucide-react";
-import { Icon, Segment, Segmented } from "@read/ui";
+import { ArrowDownToLine, ChevronDown, Hammer, TriangleAlert } from "lucide-react";
+import { Button, Icon, Menu, MenuItem, MenuTrigger, Segment, Segmented } from "@read/ui";
 import type { MaterialView, MaterialViewId } from "../../shared/contracts";
 import { isTypingTarget } from "./format";
 import { fetchVerb, isMaterialViewId, nextView } from "./materialViews";
@@ -37,13 +37,15 @@ export function ViewSwitch({ view, views, fetching, onSelect }: ViewSwitchProps)
 
   if (views.length < 2) return null;
   const fetchingView = views.find((entry) => entry.id === fetching);
+  const activeView = views.find((entry) => entry.id === view) ?? views[0]!;
   return (
-    <span className="mr-1.5 inline-flex items-center gap-2">
+    <span className="mr-1.5 inline-flex shrink-0 items-center gap-2 whitespace-nowrap @max-[559px]/reader:mr-0.5">
       <Segmented aria-label="View (v)" selectedKeys={[view]} isDisabled={fetching !== undefined}
+        className="@max-[439px]/reader:hidden"
         onSelectionChange={(keys) => { const key = [...keys][0]; if (isMaterialViewId(key)) onSelect(key); }}>
         {views.map((entry) => (
-          <Segment key={entry.id} id={entry.id} className="h-[24px] px-2.5 text-[12px]" aria-label={segmentName(entry)}>
-            <span className="inline-flex items-center gap-1" title={entry.status === "failed" ? entry.error ?? "The last fetch failed." : undefined}>
+          <Segment key={entry.id} id={entry.id} className="h-[24px] px-2.5 text-[12px] @max-[679px]/reader:px-2" aria-label={segmentName(entry)}>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap" title={entry.status === "failed" ? entry.error ?? "The last fetch failed." : undefined}>
               {entry.label}
               {entry.status === "available" ? <Icon of={fetchVerb(entry.id) === "build" ? Hammer : ArrowDownToLine} size="sm" className="text-label-3" /> : null}
               {entry.status === "failed" ? <Icon of={TriangleAlert} size="sm" className="text-orange-text" /> : null}
@@ -51,7 +53,26 @@ export function ViewSwitch({ view, views, fetching, onSelect }: ViewSwitchProps)
           </Segment>
         ))}
       </Segmented>
-      {fetchingView ? <span role="status" className="t-text-in whitespace-nowrap text-[11.5px] text-label-2">{fetchVerb(fetchingView.id) === "build" ? `Building ${fetchingView.label.toLowerCase()} view…` : `Fetching ${fetchingView.label}…`}</span> : null}
+      <MenuTrigger>
+        <Button size="sm" variant="quiet" isDisabled={fetching !== undefined} aria-label={`View: ${activeView.label} (v)`}
+          className="hidden h-7 shrink-0 gap-1 whitespace-nowrap rounded-pill bg-fill px-2.5 text-[12px] font-medium text-label @max-[439px]/reader:inline-flex">
+          {activeView.label}
+          <Icon of={ChevronDown} size="sm" className="opacity-60" />
+        </Button>
+        <Menu aria-label="View" selectionMode="single" disallowEmptySelection selectedKeys={[view]}
+          onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; if (isMaterialViewId(key)) onSelect(key); }}>
+          {views.map((entry) => (
+            <MenuItem key={entry.id} id={entry.id} textValue={entry.label}>
+              <span className="inline-flex items-center gap-1.5">
+                {entry.label}
+                {entry.status === "available" ? <Icon of={fetchVerb(entry.id) === "build" ? Hammer : ArrowDownToLine} size="sm" className="text-label-3" /> : null}
+                {entry.status === "failed" ? <Icon of={TriangleAlert} size="sm" className="text-orange-text" /> : null}
+              </span>
+            </MenuItem>
+          ))}
+        </Menu>
+      </MenuTrigger>
+      {fetchingView ? <span role="status" className="t-text-in whitespace-nowrap text-[11.5px] text-label-2 @max-[559px]/reader:hidden">{fetchVerb(fetchingView.id) === "build" ? `Building ${fetchingView.label.toLowerCase()} view…` : `Fetching ${fetchingView.label}…`}</span> : null}
     </span>
   );
 }

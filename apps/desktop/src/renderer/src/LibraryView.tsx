@@ -14,6 +14,7 @@ import { KIND_LABELS, publicationOf } from "./materialMeta";
 import { viewLabel } from "./materialViews";
 import type { SettingsSection } from "./SettingsSheet";
 import type { Library } from "./useLibrary";
+import { useLayout } from "./useLayoutMode";
 import type { MaterialQuoteJump } from "./quoteJump";
 
 /** "Preprint · arxiv.org · Web + PDF": the bibliographic kind, then the publication when there is one, else where it came from, then the stored views when there are several. */
@@ -56,6 +57,7 @@ export interface LibraryViewProps {
  * selected material on the right.
  */
 export function LibraryView({ library, selected, onSelectionChange, onOpenLink, onOpenMaterial, jumpToQuote, onOpenSettings, shell, narrowed, notice }: LibraryViewProps) {
+  const { mode, showContent } = useLayout();
   const { materials, error, loading } = library;
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -107,10 +109,16 @@ export function LibraryView({ library, selected, onSelectionChange, onOpenLink, 
   const actionBar = ids.length > 0 ? (
     <div className="border-t border-separator text-[12.5px] text-label-2">
       {noticeText ? <p role="status" className="m-0 px-3 pt-1.5">{noticeText}</p> : null}
-      <div className="flex items-center gap-2 px-3 py-1.5">
-        <span className="min-w-0 truncate">{bibtex ? <span role={bibtex.tone === "error" ? "alert" : "status"} className={bibtex.tone === "error" ? "text-red-text" : ""}>{bibtex.text}</span> : noticeText ? null : `${ids.length} selected`}</span>
-        <Button size="sm" variant="quiet" className="ml-auto" onPress={() => void copyBibtex()}><Copy />Copy BibTeX</Button>
-        <Button size="sm" variant="quiet" className="text-red-text" onPress={() => { setDeleteError(undefined); setConfirming(true); }}><Trash2 />Delete {ids.length} <Kbd>⌫</Kbd></Button>
+      <div className="flex items-center gap-1.5 px-3 py-1.5 @max-[319px]/list:gap-1 @max-[319px]/list:px-2">
+        <span className={`min-w-0 truncate ${bibtex ? "" : "@max-[319px]/list:hidden"}`}>{bibtex ? <span role={bibtex.tone === "error" ? "alert" : "status"} className={bibtex.tone === "error" ? "text-red-text" : ""}>{bibtex.text}</span> : noticeText ? null : `${ids.length} selected`}</span>
+        <Button size="sm" variant="quiet" className="ml-auto shrink-0 whitespace-nowrap @max-[319px]/list:px-2" onPress={() => void copyBibtex()}>
+          <Copy />
+          <span className="@max-[319px]/list:hidden">Copy BibTeX</span>
+          <span className="hidden @max-[319px]/list:inline">BibTeX</span>
+        </Button>
+        <Button size="sm" variant="quiet" className="shrink-0 whitespace-nowrap text-red-text @max-[319px]/list:px-2" onPress={() => { setDeleteError(undefined); setConfirming(true); }}>
+          <Trash2 />Delete {ids.length} <Kbd className="@max-[319px]/list:hidden">⌫</Kbd>
+        </Button>
       </div>
     </div>
   ) : picturesKept ? (
@@ -123,7 +131,12 @@ export function LibraryView({ library, selected, onSelectionChange, onOpenLink, 
       <ListColumn family="library" toolbar={shell.listToolbar} footer={actionBar}>
         {error ? <div className="p-3"><InlineError title="The library could not be loaded." message={error} /></div> : null}
         {materials.length ? (
-          <ItemList aria-label="Library" items={materials} selectionMode="multiple" selectionBehavior="replace" selectedKeys={selected} onSelectionChange={onSelectionChange} className="t-reveal flex-1">
+          <ItemList aria-label="Library" items={materials} selectionMode="multiple" selectionBehavior="replace" selectedKeys={selected}
+            onSelectionChange={(next) => {
+              onSelectionChange(next);
+              if (mode === "compact" && next !== "all" && next.size === 1) showContent();
+            }}
+            className="t-reveal flex-1">
             {(item) => <ItemRow id={item.id} title={item.title} source={rowSource(item)} time={timeOf(item.fetchedAt)} minutes={item.readingMinutes} state="read" signals={item.mediaType === "application/pdf" ? ["pdf"] : []} chips={item.tags}
               {...rowTag(item)} {...(item.origin === "agent" && item.lineage?.length ? { detail: <span className="text-label-3">from {item.lineage.length} {item.lineage.length === 1 ? "material" : "materials"}</span> } : {})} />}
           </ItemList>

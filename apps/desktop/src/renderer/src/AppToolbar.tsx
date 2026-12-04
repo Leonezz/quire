@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import { ArrowDownWideNarrow, ChevronDown, PanelLeft, Plus, Search as SearchIcon } from "lucide-react";
+import { ArrowDownWideNarrow, ChevronDown, ChevronLeft, PanelLeft, Plus, Search as SearchIcon } from "lucide-react";
 import { Button, Icon, Menu, MenuItem, MenuTrigger, Toolbar, ToolbarButton, ToolbarGroup } from "@read/ui";
+import { useLayout } from "./useLayoutMode";
 import { SORT_LABELS, type LibrarySort } from "./useLibrary";
 
 const SORTS = Object.keys(SORT_LABELS) as LibrarySort[];
@@ -20,7 +21,10 @@ export function ShellActions({ addOpen, onAdd, searchOpen, onSearch }: { addOpen
 export function SortMenu({ sort, onChange, compact = false }: { sort: LibrarySort; onChange: (sort: LibrarySort) => void; compact?: boolean }) {
   return (
     <MenuTrigger>
-      <Button size="sm" variant="quiet" className="shrink-0 gap-1 px-2" aria-label={`Sort: ${SORT_LABELS[sort]}`}><ArrowDownWideNarrow />{compact ? null : <>{SORT_LABELS[sort]}<Icon of={ChevronDown} size="sm" className="opacity-60" /></>}</Button>
+      <Button size="sm" variant="quiet" className="shrink-0 gap-1 px-2" aria-label={`Sort: ${SORT_LABELS[sort]}`}>
+        <ArrowDownWideNarrow />
+        {compact ? null : <span className="inline-flex items-center gap-0.5 whitespace-nowrap @max-[260px]/list:hidden">{SORT_LABELS[sort]}<Icon of={ChevronDown} size="sm" className="opacity-60" /></span>}
+      </Button>
       <Menu aria-label="Sort" selectionMode="single" disallowEmptySelection selectedKeys={[sort]} onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; if (key) onChange(key as LibrarySort); }}>
         {SORTS.map((entry) => <MenuItem key={entry} id={entry}>{SORT_LABELS[entry]}</MenuItem>)}
       </Menu>
@@ -44,16 +48,32 @@ export function ListToolbar({ title, count, inset, onShowSidebar, sort }: ListTo
     <header aria-label="List toolbar" className={`titlebar-drag flex h-[52px] min-w-0 items-center gap-2.5 overflow-hidden border-b border-separator pr-2.5 ${inset ? "pl-[92px]" : "pl-3.5"}`}>
       {inset ? <ToolbarButton aria-label="Show sidebar (⌘\\)" isSelected={false} onChange={onShowSidebar} className="reader-enter shrink-0"><PanelLeft /></ToolbarButton> : null}
       <strong className="min-w-[64px] shrink truncate text-[13.5px] font-semibold leading-[18px] tracking-[-.01em] text-label">{title} <span className="font-medium tabular-nums text-label-3">· {count}</span></strong>
-      {sort ? <div className="ml-auto"><SortMenu sort={sort.value} onChange={sort.onChange} compact={inset} /></div> : null}
+      {sort ? <div className="ml-auto shrink-0"><SortMenu sort={sort.value} onChange={sort.onChange} compact={inset} /></div> : null}
     </header>
+  );
+}
+
+/** Compact-mode leading cluster for content toolbars: keeps macOS traffic lights clear, offers sidebar drawer + back to list. */
+export function CompactNavCluster() {
+  const { contentInset, listTitle, showList, toggleSidebar } = useLayout();
+  if (!contentInset) return <span />;
+  return (
+    <ToolbarGroup className="shrink-0">
+      <ToolbarButton aria-label={"Show sidebar (⌘\\)"} isSelected={false} onChange={toggleSidebar}><PanelLeft /></ToolbarButton>
+      <ToolbarButton aria-label={`Back to ${listTitle} (⌘[)`} isSelected={false} onChange={showList} className="px-1.5">
+        <ChevronLeft />
+        <span className="max-w-[96px] truncate text-[12.5px] font-medium @max-[460px]/content:hidden">{listTitle}</span>
+      </ToolbarButton>
+    </ToolbarGroup>
   );
 }
 
 /** The toolbar's content segment when no material is open: the scope's actions, then the shell's Add · Search. */
 export function ContentToolbar({ actions, trailing }: { actions?: ReactNode; trailing: ReactNode }) {
+  const { contentInset } = useLayout();
   return (
-    <Toolbar aria-label="Toolbar" className="titlebar-drag">
-      <span />
+    <Toolbar aria-label="Toolbar" className={`titlebar-drag ${contentInset ? "pl-[92px]" : ""}`}>
+      <CompactNavCluster />
       <span />
       <ToolbarGroup>
         {actions}

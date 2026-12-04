@@ -17,7 +17,8 @@ import {
   type VideoResizeHandle,
   type VideoStageDisplayMode,
 } from "@read/ui";
-import { ColumnSeparator, PAGE_MIN, PANEL_DEFAULT, PANEL_MAX, PANEL_MIN } from "./ContentPane";
+import { ColumnSeparator, OverlayDrawer, PAGE_MIN, PANEL_DEFAULT, PANEL_MAX, PANEL_MIN } from "./ContentPane";
+import { OVERLAY_PANEL_BREAKPOINT, useElementWidth } from "./useLayoutMode";
 import { ReaderToolbar } from "./ReaderToolbar";
 import { installTextAnnotationHighlights, renderedTextQuoteSelection, resolveTextQuoteAnchor, resolveTextQuoteRange, textAnnotationHighlightStyles, useDocumentReadingPosition, type TextAnnotationPlacement } from "@read/reader";
 import { ANNOTATION_COLORS, citationFor, useAnnotations } from "./annotations";
@@ -1129,14 +1130,38 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     viewportRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
 
+  const bodyWidth = useElementWidth(bodyAreaRef);
+  const overlaySidePanels = bodyWidth < OVERLAY_PANEL_BREAKPOINT;
+  const inspectorNode = panelOpen ? (
+    <ReaderInspector material={material} views={views} panel={panel} onClose={() => setPanel(null)} subject={material.title} agentContext={agentContext} onClearSelection={() => setAsked(null)}
+      agentSessionId={rebuildSession} onAgentSessionChange={setPanelSession} onReport={reportFromChrome} onRebuild={onRebuild} rebuild={rebuild} rebuildError={rebuildError}
+      annotations={annotations} annotationsError={annotationsError} mirroredViews={mirroredViews(view, textContent)} activeAnnotation={activeAnnotation} noteDraft={noteDraft} onNoteDraftChange={setNoteDraft}
+      onJump={(annotation) => { const shown = shownAnnotation(annotation); if (shown) jumpTo(shown); else onJumpAcross(annotation); }} onUpdateNote={(id, note) => void update(id, { note })} onDeleteAnnotation={(id) => void remove(id)}
+      sectionFor={(annotation) => sectionOf(placedRange(annotation))} placementOf={(annotation) => placements.get(annotation.id)?.status}
+      onPlayTime={hasMedia ? seekAndPlay : undefined}
+      onMaterialSaved={onMaterialSaved} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onOpenSettings={onOpenSettings ? () => onOpenSettings("agent") : undefined} />
+  ) : null;
+  const videoSplitNode = videoSplitOpen ? (
+    <VideoSplitStage
+      anchorId={VIDEO_SPLIT_ANCHOR_ID}
+      title={material.title}
+      chapterTitle={mediaChapter}
+      chapters={effectiveChapters}
+      positionSec={mediaPosition}
+      onSelectChapter={seekAndPlay}
+      onExitSplit={() => mediaStore.setVideoLayout("inline-pip")}
+      onClose={closeSplitVideo}
+    />
+  ) : null;
+
   return (
-    <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[52px_minmax(0,1fr)]">
+    <div className="@container/reader grid h-full min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[52px_minmax(0,1fr)] overflow-hidden">
       <ReaderToolbar title={material.title} subtitle={subtitle} badge={quality} onReport={reportFromChrome} onRebuild={onRebuild} tocPinned={tocPinned} onTocChange={setTocPinned} panel={panel} onPanelChange={setPanel} prefs={prefs} onPrefsChange={setPrefs} trailing={trailing} views={viewSwitch} />
 
       <div ref={bodyAreaRef} className="relative h-full min-h-0 overflow-hidden">
       <SplitGroup id="reader" aria-label="Reader and panel" className="h-full">
       <SplitPanel id="page" minSize={PAGE_MIN}>
-      <main key={material.id} className="reader-enter relative grid h-full min-h-0 grid-rows-[2px_minmax(0,1fr)] overflow-hidden bg-content">
+      <main key={material.id} className="@container/page reader-enter relative grid h-full min-h-0 grid-rows-[2px_minmax(0,1fr)] overflow-hidden bg-content">
         <div className="bg-separator-soft">{prefs.focus ? null : <i className="block h-full bg-accent opacity-80" style={{ width: `${progress}%` }} />}</div>
         <Presence show={findOpen}>{findOpen ? <FindBar root={bodyRef.current} generation={bodyGeneration} onClose={() => setFindOpen(false)} /> : null}</Presence>
         <SelectionToolbar root={bodyRef.current} viewport={viewportRef.current} capture={captureSelection} onHighlight={onHighlight} onNote={(capture) => void onNote(capture)} onCopy={onCopyCapture} onAsk={(capture) => { setAsked(capture); setPanel("agent"); }} onReport={(capture, rect) => report(reportSelectionOf(capture, rect))} onListen={onListenCapture} />
@@ -1281,7 +1306,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
         ) : null}
       </main>
       </SplitPanel>
-      {videoSplitOpen ? (
+      {videoSplitOpen && !overlaySidePanels ? (
         <>
           <ColumnSeparator label="Resize video stage" />
           <SplitPanel
@@ -1291,34 +1316,25 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
             maxSize={VIDEO_SPLIT_MAX}
             onResize={sizes.onResize("video")}
           >
-            <VideoSplitStage
-              anchorId={VIDEO_SPLIT_ANCHOR_ID}
-              title={material.title}
-              chapterTitle={mediaChapter}
-              chapters={effectiveChapters}
-              positionSec={mediaPosition}
-              onSelectChapter={seekAndPlay}
-              onExitSplit={() => mediaStore.setVideoLayout("inline-pip")}
-              onClose={closeSplitVideo}
-            />
+            {videoSplitNode}
           </SplitPanel>
         </>
       ) : null}
-      {panelOpen ? (
+      {panelOpen && !overlaySidePanels ? (
         <>
           <ColumnSeparator label="Resize panel" />
           <SplitPanel id="inspector" defaultSize={sizes.sizeOf("inspector", PANEL_DEFAULT)} minSize={PANEL_MIN} maxSize={PANEL_MAX} onResize={sizes.onResize("inspector")}>
-            <ReaderInspector material={material} views={views} panel={panel} onClose={() => setPanel(null)} subject={material.title} agentContext={agentContext} onClearSelection={() => setAsked(null)}
-              agentSessionId={rebuildSession} onAgentSessionChange={setPanelSession} onReport={reportFromChrome} onRebuild={onRebuild} rebuild={rebuild} rebuildError={rebuildError}
-              annotations={annotations} annotationsError={annotationsError} mirroredViews={mirroredViews(view, textContent)} activeAnnotation={activeAnnotation} noteDraft={noteDraft} onNoteDraftChange={setNoteDraft}
-              onJump={(annotation) => { const shown = shownAnnotation(annotation); if (shown) jumpTo(shown); else onJumpAcross(annotation); }} onUpdateNote={(id, note) => void update(id, { note })} onDeleteAnnotation={(id) => void remove(id)}
-              sectionFor={(annotation) => sectionOf(placedRange(annotation))} placementOf={(annotation) => placements.get(annotation.id)?.status}
-              onPlayTime={hasMedia ? seekAndPlay : undefined}
-              onMaterialSaved={onMaterialSaved} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onOpenSettings={onOpenSettings ? () => onOpenSettings("agent") : undefined} />
+            {inspectorNode}
           </SplitPanel>
         </>
       ) : null}
       </SplitGroup>
+      {overlaySidePanels && videoSplitOpen && !panelOpen ? (
+        <OverlayDrawer onClose={closeSplitVideo} label="Video">{videoSplitNode}</OverlayDrawer>
+      ) : null}
+      {overlaySidePanels && panelOpen ? (
+        <OverlayDrawer onClose={() => setPanel(null)} label="Inspector">{inspectorNode}</OverlayDrawer>
+      ) : null}
       {isVideo ? (
         <VideoStageChrome
           containerRef={stageContainerRef}
