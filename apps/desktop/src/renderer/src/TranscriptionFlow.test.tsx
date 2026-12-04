@@ -354,6 +354,11 @@ describe("Interactive ASR transcription & Agent transcript cleanup", () => {
     expect(screen.getByText("ASR key stored")).toBeTruthy();
     expect(document.body.textContent).not.toContain("gsk-secret-123");
 
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("listbox", { name: "Settings sections" })).getByRole("option", { name: "Storage" }));
+      await flush();
+    });
+
     const usageList = screen.getByLabelText("Storage used");
     expect(within(usageList).getByText("Media")).toBeTruthy();
     expect(within(usageList).getByText("Models")).toBeTruthy();

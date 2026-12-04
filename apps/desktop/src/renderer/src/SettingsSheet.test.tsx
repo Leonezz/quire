@@ -280,7 +280,7 @@ describe("SettingsSheet › Sources › YouTube account", () => {
 });
 
 describe("SettingsSheet › Keyboard", () => {
-  it("lists the report shortcut with the reader's keys", async () => {
+  it("lists the report shortcut with the reader's keys and filters live by query", async () => {
     engine(base);
     render(<SettingsSheet open onClose={() => undefined} section="keyboard" onOpenLink={() => undefined} />);
     await act(flush);
@@ -288,6 +288,35 @@ describe("SettingsSheet › Keyboard", () => {
     const row = within(reader).getAllByRole("row").find((entry) => entry.textContent?.startsWith(REPORT_SHORTCUT));
     expect(REPORT_SHORTCUT).toBe("⌥⌘R");
     expect(row?.textContent).toContain("Report a rendering problem");
+
+    const filter = screen.getByLabelText("Filter shortcuts");
+    fireEvent.change(filter, { target: { value: "rendering problem" } });
+    expect(screen.getAllByRole("table")).toHaveLength(1);
+    expect(screen.getByText(/Report a rendering problem/)).toBeTruthy();
+
+    fireEvent.change(filter, { target: { value: "nonexistent-shortcut-xyz" } });
+    expect(screen.queryAllByRole("table")).toHaveLength(0);
+    expect(screen.getByText(/No shortcuts match/)).toBeTruthy();
+  });
+});
+
+describe("SettingsSheet › two-pane navigation", () => {
+  it("defaults to Reading with live specimen and switches panes from the left sidebar", async () => {
+    engine(base);
+    render(<SettingsSheet open onClose={() => undefined} onOpenLink={() => undefined} />);
+    await act(flush);
+
+    expect(screen.getByText("On the Craft of Close Reading")).toBeTruthy();
+    const nav = screen.getByRole("listbox", { name: "Settings sections" });
+    expect(within(nav).getByRole("option", { name: "Reading" }).getAttribute("aria-selected")).toBe("true");
+
+    await act(async () => {
+      fireEvent.click(within(nav).getByRole("option", { name: "Agent" }));
+      await flush();
+    });
+    expect(within(nav).getByRole("option", { name: "Agent" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByText("Codex is not installed.")).toBeTruthy();
+    expect(screen.queryByText("On the Craft of Close Reading")).toBeNull();
   });
 });
 

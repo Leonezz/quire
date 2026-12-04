@@ -18,7 +18,7 @@ export type { IconProps, IconSize } from "./primitives/Icon";
 // Re-exported so apps never import react-aria-components directly.
 export { useDragAndDrop } from "react-aria-components";
 export type { Selection, Key } from "react-aria-components";
-export { Sheet, SheetDialog, SheetFooter, DialogTrigger } from "./primitives/Sheet";
+export { Sheet, SheetDialog, SheetWindow, SheetFooter, DialogTrigger } from "./primitives/Sheet";
 export type { SheetSize } from "./primitives/Sheet";
 export { ConfirmSheet } from "./primitives/ConfirmSheet";
 export type { ConfirmSheetProps } from "./primitives/ConfirmSheet";
@@ -43,6 +43,7 @@ export { CreatorRow } from "./primitives/CreatorRow";
 export type { CreatorRowProps } from "./primitives/CreatorRow";
 export { ChoiceChips } from "./primitives/ChoiceChips";
 export type { ChoiceChipOption, ChoiceChipsProps } from "./primitives/ChoiceChips";
+export { ChoiceCardGroup, ChoiceCard } from "./primitives/ChoiceCards";
 export { Checkbox } from "./primitives/Checkbox";
 export { Presence, ShimmerText, useShake } from "./primitives/Motion";
 export {
