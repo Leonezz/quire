@@ -63,6 +63,7 @@ fn account_label(acc: &CodexAccount) -> String {
 }
 
 pub struct AgentServiceDeps {
+    pub runtime: tokio::runtime::Handle,
     pub client: Arc<CodexClient>,
     pub store: Arc<MaterialStore>,
     pub sessions: SessionStore,
@@ -76,6 +77,7 @@ pub struct AgentServiceDeps {
 }
 
 pub struct AgentService {
+    runtime: tokio::runtime::Handle,
     client: Arc<CodexClient>,
     store: Arc<MaterialStore>,
     sessions: SessionStore,
@@ -93,6 +95,7 @@ pub struct AgentService {
 impl AgentService {
     pub fn new(deps: AgentServiceDeps) -> Self {
         Self {
+            runtime: deps.runtime,
             client: deps.client,
             store: deps.store,
             sessions: deps.sessions,
@@ -331,7 +334,7 @@ impl AgentService {
             });
             if intr {
                 let c = svc_started.client.clone();
-                tokio::spawn(async move {
+                svc_started.runtime.spawn(async move {
                     let _ = c.interrupt(&tid).await;
                 });
             }
@@ -391,7 +394,7 @@ impl AgentService {
         });
 
         let svc_bg = self.clone();
-        tokio::spawn(async move {
+        self.runtime.spawn(async move {
             let outcome = svc_bg
                 .client
                 .run_turn(TurnOptions {

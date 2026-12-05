@@ -91,7 +91,7 @@ pub fn media_cache_clear_all(state: State<'_, AppState>) -> EngineResult<u64> {
 }
 
 #[tauri::command]
-pub fn transcribe_start(
+pub async fn transcribe_start(
     state: State<'_, AppState>,
     material_id: String,
     provider: Option<String>,

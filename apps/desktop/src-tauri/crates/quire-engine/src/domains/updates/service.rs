@@ -308,6 +308,7 @@ pub struct UpdateServiceConfig {
 }
 
 pub struct UpdateService {
+    runtime: tokio::runtime::Handle,
     cfg: UpdateServiceConfig,
     http: reqwest::Client,
     state: Mutex<UpdateState>,
@@ -324,6 +325,7 @@ pub struct UpdateService {
 
 impl UpdateService {
     pub fn new(
+        runtime: tokio::runtime::Handle,
         cfg: UpdateServiceConfig,
         settings: Arc<SettingsStore>,
         events: Arc<dyn EventPublisher>,
@@ -335,6 +337,7 @@ impl UpdateService {
             .build()
             .expect("updates reqwest client");
         Self {
+            runtime,
             state: Mutex::new(UpdateState::Idle {
                 current: cfg.current_version.clone(),
                 checked_at: None,
@@ -862,7 +865,7 @@ impl UpdateService {
             }
         }
         let svc = self.clone();
-        tokio::spawn(async move {
+        self.runtime.spawn(async move {
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(15)) => {}
                 _ = svc.wake.notified() => {}

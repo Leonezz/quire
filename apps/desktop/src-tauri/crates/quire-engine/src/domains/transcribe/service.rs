@@ -30,6 +30,7 @@ struct ActiveJob {
 }
 
 pub struct TranscriptionService {
+    runtime: tokio::runtime::Handle,
     data_dir: PathBuf,
     store: Arc<MaterialStore>,
     media_cache: MediaCache,
@@ -43,6 +44,7 @@ pub struct TranscriptionService {
 
 impl TranscriptionService {
     pub fn new(
+        runtime: tokio::runtime::Handle,
         data_dir: impl Into<PathBuf>,
         store: Arc<MaterialStore>,
         media_cache: MediaCache,
@@ -55,6 +57,7 @@ impl TranscriptionService {
             .build()
             .expect("asr reqwest client");
         Self {
+            runtime,
             data_dir: data_dir.into(),
             store,
             media_cache,
@@ -164,7 +167,7 @@ impl TranscriptionService {
 
         let svc = self.clone();
         let mid = material_id.to_string();
-        tokio::spawn(async move {
+        self.runtime.spawn(async move {
             svc.run_job(mid, job_id, provider, cancelled).await;
         });
 
