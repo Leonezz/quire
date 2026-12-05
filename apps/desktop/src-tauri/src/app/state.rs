@@ -305,6 +305,9 @@ impl AppState {
             .with_youtube_cookies(youtube_cookies.clone()),
         );
 
+        let handle_quit = handle.clone();
+        let install_target = quire_engine::updates::detect_install_target();
+        tracing::info!(install_target = ?install_target, "configured desktop updater");
         let updates = Arc::new(UpdateService::new(
             UpdateServiceConfig {
                 current_version: app_version.clone(),
@@ -313,10 +316,15 @@ impl AppState {
                 platform: current_platform().into(),
                 arch: current_arch().into(),
                 downloads_dir,
+                updates_dir: data_dir.join("updates"),
+                install_target,
             },
             settings.clone(),
             publisher.clone(),
             shell.clone(),
+            Arc::new(move || {
+                handle_quit.exit(0);
+            }),
         ));
 
         let feedback = Arc::new(FeedbackStore::new(
