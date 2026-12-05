@@ -1,0 +1,769 @@
+use super::identity::{material_id_of, request_keys_of, with_aliases, with_names_of};
+use super::ingest_podcast::PodcastEpisodeInput;
+use super::model::{
+    CaptureInfo, ContentNormalizationQuality, CorpusFailure, CorpusImportResult, MaterialMeta,
+    MaterialRecord, MediaInfo, NormalizationProblem, OpenUrlResult, PdfInfo,
+};
+use super::store::MaterialStore;
+use super::stored::{
+    apply_overrides, fallback_extracted_for, is_fallback_copy, is_feed_copy, is_html_media,
+    is_legacy_collapsed_shownotes, is_pdf, is_unreadable_page, media_type_for_name, merge_views,
+    StoredRecord,
+};
+use crate::domains::feeds::model::ItemContent;
+use crate::domains::feeds::{
+    arxiv_id_of_url, arxiv_rendering_version, is_audio_stream_url, resolve_apple_podcast_episode,
+};
+use crate::domains::youtube::parse_youtube_video_id;
+use crate::error::EngineResult;
+use crate::infra::ids::{id_for, sha256_hex};
+use crate::infra::net::{assert_public_http_url, fetch_page, PAGE_ACCEPT};
+use crate::infra::text::reading_minutes;
+use crate::infra::time::now_iso;
+use crate::normalizer::ExtractMetaInput;
+use base64::Engine;
+use flate2::read::GzDecoder;
+use regex::Regex;
+use serde::Deserialize;
+use std::fs;
+use std::io::Read;
+use std::path::Path;
+use std::sync::LazyLock;
+use url::Url;
+
+static HTML_AUDIO_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)<audio\b[^>]*\bsrc\s*=\s*["'](https?://[^"']+)["']"#).unwrap()
+});
+static HTML_AUDIO_SOURCE_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?i)<source\b[^>]*?(?:\bsrc\s*=\s*["'](https?://[^"']+)["'][^>]*?\btype\s*=\s*["']audio/|\btype\s*=\s*["']audio/[^"']*["'][^>]*?\bsrc\s*=\s*["'](https?://[^"']+)["'])"#,
+    )
+    .unwrap()
+});
+static HTML_JSON_AUDIO_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#""audio_url"\s*:\s*"(https?:[^"]+)""#).unwrap());
+static MD_HEADING_TITLE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^#\s+(.+)$").unwrap());
+
+pub struct FeedMaterialInput {
+    pub url: String,
+    pub title: String,
+    pub byline: Option<String>,
+    pub published_at: Option<String>,
+    pub lang: Option<String>,
+    pub meta: Option<MaterialMeta>,
+    pub content: ItemContent,
+}
+
+fn detect_html_audio_stream(bytes: &[u8]) -> Option<String> {
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512 * 1024)]);
+    if let Some(m) = HTML_AUDIO_TAG_RE.captures(&head).and_then(|c| c.get(1)) {
+        if let Ok(u) = assert_public_http_url(m.as_str()) {
+            return Some(u.to_string());
+        }
+    }
+    if let Some(caps) = HTML_AUDIO_SOURCE_TAG_RE.captures(&head) {
+        if let Some(m) = caps.get(1).or_else(|| caps.get(2)) {
+            if let Ok(u) = assert_public_http_url(m.as_str()) {
+                return Some(u.to_string());
+            }
+        }
+    }
+    if let Some(m) = HTML_JSON_AUDIO_RE.captures(&head).and_then(|c| c.get(1)) {
+        let unescaped = m.as_str().replace("\\/", "/").replace("\\u0026", "&");
+        if let Ok(u) = assert_public_http_url(&unescaped) {
+            return Some(u.to_string());
+        }
+    }
+    None
+}
+
+impl MaterialStore {
+    pub async fn open_url(
+        &self,
+        raw: &str,
+        origin: &str,
+        item: Option<MaterialMeta>,
+    ) -> OpenUrlResult {
+        match self.open_url_inner(raw, origin, item).await {
+            Ok(res) => res,
+            Err((code, msg)) => OpenUrlResult::failure(code, msg),
+        }
+    }
+
+    async fn open_url_inner(
+        &self,
+        raw: &str,
+        origin: &str,
+        item: Option<MaterialMeta>,
+    ) -> Result<OpenUrlResult, (String, String)> {
+        let url = assert_public_http_url(raw).map_err(|e| (e.code, e.message))?;
+        let known = self
+            .find_by_url(&url)
+            .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
+        if let Some(ref k) = known {
+            if !is_fallback_copy(k) && !is_legacy_collapsed_shownotes(k) {
+                return self
+                    .existing_result(k.clone(), item.as_ref(), &[raw.to_string()])
+                    .await
+                    .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()));
+            }
+        }
+        if let Some(apple_ep) = resolve_apple_podcast_episode(&self.http, url.as_str())
+            .await
+            .map_err(|e| (e.code, e.message))?
+        {
+            return self.open_apple_episode(apple_ep, origin, item).await;
+        }
+        if let Some(video_id) = parse_youtube_video_id(url.as_str()) {
+            return self
+                .open_youtube_video(&video_id, raw, origin, None, item)
+                .await;
+        }
+        if is_audio_stream_url(&url) {
+            let id = material_id_of(&url);
+            let title = url
+                .path_segments()
+                .and_then(|mut s| s.next_back())
+                .map(String::from)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "Audio episode".into());
+            let rec = self
+                .materialize_podcast_episode(
+                    PodcastEpisodeInput {
+                        id,
+                        url: url.to_string(),
+                        page_url: None,
+                        stream_url: url.to_string(),
+                        title,
+                        published_at: None,
+                        duration_sec: None,
+                        lang: None,
+                        transcripts: Vec::new(),
+                        chapters_url: None,
+                        chapters: Vec::new(),
+                        shownotes_content: None,
+                        shownotes_markdown: None,
+                        meta: item,
+                    },
+                    origin,
+                )
+                .await?;
+            let saved = self
+                .save_stored(rec)
+                .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
+            return Ok(OpenUrlResult::success(
+                self.decorate(&saved)
+                    .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?,
+                false,
+            ));
+        }
+        let page = fetch_page(&self.http, &url, PAGE_ACCEPT)
+            .await
+            .map_err(|e| (e.code, e.message))?;
+        let final_url = Url::parse(&page.final_url)
+            .map_err(|_| ("URL_INVALID".into(), "Invalid final URL.".into()))?;
+
+        let mut page_keys = request_keys_of(&final_url);
+        if !is_pdf(&page.bytes, &page.media_type) && is_html_media(&page.media_type) {
+            let head_slice = &page.bytes[..page.bytes.len().min(256 * 1024)];
+            if let Ok(ext) = self
+                .normalizer
+                .extract_meta(ExtractMetaInput {
+                    html_base64: Some(base64::engine::general_purpose::STANDARD.encode(head_slice)),
+                    url: page.final_url.clone(),
+                    media_type: page.media_type.clone(),
+                    origin: origin.to_string(),
+                    fetched_at: None,
+                    fallback_title: None,
+                    fallback_byline: None,
+                    fallback_published_at: None,
+                    fallback_lang: None,
+                    item: item.clone(),
+                })
+                .await
+            {
+                if let Some(can) = &ext.canonical_url {
+                    page_keys.push(format!("url:{can}"));
+                }
+                if let Some(doi) = &ext.meta.doi {
+                    page_keys.push(format!("doi:{doi}"));
+                }
+                if let Some(arxiv) = &ext.meta.arxiv_id {
+                    page_keys.push(format!("arxiv:{arxiv}"));
+                }
+            }
+        }
+
+        let previous = self
+            .read_by_url(&final_url)
+            .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?
+            .or(self
+                .lookup_keys(&page_keys)
+                .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?)
+            .or(known);
+
+        if let Some(ref prev) = previous {
+            if !is_fallback_copy(prev) {
+                return self
+                    .existing_result(
+                        prev.clone(),
+                        item.as_ref(),
+                        &[raw.to_string(), page.final_url.clone()],
+                    )
+                    .await
+                    .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()));
+            }
+        }
+
+        let id = previous
+            .as_ref()
+            .map(|p| p.id.clone())
+            .unwrap_or_else(|| material_id_of(&final_url));
+        let item_meta = match (
+            previous.as_ref().and_then(|p| p.item_meta.as_ref()),
+            item.as_ref(),
+        ) {
+            (Some(prev_m), Some(new_m)) => Some(apply_overrides(prev_m, Some(new_m))),
+            (Some(prev_m), None) => Some(prev_m.clone()),
+            (None, Some(new_m)) => Some(new_m.clone()),
+            (None, None) => None,
+        };
+
+        let record = self
+            .materialize_any(MaterializeInput {
+                bytes: &page.bytes,
+                media_type: &page.media_type,
+                final_url: &page.final_url,
+                requested_url: raw,
+                origin,
+                id: &id,
+                item_meta,
+            })
+            .await?;
+
+        if let Some(prev) = previous {
+            if is_feed_copy(&prev) && is_unreadable_page(&record) {
+                let _ = fs::remove_file(self.html_path(&id));
+                return self
+                    .existing_result(prev, item.as_ref(), &[raw.to_string(), page.final_url])
+                    .await
+                    .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()));
+            }
+            let merged = with_names_of(&prev, merge_views(&prev, record));
+            let saved = self
+                .save_stored(merged)
+                .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
+            return Ok(OpenUrlResult::success(
+                self.decorate(&saved)
+                    .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?,
+                false,
+            ));
+        }
+
+        let saved = self
+            .save_stored(record)
+            .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
+        Ok(OpenUrlResult::success(
+            self.decorate(&saved)
+                .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?,
+            false,
+        ))
+    }
+
+    pub async fn open_file(&self, name: &str, media_type: &str, bytes: &[u8]) -> OpenUrlResult {
+        let hash = sha256_hex(bytes);
+        let id = hash[..16].to_string();
+        match self.read_stored(&id) {
+            Ok(Some(known)) => match self.decorate(&known) {
+                Ok(mat) => return OpenUrlResult::success(mat, true),
+                Err(e) => return OpenUrlResult::failure("NORMALIZE_FAILED", e.to_string()),
+            },
+            Err(e) => return OpenUrlResult::failure("NORMALIZE_FAILED", e.to_string()),
+            Ok(None) => {}
+        }
+        let safe_name: String = name
+            .chars()
+            .map(|c| if c == '/' || c == '\\' { '_' } else { c })
+            .take(200)
+            .collect();
+        let clean_name = if safe_name.is_empty() {
+            "file"
+        } else {
+            safe_name.as_str()
+        };
+        let resolved_media = if media_type.is_empty() {
+            media_type_for_name(clean_name)
+        } else {
+            media_type
+        };
+        let encoded: String = url::form_urlencoded::byte_serialize(clean_name.as_bytes()).collect();
+        let locator = format!("https://file.local/{encoded}");
+        let file_url = format!("file:///{encoded}");
+        match self
+            .materialize_any(MaterializeInput {
+                bytes,
+                media_type: resolved_media,
+                final_url: &locator,
+                requested_url: &file_url,
+                origin: "file",
+                id: &id,
+                item_meta: None,
+            })
+            .await
+        {
+            Ok(rec) => match self.save_stored(rec).and_then(|s| self.decorate(&s)) {
+                Ok(mat) => OpenUrlResult::success(mat, false),
+                Err(e) => OpenUrlResult::failure("NORMALIZE_FAILED", e.to_string()),
+            },
+            Err((code, msg)) => OpenUrlResult::failure(code, msg),
+        }
+    }
+
+    pub(super) async fn materialize_any(
+        &self,
+        input: MaterializeInput<'_>,
+    ) -> Result<StoredRecord, (String, String)> {
+        let bytes = input.bytes;
+        let mut record = self.materialize_bytes(input).await?;
+        if let Some(arxiv_id) = record.extracted.as_ref().and_then(|e| e.arxiv_id.clone()) {
+            if let Ok(u) = Url::parse(&record.final_url) {
+                if arxiv_id_of_url(&u).as_deref() == Some(arxiv_id.as_str()) {
+                    let text = if record.media_type == "application/pdf" {
+                        record.plain.clone().unwrap_or_default()
+                    } else {
+                        String::from_utf8_lossy(bytes).to_string()
+                    };
+                    record.arxiv_version = arxiv_rendering_version(
+                        &arxiv_id,
+                        &[record.final_url.as_str(), record.url.as_str()],
+                        &text,
+                    );
+                }
+            }
+        }
+        Ok(record)
+    }
+
+    pub(super) async fn materialize_bytes(
+        &self,
+        input: MaterializeInput<'_>,
+    ) -> Result<StoredRecord, (String, String)> {
+        let MaterializeInput {
+            bytes,
+            media_type,
+            final_url,
+            requested_url,
+            origin,
+            id,
+            item_meta,
+        } = input;
+        let fetched_at = now_iso();
+        if is_pdf(bytes, media_type) {
+            let inspection = self
+                .normalizer
+                .inspect_pdf(bytes)
+                .await
+                .map_err(|e| ("PDF_INVALID".into(), e.to_string()))?;
+            fs::create_dir_all(self.dir())
+                .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
+            fs::write(self.pdf_path(id), bytes)
+                .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
+            let parsed_url = Url::parse(final_url).ok();
+            let file_name = parsed_url
+                .as_ref()
+                .and_then(|u| u.path_segments()?.next_back())
+                .map(|s| {
+                    s.trim_end_matches(".pdf")
+                        .trim_end_matches(".PDF")
+                        .to_string()
+                })
+                .filter(|s| !s.is_empty());
+            let host = parsed_url
+                .as_ref()
+                .and_then(|u| u.host_str().map(String::from))
+                .unwrap_or_else(|| "PDF".into());
+            let title = inspection.title.clone().or(file_name).unwrap_or(host);
+            let reading_mins = ((inspection.pages as f64) * 2.5).round().max(1.0) as u32;
+            let mut rec = StoredRecord {
+                id: id.to_string(),
+                url: requested_url.to_string(),
+                final_url: final_url.to_string(),
+                title,
+                byline: inspection.author.clone(),
+                published_at: None,
+                fetched_at,
+                reading_minutes: reading_mins,
+                origin: origin.to_string(),
+                media_type: "application/pdf".into(),
+                quality: ContentNormalizationQuality {
+                    completeness: "declared_full".into(),
+                    conformance: "conformant".into(),
+                    identity_confidence: if origin == "file" {
+                        "derived".into()
+                    } else {
+                        "strong".into()
+                    },
+                    safety: "safe".into(),
+                    warnings: Vec::new(),
+                },
+                lineage: None,
+                rebuilt_as: None,
+                artifact: None,
+                aliases: None,
+                canonical_url: None,
+                pdf: Some(PdfInfo {
+                    pages: inspection.pages,
+                    byte_length: bytes.len() as u64,
+                    text_layer: inspection.text_layer,
+                }),
+                media: None,
+                capture: None,
+                arxiv_version: None,
+                extracted: None,
+                item_meta,
+                views: None,
+                primary_view: None,
+                lang: None,
+                dir: None,
+                reader: None,
+                markdown: None,
+                plain: inspection.sample_text,
+                time_anchors: None,
+                problems: Vec::new(),
+                artifact_source: None,
+            };
+            rec.extracted = Some(fallback_extracted_for(&rec));
+            return Ok(rec);
+        }
+
+        if is_html_media(media_type) {
+            let content_identity = format!("sha256:{}", sha256_hex(bytes));
+            let normalized = self
+                .normalizer
+                .normalize_html(
+                    bytes,
+                    media_type,
+                    final_url,
+                    origin,
+                    &fetched_at,
+                    item_meta.as_ref(),
+                )
+                .await
+                .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
+            let keep = self.settings.get().keep_capture;
+            let capture = if keep {
+                fs::create_dir_all(self.dir())
+                    .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
+                fs::write(self.html_path(id), bytes)
+                    .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
+                Some(CaptureInfo {
+                    byte_length: bytes.len() as u64,
+                    media_type: media_type.to_string(),
+                    sha256: Some(content_identity),
+                    fetched_at: Some(fetched_at.clone()),
+                })
+            } else {
+                let _ = fs::remove_file(self.html_path(id));
+                None
+            };
+            let html_media = detect_html_audio_stream(bytes).map(|stream_url| {
+                let word_count = normalized
+                    .plain
+                    .as_deref()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .count();
+                MediaInfo {
+                    kind: "audio".into(),
+                    provider: "web".into(),
+                    stream_url,
+                    video_id: None,
+                    duration_sec: None,
+                    cached_bytes: None,
+                    transcript_origin: if word_count >= 250 {
+                        "official".into()
+                    } else {
+                        "absent".into()
+                    },
+                    chapters: None,
+                }
+            });
+            return Ok(StoredRecord {
+                id: id.to_string(),
+                url: requested_url.to_string(),
+                final_url: final_url.to_string(),
+                title: normalized.title,
+                byline: normalized.byline,
+                published_at: normalized.published_at,
+                fetched_at,
+                reading_minutes: normalized.reading_minutes,
+                origin: origin.to_string(),
+                media_type: media_type.to_string(),
+                quality: normalized.quality,
+                lineage: None,
+                rebuilt_as: None,
+                artifact: None,
+                aliases: None,
+                canonical_url: normalized.canonical_url,
+                pdf: None,
+                media: html_media,
+                capture,
+                arxiv_version: None,
+                extracted: Some(normalized.extracted),
+                item_meta,
+                views: None,
+                primary_view: None,
+                lang: normalized.lang,
+                dir: normalized.dir,
+                reader: normalized.reader,
+                markdown: normalized.markdown,
+                plain: normalized.plain,
+                time_anchors: None,
+                problems: normalized.problems,
+                artifact_source: None,
+            });
+        }
+
+        if matches!(media_type, "text/markdown" | "text/plain" | "text/x-markdown") {
+            let content = String::from_utf8_lossy(bytes).to_string();
+            let title = MD_HEADING_TITLE_RE
+                .captures(&content)
+                .and_then(|c| c.get(1).map(|m| m.as_str().trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    Url::parse(final_url)
+                        .ok()
+                        .and_then(|u| u.path_segments()?.next_back().map(String::from))
+                        .unwrap_or_else(|| final_url.to_string())
+                });
+            let md_parts = self
+                .normalizer
+                .normalize_markdown(&content, final_url)
+                .await
+                .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
+            let mut rec = StoredRecord {
+                id: id.to_string(),
+                url: requested_url.to_string(),
+                final_url: final_url.to_string(),
+                title,
+                byline: None,
+                published_at: None,
+                fetched_at,
+                reading_minutes: md_parts.reading_minutes,
+                origin: origin.to_string(),
+                media_type: media_type.to_string(),
+                quality: ContentNormalizationQuality::default(),
+                lineage: None,
+                rebuilt_as: None,
+                artifact: None,
+                aliases: None,
+                canonical_url: None,
+                pdf: None,
+                media: None,
+                capture: None,
+                arxiv_version: None,
+                extracted: None,
+                item_meta,
+                views: None,
+                primary_view: None,
+                lang: None,
+                dir: None,
+                reader: md_parts.reader,
+                markdown: Some(content),
+                plain: None,
+                time_anchors: None,
+                problems: Vec::new(),
+                artifact_source: None,
+            };
+            rec.extracted = Some(fallback_extracted_for(&rec));
+            return Ok(rec);
+        }
+
+        Err((
+            "UNSUPPORTED_TYPE".into(),
+            format!(
+                "This is {media_type}; only pages, PDFs, Markdown and plain text can be read in M0."
+            ),
+        ))
+    }
+
+    pub fn save_from_feed(&self, input: FeedMaterialInput) -> EngineResult<MaterialRecord> {
+        let link = Url::parse(&input.url).ok();
+        let known = match &link {
+            Some(u) => self.find_by_url(u)?,
+            None => self.read_stored(&id_for(&input.url))?,
+        };
+        if let Some(ref k) = known {
+            if !is_unreadable_page(k) {
+                let named = with_aliases(k.clone(), &[input.url]);
+                let saved = self.save_stored(named)?;
+                return self.decorate(&saved);
+            }
+        }
+        let id = known.as_ref().map(|k| k.id.clone()).unwrap_or_else(|| {
+            link.as_ref()
+                .map(material_id_of)
+                .unwrap_or_else(|| id_for(&input.url))
+        });
+        let item_meta = match (
+            known.as_ref().and_then(|k| k.item_meta.as_ref()),
+            input.meta.as_ref(),
+        ) {
+            (Some(a), Some(b)) => Some(apply_overrides(a, Some(b))),
+            (Some(a), None) => Some(a.clone()),
+            (None, Some(b)) => Some(b.clone()),
+            (None, None) => None,
+        };
+        let plain_ref = input
+            .content
+            .plain
+            .as_deref()
+            .or(input.content.markdown.as_deref())
+            .unwrap_or("");
+        let mut rec = StoredRecord {
+            id: id.clone(),
+            url: input.url.clone(),
+            final_url: input.url,
+            title: input.title,
+            byline: input.byline,
+            published_at: input.published_at,
+            fetched_at: now_iso(),
+            reading_minutes: reading_minutes(plain_ref),
+            origin: "feed".into(),
+            media_type: "text/html".into(),
+            quality: ContentNormalizationQuality {
+                completeness: "declared_full".into(),
+                conformance: "conformant".into(),
+                identity_confidence: "medium".into(),
+                safety: "safe".into(),
+                warnings: Vec::new(),
+            },
+            lineage: None,
+            rebuilt_as: None,
+            artifact: None,
+            aliases: None,
+            canonical_url: None,
+            pdf: None,
+            media: None,
+            capture: None,
+            arxiv_version: None,
+            extracted: None,
+            item_meta,
+            views: None,
+            primary_view: None,
+            lang: input.lang,
+            dir: None,
+            reader: input.content.reader,
+            markdown: input.content.markdown,
+            plain: input.content.plain,
+            time_anchors: None,
+            problems: vec![NormalizationProblem {
+                code: "FEED_CONTENT_FALLBACK".into(),
+                recover_by: "reopen".into(),
+                scope: "capture".into(),
+                severity: "warning".into(),
+                detail: None,
+                path: None,
+            }],
+            artifact_source: None,
+        };
+        rec.extracted = Some(fallback_extracted_for(&rec));
+        if let Some(prev) = known {
+            let _ = fs::remove_file(self.html_path(&id));
+            let merged = with_names_of(&prev, merge_views(&prev, rec));
+            let saved = self.save_stored(merged)?;
+            return self.decorate(&saved);
+        }
+        let saved = self.save_stored(rec)?;
+        self.decorate(&saved)
+    }
+
+    pub async fn import_snapshots(&self, corpus_dir: &Path) -> EngineResult<CorpusImportResult> {
+        let mut result = CorpusImportResult {
+            imported: 0,
+            skipped: 0,
+            failed: Vec::new(),
+        };
+        let entries = fs::read_dir(corpus_dir).map_err(|e| {
+            crate::error::EngineError::msg(format!(
+                "Corpus directory not readable: {} ({e})",
+                corpus_dir.display()
+            ))
+        })?;
+        let mut slugs: Vec<String> = entries
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        slugs.sort();
+
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct SnapMeta {
+            url: String,
+            final_url: String,
+            fetched_at: String,
+        }
+
+        for slug in slugs {
+            let step: Result<bool, String> = async {
+                let meta_raw = fs::read_to_string(corpus_dir.join(&slug).join("meta.json"))
+                    .map_err(|e| e.to_string())?;
+                let meta: SnapMeta = serde_json::from_str(&meta_raw).map_err(|e| e.to_string())?;
+                let final_u = Url::parse(&meta.final_url).map_err(|e| e.to_string())?;
+                if self
+                    .find_by_url(&final_u)
+                    .map_err(|e| e.to_string())?
+                    .is_some()
+                {
+                    return Ok(false);
+                }
+                let gz_bytes = fs::read(corpus_dir.join(&slug).join("page.html.gz"))
+                    .map_err(|e| e.to_string())?;
+                let mut decoder = GzDecoder::new(&gz_bytes[..]);
+                let mut html_bytes = Vec::new();
+                decoder
+                    .read_to_end(&mut html_bytes)
+                    .map_err(|e| e.to_string())?;
+                let id = material_id_of(&final_u);
+                let mut rec = self
+                    .materialize_any(MaterializeInput {
+                        bytes: &html_bytes,
+                        media_type: "text/html",
+                        final_url: &meta.final_url,
+                        requested_url: &meta.url,
+                        origin: "web",
+                        id: &id,
+                        item_meta: None,
+                    })
+                    .await
+                    .map_err(|(_, m)| m)?;
+                rec.fetched_at = meta.fetched_at.clone();
+                if let Some(ref mut cap) = rec.capture {
+                    cap.fetched_at = Some(meta.fetched_at);
+                }
+                self.save_stored(rec).map_err(|e| e.to_string())?;
+                Ok(true)
+            }
+            .await;
+
+            match step {
+                Ok(true) => result.imported += 1,
+                Ok(false) => result.skipped += 1,
+                Err(message) => result.failed.push(CorpusFailure { slug, message }),
+            }
+        }
+        Ok(result)
+    }
+}
+
+pub(super) struct MaterializeInput<'a> {
+    pub bytes: &'a [u8],
+    pub media_type: &'a str,
+    pub final_url: &'a str,
+    pub requested_url: &'a str,
+    pub origin: &'a str,
+    pub id: &'a str,
+    pub item_meta: Option<MaterialMeta>,
+}

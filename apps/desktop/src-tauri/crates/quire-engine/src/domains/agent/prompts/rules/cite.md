@@ -1,0 +1,1 @@
+Cite by writing the material id in square brackets right after the claim or quote it supports, e.g. "exact words" [0123456789abcdef]; quote the material's exact words, never paraphrase inside quotation marks, and never print an id bare.

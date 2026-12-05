@@ -1,4 +1,4 @@
-use crate::normalizer_bridge::CompiledReact;
+use quire_engine::normalizer::CompiledReact;
 use regex::Regex;
 use std::sync::LazyLock;
 
