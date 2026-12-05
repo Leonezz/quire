@@ -134,7 +134,7 @@ async fn materialize_email_item(
 
     let needs_heal = current_content
         .as_ref()
-        .map_or(true, |c| c.reader.is_none());
+        .is_none_or(|c| c.reader.is_none());
     if needs_heal {
         if let Some((healed, link, healed_meta)) =
             heal_email_item(item, items, store.normalizer()).await

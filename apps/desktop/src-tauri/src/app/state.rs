@@ -230,6 +230,8 @@ impl AppState {
             db,
         } = core;
         let handle = app.handle().clone();
+        let rt_handle = tauri::async_runtime::handle().inner().clone();
+        let _rt_guard = rt_handle.enter();
         let app_version = app.package_info().version.to_string();
         let downloads_dir = Path::new(&home).join("Downloads");
 
@@ -278,9 +280,14 @@ impl AppState {
         let youtube_stage = Arc::new(YoutubeStageManager::new());
         let sync_coord = Arc::new(SyncCoordinator::new());
 
-        let codex = Arc::new(CodexClient::new(settings.clone(), data_dir.join("codex")));
+        let codex = Arc::new(CodexClient::new(
+            rt_handle.clone(),
+            settings.clone(),
+            data_dir.join("codex"),
+        ));
 
         let agent = Arc::new(AgentService::new(AgentServiceDeps {
+            runtime: rt_handle.clone(),
             client: codex.clone(),
             store: store.clone(),
             sessions: sessions.clone(),
@@ -295,6 +302,7 @@ impl AppState {
 
         let transcribe = Arc::new(
             TranscriptionService::new(
+                rt_handle.clone(),
                 &data_dir,
                 store.clone(),
                 media_cache.clone(),
@@ -309,6 +317,7 @@ impl AppState {
         let install_target = quire_engine::updates::detect_install_target();
         tracing::info!(install_target = ?install_target, "configured desktop updater");
         let updates = Arc::new(UpdateService::new(
+            rt_handle.clone(),
             UpdateServiceConfig {
                 current_version: app_version.clone(),
                 owner: "Leonezz".into(),
@@ -384,6 +393,7 @@ impl AppState {
         let data_dir_sched = data_dir.clone();
 
         sync_coord.start(
+            &rt_handle,
             settings.clone(),
             Arc::new(move || {
                 let h = http_sched.clone();

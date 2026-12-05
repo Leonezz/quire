@@ -323,11 +323,12 @@ impl SyncCoordinator {
 
     pub fn start(
         self: &Arc<Self>,
+        runtime: &tokio::runtime::Handle,
         settings: Arc<SettingsStore>,
         sync_fn: Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>,
     ) {
         let coord = self.clone();
-        tokio::spawn(async move {
+        runtime.spawn(async move {
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(3)) => {}
                 _ = coord.wake.notified() => {}

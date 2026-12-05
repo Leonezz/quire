@@ -163,6 +163,7 @@ type PendingMap = Arc<Mutex<HashMap<u64, PendingSender>>>;
 type TurnMap = Arc<Mutex<HashMap<String, Arc<Mutex<TurnState>>>>>;
 
 pub struct CodexClient {
+    runtime: tokio::runtime::Handle,
     settings: Arc<SettingsStore>,
     codex_home: PathBuf,
     next_id: AtomicU64,
@@ -174,8 +175,13 @@ pub struct CodexClient {
 }
 
 impl CodexClient {
-    pub fn new(settings: Arc<SettingsStore>, codex_home: impl Into<PathBuf>) -> Self {
+    pub fn new(
+        runtime: tokio::runtime::Handle,
+        settings: Arc<SettingsStore>,
+        codex_home: impl Into<PathBuf>,
+    ) -> Self {
         Self {
+            runtime,
             settings,
             codex_home: codex_home.into(),
             next_id: AtomicU64::new(1),
@@ -293,8 +299,9 @@ impl CodexClient {
         let pending_map = self.pending.clone();
         let turns_map = self.turns.clone();
         let stdin_reply_tx = stdin_tx.clone();
+        let rt_handle = self.runtime.clone();
 
-        tokio::spawn(async move {
+        self.runtime.spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             loop {
                 tokio::select! {
@@ -305,7 +312,7 @@ impl CodexClient {
                     line_res = lines.next_line() => {
                         match line_res {
                             Ok(Some(line)) => {
-                                handle_server_line(&line, &stdin_reply_tx, &pending_map, &turns_map);
+                                handle_server_line(&line, &rt_handle, &stdin_reply_tx, &pending_map, &turns_map);
                             }
                             _ => {
                                 let _ = child.wait().await;
@@ -642,7 +649,7 @@ impl CodexClient {
 
                 if let Some(ref h) = *self.server.lock().await {
                     for ev in early {
-                        dispatch_turn_message(&ev, &h.stdin_tx, &self.turns);
+                        dispatch_turn_message(&ev, &self.runtime, &h.stdin_tx, &self.turns);
                     }
                 }
             }
@@ -792,6 +799,7 @@ fn reply_to_tool(
 
 fn handle_server_line(
     line: &str,
+    runtime: &tokio::runtime::Handle,
     stdin_tx: &mpsc::UnboundedSender<String>,
     pending: &PendingMap,
     turns: &TurnMap,
@@ -828,7 +836,7 @@ fn handle_server_line(
 
     if let Some(req_id) = obj.get("id") {
         if method == "item/tool/call" {
-            dispatch_tool_call(&msg, stdin_tx, turns);
+            dispatch_tool_call(&msg, runtime, stdin_tx, turns);
             return;
         }
         if method.contains("requestApproval") {
@@ -854,11 +862,12 @@ fn handle_server_line(
 
 fn dispatch_turn_message(
     msg: &serde_json::Value,
+    runtime: &tokio::runtime::Handle,
     stdin_tx: &mpsc::UnboundedSender<String>,
     turns: &TurnMap,
 ) {
     if msg.get("method").and_then(|v| v.as_str()) == Some("item/tool/call") {
-        dispatch_tool_call(msg, stdin_tx, turns);
+        dispatch_tool_call(msg, runtime, stdin_tx, turns);
     } else {
         dispatch_notification(msg, turns);
     }
@@ -866,6 +875,7 @@ fn dispatch_turn_message(
 
 fn dispatch_tool_call(
     msg: &serde_json::Value,
+    runtime: &tokio::runtime::Handle,
     stdin_tx: &mpsc::UnboundedSender<String>,
     turns: &TurnMap,
 ) {
@@ -948,7 +958,7 @@ fn dispatch_tool_call(
     let tid_owned = thread_id.to_string();
     let active_turn_owned = turn_id.to_string();
 
-    tokio::spawn(async move {
+    runtime.spawn(async move {
         let tool_name = call.tool.clone();
         let reply = handler(call).await;
         reply_to_tool(&stdin_clone, &req_id, reply.success, &reply.text);
