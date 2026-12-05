@@ -3,6 +3,7 @@ import {
   extractDescriptionChapters,
   formatShowNotesMarkdown,
   normalizeArticleCapture,
+  normalizeEmail,
   normalizeTranscript,
   parseTranscriptCues,
   sha256Hex,
@@ -118,6 +119,29 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
       problems: outcome.problems,
       extracted: page.meta,
       ...(canonicalUrl ? { canonicalUrl } : {}),
+    };
+  }
+
+  if (op === "normalizeEmail") {
+    const html = typeof payload.html === "string" ? payload.html : undefined;
+    const text = typeof payload.text === "string" ? payload.text : undefined;
+    const title = String(payload.title ?? "");
+    const baseUrl = typeof payload.baseUrl === "string" ? payload.baseUrl : undefined;
+    const outcome = normalizeEmail({
+      ...(html !== undefined ? { html } : {}),
+      ...(text !== undefined ? { text } : {}),
+      title,
+      ...(baseUrl !== undefined ? { baseUrl } : {}),
+      budget: NORMALIZE_BUDGET,
+    });
+    const parts = pickRepresentations(outcome.materialization);
+    return {
+      ...parts,
+      readingMinutes: readingMinutes(parts.plain ?? parts.markdown ?? ""),
+      ...(outcome.lang ? { lang: outcome.lang } : {}),
+      ...(outcome.webUrl ? { webUrl: outcome.webUrl } : {}),
+      quality: outcome.materialization.quality,
+      problems: outcome.problems,
     };
   }
 

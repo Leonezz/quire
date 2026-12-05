@@ -27,7 +27,7 @@ pub fn find_web_version(html: &str) -> Option<String> {
     static TAG: OnceLock<Regex> = OnceLock::new();
     let anchor = ANCHOR.get_or_init(|| Regex::new(r#"(?is)<a\b[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>"#).unwrap());
     let label = LABEL.get_or_init(|| {
-        Regex::new(r"(?i)view\s+(this\s+(email|post)\s+)?(it\s+)?(in|on)\s+(your\s+|a\s+)?(web\s+)?browser|view\s+online|read\s+(it\s+)?online|view\s+on\s+(the\s+)?web|web\s+version|在浏览器(中)?(查看|打开|阅读)|网页版|在线阅读").unwrap()
+        Regex::new(r"(?i)view\s+(this\s+(email|post)\s+)?(it\s+)?(in|on)\s+(your\s+|a\s+)?(web\s+)?browser|read\s+(it\s+|this\s+)?on\s+(the\s+)?web|view\s+online|read\s+(it\s+)?online|view\s+on\s+(the\s+)?web|web\s+version|在浏览器(中)?(查看|打开|阅读)|网页版|在线阅读").unwrap()
     });
     let tag = TAG.get_or_init(|| Regex::new(r"(?s)<[^>]+>").unwrap());
     for cap in anchor.captures_iter(html) {

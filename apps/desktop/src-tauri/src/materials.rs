@@ -1010,6 +1010,8 @@ pub struct UpdateArtifactChange {
 }
 
 pub struct FeedMaterialInput {
+    pub existing_id: Option<String>,
+    pub is_email: bool,
     pub url: String,
     pub title: String,
     pub byline: Option<String>,
@@ -1080,8 +1082,14 @@ pub struct MaterialStore {
     identities: Mutex<IdentityIndex>,
 }
 
+fn has_empty_body(record: &StoredRecord) -> bool {
+    record.reader.is_none()
+        && record.markdown.as_deref().unwrap_or("").trim().is_empty()
+        && record.plain.as_deref().unwrap_or("").trim().is_empty()
+}
+
 fn is_unreadable_page(record: &StoredRecord) -> bool {
-    record.quality.safety == "degraded_plaintext"
+    record.quality.safety == "degraded_plaintext" || has_empty_body(record)
 }
 
 fn is_feed_copy(record: &StoredRecord) -> bool {
@@ -2530,11 +2538,19 @@ impl MaterialStore {
         self.decorate(&saved)
     }
 
+    pub fn normalizer(&self) -> &dyn Normalizer {
+        self.normalizer.as_ref()
+    }
+
     pub fn save_from_feed(&self, input: FeedMaterialInput) -> Result<MaterialRecord, String> {
         let link = Url::parse(&input.url).ok();
-        let known = match &link {
-            Some(u) => self.find_by_url(u)?,
-            None => self.read_stored(&id_for(&input.url))?,
+        let known = if let Some(ref eid) = input.existing_id {
+            self.read_stored(eid)?
+        } else {
+            match &link {
+                Some(u) => self.find_by_url(u)?,
+                None => self.read_stored(&id_for(&input.url))?,
+            }
         };
         if let Some(ref k) = known {
             if !is_unreadable_page(k) {
@@ -2543,9 +2559,10 @@ impl MaterialStore {
                 return self.decorate(&saved);
             }
         }
-        let id = known
-            .as_ref()
-            .map(|k| k.id.clone())
+        let id = input
+            .existing_id
+            .clone()
+            .or_else(|| known.as_ref().map(|k| k.id.clone()))
             .unwrap_or_else(|| link.as_ref().map(material_id_of).unwrap_or_else(|| id_for(&input.url)));
         let item_meta = match (known.as_ref().and_then(|k| k.item_meta.as_ref()), input.meta.as_ref()) {
             (Some(a), Some(b)) => Some(apply_overrides(a, Some(b))),
@@ -2596,14 +2613,18 @@ impl MaterialStore {
             markdown: input.content.markdown,
             plain: input.content.plain,
             time_anchors: None,
-            problems: vec![NormalizationProblem {
-                code: "FEED_CONTENT_FALLBACK".into(),
-                recover_by: "reopen".into(),
-                scope: "capture".into(),
-                severity: "warning".into(),
-                detail: None,
-                path: None,
-            }],
+            problems: if input.is_email {
+                Vec::new()
+            } else {
+                vec![NormalizationProblem {
+                    code: "FEED_CONTENT_FALLBACK".into(),
+                    recover_by: "reopen".into(),
+                    scope: "capture".into(),
+                    severity: "warning".into(),
+                    detail: None,
+                    path: None,
+                }]
+            },
             artifact_source: None,
         };
         rec.extracted = Some(fallback_extracted_for(&rec));

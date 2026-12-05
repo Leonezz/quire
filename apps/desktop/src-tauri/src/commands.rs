@@ -242,6 +242,40 @@ pub async fn material_get(
                 }
             }
         }
+
+        let is_empty_body = rec.reader.is_none()
+            && rec.markdown.as_deref().unwrap_or("").trim().is_empty()
+            && rec.plain.as_deref().unwrap_or("").trim().is_empty();
+        if is_empty_body {
+            if let Ok(Some(item)) = state.items.by_material_id(&cid) {
+                if item.source_kind == crate::mail::EMAIL_KIND {
+                    if let Some((healed, link, healed_meta)) =
+                        crate::mail::heal_email_item(&item, &state.items, state.store.normalizer()).await
+                    {
+                        let byline = healed_meta
+                            .as_ref()
+                            .and_then(|m| m.creators.as_ref())
+                            .and_then(|c| c.first())
+                            .map(|c| c.name.clone());
+                        if let Ok(mat) = state.store.save_from_feed(crate::materials::FeedMaterialInput {
+                            existing_id: Some(cid.clone()),
+                            is_email: true,
+                            url: link,
+                            title: item.title,
+                            byline,
+                            published_at: Some(item.published_at),
+                            lang: item.signals.lang,
+                            meta: healed_meta,
+                            content: healed,
+                        }) {
+                            let _ = app.emit("library:changed", ());
+                            let _ = app.emit("sources:changed", ());
+                            return Ok(Some(mat));
+                        }
+                    }
+                }
+            }
+        }
     }
     Ok(current)
 }
