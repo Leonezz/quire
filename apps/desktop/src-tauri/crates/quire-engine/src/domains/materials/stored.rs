@@ -1,0 +1,743 @@
+use super::model::{
+    view_label, ArtifactBody, ArtifactInfo, CaptureInfo, ContentNormalizationQuality, Creator,
+    MaterialMeta, MaterialRecord, MaterialSummary, MaterialView, MaterialViewContent, MediaInfo,
+    NormalizationProblem, PdfInfo, ReaderPayload, TranscriptAnchor, SHOWNOTES_VIEW_MEDIA_TYPE,
+    TEXT_VIEW_MEDIA_TYPE, TRANSCRIPT_VIEW_MEDIA_TYPE,
+};
+use crate::domains::feeds::arxiv_id_of_url;
+use crate::normalizer::TranscriptKeyframeDto;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::sync::LazyLock;
+use url::Url;
+
+static BYLINE_PREFIX_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^\s*by\s+").unwrap());
+static BYLINE_SPLIT_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r",|\band\b|&|·").unwrap());
+
+pub fn artifact_media_type(artifact_type: &str) -> Option<&'static str> {
+    match artifact_type {
+        "html" => Some("application/vnd.quire.artifact+html"),
+        "svg" => Some("application/vnd.quire.artifact+svg"),
+        "react" => Some("application/vnd.quire.artifact+react"),
+        "mermaid" => Some("application/vnd.quire.artifact+mermaid"),
+        _ => None,
+    }
+}
+
+pub fn is_artifact_media_type(media_type: &str) -> bool {
+    matches!(
+        media_type,
+        "application/vnd.quire.artifact+html"
+            | "application/vnd.quire.artifact+svg"
+            | "application/vnd.quire.artifact+react"
+            | "application/vnd.quire.artifact+mermaid"
+    )
+}
+
+pub fn view_id_for_media_type(media_type: &str) -> &'static str {
+    if media_type == "application/pdf" {
+        "pdf"
+    } else if media_type == TEXT_VIEW_MEDIA_TYPE {
+        "text"
+    } else if media_type == TRANSCRIPT_VIEW_MEDIA_TYPE {
+        "transcript"
+    } else if media_type == SHOWNOTES_VIEW_MEDIA_TYPE {
+        "shownotes"
+    } else if matches!(media_type, "text/markdown" | "text/x-markdown" | "text/plain") {
+        "markdown"
+    } else if is_artifact_media_type(media_type) {
+        "artifact"
+    } else {
+        "web"
+    }
+}
+
+pub fn is_html_media(media_type: &str) -> bool {
+    media_type == "text/html" || media_type == "application/xhtml+xml"
+}
+
+pub fn looks_like_pdf(bytes: &[u8]) -> bool {
+    bytes.len() > 4 && &bytes[0..4] == b"%PDF"
+}
+
+pub fn is_pdf(bytes: &[u8], media_type: &str) -> bool {
+    media_type == "application/pdf"
+        || (media_type == "application/octet-stream" && looks_like_pdf(bytes))
+}
+
+pub fn media_type_for_name(name: &str) -> &'static str {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "md" | "markdown" => "text/markdown",
+        "txt" => "text/plain",
+        "html" | "htm" | "xhtml" => "text/html",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredRecord {
+    pub id: String,
+    pub url: String,
+    pub final_url: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub byline: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published_at: Option<String>,
+    pub fetched_at: String,
+    pub reading_minutes: u32,
+    pub origin: String,
+    pub media_type: String,
+    #[serde(default)]
+    pub quality: ContentNormalizationQuality,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lineage: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rebuilt_as: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artifact: Option<ArtifactInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aliases: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canonical_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pdf: Option<PdfInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture: Option<CaptureInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arxiv_version: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extracted: Option<MaterialMeta>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_meta: Option<MaterialMeta>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub views: Option<Vec<MaterialView>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub primary_view: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reader: Option<ReaderPayload>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plain: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_anchors: Option<Vec<TranscriptAnchor>>,
+    #[serde(default)]
+    pub problems: Vec<NormalizationProblem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artifact_source: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactRevision {
+    pub version: u32,
+    pub updated_at: String,
+    pub title: String,
+    pub source: String,
+}
+
+pub fn artifact_info_of(record: &StoredRecord) -> Option<ArtifactInfo> {
+    if record.origin != "agent" {
+        return None;
+    }
+    Some(record.artifact.clone().unwrap_or_else(|| ArtifactInfo {
+        artifact_type: "markdown".into(),
+        language: None,
+        version: 1,
+        updated_at: record.fetched_at.clone(),
+    }))
+}
+
+pub fn artifact_source_of(record: &StoredRecord) -> Option<String> {
+    record
+        .artifact_source
+        .clone()
+        .or_else(|| record.markdown.clone())
+}
+
+pub fn byline_of(creators: Option<&[Creator]>) -> Option<String> {
+    let list = creators?;
+    if list.is_empty() {
+        return None;
+    }
+    let authors: Vec<&str> = list
+        .iter()
+        .filter(|c| c.role == "author")
+        .map(|c| c.name.as_str())
+        .collect();
+    if !authors.is_empty() {
+        return Some(authors.join(", "));
+    }
+    let editors: Vec<String> = list
+        .iter()
+        .filter(|c| c.role == "editor")
+        .map(|c| format!("{} (ed.)", c.name))
+        .collect();
+    if !editors.is_empty() {
+        return Some(editors.join(", "));
+    }
+    Some(
+        list.iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+    )
+}
+
+pub fn published_at_of(date: Option<&str>) -> Option<String> {
+    let d = date?;
+    if d.len() >= 11 && d.as_bytes()[10] == b'T' {
+        return Some(d.to_string());
+    }
+    if d.len() == 10 && d.as_bytes()[4] == b'-' && d.as_bytes()[7] == b'-' {
+        return Some(format!("{d}T00:00:00.000Z"));
+    }
+    None
+}
+
+fn creators_from_byline(byline: Option<&str>) -> Option<Vec<Creator>> {
+    let raw = byline?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let stripped = BYLINE_PREFIX_RE.replace(raw, "");
+    let list: Vec<Creator> = BYLINE_SPLIT_RE
+        .split(&stripped)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .take(50)
+        .map(|name| Creator {
+            role: "author".into(),
+            name: name.to_string(),
+            given: None,
+            family: None,
+        })
+        .collect();
+    if list.is_empty() {
+        None
+    } else {
+        Some(list)
+    }
+}
+
+pub fn fallback_extracted_for(record: &StoredRecord) -> MaterialMeta {
+    let arxiv_from_url = Url::parse(&record.final_url)
+        .ok()
+        .and_then(|u| arxiv_id_of_url(&u));
+    let mut meta = record.item_meta.clone().unwrap_or_default();
+    if meta.title.is_none() && !record.title.is_empty() {
+        meta.title = Some(record.title.clone());
+    }
+    if meta.creators.is_none() {
+        meta.creators = creators_from_byline(record.byline.as_deref());
+    }
+    if meta.date.is_none() {
+        meta.date = record.published_at.clone();
+    }
+    if meta.language.is_none() {
+        meta.language = record.lang.clone();
+    }
+    if meta.arxiv_id.is_none() {
+        meta.arxiv_id = arxiv_from_url;
+    }
+    let kind = if record.origin == "agent" {
+        "note"
+    } else if meta.arxiv_id.is_some() {
+        "preprint"
+    } else if let Some(k) = meta.kind.as_deref() {
+        k
+    } else if record.origin == "feed" {
+        "blogPost"
+    } else if record.media_type == "application/pdf" {
+        "document"
+    } else {
+        "webpage"
+    };
+    meta.kind = Some(kind.into());
+    meta.url = Some(record.final_url.clone());
+    meta.accessed = Some(record.fetched_at.clone());
+    meta
+}
+
+pub fn extracted_of(record: &StoredRecord) -> MaterialMeta {
+    record
+        .extracted
+        .clone()
+        .unwrap_or_else(|| fallback_extracted_for(record))
+}
+
+pub fn apply_overrides(
+    extracted: &MaterialMeta,
+    overrides: Option<&MaterialMeta>,
+) -> MaterialMeta {
+    let Some(ov) = overrides else {
+        return extracted.clone();
+    };
+    let mut base = serde_json::to_value(extracted).unwrap_or_else(|_| serde_json::json!({}));
+    let ov_val = serde_json::to_value(ov).unwrap_or_else(|_| serde_json::json!({}));
+    if let (Some(base_map), Some(ov_map)) = (base.as_object_mut(), ov_val.as_object()) {
+        for (k, v) in ov_map {
+            let empty = v.is_null()
+                || v.as_str().is_some_and(str::is_empty)
+                || v.as_array().is_some_and(Vec::is_empty);
+            if !empty {
+                base_map.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    serde_json::from_value(base).unwrap_or_else(|_| extracted.clone())
+}
+
+pub fn primary_view_of(record: &StoredRecord) -> String {
+    record
+        .primary_view
+        .clone()
+        .unwrap_or_else(|| view_id_for_media_type(&record.media_type).to_string())
+}
+
+fn with_text_view(views: Vec<MaterialView>) -> Vec<MaterialView> {
+    let has_text = views.iter().any(|v| v.id == "text");
+    if !has_text {
+        if let Some(pdf) = views.iter().find(|v| v.id == "pdf").cloned() {
+            let mut next = views;
+            next.push(MaterialView {
+                id: "text".into(),
+                label: view_label("text").into(),
+                url: pdf.url,
+                media_type: TEXT_VIEW_MEDIA_TYPE.into(),
+                status: "available".into(),
+                fetched_at: None,
+                byte_length: None,
+                pdf: None,
+                error: None,
+            });
+            return next;
+        }
+    }
+    views
+}
+
+pub fn views_of(record: &StoredRecord) -> Vec<MaterialView> {
+    if let Some(v) = &record.views {
+        if !v.is_empty() {
+            return with_text_view(v.clone());
+        }
+    }
+    let id = view_id_for_media_type(&record.media_type);
+    let byte_length = record
+        .pdf
+        .as_ref()
+        .map(|p| p.byte_length)
+        .or_else(|| record.capture.as_ref().map(|c| c.byte_length));
+    with_text_view(vec![MaterialView {
+        id: id.into(),
+        label: view_label(id).into(),
+        url: record.final_url.clone(),
+        media_type: record.media_type.clone(),
+        status: "ready".into(),
+        fetched_at: Some(record.fetched_at.clone()),
+        byte_length,
+        pdf: record.pdf.clone(),
+        error: None,
+    }])
+}
+
+pub fn with_primary_view(mut record: StoredRecord) -> StoredRecord {
+    if record.views.as_ref().is_some_and(|v| !v.is_empty()) && record.primary_view.is_some() {
+        return record;
+    }
+    let views = views_of(&record);
+    let primary = primary_view_of(&record);
+    record.views = Some(views);
+    record.primary_view = Some(primary);
+    record
+}
+
+pub fn upsert_view(views: &[MaterialView], view: MaterialView) -> Vec<MaterialView> {
+    if views.iter().any(|v| v.id == view.id) {
+        return views
+            .iter()
+            .map(|v| {
+                if v.id == view.id {
+                    view.clone()
+                } else {
+                    v.clone()
+                }
+            })
+            .collect();
+    }
+    if view.id == "text" {
+        let mut out = views.to_vec();
+        out.push(view);
+        out
+    } else {
+        let mut out: Vec<MaterialView> = views.iter().filter(|v| v.id != "text").cloned().collect();
+        out.push(view);
+        out.extend(views.iter().filter(|v| v.id == "text").cloned());
+        out
+    }
+}
+
+pub fn merge_views(previous: &StoredRecord, mut next: StoredRecord) -> StoredRecord {
+    let primary = primary_view_of(&next);
+    let prev_primary = primary_view_of(previous);
+    let mut views = views_of(&next);
+    for carried in views_of(previous) {
+        if carried.id != primary && carried.id != prev_primary {
+            views = upsert_view(&views, carried);
+        }
+    }
+    next.views = Some(views);
+    next.primary_view = Some(primary);
+    next
+}
+
+pub fn primary_content_of(record: &StoredRecord) -> MaterialViewContent {
+    let artifact_body = artifact_info_of(record).and_then(|info| {
+        if matches!(
+            info.artifact_type.as_str(),
+            "html" | "svg" | "react" | "mermaid"
+        ) {
+            record.artifact_source.as_ref().map(|source| ArtifactBody {
+                artifact_type: info.artifact_type,
+                source: source.clone(),
+                version: info.version,
+            })
+        } else {
+            None
+        }
+    });
+    MaterialViewContent {
+        view: primary_view_of(record),
+        media_type: record.media_type.clone(),
+        pdf: record.pdf.clone(),
+        reader: record.reader.clone(),
+        markdown: record.markdown.clone(),
+        plain: record.plain.clone(),
+        reading_minutes: record.reading_minutes,
+        quality: record.quality.clone(),
+        problems: record.problems.clone(),
+        anchors: None,
+        time_anchors: record.time_anchors.clone(),
+        artifact_body,
+        report: None,
+    }
+}
+
+pub fn effective_of(record: &StoredRecord, overrides: Option<MaterialMeta>) -> MaterialRecord {
+    let extracted = extracted_of(record);
+    let has_overrides = overrides
+        .as_ref()
+        .and_then(|ov| serde_json::to_value(ov).ok())
+        .and_then(|v| v.as_object().map(|m| !m.is_empty()))
+        .unwrap_or(false);
+    let meta = apply_overrides(&extracted, overrides.as_ref());
+    let byline = byline_of(meta.creators.as_deref());
+    let published_at = published_at_of(meta.date.as_deref());
+    let views = views_of(record);
+    let ready_views: Vec<String> = views
+        .iter()
+        .filter(|v| v.status == "ready")
+        .map(|v| v.id.clone())
+        .collect();
+    let artifact = artifact_info_of(record);
+    MaterialRecord {
+        id: record.id.clone(),
+        url: record.url.clone(),
+        final_url: record.final_url.clone(),
+        title: meta.title.clone().unwrap_or_else(|| record.title.clone()),
+        byline,
+        published_at,
+        fetched_at: record.fetched_at.clone(),
+        reading_minutes: record.reading_minutes,
+        origin: record.origin.clone(),
+        media_type: record.media_type.clone(),
+        quality: record.quality.clone(),
+        lineage: record.lineage.clone(),
+        tags: meta.tags.clone().unwrap_or_default(),
+        kind: meta.kind.clone().unwrap_or_else(|| "webpage".into()),
+        ready_views,
+        publication: meta.publication.clone(),
+        rebuilt_as: record.rebuilt_as.clone(),
+        artifact,
+        aliases: record.aliases.clone(),
+        canonical_url: record.canonical_url.clone(),
+        pdf: record.pdf.clone(),
+        media: record.media.clone(),
+        capture: record.capture.clone(),
+        arxiv_version: record.arxiv_version,
+        extracted,
+        overrides: if has_overrides { overrides } else { None },
+        meta,
+        views,
+        primary_view: primary_view_of(record),
+        lang: record.lang.clone(),
+        dir: record.dir.clone(),
+        reader: record.reader.clone(),
+        markdown: record.markdown.clone(),
+        plain: record.plain.clone(),
+        time_anchors: record.time_anchors.clone(),
+        problems: record.problems.clone(),
+        artifact_source: record.artifact_source.clone(),
+    }
+}
+
+pub fn summary_of(record: &MaterialRecord) -> MaterialSummary {
+    MaterialSummary {
+        id: record.id.clone(),
+        url: record.url.clone(),
+        title: record.title.clone(),
+        byline: record.byline.clone(),
+        published_at: record.published_at.clone(),
+        fetched_at: record.fetched_at.clone(),
+        reading_minutes: record.reading_minutes,
+        origin: record.origin.clone(),
+        media_type: record.media_type.clone(),
+        quality: record.quality.clone(),
+        lineage: record.lineage.clone(),
+        tags: record.tags.clone(),
+        kind: record.kind.clone(),
+        ready_views: record.ready_views.clone(),
+        publication: record.meta.publication.clone(),
+        rebuilt_as: record.rebuilt_as.clone(),
+        artifact: record.artifact.clone(),
+    }
+}
+
+pub fn search_fields_of(record: &MaterialRecord) -> String {
+    let creators = record
+        .meta
+        .creators
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .map(|c| c.name.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let tags = record.tags.join(" ");
+    [
+        Some(record.title.as_str()),
+        if creators.is_empty() {
+            None
+        } else {
+            Some(creators.as_str())
+        },
+        record.meta.publication.as_deref(),
+        record.meta.r#abstract.as_deref(),
+        record.meta.doi.as_deref(),
+        record.meta.arxiv_id.as_deref(),
+        if tags.is_empty() {
+            None
+        } else {
+            Some(tags.as_str())
+        },
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+pub fn reader_image_urls(reader: Option<&ReaderPayload>, limit: usize) -> Option<Vec<String>> {
+    let r = reader?;
+    let root: serde_json::Value = serde_json::from_str(&r.payload).ok()?;
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    fn visit(
+        node: &serde_json::Value,
+        limit: usize,
+        seen: &mut HashSet<String>,
+        out: &mut Vec<String>,
+    ) {
+        if out.len() >= limit {
+            return;
+        }
+        match node {
+            serde_json::Value::Array(arr) => {
+                for item in arr {
+                    visit(item, limit, seen, out);
+                }
+            }
+            serde_json::Value::Object(map) => {
+                if map.get("type").and_then(|v| v.as_str()) == Some("image") {
+                    if let Some(url) = map.get("url").and_then(|v| v.as_str()) {
+                        if (url.starts_with("http://")
+                            || url.starts_with("https://")
+                            || url.starts_with("data:"))
+                            && seen.insert(url.to_string())
+                        {
+                            out.push(url.to_string());
+                        }
+                    }
+                }
+                for val in map.values() {
+                    visit(val, limit, seen, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    visit(&root, limit, &mut seen, &mut out);
+    Some(out)
+}
+
+pub fn image_urls_of_record(record: &MaterialRecord) -> Vec<String> {
+    reader_image_urls(record.reader.as_ref(), 80).unwrap_or_default()
+}
+
+pub(super) fn is_unreadable_page(record: &StoredRecord) -> bool {
+    record.quality.safety == "degraded_plaintext"
+}
+
+pub(super) fn is_feed_copy(record: &StoredRecord) -> bool {
+    record
+        .problems
+        .iter()
+        .any(|p| p.code == "FEED_CONTENT_FALLBACK")
+}
+
+pub(super) fn is_fallback_copy(record: &StoredRecord) -> bool {
+    is_unreadable_page(record) || is_feed_copy(record)
+}
+
+fn parse_caption_clock_sec(caption: &str) -> Option<f64> {
+    let token = caption.split_whitespace().next()?;
+    let parts: Vec<&str> = token.split(':').collect();
+    match parts.as_slice() {
+        [m, s] => Some((m.parse::<u32>().ok()? * 60 + s.parse::<u32>().ok()?) as f64),
+        [h, m, s] => Some(
+            (h.parse::<u32>().ok()? * 3600
+                + m.parse::<u32>().ok()? * 60
+                + s.parse::<u32>().ok()?) as f64,
+        ),
+        _ => None,
+    }
+}
+
+fn collect_keyframes_from_node(node: &serde_json::Value, out: &mut Vec<TranscriptKeyframeDto>) {
+    match node {
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                collect_keyframes_from_node(item, out);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            if map.get("type").and_then(|t| t.as_str()) == Some("figure") {
+                if let Some(img) = map
+                    .get("media")
+                    .and_then(|m| m.as_array())
+                    .and_then(|a| a.first())
+                {
+                    let url = img.get("url").and_then(|u| u.as_str()).unwrap_or("");
+                    if url.starts_with("quire-figure://") {
+                        let caption: String = map
+                            .get("caption")
+                            .and_then(|c| c.as_array())
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|n| n.get("value").and_then(|v| v.as_str()))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        if let Some(time_sec) = parse_caption_clock_sec(&caption) {
+                            out.push(TranscriptKeyframeDto {
+                                time_sec,
+                                url: url.to_string(),
+                                caption: if caption.trim().is_empty() {
+                                    None
+                                } else {
+                                    Some(caption)
+                                },
+                                width: img.get("width").and_then(|w| w.as_u64()).map(|n| n as u32),
+                                height: img.get("height").and_then(|h| h.as_u64()).map(|n| n as u32),
+                            });
+                        }
+                    }
+                }
+            }
+            for v in map.values() {
+                collect_keyframes_from_node(v, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn extract_keyframes_from_reader(
+    reader: Option<&ReaderPayload>,
+) -> Vec<TranscriptKeyframeDto> {
+    let Some(rp) = reader else {
+        return Vec::new();
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&rp.payload) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    collect_keyframes_from_node(&val, &mut out);
+    out
+}
+
+pub(super) fn is_single_paragraph_reader(reader: &Option<ReaderPayload>) -> bool {
+    let Some(ref rp) = reader else {
+        return true;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&rp.payload) else {
+        return true;
+    };
+    let Some(children) = val.get("children").and_then(|c| c.as_array()) else {
+        return true;
+    };
+    if children.is_empty() {
+        return true;
+    }
+    let has_rich = children.iter().any(|c| {
+        matches!(
+            c.get("type").and_then(|t| t.as_str()),
+            Some("heading" | "list" | "blockquote" | "table")
+        )
+    });
+    !has_rich && children.len() <= 1
+}
+
+pub(super) fn is_legacy_collapsed_shownotes(record: &StoredRecord) -> bool {
+    let is_absent_tx = record
+        .media
+        .as_ref()
+        .is_some_and(|m| m.transcript_origin == "absent");
+    if !is_absent_tx || primary_view_of(record) != "shownotes" {
+        return false;
+    }
+    let t = record.title.trim();
+    if t.eq_ignore_ascii_case("- youtube")
+        || t.eq_ignore_ascii_case("youtube")
+        || t.starts_with("YouTube video ")
+    {
+        return true;
+    }
+    if record.media.as_ref().is_some_and(|m| m.provider == "youtube")
+        && record.byline.is_none()
+        && record.plain.as_deref() == Some("No video description was provided.")
+    {
+        return true;
+    }
+    let text_len = record
+        .markdown
+        .as_deref()
+        .or(record.plain.as_deref())
+        .map_or(0, |s| s.chars().count());
+    text_len >= 80 && is_single_paragraph_reader(&record.reader)
+}

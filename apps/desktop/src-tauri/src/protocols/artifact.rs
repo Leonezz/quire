@@ -2,8 +2,9 @@ use super::render::{
     artifact_style, compile_error_document, mermaid_document, react_document_from_compiled,
     BRIDGE_SCRIPT,
 };
-use crate::materials::{valid_hex_16, MaterialStore};
-use crate::normalizer_bridge::Normalizer;
+use quire_engine::infra::ids::valid_hex_16;
+use quire_engine::materials::MaterialStore;
+use quire_engine::normalizer::Normalizer;
 use regex::Regex;
 use std::fs;
 use std::path::Path;
@@ -17,8 +18,10 @@ pub const RUNTIME_FILES: &[&str] = &[
     "react", "quire", "recharts", "d3", "lucide", "lodash", "mermaid", "tailwind",
 ];
 
-static HEAD_TAG_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<head(\s[^>]*)?>").unwrap());
-static HTML_TAG_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<html(\s[^>]*)?>").unwrap());
+static HEAD_TAG_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)<head(\s[^>]*)?>").unwrap());
+static HTML_TAG_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)<html(\s[^>]*)?>").unwrap());
 
 pub fn artifact_page(source: &str, dark: bool) -> String {
     let scheme_str = if dark { "\"dark\"" } else { "\"light\"" };
@@ -146,7 +149,7 @@ pub async fn artifact_protocol_response(
         "mermaid" => mermaid_document(&source),
         "react" => match normalizer.compile_react(&source).await {
             Ok(compiled) => react_document_from_compiled(&compiled),
-            Err(err) => compile_error_document(&err),
+            Err(err) => compile_error_document(&err.to_string()),
         },
         _ => source,
     };

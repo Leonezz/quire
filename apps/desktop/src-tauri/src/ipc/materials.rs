@@ -1,0 +1,288 @@
+use super::{bounded_str, spawn_prefetch};
+use crate::app::{run_import_corpus, AppState};
+use base64::Engine;
+use quire_engine::infra::ids::valid_hex_16;
+use quire_engine::infra::net::MAX_BYTES;
+use quire_engine::materials::model::{
+    Annotation, CorpusImportResult, DeleteMaterialsResult, LibraryFilter, MaterialRecord,
+    MaterialSummary, MaterialViewContent, OpenUrlResult, TagCount,
+};
+use quire_engine::materials::{delete_materials, is_material_view_id, query_library};
+use quire_engine::{EngineError, EngineResult};
+use tauri::State;
+
+#[tauri::command]
+pub async fn material_import_corpus(
+    state: State<'_, AppState>,
+) -> EngineResult<CorpusImportResult> {
+    run_import_corpus(&state).await
+}
+
+#[tauri::command]
+pub async fn material_open_url(
+    state: State<'_, AppState>,
+    url: String,
+) -> EngineResult<OpenUrlResult> {
+    let u = bounded_str(&url, 4096, "IPC_INVALID_URL")?;
+    let res = state.store.open_url(&u, "web", None).await;
+    spawn_prefetch(&state.images, &res);
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn material_open_file(
+    state: State<'_, AppState>,
+    name: String,
+    media_type: String,
+    bytes_base64: String,
+) -> EngineResult<OpenUrlResult> {
+    let clean_name = bounded_str(&name, 255, "IPC_INVALID_FILE_NAME")?;
+    let clean_type: String = media_type.chars().take(100).collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(bytes_base64)
+        .map_err(|_| EngineError::code("IPC_INVALID_FILE_BYTES"))?;
+    if bytes.is_empty() || bytes.len() > MAX_BYTES {
+        return Err(EngineError::code("IPC_INVALID_FILE_BYTES"));
+    }
+    let res = state.store.open_file(&clean_name, &clean_type, &bytes).await;
+    spawn_prefetch(&state.images, &res);
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn material_get(
+    state: State<'_, AppState>,
+    id: String,
+) -> EngineResult<Option<MaterialRecord>> {
+    let cid = bounded_str(&id, 64, "IPC_INVALID_ID")?;
+    state
+        .store
+        .get_or_refresh_youtube_placeholder(&cid, state.publisher.as_ref())
+        .await
+}
+
+#[tauri::command]
+pub fn material_bytes(
+    state: State<'_, AppState>,
+    id: String,
+    view: Option<String>,
+) -> EngineResult<tauri::ipc::Response> {
+    let cid = bounded_str(&id, 64, "IPC_INVALID_ID")?;
+    if let Some(ref v) = view {
+        if !is_material_view_id(v) {
+            return Err(EngineError::code("IPC_INVALID_VIEW"));
+        }
+    }
+    let bytes = state.store.bytes(&cid, view.as_deref())?.unwrap_or_default();
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub async fn image_resolve(
+    state: State<'_, AppState>,
+    url: String,
+) -> EngineResult<Option<String>> {
+    let u = bounded_str(&url, 4096, "IPC_INVALID_URL")?;
+    Ok(state.images.resolve(&u).await)
+}
+
+#[tauri::command]
+pub fn annotation_list(
+    state: State<'_, AppState>,
+    material_id: String,
+) -> EngineResult<Vec<Annotation>> {
+    let mid = bounded_str(&material_id, 64, "IPC_INVALID_ID")?;
+    state.annotations.list(&mid)
+}
+
+#[tauri::command]
+pub fn annotation_save(
+    state: State<'_, AppState>,
+    annotation: Annotation,
+) -> EngineResult<Annotation> {
+    if !matches!(annotation.kind.as_str(), "highlight" | "underline" | "comment") {
+        return Err(EngineError::code("IPC_INVALID_ANNOTATION"));
+    }
+    if !matches!(
+        annotation.color.as_str(),
+        "#ffd400" | "#5fb236" | "#2ea8e5" | "#e56eee"
+    ) {
+        return Err(EngineError::code("IPC_INVALID_ANNOTATION"));
+    }
+    state.annotations.save(annotation)
+}
+
+#[tauri::command]
+pub fn annotation_delete(
+    state: State<'_, AppState>,
+    material_id: String,
+    id: String,
+) -> EngineResult<()> {
+    let mid = bounded_str(&material_id, 64, "IPC_INVALID_ID")?;
+    let aid = bounded_str(&id, 64, "IPC_INVALID_ID")?;
+    state.annotations.delete(&mid, &aid)
+}
+
+#[tauri::command]
+pub fn material_list(state: State<'_, AppState>) -> EngineResult<Vec<MaterialSummary>> {
+    state.store.list()
+}
+
+#[tauri::command]
+pub fn library_query(
+    state: State<'_, AppState>,
+    filter: Option<LibraryFilter>,
+) -> EngineResult<Vec<MaterialSummary>> {
+    let list = state.store.list()?;
+    Ok(query_library(list, &filter.unwrap_or_default()))
+}
+
+#[tauri::command]
+pub fn material_update_meta(
+    state: State<'_, AppState>,
+    id: String,
+    patch: serde_json::Map<String, serde_json::Value>,
+) -> EngineResult<MaterialRecord> {
+    if !valid_hex_16(&id) {
+        return Err(EngineError::code("IPC_INVALID_ID"));
+    }
+    if !state.store.has(&id) {
+        return Err(EngineError::code("MATERIAL_NOT_FOUND"));
+    }
+    let store_ref = state.store.clone();
+    state.meta.update(&id, &patch, |cand| store_ref.has(cand))?;
+    let updated = state
+        .store
+        .get(&id)?
+        .ok_or_else(|| EngineError::code("MATERIAL_NOT_FOUND"))?;
+    state.publisher.library_changed();
+    Ok(updated)
+}
+
+#[tauri::command]
+pub async fn material_refresh_meta(
+    state: State<'_, AppState>,
+    id: String,
+) -> EngineResult<MaterialRecord> {
+    if !valid_hex_16(&id) {
+        return Err(EngineError::code("IPC_INVALID_ID"));
+    }
+    let refreshed = state.store.refresh_metadata(&id).await?;
+    state.publisher.library_changed();
+    Ok(refreshed)
+}
+
+#[tauri::command]
+pub fn material_bibtex(state: State<'_, AppState>, ids: Vec<String>) -> EngineResult<String> {
+    if ids.is_empty() || ids.len() > 500 || ids.iter().any(|id| !valid_hex_16(id)) {
+        return Err(EngineError::code("IPC_INVALID_IDS"));
+    }
+    state.store.export_bibtex(&ids)
+}
+
+#[tauri::command]
+pub fn material_tags(state: State<'_, AppState>) -> EngineResult<Vec<TagCount>> {
+    state.meta.tags()
+}
+
+#[tauri::command]
+pub async fn material_delete(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+) -> EngineResult<DeleteMaterialsResult> {
+    if ids.is_empty() || ids.len() > 5000 || ids.iter().any(|id| !valid_hex_16(id)) {
+        return Err(EngineError::code("IPC_INVALID_IDS"));
+    }
+    let (_, _, out) = delete_materials(
+        &ids,
+        &state.store,
+        &state.annotations,
+        &state.items,
+        &state.images,
+        Some(&state.media_states),
+        Some(state.publisher.as_ref()),
+    )
+    .await?;
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn material_fetch_view(
+    state: State<'_, AppState>,
+    id: String,
+    view: String,
+) -> EngineResult<OpenUrlResult> {
+    if !valid_hex_16(&id) {
+        return Err(EngineError::code("IPC_INVALID_ID"));
+    }
+    if !is_material_view_id(&view) {
+        return Err(EngineError::code("IPC_INVALID_VIEW"));
+    }
+    let res = state.store.fetch_view(&id, &view).await;
+    state.publisher.library_changed();
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn material_get_view(
+    state: State<'_, AppState>,
+    id: String,
+    view: String,
+) -> EngineResult<Option<MaterialViewContent>> {
+    if !valid_hex_16(&id) {
+        return Err(EngineError::code("IPC_INVALID_ID"));
+    }
+    if !is_material_view_id(&view) {
+        return Err(EngineError::code("IPC_INVALID_VIEW"));
+    }
+    state.store.get_view(&id, &view)
+}
+
+#[tauri::command]
+pub async fn artifact_version(
+    state: State<'_, AppState>,
+    id: String,
+    version: u32,
+) -> EngineResult<Option<MaterialViewContent>> {
+    if !valid_hex_16(&id) {
+        return Err(EngineError::code("IPC_INVALID_ID"));
+    }
+    if version < 1 {
+        return Err(EngineError::validation("Invalid artifact version."));
+    }
+    state.store.artifact_version_content(&id, version).await
+}
+
+#[tauri::command]
+pub async fn artifact_restore(
+    state: State<'_, AppState>,
+    id: String,
+    version: u32,
+) -> EngineResult<MaterialRecord> {
+    if !valid_hex_16(&id) {
+        return Err(EngineError::code("IPC_INVALID_ID"));
+    }
+    if version < 1 {
+        return Err(EngineError::validation("Invalid artifact version."));
+    }
+    let updated = state.store.restore_artifact(&id, version).await?;
+    state.publisher.library_changed();
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn material_set_primary_view(
+    state: State<'_, AppState>,
+    id: String,
+    view: String,
+) -> EngineResult<MaterialRecord> {
+    if !valid_hex_16(&id) {
+        return Err(EngineError::code("IPC_INVALID_ID"));
+    }
+    if !is_material_view_id(&view) {
+        return Err(EngineError::code("IPC_INVALID_VIEW"));
+    }
+    let updated = state.store.set_primary_view(&id, &view)?;
+    state.publisher.library_changed();
+    Ok(updated)
+}

@@ -1,4 +1,4 @@
-use crate::images::{parse_image_url, ImageCache, ImageTarget};
+use quire_engine::media::{parse_image_url, ImageCache, ImageTarget};
 use tauri::http::{header, Response, StatusCode};
 
 pub const IMAGE_RESPONSE_CSP: &str =
@@ -19,20 +19,40 @@ pub fn image_protocol_response(url: &str, cache: &ImageCache) -> Response<Vec<u8
     match parse_image_url(url) {
         Some(ImageTarget::Cache { key }) => match cache.stored(&key) {
             Ok(Some(img)) => make(StatusCode::OK, &img.media_type, img.bytes),
-            Ok(None) => make(StatusCode::NOT_FOUND, "text/plain; charset=utf-8", b"Not found".to_vec()),
+            Ok(None) => make(
+                StatusCode::NOT_FOUND,
+                "text/plain; charset=utf-8",
+                b"Not found".to_vec(),
+            ),
             Err(err) => {
                 tracing::warn!(url = %url, error = %err, "failed to load cached image");
-                make(StatusCode::INTERNAL_SERVER_ERROR, "text/plain; charset=utf-8", err.into_bytes())
+                make(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "text/plain; charset=utf-8",
+                    err.to_string().into_bytes(),
+                )
             }
         },
         Some(ImageTarget::Figure { figure }) => match cache.figure(&figure) {
             Ok(Some(png)) => make(StatusCode::OK, "image/png", png),
-            Ok(None) => make(StatusCode::NOT_FOUND, "text/plain; charset=utf-8", b"Not found".to_vec()),
+            Ok(None) => make(
+                StatusCode::NOT_FOUND,
+                "text/plain; charset=utf-8",
+                b"Not found".to_vec(),
+            ),
             Err(err) => {
                 tracing::warn!(url = %url, error = %err, "failed to render cached figure");
-                make(StatusCode::INTERNAL_SERVER_ERROR, "text/plain; charset=utf-8", err.into_bytes())
+                make(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "text/plain; charset=utf-8",
+                    err.to_string().into_bytes(),
+                )
             }
         },
-        None => make(StatusCode::NOT_FOUND, "text/plain; charset=utf-8", b"Not found".to_vec()),
+        None => make(
+            StatusCode::NOT_FOUND,
+            "text/plain; charset=utf-8",
+            b"Not found".to_vec(),
+        ),
     }
 }

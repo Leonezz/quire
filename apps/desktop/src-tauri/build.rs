@@ -1,7 +1,27 @@
 fn main() {
+    ensure_dev_frontend_placeholders();
     #[cfg(target_os = "macos")]
     link_macos_clang_runtime();
     tauri_build::build()
+}
+
+/// Ensures `../out/artifact-runtime` and `../out/renderer` exist during debug/test builds
+/// in fresh checkouts before `pnpm build:web` has been executed.
+fn ensure_dev_frontend_placeholders() {
+    if std::env::var("PROFILE").as_deref() != Ok("debug") {
+        return;
+    }
+    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let runtime_dir = manifest_dir.join("../out/artifact-runtime");
+    if !runtime_dir.exists() {
+        let _ = std::fs::create_dir_all(&runtime_dir);
+        let _ = std::fs::write(runtime_dir.join(".keep"), b"");
+    }
+    let renderer_dir = manifest_dir.join("../out/renderer");
+    if !renderer_dir.exists() {
+        let _ = std::fs::create_dir_all(&renderer_dir);
+        let _ = std::fs::write(renderer_dir.join("index.html"), b"<!doctype html>");
+    }
 }
 
 #[cfg(target_os = "macos")]
