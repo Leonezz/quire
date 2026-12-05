@@ -101,6 +101,11 @@ function markdownFromHtml(
 ) {
   const service = new TurndownService({ bulletListMarker: "-", codeBlockStyle: "fenced", headingStyle: "atx" });
   service.use(turndownGfm);
+  // turndown-plugin-gfm accesses `node.rows[0].parentNode` unconditionally; drop rowless tables before it runs.
+  service.addRule("empty-table", {
+    filter: (node) => node.nodeName === "TABLE" && !((node as unknown as { rows?: ArrayLike<unknown> }).rows?.length),
+    replacement: () => "",
+  });
   service.addRule("unsafe-elements", {
     filter: (node) => DROP_TAGS.has(node.nodeName),
     replacement: () => "",

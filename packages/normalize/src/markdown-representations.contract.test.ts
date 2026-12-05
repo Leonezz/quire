@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { createMarkdownRepresentations } from "./representations";
+import { createMarkdownRepresentations, createRepresentations } from "./representations";
 
 describe("scholarly Markdown representations", () => {
   it("preserves headings, code, links, images, and TeX as structured reader nodes", () => {
@@ -186,5 +186,23 @@ describe("scholarly Markdown representations", () => {
       type: "table",
     }));
     expect(agent.content.split("\n")[1]).toMatch(/^\| :--+ \| --+: \| :--+: \|$/u);
+  });
+
+  it("drops rowless HTML tables instead of throwing in turndown-plugin-gfm", () => {
+    const result = createRepresentations({
+      baseUri: "https://example.test/post/",
+      content: "<p>Before</p><table></table><table><tbody></tbody></table><p>After</p>",
+      maxDepth: 20,
+      maxNodes: 100,
+      maxOutputBytes: 64 * 1024,
+      mediaType: "text/html",
+      outputBudgetErrorCode: "SOURCE_REPRESENTATION_BUDGET_EXCEEDED",
+      producerKey: "generic",
+      title: "Post",
+    });
+
+    const agent = result.representations.find((value) => value.schema === "agent.gfm.v1");
+    expect(agent?.content).toContain("Before");
+    expect(agent?.content).toContain("After");
   });
 });
