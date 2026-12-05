@@ -1,6 +1,6 @@
 {
   "name": "@read/desktop",
-  "version": "0.2.0-alpha.3",
+  "version": "0.2.0-alpha.4",
   "private": true,
   "type": "module",
   "description": "Quire — a reading workbench for blogs, papers and the web (Tauri 2)",
