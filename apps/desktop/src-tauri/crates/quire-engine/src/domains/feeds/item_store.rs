@@ -72,6 +72,10 @@ impl ItemStore {
         Self { db }
     }
 
+    pub fn db(&self) -> &Db {
+        &self.db
+    }
+
     pub fn upsert(
         &self,
         source_id: &str,
@@ -165,6 +169,58 @@ impl ItemStore {
                     row_to_item,
                 )
                 .optional()?)
+        })
+    }
+
+    pub fn by_material_id(&self, material_id: &str) -> EngineResult<Option<ItemRecord>> {
+        self.db.with_conn(|conn| {
+            Ok(conn
+                .query_row(
+                    &format!(
+                        "SELECT {ITEM_COLS} FROM items WHERE material_id = ?1 ORDER BY fetched_at DESC LIMIT 1"
+                    ),
+                    params![material_id],
+                    row_to_item,
+                )
+                .optional()?)
+        })
+    }
+
+    pub fn update_content(
+        &self,
+        id: &str,
+        link: &str,
+        reading_minutes: u32,
+        gist: &str,
+        content: &ItemContent,
+        meta: Option<&MaterialMeta>,
+    ) -> EngineResult<()> {
+        let reader_schema = content.reader.as_ref().map(|r| r.schema.as_str());
+        let reader_payload = content.reader.as_ref().map(|r| r.payload.as_str());
+        let md = content.markdown.as_deref();
+        let plain = content.plain.as_deref();
+        let meta_json = meta
+            .and_then(|m| serde_json::to_string(m).ok())
+            .filter(|s| s != "{}");
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE items SET link = ?1, reading_minutes = ?2, gist = ?3,
+                 content_reader_schema = ?4, content_reader = ?5, content_markdown = ?6,
+                 content_plain = ?7, meta = COALESCE(?8, meta)
+                 WHERE id = ?9",
+                params![
+                    link,
+                    reading_minutes as i64,
+                    gist,
+                    reader_schema,
+                    reader_payload,
+                    md,
+                    plain,
+                    meta_json,
+                    id,
+                ],
+            )?;
+            Ok(())
         })
     }
 

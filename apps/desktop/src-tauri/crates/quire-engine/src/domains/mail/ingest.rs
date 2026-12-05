@@ -3,21 +3,22 @@
 
 use super::parse::{
     clean_subject, collapse, domain_of, find_web_version, parse_mail, source_locator, strip_tags,
-    EMAIL_KIND,
+    ParsedMail, EMAIL_KIND,
 };
-use crate::domains::feeds::model::{ItemContent, ItemInput, ItemSignals, SourceRecord};
+use crate::domains::feeds::model::{ItemContent, ItemInput, ItemRecord, ItemSignals, SourceRecord};
 use crate::domains::feeds::{item_id_for, ItemStore, SourceHealthUpdate, SourceStore};
 use crate::domains::materials::model::{Creator, MaterialMeta};
 use crate::error::{EngineError, EngineResult};
 use crate::infra::db::Db;
 use crate::infra::time::now_iso;
-use crate::normalizer::Normalizer;
+use crate::normalizer::{NormalizeEmailInput, Normalizer};
 use base64::Engine;
+use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -47,6 +48,159 @@ pub struct WireMessage {
     #[serde(default)]
     pub flags: Vec<String>,
     pub raw: String,
+}
+
+struct NormalizedIssue {
+    content: ItemContent,
+    reading_minutes: u32,
+    lang: Option<String>,
+    web_url: Option<String>,
+    gist: String,
+}
+
+async fn normalize_parsed_mail(
+    normalizer: &dyn Normalizer,
+    parsed: &ParsedMail,
+    title: &str,
+    base_url: &str,
+) -> NormalizedIssue {
+    let fallback_plain = parsed
+        .text
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| parsed.html.as_deref().map(strip_tags))
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+
+    let (content, raw_minutes, lang, web_url) = if parsed.html.is_some() || parsed.text.is_some() {
+        match normalizer
+            .normalize_email(NormalizeEmailInput {
+                html: parsed.html.clone(),
+                text: parsed.text.clone(),
+                title: title.to_string(),
+                base_url: Some(base_url.to_string()),
+            })
+            .await
+        {
+            Ok(n) => {
+                let plain = n
+                    .plain
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| (!fallback_plain.is_empty()).then(|| fallback_plain.clone()));
+                let markdown = n.markdown.filter(|s| !s.trim().is_empty()).or_else(|| {
+                    if n.reader.is_none() && !fallback_plain.is_empty() {
+                        Some(fallback_plain.clone())
+                    } else {
+                        None
+                    }
+                });
+                (
+                    ItemContent {
+                        reader: n.reader,
+                        markdown,
+                        plain,
+                    },
+                    n.reading_minutes,
+                    n.lang,
+                    n.web_url,
+                )
+            }
+            Err(e) => {
+                tracing::warn!(target: "quire::mail", error = %e, "normalize_email failed; falling back to plain text");
+                let md = (!fallback_plain.is_empty()).then(|| fallback_plain.clone());
+                (
+                    ItemContent {
+                        reader: None,
+                        markdown: md,
+                        plain: Some(fallback_plain.clone()),
+                    },
+                    0,
+                    None,
+                    None,
+                )
+            }
+        }
+    } else {
+        (
+            ItemContent {
+                reader: None,
+                markdown: None,
+                plain: Some(String::new()),
+            },
+            0,
+            None,
+            None,
+        )
+    };
+
+    let plain_for_gist = content
+        .plain
+        .as_deref()
+        .or(content.markdown.as_deref())
+        .unwrap_or("");
+    let reading_minutes = if raw_minutes > 0 {
+        raw_minutes
+    } else {
+        (plain_for_gist.split_whitespace().count() as u32 / 230).max(1)
+    };
+    NormalizedIssue {
+        gist: collapse(plain_for_gist, 280),
+        content,
+        reading_minutes,
+        lang,
+        web_url,
+    }
+}
+
+/// Re-parses and normalizes an already-ingested newsletter item from its archived `.eml.gz`
+/// when an earlier build left `content_reader` empty.
+pub async fn heal_email_item(
+    item: &ItemRecord,
+    items: &ItemStore,
+    normalizer: &dyn Normalizer,
+) -> Option<(ItemContent, String, Option<MaterialMeta>)> {
+    let raw_path: Option<String> = items
+        .db()
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT raw_path FROM mail_messages WHERE item_id = ?1 ORDER BY seq DESC LIMIT 1",
+                params![item.id],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })
+        .ok()
+        .flatten();
+    let path = raw_path?;
+    let gz_bytes = std::fs::read(&path).ok()?;
+    let mut raw = Vec::new();
+    GzDecoder::new(&gz_bytes[..]).read_to_end(&mut raw).ok()?;
+
+    let parsed = parse_mail(&raw);
+    let initial_web = parsed.html.as_deref().and_then(find_web_version);
+    let base_url = initial_web.as_deref().unwrap_or(&item.link);
+    let issue = normalize_parsed_mail(normalizer, &parsed, &item.title, base_url).await;
+    let resolved_web = issue.web_url.or(initial_web);
+    let final_link = resolved_web.clone().unwrap_or_else(|| item.link.clone());
+
+    let mut meta = items.meta(&item.id).ok().flatten().unwrap_or_default();
+    if meta.kind.is_none() {
+        meta.kind = Some("newsletter".into());
+    }
+    if resolved_web.is_some() {
+        meta.url = resolved_web;
+    }
+
+    let _ = items.update_content(
+        &item.id,
+        &final_link,
+        issue.reading_minutes,
+        &issue.gist,
+        &issue.content,
+        Some(&meta),
+    );
+    Some((issue.content, final_link, Some(meta)))
 }
 
 pub struct MailIngest<'a> {
@@ -91,10 +245,13 @@ impl MailIngest<'_> {
         let source = self.source_for(&m.sender)?;
         let publication = m.sender.display_name.clone();
         let title = clean_subject(&m.subject, &publication);
-        let web = parsed.html.as_deref().and_then(find_web_version);
-        let url = web
-            .clone()
-            .unwrap_or_else(|| format!("quire-mail://{}/{}", domain_of(&m.from), m.id));
+        let initial_web = parsed.html.as_deref().and_then(find_web_version);
+        let fallback_url = format!("quire-mail://{}/{}", domain_of(&m.from), m.id);
+        let base_url = initial_web.as_deref().unwrap_or(&fallback_url);
+
+        let issue = normalize_parsed_mail(self.normalizer, &parsed, &title, base_url).await;
+        let web = issue.web_url.or(initial_web);
+        let url = web.clone().unwrap_or(fallback_url);
         let published_at = parsed.date.clone().unwrap_or_else(|| m.received_at.clone());
         let author = parsed.from_name.clone().filter(|n| n != &publication);
 
@@ -109,88 +266,10 @@ impl MailIngest<'_> {
                     family: None,
                 }]
             }),
-            publication: Some(publication.clone()),
+            publication: Some(publication),
             date: Some(published_at.clone()),
-            url: web.clone(),
+            url: web,
             ..Default::default()
-        };
-
-        let fetched_at = now_iso();
-        let fallback_plain = parsed
-            .text
-            .clone()
-            .or_else(|| parsed.html.as_deref().map(strip_tags))
-            .unwrap_or_default();
-        let (content, reading_minutes, lang) = match (&parsed.html, &parsed.text) {
-            (Some(html), _) => match self
-                .normalizer
-                .normalize_html(
-                    html.as_bytes(),
-                    "text/html; charset=utf-8",
-                    &url,
-                    "feed",
-                    &fetched_at,
-                    Some(&meta),
-                )
-                .await
-            {
-                Ok(n) => (
-                    ItemContent {
-                        reader: n.reader,
-                        markdown: n.markdown,
-                        plain: n.plain.or(Some(fallback_plain.clone())),
-                    },
-                    n.reading_minutes,
-                    n.lang,
-                ),
-                Err(e) => {
-                    tracing::warn!(target: "quire::mail", id = %m.id, error = %e, "normalize failed; falling back to plain text");
-                    (
-                        ItemContent {
-                            reader: None,
-                            markdown: None,
-                            plain: Some(fallback_plain.clone()),
-                        },
-                        0,
-                        None,
-                    )
-                }
-            },
-            (None, Some(text)) => match self.normalizer.normalize_markdown(text, &url).await {
-                Ok(n) => (
-                    ItemContent {
-                        reader: n.reader,
-                        markdown: Some(text.clone()),
-                        plain: Some(text.clone()),
-                    },
-                    n.reading_minutes,
-                    None,
-                ),
-                Err(_) => (
-                    ItemContent {
-                        reader: None,
-                        markdown: None,
-                        plain: Some(text.clone()),
-                    },
-                    0,
-                    None,
-                ),
-            },
-            (None, None) => (
-                ItemContent {
-                    reader: None,
-                    markdown: None,
-                    plain: Some(String::new()),
-                },
-                0,
-                None,
-            ),
-        };
-        let plain_for_gist = content.plain.clone().unwrap_or_default();
-        let reading_minutes = if reading_minutes > 0 {
-            reading_minutes
-        } else {
-            (plain_for_gist.split_whitespace().count() as u32 / 230).max(1)
         };
 
         let external_id = m
@@ -203,14 +282,14 @@ impl MailIngest<'_> {
             title,
             link: url,
             published_at,
-            gist: collapse(&plain_for_gist, 280),
-            reading_minutes,
+            gist: issue.gist,
+            reading_minutes: issue.reading_minutes,
             signals: ItemSignals {
-                lang,
+                lang: issue.lang,
                 ..Default::default()
             },
             summary_only: false,
-            content: Some(content),
+            content: Some(issue.content),
             meta: Some(meta),
         };
         let added = self
@@ -403,6 +482,7 @@ mod tests {
             content.plain.unwrap().contains("Hello reader"),
             "falls back to text when the normalizer is unavailable"
         );
+        assert!(content.markdown.unwrap().contains("Hello reader"));
         assert!(tmp.path().join("mail/m1.eml.gz").exists());
 
         assert!(!ingest.ingest(&wire("m1", 1, "<a@x>")).await.unwrap());
@@ -412,6 +492,140 @@ mod tests {
         sources.pause(&source.id, true).unwrap();
         assert!(ingest.ingest(&wire("m3", 3, "<b@x>")).await.unwrap());
         assert_eq!(items.inbox().unwrap().len(), 1);
+    }
+
+    struct StubEmailNormalizer;
+    impl Normalizer for StubEmailNormalizer {
+        fn normalize_html<'a>(
+            &'a self,
+            _: &'a [u8],
+            _: &'a str,
+            _: &'a str,
+            _: &'a str,
+            _: &'a str,
+            _: Option<&'a MaterialMeta>,
+        ) -> BoxFuture<'a, EngineResult<NormalizedHtml>> {
+            Box::pin(async { Err(EngineError::msg("unused")) })
+        }
+        fn extract_meta<'a>(
+            &'a self,
+            _: ExtractMetaInput,
+        ) -> BoxFuture<'a, EngineResult<ExtractedPageMeta>> {
+            Box::pin(async { Err(EngineError::msg("unused")) })
+        }
+        fn normalize_markdown<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a str,
+        ) -> BoxFuture<'a, EngineResult<NormalizedMarkdown>> {
+            Box::pin(async { Err(EngineError::msg("unused")) })
+        }
+        fn normalize_email<'a>(
+            &'a self,
+            input: NormalizeEmailInput,
+        ) -> BoxFuture<'a, EngineResult<crate::normalizer::NormalizedEmail>> {
+            Box::pin(async move {
+                assert!(input.html.as_deref().unwrap_or("").contains("Hello reader"));
+                Ok(crate::normalizer::NormalizedEmail {
+                    reader: Some(crate::domains::materials::model::ReaderPayload {
+                        schema: "reader.document.v2".into(),
+                        payload: r#"{"version":2,"children":[{"type":"paragraph","children":[{"type":"text","value":"Hello reader, this is the issue."}]}]}"#.into(),
+                    }),
+                    markdown: Some("Hello reader, this is the issue.".into()),
+                    plain: Some("Hello reader, this is the issue.".into()),
+                    reading_minutes: 2,
+                    lang: Some("en".into()),
+                    web_url: Some("https://stratechery.com/2026/x".into()),
+                    quality: crate::domains::materials::model::ContentNormalizationQuality::default(),
+                    problems: vec![],
+                })
+            })
+        }
+        fn inspect_pdf<'a>(&'a self, _: &'a [u8]) -> BoxFuture<'a, EngineResult<PdfInspection>> {
+            Box::pin(async { Err(EngineError::msg("unused")) })
+        }
+        fn build_text_view<'a>(
+            &'a self,
+            _: &'a [u8],
+            _: &'a str,
+            _: &'a str,
+            _: &'a str,
+            _: Option<String>,
+        ) -> BoxFuture<'a, EngineResult<BuiltTextView>> {
+            Box::pin(async { Err(EngineError::msg("unused")) })
+        }
+        fn parse_feed<'a>(
+            &'a self,
+            _: &'a [u8],
+            _: &'a str,
+            _: &'a str,
+            _: bool,
+        ) -> BoxFuture<'a, EngineResult<ParsedFeedResult>> {
+            Box::pin(async { Err(EngineError::msg("unused")) })
+        }
+        fn capture_text<'a>(&'a self, _: &'a str) -> BoxFuture<'a, EngineResult<String>> {
+            Box::pin(async { Err(EngineError::msg("unused")) })
+        }
+        fn compile_react<'a>(&'a self, _: &'a str) -> BoxFuture<'a, EngineResult<CompiledReact>> {
+            Box::pin(async { Err(EngineError::msg("unused")) })
+        }
+        fn normalize_transcript<'a>(
+            &'a self,
+            _: NormalizeTranscriptInput,
+        ) -> BoxFuture<'a, EngineResult<NormalizedTranscriptResult>> {
+            Box::pin(async { Err(EngineError::msg("unused")) })
+        }
+    }
+
+    #[tokio::test]
+    async fn heals_empty_email_item_from_archived_eml_gz() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let sources = SourceStore::new(db.clone());
+        let items = ItemStore::new(db.clone());
+        let ingest = MailIngest {
+            normalizer: &NoWebView,
+            sources: &sources,
+            items: &items,
+            db: &db,
+            data_dir: tmp.path(),
+        };
+
+        assert!(ingest.ingest(&wire("m1", 1, "<a@x>")).await.unwrap());
+        let item = items.inbox().unwrap().remove(0);
+
+        items
+            .update_content(
+                &item.id,
+                "quire-mail://stratechery.com/m1",
+                1,
+                "",
+                &ItemContent {
+                    reader: None,
+                    markdown: None,
+                    plain: Some(String::new()),
+                },
+                None,
+            )
+            .unwrap();
+        let broken = items.get(&item.id).unwrap().unwrap();
+        assert_eq!(broken.link, "quire-mail://stratechery.com/m1");
+        assert!(items.content(&item.id).unwrap().unwrap().reader.is_none());
+
+        let (healed_content, healed_link, healed_meta) =
+            heal_email_item(&broken, &items, &StubEmailNormalizer)
+                .await
+                .expect("should heal from archived .eml.gz");
+
+        assert_eq!(healed_link, "https://stratechery.com/2026/x");
+        assert!(healed_content.reader.is_some());
+        assert_eq!(
+            healed_meta.and_then(|m| m.url).as_deref(),
+            Some("https://stratechery.com/2026/x")
+        );
+        let stored = items.content(&item.id).unwrap().unwrap();
+        assert!(stored.reader.is_some());
+        assert_eq!(items.get(&item.id).unwrap().unwrap().link, "https://stratechery.com/2026/x");
     }
 
     #[test]

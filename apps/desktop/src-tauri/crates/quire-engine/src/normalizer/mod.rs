@@ -88,6 +88,17 @@ pub trait Normalizer: Send + Sync {
             ))
         })
     }
+
+    fn normalize_email<'a>(
+        &'a self,
+        _input: NormalizeEmailInput,
+    ) -> BoxFuture<'a, EngineResult<NormalizedEmail>> {
+        Box::pin(async move {
+            Err(EngineError::unavailable(
+                "normalize_email not implemented on mock normalizer.",
+            ))
+        })
+    }
 }
 
 /// Transport hook allowing a host runtime (e.g. Tauri Webview) to dispatch RPC requests
@@ -347,5 +358,13 @@ impl Normalizer for RpcNormalizerBridge {
     ) -> BoxFuture<'a, EngineResult<NormalizedTranscriptResult>> {
         let payload = serde_json::to_value(&input).unwrap_or(serde_json::Value::Null);
         Box::pin(async move { self.call("refineTranscript", payload, 30).await })
+    }
+
+    fn normalize_email<'a>(
+        &'a self,
+        input: NormalizeEmailInput,
+    ) -> BoxFuture<'a, EngineResult<NormalizedEmail>> {
+        let payload = serde_json::to_value(&input).unwrap_or(serde_json::Value::Null);
+        Box::pin(async move { self.call("normalizeEmail", payload, 30).await })
     }
 }

@@ -11,7 +11,7 @@ static VIEW_ANCHOR_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?is)<a\b[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>"#).unwrap()
 });
 static VIEW_LABEL_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)view\s+(this\s+(email|post)\s+)?(it\s+)?(in|on)\s+(your\s+|a\s+)?(web\s+)?browser|view\s+online|read\s+(it\s+)?online|view\s+on\s+(the\s+)?web|web\s+version|在浏览器(中)?(查看|打开|阅读)|网页版|在线阅读").unwrap()
+    Regex::new(r"(?i)view\s+(this\s+(email|post)\s+)?(it\s+)?(in|on)\s+(your\s+|a\s+)?(web\s+)?browser|read\s+(it\s+|this\s+)?on\s+(the\s+)?web|view\s+online|read\s+(it\s+)?online|view\s+on\s+(the\s+)?web|web\s+version|open\s+in\s+browser|在浏览器(中)?(查看|打开|阅读)|网页版|在线阅读").unwrap()
 });
 static STYLE_SCRIPT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)<(style|script|head)\b.*?</(style|script|head)>").unwrap()
@@ -149,6 +149,11 @@ mod tests {
             find_web_version(r#"<a href="https://e.example/u"><span>Read it online</span></a>"#)
                 .as_deref(),
             Some("https://e.example/u")
+        );
+        assert_eq!(
+            find_web_version(r#"<a href="https://react.statuscode.com/issues/500">Read on the Web</a>"#)
+                .as_deref(),
+            Some("https://react.statuscode.com/issues/500")
         );
         assert_eq!(
             find_web_version(r#"<a href="https://e.example/unsub">Unsubscribe</a>"#),

@@ -66,6 +66,10 @@ impl MaterialStore {
         self
     }
 
+    pub fn normalizer(&self) -> &dyn Normalizer {
+        self.normalizer.as_ref()
+    }
+
     pub fn dir(&self) -> PathBuf {
         self.root.join("materials")
     }

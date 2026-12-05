@@ -2,7 +2,7 @@ use super::arxiv::arxiv_id_of;
 use super::event_store::EventStore;
 use super::item_store::ItemStore;
 use super::model::ItemRecord;
-use crate::domains::mail::EMAIL_KIND;
+use crate::domains::mail::{heal_email_item, EMAIL_KIND};
 use crate::domains::materials::model::{
     view_label, MaterialMeta, MaterialRecord, MaterialView, OpenUrlResult,
 };
@@ -104,6 +104,8 @@ async fn materialize_feed_item(
         return page;
     };
     match store.save_from_feed(FeedMaterialInput {
+        existing_id: None,
+        is_email: false,
         url: item.link.clone(),
         title: item.title.clone(),
         byline: None,
@@ -118,31 +120,53 @@ async fn materialize_feed_item(
 }
 
 /// A newsletter issue is read from the mail itself, never re-fetched: the "view in browser"
-/// page is often tracked, paywalled or missing.
-fn materialize_email_item(
+/// page is often tracked, paywalled or missing. If an earlier ingest stored no reader AST,
+/// re-extract from the archived `.eml.gz` on disk before materializing.
+async fn materialize_email_item(
     item: &ItemRecord,
     items: &ItemStore,
     store: &MaterialStore,
     meta: Option<MaterialMeta>,
 ) -> OpenUrlResult {
-    let Some(content) = items.content(&item.id).ok().flatten() else {
+    let mut current_content = items.content(&item.id).ok().flatten();
+    let mut current_url = item.link.clone();
+    let mut current_meta = meta;
+
+    let needs_heal = current_content
+        .as_ref()
+        .map_or(true, |c| c.reader.is_none());
+    if needs_heal {
+        if let Some((healed, link, healed_meta)) =
+            heal_email_item(item, items, store.normalizer()).await
+        {
+            current_content = Some(healed);
+            current_url = link;
+            if healed_meta.is_some() {
+                current_meta = healed_meta;
+            }
+        }
+    }
+
+    let Some(content) = current_content else {
         return OpenUrlResult::failure(
             "ITEM_NOT_FOUND",
             "This newsletter issue has no stored content.",
         );
     };
-    let byline = meta
+    let byline = current_meta
         .as_ref()
         .and_then(|m| m.creators.as_ref())
         .and_then(|c| c.first())
         .map(|c| c.name.clone());
     match store.save_from_feed(FeedMaterialInput {
-        url: item.link.clone(),
+        existing_id: item.material_id.clone(),
+        is_email: true,
+        url: current_url,
         title: item.title.clone(),
         byline,
         published_at: Some(item.published_at.clone()),
         lang: item.signals.lang.clone(),
-        meta,
+        meta: current_meta,
         content,
     }) {
         Ok(mat) => OpenUrlResult::success(mat, false),
@@ -157,7 +181,13 @@ async fn material_of_item(
 ) -> Result<(MaterialRecord, bool), (String, String)> {
     if let Some(ref mid) = item.material_id {
         if let Ok(Some(existing)) = store.get(mid) {
-            return Ok((existing, false));
+            let empty_email = item.source_kind == EMAIL_KIND
+                && existing.reader.is_none()
+                && existing.markdown.as_deref().unwrap_or("").trim().is_empty()
+                && existing.plain.as_deref().unwrap_or("").trim().is_empty();
+            if !empty_email {
+                return Ok((existing, false));
+            }
         }
     }
     let meta = items.meta(&item.id).ok().flatten();
@@ -172,7 +202,7 @@ async fn material_of_item(
         let content = items.content(&item.id).ok().flatten();
         store.materialize_podcast_item(item, content, meta).await
     } else if item.source_kind == EMAIL_KIND {
-        materialize_email_item(item, items, store, meta)
+        materialize_email_item(item, items, store, meta).await
     } else {
         materialize_feed_item(item, items, store, meta).await
     };

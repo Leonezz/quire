@@ -3,11 +3,14 @@ use crate::app::{run_import_corpus, AppState};
 use base64::Engine;
 use quire_engine::infra::ids::valid_hex_16;
 use quire_engine::infra::net::MAX_BYTES;
+use quire_engine::mail::{heal_email_item, EMAIL_KIND};
 use quire_engine::materials::model::{
     Annotation, CorpusImportResult, DeleteMaterialsResult, LibraryFilter, MaterialRecord,
     MaterialSummary, MaterialViewContent, OpenUrlResult, TagCount,
 };
-use quire_engine::materials::{delete_materials, is_material_view_id, query_library};
+use quire_engine::materials::{
+    delete_materials, is_material_view_id, query_library, FeedMaterialInput,
+};
 use quire_engine::{EngineError, EngineResult};
 use tauri::State;
 
@@ -55,10 +58,46 @@ pub async fn material_get(
     id: String,
 ) -> EngineResult<Option<MaterialRecord>> {
     let cid = bounded_str(&id, 64, "IPC_INVALID_ID")?;
-    state
+    let current = state
         .store
         .get_or_refresh_youtube_placeholder(&cid, state.publisher.as_ref())
-        .await
+        .await?;
+    if let Some(ref rec) = current {
+        let is_empty_body = rec.reader.is_none()
+            && rec.markdown.as_deref().unwrap_or("").trim().is_empty()
+            && rec.plain.as_deref().unwrap_or("").trim().is_empty();
+        if is_empty_body {
+            if let Ok(Some(item)) = state.items.by_material_id(&cid) {
+                if item.source_kind == EMAIL_KIND {
+                    if let Some((healed, link, healed_meta)) =
+                        heal_email_item(&item, &state.items, state.store.normalizer()).await
+                    {
+                        let byline = healed_meta
+                            .as_ref()
+                            .and_then(|m| m.creators.as_ref())
+                            .and_then(|c| c.first())
+                            .map(|c| c.name.clone());
+                        if let Ok(mat) = state.store.save_from_feed(FeedMaterialInput {
+                            existing_id: Some(cid),
+                            is_email: true,
+                            url: link,
+                            title: item.title,
+                            byline,
+                            published_at: Some(item.published_at),
+                            lang: item.signals.lang,
+                            meta: healed_meta,
+                            content: healed,
+                        }) {
+                            state.publisher.library_changed();
+                            state.publisher.sources_changed();
+                            return Ok(Some(mat));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(current)
 }
 
 #[tauri::command]

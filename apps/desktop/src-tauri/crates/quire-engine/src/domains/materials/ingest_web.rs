@@ -46,6 +46,8 @@ static MD_HEADING_TITLE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^#\s+(.+)$").unwrap());
 
 pub struct FeedMaterialInput {
+    pub existing_id: Option<String>,
+    pub is_email: bool,
     pub url: String,
     pub title: String,
     pub byline: Option<String>,
@@ -590,9 +592,13 @@ impl MaterialStore {
 
     pub fn save_from_feed(&self, input: FeedMaterialInput) -> EngineResult<MaterialRecord> {
         let link = Url::parse(&input.url).ok();
-        let known = match &link {
-            Some(u) => self.find_by_url(u)?,
-            None => self.read_stored(&id_for(&input.url))?,
+        let known = if let Some(ref eid) = input.existing_id {
+            self.read_stored(eid)?
+        } else {
+            match &link {
+                Some(u) => self.find_by_url(u)?,
+                None => self.read_stored(&id_for(&input.url))?,
+            }
         };
         if let Some(ref k) = known {
             if !is_unreadable_page(k) {
@@ -601,11 +607,15 @@ impl MaterialStore {
                 return self.decorate(&saved);
             }
         }
-        let id = known.as_ref().map(|k| k.id.clone()).unwrap_or_else(|| {
-            link.as_ref()
-                .map(material_id_of)
-                .unwrap_or_else(|| id_for(&input.url))
-        });
+        let id = input
+            .existing_id
+            .clone()
+            .or_else(|| known.as_ref().map(|k| k.id.clone()))
+            .unwrap_or_else(|| {
+                link.as_ref()
+                    .map(material_id_of)
+                    .unwrap_or_else(|| id_for(&input.url))
+            });
         let item_meta = match (
             known.as_ref().and_then(|k| k.item_meta.as_ref()),
             input.meta.as_ref(),
@@ -658,14 +668,18 @@ impl MaterialStore {
             markdown: input.content.markdown,
             plain: input.content.plain,
             time_anchors: None,
-            problems: vec![NormalizationProblem {
-                code: "FEED_CONTENT_FALLBACK".into(),
-                recover_by: "reopen".into(),
-                scope: "capture".into(),
-                severity: "warning".into(),
-                detail: None,
-                path: None,
-            }],
+            problems: if input.is_email {
+                Vec::new()
+            } else {
+                vec![NormalizationProblem {
+                    code: "FEED_CONTENT_FALLBACK".into(),
+                    recover_by: "reopen".into(),
+                    scope: "capture".into(),
+                    severity: "warning".into(),
+                    detail: None,
+                    path: None,
+                }]
+            },
             artifact_source: None,
         };
         rec.extracted = Some(fallback_extracted_for(&rec));

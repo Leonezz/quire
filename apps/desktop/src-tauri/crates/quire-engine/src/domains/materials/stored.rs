@@ -599,8 +599,14 @@ pub fn image_urls_of_record(record: &MaterialRecord) -> Vec<String> {
     reader_image_urls(record.reader.as_ref(), 80).unwrap_or_default()
 }
 
+pub(super) fn has_empty_body(record: &StoredRecord) -> bool {
+    record.reader.is_none()
+        && record.markdown.as_deref().unwrap_or("").trim().is_empty()
+        && record.plain.as_deref().unwrap_or("").trim().is_empty()
+}
+
 pub(super) fn is_unreadable_page(record: &StoredRecord) -> bool {
-    record.quality.safety == "degraded_plaintext"
+    record.quality.safety == "degraded_plaintext" || has_empty_body(record)
 }
 
 pub(super) fn is_feed_copy(record: &StoredRecord) -> bool {

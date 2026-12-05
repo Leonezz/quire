@@ -37,6 +37,8 @@ import {
 } from "./xml";
 
 export { normalizeArticleCapture } from "./article";
+export { normalizeEmail, preprocessEmailHtml } from "./email";
+export type { EmailNormalizeBudget, EmailNormalizeInput, EmailNormalizeResult } from "./email";
 export { normalizePdfCapture } from "./pdf";
 export { createMarkdownRepresentations } from "./representations";
 export type {
