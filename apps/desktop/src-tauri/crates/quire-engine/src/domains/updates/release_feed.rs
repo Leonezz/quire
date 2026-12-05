@@ -247,9 +247,123 @@ pub fn installer_asset(platform: &str, arch: &str, version: &str) -> Option<Stri
     }
 }
 
+pub fn zip_asset(platform: &str, arch: &str, version: &str) -> Option<String> {
+    if platform == "darwin" && (arch == "arm64" || arch == "x64") {
+        Some(format!("Quire-{version}-{arch}.zip"))
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MacManifestEntry {
+    pub sha512: String,
+    pub size: Option<u64>,
+}
+
+fn unquote_yaml(s: &str) -> &str {
+    let trimmed = s.trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+    {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        trimmed
+    }
+}
+
+/// Parses an entry for `file_name` from electron-builder-style `latest-mac.yml`.
+pub fn parse_mac_manifest_entry(yml: &str, file_name: &str) -> Option<MacManifestEntry> {
+    let mut in_files = false;
+    let mut cur_url: Option<String> = None;
+    let mut cur_sha512: Option<String> = None;
+    let mut cur_size: Option<u64> = None;
+
+    let flush = |url: &Option<String>, sha: &Option<String>, size: &Option<u64>| {
+        if url.as_deref() == Some(file_name) {
+            sha.as_ref().filter(|s| !s.is_empty()).map(|s| MacManifestEntry {
+                sha512: s.clone(),
+                size: *size,
+            })
+        } else {
+            None
+        }
+    };
+
+    for raw_line in yml.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = raw_line.len() - raw_line.trim_start().len();
+        if indent == 0 {
+            if let Some(found) = flush(&cur_url, &cur_sha512, &cur_size) {
+                return Some(found);
+            }
+            cur_url = None;
+            cur_sha512 = None;
+            cur_size = None;
+            in_files = trimmed == "files:";
+            continue;
+        }
+        if !in_files {
+            continue;
+        }
+        let kv = if let Some(rest) = trimmed.strip_prefix("- ") {
+            if let Some(found) = flush(&cur_url, &cur_sha512, &cur_size) {
+                return Some(found);
+            }
+            cur_url = None;
+            cur_sha512 = None;
+            cur_size = None;
+            rest.trim()
+        } else {
+            trimmed
+        };
+        if let Some((key, val)) = kv.split_once(':') {
+            let val = unquote_yaml(val);
+            match key.trim() {
+                "url" => cur_url = Some(val.to_string()),
+                "sha512" => cur_sha512 = Some(val.to_string()),
+                "size" => cur_size = val.parse::<u64>().ok(),
+                _ => {}
+            }
+        }
+    }
+
+    flush(&cur_url, &cur_sha512, &cur_size)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_latest_mac_yml_entries() {
+        let yml = r#"
+version: 0.2.0-alpha.5
+files:
+  - url: Quire-0.2.0-alpha.5-x64.zip
+    sha512: abc123==
+    size: 11111
+  - url: "Quire-0.2.0-alpha.5-arm64.zip"
+    sha512: 'xyz789=='
+    size: 22222
+path: Quire-0.2.0-alpha.5-x64.zip
+sha512: abc123==
+releaseDate: "2026-12-05T00:00:00.000Z"
+"#;
+        let arm = parse_mac_manifest_entry(yml, "Quire-0.2.0-alpha.5-arm64.zip").unwrap();
+        assert_eq!(arm.sha512, "xyz789==");
+        assert_eq!(arm.size, Some(22222));
+
+        let x64 = parse_mac_manifest_entry(yml, "Quire-0.2.0-alpha.5-x64.zip").unwrap();
+        assert_eq!(x64.sha512, "abc123==");
+        assert_eq!(x64.size, Some(11111));
+
+        assert!(parse_mac_manifest_entry(yml, "Quire-0.2.0-alpha.5-arm64.dmg").is_none());
+    }
 
     #[test]
     fn compares_prerelease_semver_and_parses_atom_feed() {
