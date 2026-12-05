@@ -1,0 +1,1 @@
+Read a material's text as Markdown (an artifact as its source: Markdown, code, HTML, React, Mermaid or SVG), {{page_chars}} characters per call. {{paging_rule}} Read before you summarise, verify or quote. {{cite_rule}}

@@ -114,7 +114,6 @@ end run"#;
             .arg(title)
             .arg(message)
             .status();
-        return;
     }
     #[cfg(not(target_os = "macos"))]
     eprintln!("{title}: {message}");

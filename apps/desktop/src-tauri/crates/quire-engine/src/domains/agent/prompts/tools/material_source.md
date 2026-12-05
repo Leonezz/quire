@@ -1,0 +1,1 @@
+The captured raw page of a material as readable text with its structure (blank lines between blocks, # headings, - list items, fenced code, [text](href) links), {{page_chars}} characters per call, navigation and chrome included. Use it for a rebuild when the extracted text is broken. {{paging_rule}} Only materials fetched with capture on have it.

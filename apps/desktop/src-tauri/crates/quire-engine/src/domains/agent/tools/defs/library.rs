@@ -1,4 +1,3 @@
-use super::CITE_RULE;
 use crate::domains::agent::tools::context::{bib_fields, quote_of, JsonMap, TurnExecutionContext};
 use crate::domains::agent::tools::registry::{AgentTool, ReadGuard, ToolExecError, ToolOutput};
 use crate::domains::agent::tools::types::{BoundedText, BoundedUsize, NonEmptyText};
@@ -7,7 +6,6 @@ use crate::domains::materials::{image_urls_of_record, search_hits};
 use crate::ports::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
-use std::borrow::Cow;
 
 // ─── library_search ──────────────────────────────────────────────────────────
 
@@ -21,14 +19,9 @@ pub struct LibrarySearchTool;
 
 impl AgentTool for LibrarySearchTool {
     const NAME: &'static str = "library_search";
+    const PROMPT: &'static str = include_str!("../../prompts/tools/library_search.md");
     const READ_GUARD: ReadGuard = ReadGuard::ExactArgs;
     type Args = LibrarySearchArgs;
-
-    fn description() -> Cow<'static, str> {
-        Cow::Owned(format!(
-            "Find materials (title, byline, tags or body text) and inbox items (title, source) containing every word of the query; at most 8 words are used. Use it before claiming the library has or lacks something, and to find ids for material_read. Returns up to 20 hits with id, kind (material or item), title, subtitle, and for materials their materialKind, creators, publication, date, doi and arxivId when known. {CITE_RULE}"
-        ))
-    }
 
     fn execute<'a>(
         ctx: &'a TurnExecutionContext,
@@ -88,14 +81,9 @@ pub struct LibraryRecentTool;
 
 impl AgentTool for LibraryRecentTool {
     const NAME: &'static str = "library_recent";
+    const PROMPT: &'static str = include_str!("../../prompts/tools/library_recent.md");
     const READ_GUARD: ReadGuard = ReadGuard::ExactArgs;
     type Args = LibraryRecentArgs;
-
-    fn description() -> Cow<'static, str> {
-        Cow::Borrowed(
-            "The newest materials in the library (id, title, kind, creators, publication, date, doi, arxivId, byline, publishedAt, url, readingMinutes, origin). Use it to see what the reader has been reading, or when a question is about the library as a whole.",
-        )
-    }
 
     fn execute<'a>(
         ctx: &'a TurnExecutionContext,
@@ -155,14 +143,9 @@ pub struct InboxListTool;
 
 impl AgentTool for InboxListTool {
     const NAME: &'static str = "inbox_list";
+    const PROMPT: &'static str = include_str!("../../prompts/tools/inbox_list.md");
     const READ_GUARD: ReadGuard = ReadGuard::ExactArgs;
     type Args = InboxListArgs;
-
-    fn description() -> Cow<'static, str> {
-        Cow::Borrowed(
-            "Undecided items from the reader's subscriptions (id, title, sourceTitle, gist, link, publishedAt): what arrived but has not been read, queued or dismissed. Use it for triage questions; read a full item by importing its link with library_import.",
-        )
-    }
 
     fn execute<'a>(
         ctx: &'a TurnExecutionContext,
@@ -212,13 +195,8 @@ pub struct LibraryImportTool;
 
 impl AgentTool for LibraryImportTool {
     const NAME: &'static str = "library_import";
+    const PROMPT: &'static str = include_str!("../../prompts/tools/library_import.md");
     type Args = LibraryImportArgs;
-
-    fn description() -> Cow<'static, str> {
-        Cow::Borrowed(
-            "Fetch a public http(s) page and add it to the library as a material, returning its id, title and readingMinutes. A page already in the library is not fetched again: it comes back as stored, with existing: true. Use it only when the reader asked for an outside page or an inbox item's full text; then read it with material_read, and cite the new material as [id] after its title.",
-        )
-    }
 
     fn execute<'a>(
         ctx: &'a TurnExecutionContext,

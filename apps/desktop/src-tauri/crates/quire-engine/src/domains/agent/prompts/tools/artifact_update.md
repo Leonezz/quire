@@ -1,0 +1,1 @@
+Edit an artifact you or an earlier turn wrote, without writing it again: replace one exact passage of its source (old_str, which must occur exactly once; copy it from material_read, whitespace included) with new_str. Returns { id, title, type, version }.

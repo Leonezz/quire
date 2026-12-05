@@ -1,5 +1,3 @@
-use super::PAGING_RULE;
-use crate::domains::agent::prompts::PAGE_CHARS;
 use crate::domains::agent::tools::context::{page_slice, quote_of, JsonMap, TurnExecutionContext};
 use crate::domains::agent::tools::registry::{AgentTool, ReadGuard, ToolExecError, ToolOutput};
 use crate::domains::agent::tools::types::{MaterialId, NonEmptyText, Offset};
@@ -8,7 +6,6 @@ use crate::infra::time::format_clock;
 use crate::ports::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
-use std::borrow::Cow;
 
 // ─── transcript_read_raw ─────────────────────────────────────────────────────
 
@@ -24,14 +21,9 @@ pub struct TranscriptReadRawTool;
 
 impl AgentTool for TranscriptReadRawTool {
     const NAME: &'static str = "transcript_read_raw";
+    const PROMPT: &'static str = include_str!("../../prompts/tools/transcript_read_raw.md");
     const READ_GUARD: ReadGuard = ReadGuard::PagedArgs;
     type Args = TranscriptReadRawArgs;
-
-    fn description() -> Cow<'static, str> {
-        Cow::Owned(format!(
-            "Read the raw unrefined timed cues (`[MM:SS] text`) of a podcast or video material, {PAGE_CHARS} characters per call. {PAGING_RULE} Use this before calling transcript_save_refined."
-        ))
-    }
 
     fn execute<'a>(
         ctx: &'a TurnExecutionContext,
@@ -122,13 +114,8 @@ pub struct TranscriptSaveRefinedTool;
 
 impl AgentTool for TranscriptSaveRefinedTool {
     const NAME: &'static str = "transcript_save_refined";
+    const PROMPT: &'static str = include_str!("../../prompts/tools/transcript_save_refined.md");
     type Args = TranscriptSaveRefinedArgs;
-
-    fn description() -> Cow<'static, str> {
-        Cow::Borrowed(
-            "Save a refined, punctuated, speaker-attributed, semantically paragraphed transcript back onto a podcast or video material while preserving its raw cues, timestamps, and highlight anchors. Every paragraph and speaker turn must begin on its own line with a monotonic `[MM:SS]` (or `[H:MM:SS]`) timestamp and optional `**Speaker**: ` label, `## Heading` lines mark topic sections, and total word count must stay within 70%–125% of the raw cues (never summarise).",
-        )
-    }
 
     fn execute<'a>(
         ctx: &'a TurnExecutionContext,

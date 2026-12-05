@@ -2,10 +2,10 @@ use super::context::TurnExecutionContext;
 use super::types::generate_tool_input_schema;
 use crate::domains::agent::codex::{DynamicTool, ToolProgress};
 use crate::domains::agent::model::AgentToolRow;
+use crate::domains::agent::prompts::render_shared_prompt;
 use crate::ports::BoxFuture;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::marker::PhantomData;
 
@@ -82,10 +82,9 @@ impl ToolExecError {
 /// Declarative contract for a strongly-typed agent tool.
 pub trait AgentTool: Send + Sync + 'static {
     const NAME: &'static str;
+    const PROMPT: &'static str;
     const READ_GUARD: ReadGuard = ReadGuard::None;
     type Args: DeserializeOwned + JsonSchema + Send + 'static;
-
-    fn description() -> Cow<'static, str>;
 
     fn execute<'a>(
         ctx: &'a TurnExecutionContext,
@@ -126,7 +125,7 @@ impl<T: AgentTool> ErasedTool for TypedToolAdapter<T> {
     fn definition(&self) -> DynamicTool {
         DynamicTool {
             name: T::NAME.into(),
-            description: T::description().into_owned(),
+            description: render_shared_prompt(T::PROMPT),
             input_schema: generate_tool_input_schema::<T::Args>(),
         }
     }

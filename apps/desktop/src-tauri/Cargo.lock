@@ -2932,6 +2932,26 @@ dependencies = [
 name = "quire-desktop"
 version = "0.2.0-alpha.3"
 dependencies = [
+ "base64 0.22.1",
+ "futures-util",
+ "quire-engine",
+ "regex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-deep-link",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "quire-engine"
+version = "0.2.0-alpha.3"
+dependencies = [
  "aes-gcm",
  "base64 0.22.1",
  "chrono",
@@ -2948,10 +2968,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "tauri",
- "tauri-build",
- "tauri-plugin-deep-link",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",

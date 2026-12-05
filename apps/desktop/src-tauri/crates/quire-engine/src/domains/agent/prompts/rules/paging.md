@@ -1,0 +1,1 @@
+The result is JSON text: in code, JSON.parse it before reading its fields. Start at offset 0 and pass each result's nextOffset as the next offset; stop when nextOffset is null. A page is answered at most twice per turn, so keep what you read.

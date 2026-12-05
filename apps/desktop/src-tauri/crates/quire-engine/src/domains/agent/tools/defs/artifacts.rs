@@ -1,4 +1,3 @@
-use super::{artifact_rules, CITE_RULE};
 use crate::domains::agent::tools::context::{artifact_tool_value, quote_of, TurnExecutionContext};
 use crate::domains::agent::tools::registry::{AgentTool, ToolExecError, ToolOutput};
 use crate::domains::agent::tools::types::{
@@ -8,7 +7,6 @@ use crate::domains::materials::{SaveArtifactInput, UpdateArtifactChange, MAX_ART
 use crate::ports::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
-use std::borrow::Cow;
 
 // ─── artifact_write ──────────────────────────────────────────────────────────
 
@@ -29,14 +27,8 @@ pub struct ArtifactWriteTool;
 
 impl AgentTool for ArtifactWriteTool {
     const NAME: &'static str = "artifact_write";
+    const PROMPT: &'static str = include_str!("../../prompts/tools/artifact_write.md");
     type Args = ArtifactWriteArgs;
-
-    fn description() -> Cow<'static, str> {
-        let rules = artifact_rules();
-        Cow::Owned(format!(
-            "Save a document you made into the library as an artifact the reader can open, keep and cite. `type` says what it is: \"markdown\" (the default), \"code\", \"html\", \"react\", \"mermaid\", or \"svg\". {rules} `sources` must list the id of every material you drew on; only ids you retrieved in this turn or the material the conversation is about are accepted. Returns {{ id, title, type, version }} and optional `review` notes; cite it as [id] after a one-line summary. {CITE_RULE}"
-        ))
-    }
 
     fn execute<'a>(
         ctx: &'a TurnExecutionContext,
@@ -82,13 +74,8 @@ pub struct ArtifactUpdateTool;
 
 impl AgentTool for ArtifactUpdateTool {
     const NAME: &'static str = "artifact_update";
+    const PROMPT: &'static str = include_str!("../../prompts/tools/artifact_update.md");
     type Args = ArtifactUpdateArgs;
-
-    fn description() -> Cow<'static, str> {
-        Cow::Borrowed(
-            "Edit an artifact you or an earlier turn wrote, without writing it again: replace one exact passage of its source (old_str, which must occur exactly once; copy it from material_read, whitespace included) with new_str. Returns { id, title, type, version }.",
-        )
-    }
 
     fn execute<'a>(
         ctx: &'a TurnExecutionContext,
@@ -141,14 +128,8 @@ pub struct ArtifactRewriteTool;
 
 impl AgentTool for ArtifactRewriteTool {
     const NAME: &'static str = "artifact_rewrite";
+    const PROMPT: &'static str = include_str!("../../prompts/tools/artifact_rewrite.md");
     type Args = ArtifactRewriteArgs;
-
-    fn description() -> Cow<'static, str> {
-        let rules = artifact_rules();
-        Cow::Owned(format!(
-            "Replace the whole source of an artifact (same type) when most of it changes; for smaller changes use artifact_update. {rules} Returns {{ id, title, type, version }}."
-        ))
-    }
 
     fn execute<'a>(
         ctx: &'a TurnExecutionContext,

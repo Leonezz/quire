@@ -1,3 +1,4 @@
+use crate::domains::agent::prompts::MATERIAL_ID_DESCRIPTION;
 use crate::infra::ids::valid_hex_16;
 use schemars::gen::{SchemaGenerator, SchemaSettings};
 use schemars::schema::{
@@ -77,10 +78,7 @@ impl JsonSchema for MaterialId {
             pattern: Some("^[a-f0-9]{16}$".into()),
             ..Default::default()
         }));
-        obj.metadata().description = Some(
-            "A material id, 16 hex characters, as returned by library_search, library_recent or the conversation."
-                .into(),
-        );
+        obj.metadata().description = Some(MATERIAL_ID_DESCRIPTION.trim().into());
         Schema::Object(obj)
     }
 }

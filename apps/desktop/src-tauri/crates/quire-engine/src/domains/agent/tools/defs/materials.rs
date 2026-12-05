@@ -1,5 +1,3 @@
-use super::{CITE_RULE, PAGING_RULE};
-use crate::domains::agent::prompts::PAGE_CHARS;
 use crate::domains::agent::tools::context::{
     bib_fields, page_slice, quote_of, JsonMap, TurnExecutionContext,
 };
@@ -8,7 +6,6 @@ use crate::domains::agent::tools::types::{MaterialId, Offset};
 use crate::ports::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
-use std::borrow::Cow;
 
 // ─── material_read ───────────────────────────────────────────────────────────
 
@@ -24,14 +21,9 @@ pub struct MaterialReadTool;
 
 impl AgentTool for MaterialReadTool {
     const NAME: &'static str = "material_read";
+    const PROMPT: &'static str = include_str!("../../prompts/tools/material_read.md");
     const READ_GUARD: ReadGuard = ReadGuard::PagedArgs;
     type Args = MaterialReadArgs;
-
-    fn description() -> Cow<'static, str> {
-        Cow::Owned(format!(
-            "Read a material's text as Markdown (an artifact as its source: Markdown, code, HTML, React, Mermaid or SVG), {PAGE_CHARS} characters per call. {PAGING_RULE} Read before you summarise, verify or quote. {CITE_RULE}"
-        ))
-    }
 
     fn execute<'a>(
         ctx: &'a TurnExecutionContext,
@@ -96,14 +88,9 @@ pub struct MaterialSourceTool;
 
 impl AgentTool for MaterialSourceTool {
     const NAME: &'static str = "material_source";
+    const PROMPT: &'static str = include_str!("../../prompts/tools/material_source.md");
     const READ_GUARD: ReadGuard = ReadGuard::PagedArgs;
     type Args = MaterialSourceArgs;
-
-    fn description() -> Cow<'static, str> {
-        Cow::Owned(format!(
-            "The captured raw page of a material as readable text with its structure (blank lines between blocks, # headings, - list items, fenced code, [text](href) links), {PAGE_CHARS} characters per call, navigation and chrome included. Use it for a rebuild when the extracted text is broken. {PAGING_RULE} Only materials fetched with capture on have it."
-        ))
-    }
 
     fn execute<'a>(
         ctx: &'a TurnExecutionContext,
@@ -173,14 +160,9 @@ pub struct MaterialAnnotationsTool;
 
 impl AgentTool for MaterialAnnotationsTool {
     const NAME: &'static str = "material_annotations";
+    const PROMPT: &'static str = include_str!("../../prompts/tools/material_annotations.md");
     const READ_GUARD: ReadGuard = ReadGuard::ExactArgs;
     type Args = MaterialAnnotationsArgs;
-
-    fn description() -> Cow<'static, str> {
-        Cow::Borrowed(
-            "The reader's own highlights and notes on a material (quote, note, kind, color, createdAt). Use it to learn what the reader marked as important or asked about before answering about the material.",
-        )
-    }
 
     fn execute<'a>(
         ctx: &'a TurnExecutionContext,
