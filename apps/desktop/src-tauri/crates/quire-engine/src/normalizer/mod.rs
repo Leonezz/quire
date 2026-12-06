@@ -25,6 +25,59 @@ pub trait Normalizer: Send + Sync {
         item: Option<&'a MaterialMeta>,
     ) -> BoxFuture<'a, EngineResult<NormalizedHtml>>;
 
+    fn normalize_html_with_recipes<'a>(
+        &'a self,
+        bytes: &'a [u8],
+        media_type: &'a str,
+        final_url: &'a str,
+        origin: &'a str,
+        fetched_at: &'a str,
+        item: Option<&'a MaterialMeta>,
+        _learned_recipes: &'a [serde_json::Value],
+    ) -> BoxFuture<'a, EngineResult<NormalizedHtml>> {
+        self.normalize_html(bytes, media_type, final_url, origin, fetched_at, item)
+    }
+
+    fn inspect_capture<'a>(
+        &'a self,
+        _bytes: &'a [u8],
+        _url: &'a str,
+    ) -> BoxFuture<'a, EngineResult<serde_json::Value>> {
+        Box::pin(async move {
+            Err(EngineError::unavailable(
+                "inspect_capture not implemented on mock normalizer.",
+            ))
+        })
+    }
+
+    fn test_extraction_spec<'a>(
+        &'a self,
+        _bytes: &'a [u8],
+        _url: &'a str,
+        _media_type: &'a str,
+        _spec: &'a serde_json::Value,
+    ) -> BoxFuture<'a, EngineResult<serde_json::Value>> {
+        Box::pin(async move {
+            Err(EngineError::unavailable(
+                "test_extraction_spec not implemented on mock normalizer.",
+            ))
+        })
+    }
+
+    fn apply_extraction_spec<'a>(
+        &'a self,
+        _bytes: &'a [u8],
+        _url: &'a str,
+        _media_type: &'a str,
+        _spec: &'a serde_json::Value,
+    ) -> BoxFuture<'a, EngineResult<AppliedAgentExtraction>> {
+        Box::pin(async move {
+            Err(EngineError::unavailable(
+                "apply_extraction_spec not implemented on mock normalizer.",
+            ))
+        })
+    }
+
     fn extract_meta<'a>(&'a self, input: ExtractMetaInput) -> BoxFuture<'a, EngineResult<ExtractedPageMeta>>;
 
     fn normalize_markdown<'a>(
@@ -225,6 +278,19 @@ impl Normalizer for RpcNormalizerBridge {
         fetched_at: &'a str,
         item: Option<&'a MaterialMeta>,
     ) -> BoxFuture<'a, EngineResult<NormalizedHtml>> {
+        self.normalize_html_with_recipes(bytes, media_type, final_url, origin, fetched_at, item, &[])
+    }
+
+    fn normalize_html_with_recipes<'a>(
+        &'a self,
+        bytes: &'a [u8],
+        media_type: &'a str,
+        final_url: &'a str,
+        origin: &'a str,
+        fetched_at: &'a str,
+        item: Option<&'a MaterialMeta>,
+        learned_recipes: &'a [serde_json::Value],
+    ) -> BoxFuture<'a, EngineResult<NormalizedHtml>> {
         let payload = serde_json::json!({
             "bytesBase64": base64::engine::general_purpose::STANDARD.encode(bytes),
             "mediaType": media_type,
@@ -232,8 +298,53 @@ impl Normalizer for RpcNormalizerBridge {
             "origin": origin,
             "fetchedAt": fetched_at,
             "item": item,
+            "learnedRecipes": learned_recipes,
         });
         Box::pin(async move { self.call("normalizeHtml", payload, 45).await })
+    }
+
+    fn inspect_capture<'a>(
+        &'a self,
+        bytes: &'a [u8],
+        url: &'a str,
+    ) -> BoxFuture<'a, EngineResult<serde_json::Value>> {
+        let payload = serde_json::json!({
+            "bytesBase64": base64::engine::general_purpose::STANDARD.encode(bytes),
+            "url": url,
+        });
+        Box::pin(async move { self.call("inspectCapture", payload, 30).await })
+    }
+
+    fn test_extraction_spec<'a>(
+        &'a self,
+        bytes: &'a [u8],
+        url: &'a str,
+        media_type: &'a str,
+        spec: &'a serde_json::Value,
+    ) -> BoxFuture<'a, EngineResult<serde_json::Value>> {
+        let payload = serde_json::json!({
+            "bytesBase64": base64::engine::general_purpose::STANDARD.encode(bytes),
+            "url": url,
+            "mediaType": media_type,
+            "spec": spec,
+        });
+        Box::pin(async move { self.call("testExtractionSpec", payload, 30).await })
+    }
+
+    fn apply_extraction_spec<'a>(
+        &'a self,
+        bytes: &'a [u8],
+        url: &'a str,
+        media_type: &'a str,
+        spec: &'a serde_json::Value,
+    ) -> BoxFuture<'a, EngineResult<AppliedAgentExtraction>> {
+        let payload = serde_json::json!({
+            "bytesBase64": base64::engine::general_purpose::STANDARD.encode(bytes),
+            "url": url,
+            "mediaType": media_type,
+            "spec": spec,
+        });
+        Box::pin(async move { self.call("applyExtractionSpec", payload, 35).await })
     }
 
     fn extract_meta<'a>(&'a self, input: ExtractMetaInput) -> BoxFuture<'a, EngineResult<ExtractedPageMeta>> {

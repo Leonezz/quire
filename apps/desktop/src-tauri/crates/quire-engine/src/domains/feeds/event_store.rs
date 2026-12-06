@@ -3,13 +3,23 @@ use super::model::{ReadingEvent, ReadingStats};
 use crate::domains::media::MediaCache;
 use crate::domains::settings::SettingsStore;
 use crate::error::{EngineError, EngineResult};
+use crate::infra::db::schema::reading_events;
 use crate::infra::db::Db;
 use crate::infra::ids::{random_hex_16, valid_hex_16};
 use crate::infra::time::now_iso;
 use crate::ports::EventPublisher;
 use chrono::{Datelike, Duration, Local, TimeZone, Utc};
-use rusqlite::params;
+use diesel::prelude::*;
 use std::sync::Arc;
+
+#[derive(Insertable)]
+#[diesel(table_name = reading_events)]
+struct NewReadingEvent<'a> {
+    id: &'a str,
+    kind: &'a str,
+    ref_: &'a str,
+    at: &'a str,
+}
 
 #[derive(Clone)]
 pub struct EventStore {
@@ -35,10 +45,15 @@ impl EventStore {
             at: now_iso(),
         };
         self.db.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO reading_events (id, kind, ref, at) VALUES (?1, ?2, ?3, ?4)",
-                params![event.id, event.kind, event.r#ref, event.at],
-            )?;
+            let row = NewReadingEvent {
+                id: &event.id,
+                kind: &event.kind,
+                ref_: &event.r#ref,
+                at: &event.at,
+            };
+            diesel::insert_into(reading_events::table)
+                .values(&row)
+                .execute(conn)?;
             Ok(event)
         })
     }
@@ -72,7 +87,14 @@ impl EventStore {
     pub fn stats(&self) -> EngineResult<ReadingStats> {
         let local_now = Local::now();
         let today_midnight = Local
-            .with_ymd_and_hms(local_now.year(), local_now.month(), local_now.day(), 0, 0, 0)
+            .with_ymd_and_hms(
+                local_now.year(),
+                local_now.month(),
+                local_now.day(),
+                0,
+                0,
+                0,
+            )
             .earliest()
             .unwrap_or(local_now);
         let offset_days = today_midnight.weekday().num_days_from_monday() as i64;
@@ -85,13 +107,15 @@ impl EventStore {
         let nws_iso = next_week_start.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
 
         self.db.with_conn(|conn| {
-            let between = |kind: &str, from: &str, to: &str| -> EngineResult<u32> {
-                let n: i64 = conn.query_row(
-                    "SELECT COUNT(DISTINCT ref) FROM reading_events WHERE kind = ?1 AND at >= ?2 AND at < ?3",
-                    params![kind, from, to],
-                    |r| r.get(0),
-                )?;
-                Ok(n.max(0) as u32)
+            let mut between = |kind: &str, from: &str, to: &str| -> EngineResult<u32> {
+                let refs: Vec<String> = reading_events::table
+                    .filter(reading_events::kind.eq(kind))
+                    .filter(reading_events::at.ge(from))
+                    .filter(reading_events::at.lt(to))
+                    .select(reading_events::ref_)
+                    .distinct()
+                    .load(conn)?;
+                Ok(refs.len() as u32)
             };
             Ok(ReadingStats {
                 week_start: ws_iso.clone(),

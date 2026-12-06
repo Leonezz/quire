@@ -12,7 +12,7 @@ import type { ItemSignals, MaterialMeta } from "../../shared/contracts";
 
 /** Full content a feed entry carried, kept on the item so Read can fall back to it when the page cannot be fetched. */
 export interface ItemContent {
-  reader?: { schema: "reader.document.v1" | "reader.document.v2"; payload: string };
+  reader?: { schema: "reader.document.v2"; payload: string };
   markdown?: string;
   plain?: string;
 }
@@ -142,8 +142,8 @@ export function signalsOf(content: ItemContent, lang: string | undefined, media?
 
 function contentOf(entry: NormalizedFeedEntry): ItemContent {
   const by = (schema: string) => entry.materialization.representations.find((r) => r.schema === schema)?.content;
-  const v2 = by("reader.document.v2"); const v1 = by("reader.document.v1");
-  const reader = v2 ? { schema: "reader.document.v2" as const, payload: v2 } : v1 ? { schema: "reader.document.v1" as const, payload: v1 } : undefined;
+  const v2 = by("reader.document.v2");
+  const reader = v2 ? { schema: "reader.document.v2" as const, payload: v2 } : undefined;
   const markdown = by("agent.gfm.v1"); const plain = by("selection.text.v1");
   return { ...(reader ? { reader } : {}), ...(markdown ? { markdown } : {}), ...(plain ? { plain } : {}) };
 }

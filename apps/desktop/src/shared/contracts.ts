@@ -133,6 +133,22 @@ export interface MediaInfo {
   chapters?: NormalizedMediaChapter[];
 }
 
+export type ExtractionOrigin =
+  | "platform_adapter"
+  | "learned_recipe"
+  | "agent_recipe"
+  | "agent_blocks"
+  | "agent_payload"
+  | "agent_markdown"
+  | "generic_fallback";
+
+export interface ExtractionInfo {
+  origin: ExtractionOrigin;
+  key?: string;
+  updatedAt?: string;
+  hasPrevious?: boolean;
+}
+
 export interface MaterialSummary {
   id: string;
   url: string;
@@ -157,6 +173,8 @@ export interface MaterialSummary {
   rebuiltAs?: string;
   /** Agent artifacts only: what kind of document it is and which revision is current. Absent on artifacts written before types (Markdown, version 1). */
   artifact?: ArtifactInfo;
+  /** Provenance of the deterministic or agent-extracted Single IR view. */
+  extraction?: ExtractionInfo;
 }
 
 /**
@@ -211,8 +229,8 @@ export interface MaterialRecord extends MaterialSummary {
   primaryView: MaterialViewId;
   lang?: string;
   dir?: "ltr" | "rtl";
-  /** Reader representation: schema id and JSON payload (v2 preferred, v1 otherwise). */
-  reader?: { schema: "reader.document.v1" | "reader.document.v2"; payload: string };
+  /** Reader representation: schema id (`reader.document.v2`) and JSON payload. */
+  reader?: { schema: "reader.document.v2"; payload: string };
   /** GitHub-flavoured Markdown for the agent and as the reader fallback. */
   markdown?: string;
   /** Plain text when nothing richer could be produced. */
@@ -847,6 +865,8 @@ export interface ReadApiViews {
   restoreArtifactVersion: (id: string, version: number) => Promise<MaterialRecord>;
   /** Makes a ready view the one the reader opens first. */
   setPrimaryView: (id: string, view: MaterialViewId) => Promise<MaterialRecord>;
+  /** Restores a material's pre-agent extraction from `<id>.prev.json`. */
+  revertMaterialExtraction: (id: string) => Promise<MaterialRecord>;
 }
 
 // ---------------------------------------------------------------------------

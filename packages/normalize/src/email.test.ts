@@ -99,9 +99,10 @@ describe("normalizeEmail", () => {
 
     expect(res.lang).toBe("en");
     const v2 = res.materialization.representations.find((r) => r.schema === "reader.document.v2");
+    const agent = res.materialization.representations.find((r) => r.schema === "agent.gfm.v1");
     const plain = res.materialization.representations.find((r) => r.schema === "selection.text.v1");
     expect(v2).toBeDefined();
-    expect(plain!.content).toContain("Welcome to The Embedded Rustacean!");
+    expect(agent!.content).toContain("# Welcome to The Embedded Rustacean!");
     expect(plain!.content).toContain("Weekly embedded Rust news");
   });
 

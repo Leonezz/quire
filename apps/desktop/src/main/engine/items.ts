@@ -104,8 +104,8 @@ export class ItemStore {
     const row = this.db.prepare("SELECT content_reader_schema, content_reader, content_markdown, content_plain FROM items WHERE id = ?").get(id) as Row | undefined;
     if (!row) return undefined;
     const schema = row.content_reader_schema;
-    const reader = (schema === "reader.document.v1" || schema === "reader.document.v2") && typeof row.content_reader === "string"
-      ? { schema: schema as "reader.document.v1" | "reader.document.v2", payload: row.content_reader } : undefined;
+    const reader = schema === "reader.document.v2" && typeof row.content_reader === "string"
+      ? { schema: "reader.document.v2" as const, payload: row.content_reader } : undefined;
     const content: ItemContent = {
       ...(reader ? { reader } : {}),
       ...(typeof row.content_markdown === "string" ? { markdown: row.content_markdown } : {}),

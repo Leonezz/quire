@@ -1,0 +1,275 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  applyAgentExtractionSpec,
+  inspectCapturedHtml,
+  isSpecificDomainRecipe,
+  testAgentExtractionSpec,
+} from "./agent-extract";
+import { normalizeArticleCapture } from "./article";
+import { normalizeEmail } from "./email";
+import { sha256Identity } from "./representations";
+
+const BUDGET = {
+  maxBytes: 8 * 1024 * 1024,
+  maxDepth: 120,
+  maxNodes: 100_000,
+  maxOutputBytes: 8 * 1024 * 1024,
+};
+
+function encode(html: string): Uint8Array {
+  return new TextEncoder().encode(html);
+}
+
+describe("Agent Extraction Layer (@read/normalize)", () => {
+  it("builds a compact DOM skeleton, block index, and hydration script summary", () => {
+    const nextData = JSON.stringify({
+      props: {
+        pageProps: {
+          post: {
+            bodyHtml: `<p>${"Hydrated client-rendered article paragraph with detailed technical content. ".repeat(8)}</p>`,
+          },
+        },
+      },
+    });
+    const html = `<!doctype html>
+      <html>
+        <head>
+          <title>Speculative Decoding Deep Dive | Indie Lab</title>
+          <meta property="og:title" content="Speculative Decoding Deep Dive" />
+          <meta name="generator" content="Astro v4.12" />
+        </head>
+        <body>
+          <header class="top-nav"><a href="/">Home</a> <a href="/archive">Archive</a></header>
+          <main id="main-shell">
+            <div class="essay-container">
+              <h1>Speculative Decoding Deep Dive</h1>
+              <p>First paragraph introducing memory-bandwidth limits in autoregressive decoding.</p>
+              <p>Second paragraph explaining the draft-and-verify acceptance criterion.</p>
+              <p>Third paragraph showing why exact distribution preservation holds.</p>
+              <p>Fourth paragraph comparing eagle-style draft heads in production.</p>
+              <pre><code class="language-rust">fn accept(p: f32, q: f32) -> f32 { (p / q).min(1.0) }</code></pre>
+            </div>
+            <section id="comments"><p>Reader comment 1</p><p>Reader comment 2</p></section>
+          </main>
+          <script id="__NEXT_DATA__" type="application/json">${nextData}</script>
+        </body>
+      </html>`;
+
+    const inspected = inspectCapturedHtml({
+      bytes: encode(html),
+      url: "https://indielab.example.com/posts/speculative-decoding",
+    });
+
+    expect(inspected.head.ogTitle).toBe("Speculative Decoding Deep Dive");
+    expect(inspected.head.generator).toBe("Astro v4.12");
+    expect(inspected.domSkeleton).toContain("div.essay-container");
+    expect(inspected.domSkeleton).toContain("p×4");
+    expect(inspected.blockCount).toBeGreaterThanOrEqual(7);
+    expect(inspected.scriptPayloads).toHaveLength(1);
+    expect(inspected.scriptPayloads[0]?.id).toBe("__NEXT_DATA__");
+    expect(inspected.scriptPayloads[0]?.richTextPaths[0]?.path).toBe("props.pageProps.post.bodyHtml");
+  });
+
+  it("executes Mode A (SerializableExtractionRecipe) into Single IR and feeds learnedRecipes on subsequent pages", () => {
+    const page1 = `<!doctype html>
+      <html>
+        <head><title>Post 1</title></head>
+        <body>
+          <nav><a href="/">Menu</a></nav>
+          <div class="custom-essay-wrap">
+            <div class="hero-box"><p class="dek">Why custom schedulers beat work-stealing on NUMA.</p></div>
+            <div class="essay-prose">
+              <p>Modern multi-socket servers pay a steep coherence penalty when tasks bounce across sockets.</p>
+              <aside class="key-insight"><span class="box-title">Core Principle</span><p>Pin queues to LLC shards first.</p></aside>
+              <p>In our benchmarks, tail latency dropped by 43% without sacrificing throughput.<span class="inline-fn">Measured on dual EPYC Genoa nodes.</span></p>
+              <div class="author-promo">Buy my systems programming course!</div>
+            </div>
+          </div>
+          <div class="comment-stream">User comments that would normally pollute generic extractors.</div>
+        </body>
+      </html>`;
+
+    const outcome = applyAgentExtractionSpec({
+      bytes: encode(page1),
+      url: "https://systems.example.dev/numa-schedulers",
+      budget: BUDGET,
+      spec: {
+        mode: "recipe",
+        key: "systems-example-dev",
+        rootSelectors: [".custom-essay-wrap .essay-prose"],
+        leadSelectors: {
+          subtitle: [".custom-essay-wrap .dek"],
+        },
+        removeSelectors: [".author-promo"],
+        transforms: [
+          { op: "to_callout", selector: "aside.key-insight", kind: "tip", titleSelector: ".box-title" },
+          { op: "to_footnotes", inlineSelector: "span.inline-fn" },
+        ],
+      },
+    });
+
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.origin).toBe("agent_recipe");
+    expect(outcome.reusableForDomain).toBe(true);
+    expect(outcome.recipeToSave).toBeDefined();
+    expect(outcome.report.counts?.callouts).toBe(1);
+    expect(outcome.report.counts?.footnotes).toBe(1);
+
+    const gfm = outcome.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(gfm).toContain("*Why custom schedulers beat work-stealing on NUMA.*");
+    expect(gfm).toContain("> [!TIP]");
+    expect(gfm).toContain("Measured on dual EPYC Genoa nodes.");
+    expect(gfm).not.toContain("Buy my systems programming course");
+    expect(gfm).not.toContain("User comments");
+
+    // Second article from the same domain uses `learnedRecipes` directly in Tier 1 without Defuddle/Readability!
+    const page2 = `<!doctype html>
+      <html>
+        <head><title>Post 2: io_uring Zero-Copy</title></head>
+        <body>
+          <div class="custom-essay-wrap">
+            <div class="hero-box"><p class="dek">Registered buffers in practice.</p></div>
+            <div class="essay-prose">
+              <p>Zero-copy networking in io_uring eliminates kernel-to-user page copies on high-rate NICs while keeping submission batching predictable.</p>
+              <div class="author-promo">Buy my systems programming course!</div>
+            </div>
+          </div>
+        </body>
+      </html>`;
+    const bytes2 = encode(page2);
+    const tier1 = normalizeArticleCapture({
+      budget: BUDGET,
+      capture: {
+        baseLocator: "https://systems.example.dev/io-uring-zc",
+        bytes: bytes2,
+        contentIdentity: sha256Identity(bytes2),
+        mediaType: "text/html",
+      },
+      learnedRecipes: [outcome.recipeToSave!],
+    });
+    expect(tier1.ok).toBe(true);
+    if (!tier1.ok) return;
+    expect(tier1.article.materialization.provenance.rulesApplied).toContain(
+      "article.learned-recipe.systems-example-dev@1",
+    );
+    const gfm2 = tier1.article.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(gfm2).toContain("*Registered buffers in practice.*");
+    expect(gfm2).not.toContain("Buy my systems programming course");
+  });
+
+  it("rejects bare generic selectors from domain reuse and handles malformed selectors gracefully", () => {
+    expect(isSpecificDomainRecipe({ rootSelectors: ["div"] })).toBe(false);
+    expect(isSpecificDomainRecipe({ rootSelectors: ["body"] })).toBe(false);
+    expect(isSpecificDomainRecipe({ rootSelectors: ["article.post-body"] })).toBe(true);
+
+    const bad = testAgentExtractionSpec({
+      bytes: encode("<html><body><p>Hello world</p></body></html>"),
+      url: "https://example.com/p",
+      budget: BUDGET,
+      spec: { mode: "recipe", rootSelectors: ["div[[invalid"] },
+    });
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toMatch(/Invalid CSS selector/);
+  });
+
+  it("executes Mode B (Indexed Block Selection) on obfuscated CSS-in-JS pages without prose regeneration", () => {
+    const html = `<!doctype html>
+      <html>
+        <head><title>Obfuscated Layout</title></head>
+        <body>
+          <div class="c1"><a href="/login">Sign in</a> · <a href="/pricing">Pricing</a></div>
+          <div class="c1"><h1>Deterministic Simulation Testing</h1></div>
+          <div class="c1"><p>Simulation testing turns distributed race conditions into reproducible seed-driven failures.</p></div>
+          <div class="c1"><p>Sponsored: Try CloudDB free for 30 days!</p></div>
+          <div class="c1"><pre><code>sim.run_with_seed(0x5eed);</code></pre></div>
+          <div class="c1"><p>Every network packet and timer firing is controlled by a single deterministic PRNG.</p></div>
+          <div class="c1"><p>Footer copyright 2026</p></div>
+        </body>
+      </html>`;
+    const bytes = encode(html);
+    const inspected = inspectCapturedHtml({ bytes, url: "https://obfuscated.example.com/dst" });
+    expect(inspected.blocks.map((b) => b.tag)).toEqual(["div", "h1", "p", "p", "pre", "p", "p"]);
+
+    const applied = applyAgentExtractionSpec({
+      bytes,
+      url: "https://obfuscated.example.com/dst",
+      budget: BUDGET,
+      spec: {
+        mode: "blocks",
+        keepRanges: ["B1..B5"],
+        dropBlocks: ["B3"],
+      },
+    });
+    expect(applied.ok).toBe(true);
+    if (!applied.ok) return;
+    expect(applied.origin).toBe("agent_blocks");
+    const gfm = applied.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(gfm).toContain("Simulation testing turns distributed race conditions");
+    expect(gfm).toContain("sim.run_with_seed(0x5eed);");
+    expect(gfm).not.toContain("Sponsored: Try CloudDB");
+    expect(gfm).not.toContain("Footer copyright");
+  });
+
+  it("executes Mode C1 (CSR script payload) and enforces anti-hallucination URL guardrails on Mode C2 (Markdown)", () => {
+    const csrHtml = `<!doctype html>
+      <html>
+        <head><title>CSR Shell</title></head>
+        <body>
+          <div id="app">Loading…</div>
+          <script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+            props: {
+              pageProps: {
+                articleHtml:
+                  "<h2>Zero-Allocation Parsers</h2><p>Borrowing slices directly from the input buffer avoids heap churn across every token.</p>",
+              },
+            },
+          })}</script>
+        </body>
+      </html>`;
+
+    const c1 = applyAgentExtractionSpec({
+      bytes: encode(csrHtml),
+      url: "https://spa.example.com/zero-alloc",
+      budget: BUDGET,
+      spec: {
+        mode: "script_payload",
+        scriptIndex: 0,
+        jsonPath: "props.pageProps.articleHtml",
+        format: "html",
+      },
+    });
+    expect(c1.ok).toBe(true);
+    if (c1.ok) {
+      expect(c1.origin).toBe("agent_payload");
+      const gfm = c1.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+      expect(gfm).toContain("## Zero-Allocation Parsers");
+    }
+
+    // Mode C2 rejects hallucinated URLs not present in the captured HTML
+    const rawHtml = `<html><body><p>${"Real words from a broken <br> dump with a [valid link](https://real.example.com/doc). ".repeat(6)}</p><a href="https://real.example.com/doc">doc</a></body></html>`;
+    const badMd = applyAgentExtractionSpec({
+      bytes: encode(rawHtml),
+      url: "https://broken.example.com/post",
+      budget: BUDGET,
+      spec: {
+        mode: "markdown",
+        markdown: `${"Real words from a broken dump. ".repeat(6)} [hallucinated](https://invented.example.org/fake)`,
+      },
+    });
+    expect(badMd.ok).toBe(false);
+    if (!badMd.ok) {
+      expect(badMd.error).toMatch(/does not appear anywhere in the captured page/);
+    }
+
+    // Email learnedRecipes also execute deterministically
+    const emailRes = normalizeEmail({
+      html: `<html><body><div class="chrome">Top</div><div class="digest-main"><p>Weekly systems roundup with concrete kernel patches, io_uring benchmarks, and scheduler trace analysis across multi-socket servers.</p></div></body></html>`,
+      title: "Systems Roundup",
+      budget: { maxDepth: 100, maxNodes: 50_000, maxOutputBytes: 2_000_000 },
+      learnedRecipes: [{ key: "sys-mail", rootSelectors: [".digest-main"] }],
+    });
+    expect(emailRes.rulesApplied).toContain("email.learned-recipe.sys-mail@1");
+  });
+});

@@ -28,7 +28,7 @@ export type ContentRepresentation = {
   content: string;
   contentIdentity: Sha256Identity;
   purpose: "agent" | "reader" | "selection";
-  schema: "agent.gfm.v1" | "reader.document.v1" | "reader.document.v2" | "selection.text.v1";
+  schema: "agent.gfm.v1" | "reader.document.v2" | "selection.text.v1";
 };
 
 export type ContentNormalizationQuality = {
@@ -136,19 +136,24 @@ export type FeedCaptureInput = {
   };
 };
 
+import type { SerializableExtractionRecipe } from "./agent-extract/types";
+
+export type ArticleCaptureNormalizationBudget = {
+  maxBytes: number;
+  maxDepth: number;
+  maxNodes: number;
+  maxOutputBytes: number;
+};
+
 export type ArticleCaptureInput = {
-  budget: {
-    maxBytes: number;
-    maxDepth: number;
-    maxNodes: number;
-    maxOutputBytes: number;
-  };
+  budget: ArticleCaptureNormalizationBudget;
   capture: {
     baseLocator: string;
     bytes: Uint8Array;
     contentIdentity: Sha256Identity;
     mediaType: string;
   };
+  learnedRecipes?: readonly SerializableExtractionRecipe[];
 };
 
 export type NormalizedArticle = {

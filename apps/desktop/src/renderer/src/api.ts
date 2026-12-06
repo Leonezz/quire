@@ -22,8 +22,8 @@ const samplePdfMaterial = samplePdf as unknown as MaterialRecord;
 // A page the extractor could not read: plain text with a capture, so the rebuild flow has something to rebuild.
 const samplePlainMaterial = samplePlain as unknown as MaterialRecord;
 const samples = [sampleMaterial, samplePdfMaterial, samplePlainMaterial];
-function summaryOf({ id, url, title, byline, publishedAt, fetchedAt, readingMinutes, origin, mediaType, quality, lineage, tags, kind, rebuiltAs, readyViews }: MaterialRecord): MaterialSummary {
-  return { id, url, title, fetchedAt, readingMinutes, origin, mediaType, quality, tags: tags ?? [], kind: kind ?? kindOfRecord({ origin, mediaType, url }), readyViews, ...(byline ? { byline } : {}), ...(publishedAt ? { publishedAt } : {}), ...(lineage ? { lineage } : {}), ...(rebuiltAs ? { rebuiltAs } : {}) };
+function summaryOf({ id, url, title, byline, publishedAt, fetchedAt, readingMinutes, origin, mediaType, quality, lineage, tags, kind, rebuiltAs, extraction, readyViews }: MaterialRecord): MaterialSummary {
+  return { id, url, title, fetchedAt, readingMinutes, origin, mediaType, quality, tags: tags ?? [], kind: kind ?? kindOfRecord({ origin, mediaType, url }), readyViews, ...(byline ? { byline } : {}), ...(publishedAt ? { publishedAt } : {}), ...(lineage ? { lineage } : {}), ...(rebuiltAs ? { rebuiltAs } : {}), ...(extraction ? { extraction } : {}) };
 }
 const unavailable: OpenUrlResult = { ok: false, code: "PREVIEW_MODE", message: "The engine is not available in the browser preview. Run the desktop app to add material." };
 
@@ -127,6 +127,7 @@ const browserPreview: ReadApi = {
     previewM3.notifyLibraryChanged();
     return requirePreviewMaterial(id);
   },
+  revertMaterialExtraction: async () => { throw new Error("Reverting agent extraction requires the desktop app."); },
   getMediaState: async (materialId) => {
     try {
       const raw = localStorage.getItem(`read:preview-media-state:${materialId}`);

@@ -3,7 +3,7 @@ use serde::Serialize;
 /// Unified structured error type across `quire-engine`.
 ///
 /// Preserves machine-readable error codes (`code()`) for protocol/IPC contracts while
-/// carrying idiomatic Rust error sources (`rusqlite`, `std::io`, `serde_json`).
+/// carrying idiomatic Rust error sources (`diesel`, `std::io`, `serde_json`).
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
     /// Machine-readable error code where the code itself is the wire message (e.g. `"ITEM_NOT_FOUND"`).
@@ -30,9 +30,9 @@ pub enum EngineError {
     #[error("{0}")]
     Unavailable(String),
 
-    /// SQLite persistence failure.
+    /// SQLite persistence failure via Diesel ORM.
     #[error("{0}")]
-    Database(#[from] rusqlite::Error),
+    Database(#[from] diesel::result::Error),
 
     /// Local filesystem I/O failure.
     #[error("{0}")]

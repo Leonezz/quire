@@ -120,6 +120,7 @@ pub fn run() {
             ipc::materials::artifact_version,
             ipc::materials::artifact_restore,
             ipc::materials::material_set_primary_view,
+            ipc::materials::material_revert_extraction,
             ipc::system::update_state,
             ipc::system::update_check,
             ipc::system::update_install,

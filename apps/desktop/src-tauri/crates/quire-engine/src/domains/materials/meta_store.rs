@@ -1,9 +1,10 @@
 use super::model::{Creator, MaterialMeta, TagCount};
 use crate::error::{EngineError, EngineResult};
+use crate::infra::db::schema::material_meta;
 use crate::infra::db::Db;
 use crate::infra::time::now_iso;
+use diesel::prelude::*;
 use regex::Regex;
-use rusqlite::{params, OptionalExtension};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 
@@ -336,6 +337,21 @@ pub fn validate_and_merge_meta(
     ))?)
 }
 
+#[derive(Queryable, Selectable, Insertable, AsChangeset)]
+#[diesel(table_name = material_meta)]
+struct MaterialMetaRow<'a> {
+    material_id: &'a str,
+    overrides: &'a str,
+    updated_at: &'a str,
+}
+
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = material_meta)]
+struct OwnedMaterialMetaRow {
+    material_id: String,
+    overrides: String,
+}
+
 #[derive(Clone)]
 pub struct MetaStore {
     db: Arc<Db>,
@@ -346,14 +362,16 @@ impl MetaStore {
         Self { db }
     }
 
+    pub fn recipes(&self) -> super::recipe_store::RecipeStore {
+        super::recipe_store::RecipeStore::new(self.db.clone())
+    }
+
     pub fn get(&self, material_id: &str) -> EngineResult<Option<MaterialMeta>> {
         self.db.with_conn(|conn| {
-            let raw: Option<String> = conn
-                .query_row(
-                    "SELECT overrides FROM material_meta WHERE material_id = ?1",
-                    params![material_id],
-                    |r| r.get(0),
-                )
+            let raw: Option<String> = material_meta::table
+                .find(material_id)
+                .select(material_meta::overrides)
+                .first(conn)
                 .optional()?;
             match raw {
                 Some(s) => Ok(Some(serde_json::from_str(&s)?)),
@@ -364,13 +382,13 @@ impl MetaStore {
 
     pub fn all(&self) -> EngineResult<HashMap<String, MaterialMeta>> {
         self.db.with_conn(|conn| {
-            let mut stmt = conn.prepare("SELECT material_id, overrides FROM material_meta")?;
-            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            let rows: Vec<OwnedMaterialMetaRow> = material_meta::table
+                .select(OwnedMaterialMetaRow::as_select())
+                .load(conn)?;
             let mut out = HashMap::new();
             for row in rows {
-                let (id, raw) = row?;
-                if let Ok(meta) = serde_json::from_str(&raw) {
-                    out.insert(id, meta);
+                if let Ok(meta) = serde_json::from_str(&row.overrides) {
+                    out.insert(row.material_id, meta);
                 }
             }
             Ok(out)
@@ -392,11 +410,20 @@ impl MetaStore {
         }
         let updated_at = now_iso();
         self.db.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO material_meta (material_id, overrides, updated_at) VALUES (?1, ?2, ?3)
-                 ON CONFLICT (material_id) DO UPDATE SET overrides = excluded.overrides, updated_at = excluded.updated_at",
-                params![material_id, json, updated_at],
-            )?;
+            let row = MaterialMetaRow {
+                material_id,
+                overrides: &json,
+                updated_at: &updated_at,
+            };
+            diesel::insert_into(material_meta::table)
+                .values(&row)
+                .on_conflict(material_meta::material_id)
+                .do_update()
+                .set((
+                    material_meta::overrides.eq(&json),
+                    material_meta::updated_at.eq(&updated_at),
+                ))
+                .execute(conn)?;
             Ok(next)
         })
     }
@@ -425,10 +452,7 @@ impl MetaStore {
 
     pub fn remove(&self, material_id: &str) -> EngineResult<()> {
         self.db.with_conn(|conn| {
-            conn.execute(
-                "DELETE FROM material_meta WHERE material_id = ?1",
-                params![material_id],
-            )?;
+            diesel::delete(material_meta::table.find(material_id)).execute(conn)?;
             Ok(())
         })
     }

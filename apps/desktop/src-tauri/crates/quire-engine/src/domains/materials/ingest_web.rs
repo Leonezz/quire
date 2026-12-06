@@ -55,6 +55,8 @@ pub struct FeedMaterialInput {
     pub lang: Option<String>,
     pub meta: Option<MaterialMeta>,
     pub content: ItemContent,
+    pub capture_html: Option<Vec<u8>>,
+    pub extraction: Option<super::model::ExtractionInfo>,
 }
 
 fn detect_html_audio_stream(bytes: &[u8]) -> Option<String> {
@@ -322,7 +324,7 @@ impl MaterialStore {
         }
     }
 
-    pub(super) async fn materialize_any(
+    pub(crate) async fn materialize_any(
         &self,
         input: MaterializeInput<'_>,
     ) -> Result<StoredRecord, (String, String)> {
@@ -412,6 +414,7 @@ impl MaterialStore {
                 lineage: None,
                 rebuilt_as: None,
                 artifact: None,
+                extraction: None,
                 aliases: None,
                 canonical_url: None,
                 pdf: Some(PdfInfo {
@@ -441,18 +444,39 @@ impl MaterialStore {
 
         if is_html_media(media_type) {
             let content_identity = format!("sha256:{}", sha256_hex(bytes));
+            let host_key = Url::parse(final_url)
+                .ok()
+                .and_then(|u| u.host_str().map(String::from))
+                .unwrap_or_default();
+            let recipe_store = self.meta.recipes();
+            let learned_rows = recipe_store
+                .list_for_scope("host", &host_key)
+                .unwrap_or_default();
+            let learned_values: Vec<serde_json::Value> =
+                learned_rows.iter().map(|r| r.recipe.clone()).collect();
             let normalized = self
                 .normalizer
-                .normalize_html(
+                .normalize_html_with_recipes(
                     bytes,
                     media_type,
                     final_url,
                     origin,
                     &fetched_at,
                     item_meta.as_ref(),
+                    &learned_values,
                 )
                 .await
                 .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
+
+            if let Some(ref ext) = normalized.extraction {
+                if ext.origin == "learned_recipe" {
+                    if let Some(ref hit_id) = ext.key {
+                        let _ = recipe_store.record_hit(hit_id);
+                    }
+                } else if ext.origin == "generic_fallback" && !learned_rows.is_empty() {
+                    let _ = recipe_store.record_miss_all("host", &host_key);
+                }
+            }
             let keep = self.settings.get().keep_capture;
             let capture = if keep {
                 fs::create_dir_all(self.dir())
@@ -506,6 +530,7 @@ impl MaterialStore {
                 lineage: None,
                 rebuilt_as: None,
                 artifact: None,
+                extraction: normalized.extraction,
                 aliases: None,
                 canonical_url: normalized.canonical_url,
                 pdf: None,
@@ -559,6 +584,7 @@ impl MaterialStore {
                 lineage: None,
                 rebuilt_as: None,
                 artifact: None,
+                extraction: None,
                 aliases: None,
                 canonical_url: None,
                 pdf: None,
@@ -631,6 +657,22 @@ impl MaterialStore {
             .as_deref()
             .or(input.content.markdown.as_deref())
             .unwrap_or("");
+        let capture = if let Some(ref html_bytes) = input.capture_html {
+            if self.settings.get().keep_capture && !html_bytes.is_empty() {
+                fs::create_dir_all(self.dir())?;
+                fs::write(self.html_path(&id), html_bytes)?;
+                Some(CaptureInfo {
+                    byte_length: html_bytes.len() as u64,
+                    media_type: "text/html".into(),
+                    sha256: Some(format!("sha256:{}", sha256_hex(html_bytes))),
+                    fetched_at: Some(now_iso()),
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let mut rec = StoredRecord {
             id: id.clone(),
             url: input.url.clone(),
@@ -652,11 +694,12 @@ impl MaterialStore {
             lineage: None,
             rebuilt_as: None,
             artifact: None,
+            extraction: input.extraction,
             aliases: None,
             canonical_url: None,
             pdf: None,
             media: None,
-            capture: None,
+            capture,
             arxiv_version: None,
             extracted: None,
             item_meta,
@@ -772,7 +815,7 @@ impl MaterialStore {
     }
 }
 
-pub(super) struct MaterializeInput<'a> {
+pub(crate) struct MaterializeInput<'a> {
     pub bytes: &'a [u8],
     pub media_type: &'a str,
     pub final_url: &'a str,

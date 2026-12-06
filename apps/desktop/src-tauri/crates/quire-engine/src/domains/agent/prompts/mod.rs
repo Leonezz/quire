@@ -67,12 +67,13 @@ pub fn task_instruction(task: &str, material_id: Option<&str>) -> Option<String>
         "summary" => Some(render_shared_prompt(TASK_SUMMARY)),
         "synthesis" => Some(render_shared_prompt(TASK_SYNTHESIS)),
         "rebuild" => {
+            let target_id = material_id.unwrap_or("<id>");
             let id_token = material_id
                 .map(|id| format!("[{id}]"))
                 .unwrap_or_else(|| "[<id>]".into());
             Some(render_prompt_with_vars(
                 TASK_REBUILD,
-                &[("id_token", &id_token)],
+                &[("target_id", target_id), ("id_token", &id_token)],
             ))
         }
         "cleanup_transcript" => {

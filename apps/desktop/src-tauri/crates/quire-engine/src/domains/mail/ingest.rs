@@ -1,25 +1,25 @@
 //! Filing pulled newsletter messages into SQLite (`sources`, `items`, `mail_messages`)
 //! and archiving each raw RFC 822 message as `<data>/mail/<id>.eml.gz`.
 
+use super::archive::save_raw_eml_gz;
+use super::normalize::normalize_parsed_mail;
 use super::parse::{
-    clean_subject, collapse, domain_of, find_web_version, parse_mail, source_locator, strip_tags,
-    ParsedMail, EMAIL_KIND,
+    clean_subject, domain_of, find_web_version, parse_mail, source_locator, EMAIL_KIND,
 };
-use crate::domains::feeds::model::{ItemContent, ItemInput, ItemRecord, ItemSignals, SourceRecord};
+use super::store::{MailMessageStore, NewMailMessage};
+use crate::domains::feeds::model::{ItemInput, ItemSignals, SourceRecord};
 use crate::domains::feeds::{item_id_for, ItemStore, SourceHealthUpdate, SourceStore};
 use crate::domains::materials::model::{Creator, MaterialMeta};
+use crate::domains::materials::RecipeStore;
 use crate::error::{EngineError, EngineResult};
 use crate::infra::db::Db;
 use crate::infra::time::now_iso;
-use crate::normalizer::{NormalizeEmailInput, Normalizer};
+use crate::normalizer::Normalizer;
 use base64::Engine;
-use flate2::read::GzDecoder;
-use flate2::write::GzEncoder;
-use flate2::Compression;
-use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
-use std::io::{Read, Write};
 use std::path::Path;
+
+pub use super::archive::{heal_email_item, read_archived_email_html};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,159 +50,6 @@ pub struct WireMessage {
     pub raw: String,
 }
 
-struct NormalizedIssue {
-    content: ItemContent,
-    reading_minutes: u32,
-    lang: Option<String>,
-    web_url: Option<String>,
-    gist: String,
-}
-
-async fn normalize_parsed_mail(
-    normalizer: &dyn Normalizer,
-    parsed: &ParsedMail,
-    title: &str,
-    base_url: &str,
-) -> NormalizedIssue {
-    let fallback_plain = parsed
-        .text
-        .clone()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| parsed.html.as_deref().map(strip_tags))
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-
-    let (content, raw_minutes, lang, web_url) = if parsed.html.is_some() || parsed.text.is_some() {
-        match normalizer
-            .normalize_email(NormalizeEmailInput {
-                html: parsed.html.clone(),
-                text: parsed.text.clone(),
-                title: title.to_string(),
-                base_url: Some(base_url.to_string()),
-            })
-            .await
-        {
-            Ok(n) => {
-                let plain = n
-                    .plain
-                    .filter(|s| !s.trim().is_empty())
-                    .or_else(|| (!fallback_plain.is_empty()).then(|| fallback_plain.clone()));
-                let markdown = n.markdown.filter(|s| !s.trim().is_empty()).or_else(|| {
-                    if n.reader.is_none() && !fallback_plain.is_empty() {
-                        Some(fallback_plain.clone())
-                    } else {
-                        None
-                    }
-                });
-                (
-                    ItemContent {
-                        reader: n.reader,
-                        markdown,
-                        plain,
-                    },
-                    n.reading_minutes,
-                    n.lang,
-                    n.web_url,
-                )
-            }
-            Err(e) => {
-                tracing::warn!(target: "quire::mail", error = %e, "normalize_email failed; falling back to plain text");
-                let md = (!fallback_plain.is_empty()).then(|| fallback_plain.clone());
-                (
-                    ItemContent {
-                        reader: None,
-                        markdown: md,
-                        plain: Some(fallback_plain.clone()),
-                    },
-                    0,
-                    None,
-                    None,
-                )
-            }
-        }
-    } else {
-        (
-            ItemContent {
-                reader: None,
-                markdown: None,
-                plain: Some(String::new()),
-            },
-            0,
-            None,
-            None,
-        )
-    };
-
-    let plain_for_gist = content
-        .plain
-        .as_deref()
-        .or(content.markdown.as_deref())
-        .unwrap_or("");
-    let reading_minutes = if raw_minutes > 0 {
-        raw_minutes
-    } else {
-        (plain_for_gist.split_whitespace().count() as u32 / 230).max(1)
-    };
-    NormalizedIssue {
-        gist: collapse(plain_for_gist, 280),
-        content,
-        reading_minutes,
-        lang,
-        web_url,
-    }
-}
-
-/// Re-parses and normalizes an already-ingested newsletter item from its archived `.eml.gz`
-/// when an earlier build left `content_reader` empty.
-pub async fn heal_email_item(
-    item: &ItemRecord,
-    items: &ItemStore,
-    normalizer: &dyn Normalizer,
-) -> Option<(ItemContent, String, Option<MaterialMeta>)> {
-    let raw_path: Option<String> = items
-        .db()
-        .with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT raw_path FROM mail_messages WHERE item_id = ?1 ORDER BY seq DESC LIMIT 1",
-                params![item.id],
-                |r| r.get(0),
-            )
-            .optional()?)
-        })
-        .ok()
-        .flatten();
-    let path = raw_path?;
-    let gz_bytes = std::fs::read(&path).ok()?;
-    let mut raw = Vec::new();
-    GzDecoder::new(&gz_bytes[..]).read_to_end(&mut raw).ok()?;
-
-    let parsed = parse_mail(&raw);
-    let initial_web = parsed.html.as_deref().and_then(find_web_version);
-    let base_url = initial_web.as_deref().unwrap_or(&item.link);
-    let issue = normalize_parsed_mail(normalizer, &parsed, &item.title, base_url).await;
-    let resolved_web = issue.web_url.or(initial_web);
-    let final_link = resolved_web.clone().unwrap_or_else(|| item.link.clone());
-
-    let mut meta = items.meta(&item.id).ok().flatten().unwrap_or_default();
-    if meta.kind.is_none() {
-        meta.kind = Some("newsletter".into());
-    }
-    if resolved_web.is_some() {
-        meta.url = resolved_web;
-    }
-
-    let _ = items.update_content(
-        &item.id,
-        &final_link,
-        issue.reading_minutes,
-        &issue.gist,
-        &issue.content,
-        Some(&meta),
-    );
-    Some((issue.content, final_link, Some(meta)))
-}
-
 pub struct MailIngest<'a> {
     pub normalizer: &'a dyn Normalizer,
     pub sources: &'a SourceStore,
@@ -212,18 +59,6 @@ pub struct MailIngest<'a> {
 }
 
 impl MailIngest<'_> {
-    fn already_ingested(&self, server_id: &str) -> EngineResult<bool> {
-        self.db.with_conn(|c| {
-            Ok(c.query_row(
-                "SELECT 1 FROM mail_messages WHERE server_id = ?1",
-                params![server_id],
-                |r| r.get::<_, i64>(0),
-            )
-            .optional()?
-            .is_some())
-        })
-    }
-
     fn source_for(&self, sender: &WireSender) -> EngineResult<SourceRecord> {
         let locator = source_locator(&sender.key);
         if let Some(existing) = self.sources.by_locator(&locator)? {
@@ -235,7 +70,7 @@ impl MailIngest<'_> {
 
     /// Files one message. Returns true when a new Inbox item was created.
     pub async fn ingest(&self, m: &WireMessage) -> EngineResult<bool> {
-        if self.already_ingested(&m.id)? {
+        if MailMessageStore::exists_on(self.db, &m.id)? {
             return Ok(false);
         }
         let raw = base64::engine::general_purpose::STANDARD
@@ -249,7 +84,23 @@ impl MailIngest<'_> {
         let fallback_url = format!("quire-mail://{}/{}", domain_of(&m.from), m.id);
         let base_url = initial_web.as_deref().unwrap_or(&fallback_url);
 
-        let issue = normalize_parsed_mail(self.normalizer, &parsed, &title, base_url).await;
+        let sender_domain = domain_of(&m.from);
+        let learned_rows =
+            RecipeStore::list_for_scope_on(self.db, "email_sender", &sender_domain)
+                .unwrap_or_default();
+        let learned_vals = (!learned_rows.is_empty())
+            .then(|| learned_rows.iter().map(|r| r.recipe.clone()).collect());
+        let issue =
+            normalize_parsed_mail(self.normalizer, &parsed, &title, base_url, learned_vals).await;
+        if let Some(ref ext) = issue.extraction {
+            if ext.origin == "learned_recipe" {
+                if let Some(ref hit_id) = ext.key {
+                    let _ = RecipeStore::record_hit_on(self.db, hit_id);
+                }
+            } else if ext.origin == "generic_fallback" && !learned_rows.is_empty() {
+                let _ = RecipeStore::record_miss_all_on(self.db, "email_sender", &sender_domain);
+            }
+        }
         let web = issue.web_url.or(initial_web);
         let url = web.clone().unwrap_or(fallback_url);
         let published_at = parsed.date.clone().unwrap_or_else(|| m.received_at.clone());
@@ -297,29 +148,27 @@ impl MailIngest<'_> {
             .upsert(&source.id, &source.title, EMAIL_KIND, &[input])?;
         let item_id = item_id_for(&source.id, &external_id);
         if added > 0 && source.paused_at.is_some() {
-            // A paused newsletter still files its issues, straight past the Inbox.
             let _ = self.items.decide(&item_id, "dismiss");
         }
 
-        let raw_path = self.save_raw(&m.id, &raw)?;
-        self.db.with_conn(|c| {
-            c.execute(
-                "INSERT OR IGNORE INTO mail_messages (server_id, seq, source_id, item_id, message_id, received_at, raw_path, auth, flags)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![
-                    m.id,
-                    m.seq as i64,
-                    source.id,
-                    item_id,
-                    m.message_id,
-                    m.received_at,
-                    raw_path,
-                    m.auth.to_string(),
-                    serde_json::to_string(&m.flags).unwrap_or_else(|_| "[]".into()),
-                ],
-            )?;
-            Ok(())
-        })?;
+        let raw_path = save_raw_eml_gz(self.data_dir, &m.id, &raw)?;
+        let auth_json = m.auth.to_string();
+        let flags_json = serde_json::to_string(&m.flags).unwrap_or_else(|_| "[]".into());
+        MailMessageStore::insert_ignore_on(
+            self.db,
+            &NewMailMessage {
+                server_id: &m.id,
+                seq: m.seq as i64,
+                source_id: &source.id,
+                item_id: &item_id,
+                message_id: m.message_id.as_deref(),
+                received_at: &m.received_at,
+                raw_path: &raw_path,
+                auth: &auth_json,
+                flags: &flags_json,
+            },
+        )?;
+
         let now = now_iso();
         let _ = self.sources.update_health(
             &source.id,
@@ -334,35 +183,21 @@ impl MailIngest<'_> {
         );
         Ok(added > 0)
     }
-
-    fn save_raw(&self, server_id: &str, raw: &[u8]) -> EngineResult<String> {
-        let dir = self.data_dir.join("mail");
-        std::fs::create_dir_all(&dir)?;
-        let safe: String = server_id
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-            .collect();
-        let path = dir.join(format!("{safe}.eml.gz"));
-        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
-        enc.write_all(raw)?;
-        std::fs::write(&path, enc.finish()?)?;
-        Ok(path.to_string_lossy().into_owned())
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domains::feeds::model::ItemContent;
     use crate::domains::mail::parse::sender_key_of;
     use crate::normalizer::{
-        BuiltTextView, CompiledReact, ExtractMetaInput, ExtractedPageMeta, NormalizeTranscriptInput,
-        NormalizedHtml, NormalizedMarkdown, NormalizedTranscriptResult, ParsedFeedResult,
-        PdfInspection,
+        BuiltTextView, CompiledReact, ExtractMetaInput, ExtractedPageMeta, NormalizeEmailInput,
+        NormalizeTranscriptInput, NormalizedHtml, NormalizedMarkdown, NormalizedTranscriptResult,
+        ParsedFeedResult, PdfInspection,
     };
     use crate::ports::BoxFuture;
     use std::sync::Arc;
 
-    /// A normalizer with no WebView behind it: every call fails, so ingest must fall back to text.
     struct NoWebView;
     impl Normalizer for NoWebView {
         fn normalize_html<'a>(
@@ -538,6 +373,7 @@ mod tests {
                     web_url: Some("https://stratechery.com/2026/x".into()),
                     quality: crate::domains::materials::model::ContentNormalizationQuality::default(),
                     problems: vec![],
+                    extraction: None,
                 })
             })
         }
@@ -625,7 +461,10 @@ mod tests {
         );
         let stored = items.content(&item.id).unwrap().unwrap();
         assert!(stored.reader.is_some());
-        assert_eq!(items.get(&item.id).unwrap().unwrap().link, "https://stratechery.com/2026/x");
+        assert_eq!(
+            items.get(&item.id).unwrap().unwrap().link,
+            "https://stratechery.com/2026/x"
+        );
     }
 
     #[test]

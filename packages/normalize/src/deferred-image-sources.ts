@@ -1,15 +1,14 @@
 import { parseHTML } from "linkedom";
 
 /**
- * Pages that load images with script or through responsive markup leave the
- * <img> itself without a source the reader can show: lazy loaders put a data:
- * placeholder in src and the real URL in data-src, React <picture> markup gives
- * the <img> no src at all, and some sites serve JPEG XL, which Chromium cannot
- * decode. This pass gives such an image the URL the browser would have loaded.
+ * Pages that load images with script, optimizer endpoints, or progressive zoom
+ * wrappers leave the <img> without a clean source or wrap it in interactive UI
+ * roles (`role="button"`) that downstream sanitizers strip. This pass normalizes
+ * image wrappers and resolves deferred / optimizer URLs before AST conversion.
  */
 type SrcsetCandidate = { readonly url: string; readonly width?: number; readonly density: number };
 
-const LAZY_SOURCE_ATTRIBUTES = ["data-src", "data-original", "data-lazy-src"] as const;
+const LAZY_SOURCE_ATTRIBUTES = ["data-src", "data-original", "data-lazy-src", "data-url", "data-actualsrc"] as const;
 const SRCSET_ATTRIBUTES = ["data-srcset", "srcset"] as const;
 export const DISPLAYABLE_SOURCE_TYPE = /^image\/(?:avif|webp|png|jpe?g|gif|svg\+xml)$/u;
 const UNDISPLAYABLE_IMAGE = /\.jxl(?:$|[?#])/iu;
@@ -18,6 +17,7 @@ const ASCII_WHITESPACE = /[\t\n\f\r ]/u;
 const WIDTH_DESCRIPTOR = /^([0-9]+)w$/u;
 const DENSITY_DESCRIPTOR = /^((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)x$/u;
 const HEIGHT_DESCRIPTOR = /^[0-9]+h$/u;
+const OPTIMIZER_PATH = /\/(?:_next\/image|_image)$/u;
 
 /** Reads an attribute whatever its case: linkedom keeps React's "srcSet" as written. */
 function attribute(element: Element, name: string) {
@@ -27,6 +27,22 @@ function attribute(element: Element, name: string) {
 function displayableUrl(url: string | undefined): url is string {
   if (!url) return false;
   return !DATA_URL.test(url) && !UNDISPLAYABLE_IMAGE.test(url);
+}
+
+function unwrapOptimizerUrl(rawUrl: string, baseUri?: string): string {
+  if (!baseUri) return rawUrl;
+  try {
+    const parsed = new URL(rawUrl, baseUri);
+    if (OPTIMIZER_PATH.test(parsed.pathname)) {
+      const inner = parsed.searchParams.get("url") ?? parsed.searchParams.get("href");
+      if (inner && displayableUrl(inner)) {
+        return new URL(inner, baseUri).toString();
+      }
+    }
+  } catch {
+    // Keep original URL if invalid.
+  }
+  return rawUrl;
 }
 
 /** The descriptors after a candidate URL, up to the comma that ends the candidate (commas inside parentheses do not). */
@@ -94,8 +110,22 @@ function largestSrcsetUrl(value: string | undefined) {
   return pool.reduce<SrcsetCandidate | undefined>((best, candidate) => (!best || size(candidate) > size(best) ? candidate : best), undefined)?.url;
 }
 
+function substackDataAttrsSource(image: Element): string | undefined {
+  const raw = attribute(image, "data-attrs");
+  if (!raw || !raw.startsWith("{")) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as { src?: unknown };
+    if (typeof parsed.src === "string" && /^https?:\/\//iu.test(parsed.src)) {
+      return parsed.src.trim();
+    }
+  } catch {
+    // Ignore malformed JSON attribute.
+  }
+  return undefined;
+}
+
 function lazySource(image: Element) {
-  return LAZY_SOURCE_ATTRIBUTES.map((name) => attribute(image, name)).find(displayableUrl);
+  return LAZY_SOURCE_ATTRIBUTES.map((name) => attribute(image, name)).find(displayableUrl) ?? substackDataAttrsSource(image);
 }
 
 function srcsetSource(element: Element) {
@@ -139,28 +169,76 @@ function deferredImageSource(image: Element) {
   return lazySource(image) ?? srcsetSource(image) ?? pictureSource(image);
 }
 
+function setSrcAttribute(image: Element, value: string) {
+  for (const name of Array.from(image.attributes, (attr) => attr.name)) {
+    if (name.toLowerCase() === "src") image.removeAttribute(name);
+  }
+  image.setAttribute("src", value);
+}
+
 /**
- * Gives each <img> without a displayable src the URL its lazy, srcset or
- * <picture> markup offers; an image with no alternative, or with a <noscript>
- * fallback, keeps its src.
+ * Normalizes zoom wrappers (Medium `<div role="button">` around `<picture>`),
+ * strips explicit blur-placeholder `<img>` siblings (Cloudflare `data-image-placeholder`),
+ * resolves lazy/srcset/`<picture>`/`data-attrs` sources, and unwraps `/_next/image`
+ * & `/_image` optimizer URLs when `baseUri` is supplied.
  */
-export function resolveDeferredImageSources(html: string) {
-  if (!/<img\b/iu.test(html)) return { html, replacements: 0 };
+export function resolveDeferredImageSources(html: string, baseUri?: string) {
+  if (!/<(?:img|picture)\b/iu.test(html)) return { html, replacements: 0 };
   const document = parseHTML(`<html><body>${html}</body></html>`).document;
   let replacements = 0;
+  let domRewritten = false;
+
+  // Medium wraps zoomable figures in <div role="button"> with a ".speechify-ignore" prompt.
+  for (const prompt of Array.from(document.body.querySelectorAll(".speechify-ignore"))) {
+    if (/view image in full size/iu.test(prompt.textContent ?? "")) {
+      prompt.remove();
+      domRewritten = true;
+    }
+  }
+  for (const wrapper of Array.from(document.body.querySelectorAll("[role='button']"))) {
+    const tag = wrapper.tagName.toLowerCase();
+    if (tag === "button") continue;
+    if (wrapper.querySelector("img, picture") && !wrapper.querySelector("input, select, textarea")) {
+      wrapper.removeAttribute("role");
+      wrapper.removeAttribute("tabindex");
+      domRewritten = true;
+    }
+  }
+
+  // Drop explicit blur/SVG placeholder images when a real sibling image exists in the same frame/figure.
+  for (const placeholder of Array.from(
+    document.body.querySelectorAll(
+      "img[data-image-placeholder], img.pt-image-placeholder, img.pt-portable-image-placeholder, img[aria-hidden='true'][src^='data:']",
+    ),
+  )) {
+    const container = placeholder.closest("figure, picture, div") ?? placeholder.parentElement;
+    if (!container) continue;
+    const otherImages = Array.from(container.querySelectorAll("img")).filter((img) => img !== placeholder);
+    if (otherImages.length > 0) {
+      placeholder.remove();
+      domRewritten = true;
+    }
+  }
 
   for (const image of Array.from(document.body.querySelectorAll("img"))) {
-    const source = deferredImageSource(image);
-    if (!source) continue;
-    for (const name of Array.from(image.attributes, (value) => value.name)) {
-      if (name.toLowerCase() === "src") image.removeAttribute(name);
+    const deferred = deferredImageSource(image);
+    if (deferred) {
+      setSrcAttribute(image, unwrapOptimizerUrl(deferred, baseUri));
+      replacements += 1;
+      continue;
     }
-    image.setAttribute("src", source);
-    replacements += 1;
+    const currentSrc = attribute(image, "src");
+    if (currentSrc && displayableUrl(currentSrc)) {
+      const unwrapped = unwrapOptimizerUrl(currentSrc, baseUri);
+      if (unwrapped !== currentSrc) {
+        setSrcAttribute(image, unwrapped);
+        replacements += 1;
+      }
+    }
   }
 
   return {
-    html: replacements > 0 ? document.body.innerHTML : html,
+    html: replacements > 0 || domRewritten ? document.body.innerHTML : html,
     replacements,
   };
 }

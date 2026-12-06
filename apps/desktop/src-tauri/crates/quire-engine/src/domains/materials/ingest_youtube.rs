@@ -452,6 +452,7 @@ impl MaterialStore {
             lineage: previous.as_ref().and_then(|p| p.lineage.clone()),
             rebuilt_as: previous.as_ref().and_then(|p| p.rebuilt_as.clone()),
             artifact: None,
+            extraction: None,
             aliases: None,
             canonical_url: None,
             pdf: None,

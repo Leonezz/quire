@@ -1,0 +1,154 @@
+import { useCallback, useEffect, useState } from "react";
+
+import type { MaterialRecord } from "../../shared/contracts";
+import { agentStore, useAgentRun, useAgentStatus } from "./agentStore";
+import { read } from "./api";
+import { canRebuild, type RebuildState } from "./RebuildBanner";
+
+/** Tracks uncontracted materials already auto-dispatched to the agent extraction layer in this session. */
+const autoExtractedMaterials = new Set<string>();
+
+type RebuildPhase =
+  | { kind: "idle" }
+  | { kind: "starting" }
+  | { kind: "failed"; error?: string | undefined };
+
+export interface UseMaterialExtractionOptions {
+  material: MaterialRecord;
+  panelSession: string | undefined;
+  onRevealAgentPanel: () => void;
+  onMaterialSaved: (record: MaterialRecord) => void;
+}
+
+export interface MaterialExtractionController {
+  rebuild: RebuildState;
+  rebuildError: string | undefined;
+  rebuildSession: string | undefined;
+  setRebuildSession: (sessionId: string | undefined) => void;
+  onRebuild: (() => void) | undefined;
+  onRevertRebuild: (() => void) | undefined;
+}
+
+/**
+ * Manages contract-only automatic background agent extraction, manual rebuilds,
+ * and one-click snapshot reverts (`<id>.prev.json`) for a captured material.
+ */
+export function useMaterialExtraction({
+  material,
+  panelSession,
+  onRevealAgentPanel,
+  onMaterialSaved,
+}: UseMaterialExtractionOptions): MaterialExtractionController {
+  const [rebuildSession, setRebuildSession] = useState<string | undefined>(undefined);
+  const [rebuildPhase, setRebuildPhase] = useState<RebuildPhase>({ kind: "idle" });
+  const rebuildRun = useAgentRun(rebuildSession);
+  const { status: agentStatus } = useAgentStatus();
+
+  useEffect(() => {
+    setRebuildSession(undefined);
+    setRebuildPhase({ kind: "idle" });
+  }, [material.id]);
+
+  const rebuildOutcome = rebuildRun?.outcome;
+  useEffect(() => {
+    if (rebuildOutcome && rebuildOutcome.status !== "done") {
+      setRebuildPhase({ kind: "failed", error: rebuildOutcome.message });
+    }
+  }, [rebuildOutcome]);
+
+  const rebuild: RebuildState =
+    rebuildPhase.kind === "starting" || (rebuildRun !== undefined && rebuildOutcome === undefined)
+      ? "running"
+      : rebuildPhase.kind === "failed"
+        ? "failed"
+        : "idle";
+
+  const startRebuild = useCallback(
+    async (options?: { background?: boolean }) => {
+      const background = options?.background === true;
+      if (!background) {
+        onRevealAgentPanel();
+      }
+      setRebuildPhase({ kind: "starting" });
+      try {
+        const result = await agentStore.ask({
+          context: { kind: "material", materialId: material.id },
+          task: "rebuild",
+          text: "",
+          ...(panelSession ? { sessionId: panelSession } : {}),
+        });
+        if (!result.ok) {
+          setRebuildPhase({ kind: "failed", error: result.message });
+          return;
+        }
+        setRebuildSession(result.sessionId);
+        setRebuildPhase({ kind: "idle" });
+      } catch (cause: unknown) {
+        setRebuildPhase({
+          kind: "failed",
+          error: cause instanceof Error ? cause.message : "The agent did not answer.",
+        });
+      }
+    },
+    [material.id, onRevealAgentPanel, panelSession],
+  );
+
+  // Contract-only routing: when a captured page/newsletter has no deterministic contract yet
+  // (`generic_fallback` or `degraded_plaintext`) and the agent is signed in, automatically synthesize
+  // and commit its extraction rule in the background without stealing focus.
+  useEffect(() => {
+    const needsContract =
+      material.capture !== undefined &&
+      material.rebuiltAs === undefined &&
+      material.origin !== "agent" &&
+      (material.quality.safety === "degraded_plaintext" ||
+        material.extraction?.origin === "generic_fallback");
+    const agentSignedIn = Boolean(agentStatus?.available && agentStatus.account);
+    if (
+      !needsContract ||
+      !agentSignedIn ||
+      rebuild !== "idle" ||
+      autoExtractedMaterials.has(material.id)
+    ) {
+      return;
+    }
+    autoExtractedMaterials.add(material.id);
+    void startRebuild({ background: true });
+  }, [
+    agentStatus?.account,
+    agentStatus?.available,
+    material.capture,
+    material.extraction?.origin,
+    material.id,
+    material.origin,
+    material.quality.safety,
+    material.rebuiltAs,
+    rebuild,
+    startRebuild,
+  ]);
+
+  const revertRebuild = useCallback(async () => {
+    try {
+      const reverted = await read.revertMaterialExtraction(material.id);
+      onMaterialSaved(reverted);
+    } catch (cause: unknown) {
+      setRebuildPhase({
+        kind: "failed",
+        error: cause instanceof Error ? cause.message : "Could not revert extraction.",
+      });
+    }
+  }, [material.id, onMaterialSaved]);
+
+  const onRebuild = canRebuild(material) ? () => void startRebuild({ background: false }) : undefined;
+  const onRevertRebuild = material.extraction?.hasPrevious ? () => void revertRebuild() : undefined;
+  const rebuildError = rebuildPhase.kind === "failed" ? rebuildPhase.error : undefined;
+
+  return {
+    rebuild,
+    rebuildError,
+    rebuildSession,
+    setRebuildSession,
+    onRebuild,
+    onRevertRebuild,
+  };
+}

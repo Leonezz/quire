@@ -77,6 +77,10 @@ pub async fn material_get(
                             .and_then(|m| m.creators.as_ref())
                             .and_then(|c| c.first())
                             .map(|c| c.name.clone());
+                        let capture_html = quire_engine::domains::mail::read_archived_email_html(
+                            &item.id,
+                            &state.items,
+                        );
                         if let Ok(mat) = state.store.save_from_feed(FeedMaterialInput {
                             existing_id: Some(cid),
                             is_email: true,
@@ -87,6 +91,8 @@ pub async fn material_get(
                             lang: item.signals.lang,
                             meta: healed_meta,
                             content: healed,
+                            capture_html,
+                            extraction: None,
                         }) {
                             state.publisher.library_changed();
                             state.publisher.sources_changed();
@@ -322,6 +328,19 @@ pub fn material_set_primary_view(
         return Err(EngineError::code("IPC_INVALID_VIEW"));
     }
     let updated = state.store.set_primary_view(&id, &view)?;
+    state.publisher.library_changed();
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn material_revert_extraction(
+    state: State<'_, AppState>,
+    id: String,
+) -> EngineResult<MaterialRecord> {
+    if !valid_hex_16(&id) {
+        return Err(EngineError::code("IPC_INVALID_ID"));
+    }
+    let updated = state.store.revert_material_extraction(&id)?;
     state.publisher.library_changed();
     Ok(updated)
 }

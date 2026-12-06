@@ -94,6 +94,10 @@ impl MaterialStore {
         self.dir().join(format!("{id}.rev{version}.json"))
     }
 
+    pub(super) fn prev_snapshot_path(&self, id: &str) -> PathBuf {
+        self.dir().join(format!("{id}.prev.json"))
+    }
+
     pub(super) fn read_optional(&self, path: &Path) -> EngineResult<Option<Vec<u8>>> {
         match fs::read(path) {
             Ok(b) => Ok(Some(b)),
@@ -121,7 +125,7 @@ impl MaterialStore {
             .ok_or_else(|| EngineError::not_found(format!("Material {id} is not in the library.")))
     }
 
-    pub(super) fn save_stored(&self, record: StoredRecord) -> EngineResult<StoredRecord> {
+    pub(crate) fn save_stored(&self, record: StoredRecord) -> EngineResult<StoredRecord> {
         let stored = with_primary_view(record);
         fs::create_dir_all(self.dir())?;
         let json = serde_json::to_string(&stored)?;

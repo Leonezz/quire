@@ -27,7 +27,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 }
 
 /** What is known about the material and cannot be edited: where it came from, when, how well it extracted, what it became. Collapsed by default. */
-export function InfoFacts({ material, views, onOpenLink, onOpenMaterial, onReport, onRebuild, rebuild = "idle", rebuildError }: { material: MaterialRecord; views?: MaterialViewController | undefined; onOpenLink: (url: string) => void; onOpenMaterial: (id: string) => void; onReport?: (() => void) | undefined } & Partial<RebuildProps>) {
+export function InfoFacts({ material, views, onOpenLink, onOpenMaterial, onReport, onRebuild, onRevertRebuild, rebuild = "idle", rebuildError }: { material: MaterialRecord; views?: MaterialViewController | undefined; onOpenLink: (url: string) => void; onOpenMaterial: (id: string) => void; onReport?: (() => void) | undefined } & Partial<RebuildProps>) {
   const url = material.finalUrl || material.url;
   return (
     <details className="t-acc group">
@@ -45,8 +45,8 @@ export function InfoFacts({ material, views, onOpenLink, onOpenMaterial, onRepor
         {material.capture ? <Fact label="Capture">{bytesLabel(material.capture.byteLength)} · {material.capture.mediaType}</Fact> : null}
         {material.lang ? <Fact label="Language">{material.lang}{material.dir === "rtl" ? " · right to left" : ""}</Fact> : null}
         {views ? <Fact label="Views"><InfoViews material={material} views={views} onOpenLink={onOpenLink} /></Fact> : null}
-        {material.rebuiltAs || onRebuild ? (
-          <Fact label="Rebuilt"><RebuildAction material={material} onRebuild={onRebuild} rebuild={rebuild} rebuildError={rebuildError} onOpenMaterial={onOpenMaterial} /></Fact>
+        {material.rebuiltAs || material.extraction?.hasPrevious || onRebuild ? (
+          <Fact label="Extraction"><RebuildAction material={material} onRebuild={onRebuild} onRevertRebuild={onRevertRebuild} rebuild={rebuild} rebuildError={rebuildError} onOpenMaterial={onOpenMaterial} /></Fact>
         ) : null}
       </dl>
       {material.origin === "agent" && material.lineage?.length ? (

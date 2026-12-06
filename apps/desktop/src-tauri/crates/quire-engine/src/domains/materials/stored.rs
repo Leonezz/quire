@@ -1,8 +1,8 @@
 use super::model::{
     view_label, ArtifactBody, ArtifactInfo, CaptureInfo, ContentNormalizationQuality, Creator,
-    MaterialMeta, MaterialRecord, MaterialSummary, MaterialView, MaterialViewContent, MediaInfo,
-    NormalizationProblem, PdfInfo, ReaderPayload, TranscriptAnchor, SHOWNOTES_VIEW_MEDIA_TYPE,
-    TEXT_VIEW_MEDIA_TYPE, TRANSCRIPT_VIEW_MEDIA_TYPE,
+    ExtractionInfo, MaterialMeta, MaterialRecord, MaterialSummary, MaterialView,
+    MaterialViewContent, MediaInfo, NormalizationProblem, PdfInfo, ReaderPayload, TranscriptAnchor,
+    SHOWNOTES_VIEW_MEDIA_TYPE, TEXT_VIEW_MEDIA_TYPE, TRANSCRIPT_VIEW_MEDIA_TYPE,
 };
 use crate::domains::feeds::arxiv_id_of_url;
 use crate::normalizer::TranscriptKeyframeDto;
@@ -102,6 +102,8 @@ pub struct StoredRecord {
     pub rebuilt_as: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub artifact: Option<ArtifactInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extraction: Option<ExtractionInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aliases: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -473,6 +475,7 @@ pub fn effective_of(record: &StoredRecord, overrides: Option<MaterialMeta>) -> M
         publication: meta.publication.clone(),
         rebuilt_as: record.rebuilt_as.clone(),
         artifact,
+        extraction: record.extraction.clone(),
         aliases: record.aliases.clone(),
         canonical_url: record.canonical_url.clone(),
         pdf: record.pdf.clone(),
@@ -514,6 +517,7 @@ pub fn summary_of(record: &MaterialRecord) -> MaterialSummary {
         publication: record.meta.publication.clone(),
         rebuilt_as: record.rebuilt_as.clone(),
         artifact: record.artifact.clone(),
+        extraction: record.extraction.clone(),
     }
 }
 

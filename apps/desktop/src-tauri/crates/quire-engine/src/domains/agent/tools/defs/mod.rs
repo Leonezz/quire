@@ -1,9 +1,13 @@
 pub mod artifacts;
+pub mod extraction;
 pub mod library;
 pub mod materials;
 pub mod transcript;
 
 use self::artifacts::{ArtifactRewriteTool, ArtifactUpdateTool, ArtifactWriteTool};
+use self::extraction::{
+    ExtractionCommitTool, ExtractionInspectCaptureTool, ExtractionTestSpecTool,
+};
 use self::library::{InboxListTool, LibraryImportTool, LibraryRecentTool, LibrarySearchTool};
 use self::materials::{MaterialAnnotationsTool, MaterialReadTool, MaterialSourceTool};
 use self::transcript::{TranscriptReadRawTool, TranscriptSaveRefinedTool};
@@ -25,6 +29,9 @@ pub static AGENT_TOOLS: LazyLock<ToolRegistry> = LazyLock::new(|| {
         ArtifactRewriteTool,
         TranscriptReadRawTool,
         TranscriptSaveRefinedTool,
+        ExtractionInspectCaptureTool,
+        ExtractionTestSpecTool,
+        ExtractionCommitTool,
     ]
 });
 

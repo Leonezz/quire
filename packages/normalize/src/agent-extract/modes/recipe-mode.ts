@@ -1,0 +1,117 @@
+import { withArticleHead } from "../../article-head";
+import { pruneArticleChrome } from "../../article-prune";
+import { createRepresentations } from "../../representations";
+import {
+  compileSerializableRecipe,
+  isSpecificDomainRecipe,
+  validateSerializableRecipeSelectors,
+} from "../recipe";
+import {
+  buildMaterialization,
+  failAgentExtraction,
+  fallbackBylineOf,
+  fallbackPublishedOf,
+  fallbackTitleOf,
+  normalizedIsoDate,
+  type ParsedAgentCaptureContext,
+  summarizeReaderV2,
+} from "../report";
+import type { AgentExtractionApplyOutcome, SerializableExtractionRecipe } from "../types";
+
+export function executeRecipeMode(
+  ctx: ParsedAgentCaptureContext,
+  spec: SerializableExtractionRecipe & { mode: "recipe" },
+): AgentExtractionApplyOutcome {
+  const selectorErr = validateSerializableRecipeSelectors(ctx.document, spec);
+  if (selectorErr) return failAgentExtraction(selectorErr);
+
+  const compiled = compileSerializableRecipe(spec, spec.key ?? "agent-recipe");
+  const applied = compiled.apply({ document: ctx.document, source: new URL(ctx.safeBaseUrl) });
+  if (!applied) {
+    return failAgentExtraction(
+      `None of rootSelectors (${spec.rootSelectors.join(", ")}) matched an element with sufficient content.`,
+    );
+  }
+
+  const title = applied.title ?? fallbackTitleOf(ctx.document, ctx.safeBaseUrl);
+  const byline = applied.byline ?? fallbackBylineOf(ctx.document);
+  const publishedAt = normalizedIsoDate(applied.publishedAt) ?? fallbackPublishedOf(ctx.document);
+  const pruned = pruneArticleChrome(applied.content, {
+    title,
+    siteNames: new Set(),
+    ...(byline ? { byline } : {}),
+    source: ctx.safeBaseUrl,
+    skipTailPrune: spec.skipTailPrune ?? true,
+  });
+  const head = withArticleHead({
+    content: pruned.content,
+    document: ctx.document,
+    source: ctx.safeBaseUrl,
+    title,
+  });
+  const repResult = createRepresentations({
+    baseUri: ctx.safeBaseUrl,
+    content: head.content,
+    maxDepth: ctx.budget.maxDepth,
+    maxNodes: ctx.budget.maxNodes,
+    maxOutputBytes: ctx.budget.maxOutputBytes,
+    mediaType: "text/html",
+    outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
+    producerKey: "generic",
+    title,
+  });
+
+  const reusable = isSpecificDomainRecipe(spec);
+  const report = summarizeReaderV2(repResult.representations, {
+    origin: "agent_recipe",
+    reusableForDomain: reusable,
+    title,
+    ...(byline ? { byline } : {}),
+    ...(publishedAt ? { publishedAt } : {}),
+    rawPreCount: ctx.rawPreCount,
+  });
+  if (report.words < 20 && (report.counts?.images ?? 0) === 0) {
+    return failAgentExtraction(
+      `Extracted content is nearly empty (${report.words} words). Choose a broader rootSelector.`,
+    );
+  }
+
+  const rules = [
+    "article.agent.recipe@1",
+    ...(applied.preextractionRules ?? []),
+    ...pruned.rulesApplied,
+    ...head.rulesApplied,
+    ...repResult.rulesApplied,
+  ];
+  const recipeToSave: SerializableExtractionRecipe = {
+    ...(spec.key ? { key: spec.key } : {}),
+    ...(spec.guardSelector ? { guardSelector: spec.guardSelector } : {}),
+    rootSelectors: [...spec.rootSelectors],
+    ...(spec.excludeRootSelector ? { excludeRootSelector: spec.excludeRootSelector } : {}),
+    ...(spec.metadataSelectors ? { metadataSelectors: spec.metadataSelectors } : {}),
+    ...(spec.leadSelectors ? { leadSelectors: spec.leadSelectors } : {}),
+    ...(spec.removeSelectors ? { removeSelectors: spec.removeSelectors } : {}),
+    ...(spec.transforms ? { transforms: spec.transforms } : {}),
+    skipTailPrune: spec.skipTailPrune ?? true,
+  };
+
+  return {
+    ok: true,
+    origin: "agent_recipe",
+    reusableForDomain: reusable,
+    ...(reusable ? { recipeToSave } : {}),
+    title,
+    ...(byline ? { byline } : {}),
+    ...(publishedAt ? { publishedAt } : {}),
+    ...(ctx.rawLang ? { lang: ctx.rawLang } : {}),
+    ...(ctx.rawDir ? { dir: ctx.rawDir } : {}),
+    materialization: buildMaterialization({
+      bytes: ctx.bytes,
+      representations: repResult.representations,
+      rulesApplied: rules,
+      sourcePath: "article.extractor.agent-recipe",
+    }),
+    problems: repResult.problems,
+    report,
+  };
+}
