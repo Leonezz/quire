@@ -194,6 +194,7 @@ if (isTauriRuntime() && !window.read) {
     downloadUpdate: () => call("update_download"),
     openDownloadedUpdate: () => call("update_open_downloaded"),
     openReleasePage: () => call("update_open_release"),
+    quitApp: () => call("app_quit"),
     onUpdateState: (listener) => subscribePayload<UpdateState>("update:state", listener),
 
     // Rendering feedback

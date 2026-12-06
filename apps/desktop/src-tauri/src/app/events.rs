@@ -12,12 +12,22 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub struct TauriEventPublisher {
     app: AppHandle,
-    sessions: SessionStore,
+    sessions: Option<SessionStore>,
 }
 
 impl TauriEventPublisher {
     pub fn new(app: AppHandle, sessions: SessionStore) -> Self {
-        Self { app, sessions }
+        Self {
+            app,
+            sessions: Some(sessions),
+        }
+    }
+
+    pub fn without_sessions(app: AppHandle) -> Self {
+        Self {
+            app,
+            sessions: None,
+        }
     }
 
     fn notify_if_unfocused(&self, event: &AgentEvent) {
@@ -49,9 +59,8 @@ impl TauriEventPublisher {
 
         let title = self
             .sessions
-            .get(session_id)
-            .ok()
-            .flatten()
+            .as_ref()
+            .and_then(|s| s.get(session_id).ok().flatten())
             .map(|s| s.title)
             .unwrap_or_else(|| "Quire".into());
 

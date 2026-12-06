@@ -13,15 +13,13 @@ use quire_engine::materials::{AnnotationStore, MaterialStore, MetaStore};
 use quire_engine::media::{ImageCache, MediaCache, MediaStateStore};
 use quire_engine::normalizer::RpcNormalizerBridge;
 use quire_engine::ports::{EventPublisher, HostShell, SystemShell, YoutubeCookieProvider};
-use quire_engine::settings::{KeychainAesEncryptor, SettingsStore};
+use quire_engine::settings::{KeychainAesEncryptor, SecretEncryptor, SettingsStore};
 use quire_engine::transcribe::TranscriptionService;
 use quire_engine::updates::{UpdateService, UpdateServiceConfig};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tauri::{App, Manager};
+use tauri::{App, AppHandle, Manager};
 use tauri_plugin_deep_link::DeepLinkExt;
-
-const RELEASES_URL: &str = "https://github.com/Leonezz/quire/releases";
 
 fn default_data_dir(home: &str) -> PathBuf {
     if let Ok(custom) = std::env::var("QUIRE_DATA_DIR") {
@@ -71,35 +69,6 @@ fn device_name() -> String {
     "Mac".into()
 }
 
-fn show_newer_schema_prompt(app_version: &str, found: i32, supported: i32) {
-    let title = "Update Quire to Open Your Library";
-    let message = format!(
-        "Your local library database uses format v{found}, which is newer than Quire {app_version} supports (up to v{supported}).\n\nYour library data has not been modified. Download and install the latest Quire release to continue."
-    );
-    #[cfg(target_os = "macos")]
-    {
-        let script = r#"on run argv
-set alertTitle to item 1 of argv
-set alertMessage to item 2 of argv
-display alert alertTitle message alertMessage as warning buttons {"Quit", "Download Update"} default button "Download Update" cancel button "Quit"
-end run"#;
-        if let Ok(output) = std::process::Command::new("/usr/bin/osascript")
-            .arg("-e")
-            .arg(script)
-            .arg(title)
-            .arg(&message)
-            .output()
-        {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            if output.status.success() && stdout.contains("Download Update") {
-                let _ = SystemShell.open_external_url(RELEASES_URL);
-            }
-            return;
-        }
-    }
-    eprintln!("{title}: {message}\nDownload update: {RELEASES_URL}");
-}
-
 fn show_startup_error_prompt(title: &str, message: &str) {
     #[cfg(target_os = "macos")]
     {
@@ -119,8 +88,42 @@ end run"#;
     eprintln!("{title}: {message}");
 }
 
-/// Core persistence handles opened before Tauri spins up Webviews so newer-schema and
-/// corrupt-settings dialogs can abort cleanly without touching user data.
+pub fn build_update_service(
+    handle: &AppHandle,
+    rt_handle: tokio::runtime::Handle,
+    app_version: String,
+    home: &str,
+    data_dir: &Path,
+    settings: Arc<SettingsStore>,
+    publisher: Arc<dyn EventPublisher>,
+    shell: Arc<dyn HostShell>,
+) -> Arc<UpdateService> {
+    let handle_quit = handle.clone();
+    let install_target = quire_engine::updates::detect_install_target();
+    tracing::info!(install_target = ?install_target, "configured desktop updater");
+    Arc::new(UpdateService::new(
+        rt_handle,
+        UpdateServiceConfig {
+            current_version: app_version,
+            owner: "Leonezz".into(),
+            repo: "quire".into(),
+            platform: current_platform().into(),
+            arch: current_arch().into(),
+            downloads_dir: Path::new(home).join("Downloads"),
+            updates_dir: data_dir.join("updates"),
+            install_target,
+        },
+        settings,
+        publisher,
+        shell,
+        Arc::new(move || {
+            handle_quit.exit(0);
+        }),
+    ))
+}
+
+/// Core persistence handles opened before Tauri spins up Webviews so newer-schema recovery
+/// and corrupt-settings dialogs never touch incompatible user data.
 pub struct PreopenedCore {
     pub home: String,
     pub data_dir: PathBuf,
@@ -128,8 +131,24 @@ pub struct PreopenedCore {
     pub db: Arc<Db>,
 }
 
+/// Minimal persistence handles when the local SQLite database uses a newer schema version than
+/// this build understands, allowing Quire to boot into update-only recovery mode.
+pub struct NewerSchemaCore {
+    pub home: String,
+    pub data_dir: PathBuf,
+    pub settings: Arc<SettingsStore>,
+    pub found: i32,
+    pub supported: i32,
+}
+
+pub enum StartupOutcome {
+    Ready(PreopenedCore),
+    NewerSchema(NewerSchemaCore),
+    Abort,
+}
+
 impl PreopenedCore {
-    pub fn open_or_alert() -> Option<Self> {
+    pub fn open() -> StartupOutcome {
         let startup_version = env!("CARGO_PKG_VERSION");
         let home = std::env::var("HOME").unwrap_or_else(|_| "/Users".into());
         let data_dir = default_data_dir(&home);
@@ -141,52 +160,75 @@ impl PreopenedCore {
             "starting Quire desktop backend"
         );
 
+        match Self::open_with(
+            startup_version,
+            home,
+            data_dir,
+            Arc::new(KeychainAesEncryptor::default()),
+        ) {
+            Ok(outcome) => outcome,
+            Err((title, message)) => {
+                show_startup_error_prompt(&title, &message);
+                StartupOutcome::Abort
+            }
+        }
+    }
+
+    pub fn open_with(
+        startup_version: &str,
+        home: String,
+        data_dir: PathBuf,
+        encryptor: Arc<dyn SecretEncryptor>,
+    ) -> Result<StartupOutcome, (String, String)> {
         let settings = match SettingsStore::open(
             data_dir.join("settings.json"),
             data_dir.to_string_lossy().to_string(),
             &home,
-            Arc::new(KeychainAesEncryptor::default()),
+            encryptor,
         ) {
             Ok(store) => Arc::new(store),
             Err(err) => {
                 tracing::error!(error = %err, data_dir = %data_dir.display(), "failed to open settings store");
-                show_startup_error_prompt(
-                    "Quire Could Not Open Settings",
-                    &format!("{err}\n\nData directory: {}", data_dir.display()),
-                );
-                return None;
+                return Err((
+                    "Quire Could Not Open Settings".into(),
+                    format!("{err}\n\nData directory: {}", data_dir.display()),
+                ));
             }
         };
 
         let db = match Db::open_checked(&data_dir.join(DATABASE_FILE)) {
             Ok(db) => Arc::new(db),
             Err(DbOpenError::NewerSchema { found, supported }) => {
-                tracing::error!(
+                tracing::warn!(
                     found,
                     supported,
                     version = %startup_version,
                     data_dir = %data_dir.display(),
-                    "library database schema is newer than this build supports"
+                    "library database schema is newer than this build supports; entering update recovery mode"
                 );
-                show_newer_schema_prompt(startup_version, found, supported);
-                return None;
+                return Ok(StartupOutcome::NewerSchema(NewerSchemaCore {
+                    home,
+                    data_dir,
+                    settings,
+                    found,
+                    supported,
+                }));
             }
             Err(DbOpenError::Other(err)) => {
                 tracing::error!(error = %err, data_dir = %data_dir.display(), "failed to open library database");
-                show_startup_error_prompt(
-                    "Quire Could Not Open Your Library",
-                    &format!("{err}\n\nData directory: {}", data_dir.display()),
-                );
-                return None;
+                return Err((
+                    "Quire Could Not Open Your Library".into(),
+                    format!("{err}\n\nData directory: {}", data_dir.display()),
+                ));
             }
         };
 
-        Some(Self {
+        Ok(StartupOutcome::Ready(Self {
             home,
             data_dir,
             settings,
             db,
-        })
+        }))
     }
 }
 
@@ -233,7 +275,6 @@ impl AppState {
         let rt_handle = tauri::async_runtime::handle().inner().clone();
         let _rt_guard = rt_handle.enter();
         let app_version = app.package_info().version.to_string();
-        let downloads_dir = Path::new(&home).join("Downloads");
 
         let mut runtime_dirs = Vec::new();
         if let Ok(res_dir) = app.path().resource_dir() {
@@ -313,28 +354,16 @@ impl AppState {
             .with_youtube_cookies(youtube_cookies.clone()),
         );
 
-        let handle_quit = handle.clone();
-        let install_target = quire_engine::updates::detect_install_target();
-        tracing::info!(install_target = ?install_target, "configured desktop updater");
-        let updates = Arc::new(UpdateService::new(
+        let updates = build_update_service(
+            &handle,
             rt_handle.clone(),
-            UpdateServiceConfig {
-                current_version: app_version.clone(),
-                owner: "Leonezz".into(),
-                repo: "quire".into(),
-                platform: current_platform().into(),
-                arch: current_arch().into(),
-                downloads_dir,
-                updates_dir: data_dir.join("updates"),
-                install_target,
-            },
+            app_version.clone(),
+            &home,
+            &data_dir,
             settings.clone(),
             publisher.clone(),
             shell.clone(),
-            Arc::new(move || {
-                handle_quit.exit(0);
-            }),
-        ));
+        );
 
         let feedback = Arc::new(FeedbackStore::new(
             data_dir.join("feedback"),
@@ -472,5 +501,72 @@ impl AppState {
         self.sync_coord.stop();
         self.updates.stop();
         self.agent.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use diesel::connection::SimpleConnection;
+    use diesel::prelude::*;
+    use quire_engine::infra::db::SCHEMA_VERSION;
+    use quire_engine::EngineResult;
+
+    struct DummyEncryptor;
+    impl SecretEncryptor for DummyEncryptor {
+        fn available(&self) -> bool {
+            true
+        }
+        fn encrypt(&self, plain: &str) -> EngineResult<String> {
+            Ok(plain.to_string())
+        }
+        fn decrypt(&self, cipher_b64: &str) -> EngineResult<String> {
+            Ok(cipher_b64.to_string())
+        }
+    }
+
+    #[test]
+    fn enters_newer_schema_recovery_mode_without_modifying_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("Quire");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let db_path = data_dir.join(DATABASE_FILE);
+        let future_version = SCHEMA_VERSION + 2;
+
+        {
+            let mut conn = SqliteConnection::establish(&db_path.to_string_lossy()).unwrap();
+            conn.batch_execute(&format!("PRAGMA user_version = {future_version};"))
+                .unwrap();
+        }
+
+        let outcome = PreopenedCore::open_with(
+            "0.2.0-alpha.8",
+            dir.path().to_string_lossy().to_string(),
+            data_dir.clone(),
+            Arc::new(DummyEncryptor),
+        )
+        .unwrap();
+
+        match outcome {
+            StartupOutcome::NewerSchema(core) => {
+                assert_eq!(core.found, future_version);
+                assert_eq!(core.supported, SCHEMA_VERSION);
+                assert_eq!(core.data_dir, data_dir);
+                assert!(core.settings.get().check_updates_automatically);
+            }
+            _ => panic!("expected StartupOutcome::NewerSchema"),
+        }
+
+        let err = match Db::open_checked(&db_path) {
+            Ok(_) => panic!("expected database version to remain untouched"),
+            Err(err) => err,
+        };
+        assert_eq!(
+            err,
+            DbOpenError::NewerSchema {
+                found: future_version,
+                supported: SCHEMA_VERSION,
+            }
+        );
     }
 }
