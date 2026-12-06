@@ -3,17 +3,111 @@ pub mod ipc;
 pub mod protocols;
 pub mod youtube;
 
-use app::{configure_window_and_menu, AppState, PreopenedCore};
+use app::events::TauriEventPublisher;
+use app::{
+    build_update_service, configure_window_and_menu, AppState, NewerSchemaCore, PreopenedCore,
+    StartupOutcome,
+};
 use protocols::{artifact_protocol_response, image_protocol_response, media_protocol_response};
 use quire_engine::infra::ids::{ARTIFACT_SCHEME, IMAGE_SCHEME, MEDIA_SCHEME};
+use quire_engine::ports::{EventPublisher, HostShell, SystemShell};
+use quire_engine::updates::UpdateService;
 use std::path::{Path, PathBuf};
-use tauri::{Manager, RunEvent};
+use std::sync::Arc;
+use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 pub fn run() {
-    let Some(preopened) = PreopenedCore::open_or_alert() else {
-        return;
-    };
+    let context = tauri::generate_context!();
+    match PreopenedCore::open() {
+        StartupOutcome::Abort => {}
+        StartupOutcome::NewerSchema(core) => run_newer_schema_recovery(core, context),
+        StartupOutcome::Ready(preopened) => run_normal(preopened, context),
+    }
+}
 
+fn run_newer_schema_recovery(core: NewerSchemaCore, mut context: tauri::Context) {
+    context.config_mut().app.windows.clear();
+
+    tauri::Builder::default()
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let rt_handle = tauri::async_runtime::handle().inner().clone();
+            let app_version = app.package_info().version.to_string();
+            let publisher: Arc<dyn EventPublisher> =
+                Arc::new(TauriEventPublisher::without_sessions(handle.clone()));
+            let shell: Arc<dyn HostShell> = Arc::new(SystemShell);
+            let updates = build_update_service(
+                &handle,
+                rt_handle,
+                app_version,
+                &core.home,
+                &core.data_dir,
+                core.settings.clone(),
+                publisher,
+                shell.clone(),
+            );
+
+            let url = format!(
+                "index.html?newerSchema={}&supported={}",
+                core.found, core.supported
+            );
+            let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(url.into()))
+                .title("Update Quire")
+                .inner_size(520.0, 360.0)
+                .min_inner_size(480.0, 320.0)
+                .resizable(false)
+                .maximizable(false)
+                .center()
+                .decorations(true)
+                .transparent(true);
+            #[cfg(target_os = "macos")]
+            let builder = builder
+                .hidden_title(true)
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .traffic_light_position(tauri::LogicalPosition::new(18.0, 20.0));
+
+            let win = builder.build()?;
+            let exit_handle = handle.clone();
+            win.on_window_event(move |event| {
+                if matches!(event, WindowEvent::Destroyed) {
+                    exit_handle.exit(0);
+                }
+            });
+
+            configure_window_and_menu(app, false)?;
+            app.manage(updates.clone());
+            app.manage(shell);
+
+            tauri::async_runtime::spawn(async move {
+                let _ = updates.check().await;
+            });
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            ipc::system::open_external,
+            ipc::system::app_quit,
+            ipc::system::theme_set,
+            ipc::system::update_state,
+            ipc::system::update_check,
+            ipc::system::update_install,
+            ipc::system::update_download,
+            ipc::system::update_open_downloaded,
+            ipc::system::update_open_release,
+            ipc::system::client_log,
+        ])
+        .build(context)
+        .expect("error while building Quire update recovery window")
+        .run(|app_handle, event| {
+            if let RunEvent::Exit = event {
+                if let Some(updates) = app_handle.try_state::<Arc<UpdateService>>() {
+                    updates.stop();
+                }
+            }
+        });
+}
+
+fn run_normal(preopened: PreopenedCore, context: tauri::Context) {
     tauri::Builder::default()
         .plugin(tauri_plugin_deep_link::init())
         .register_asynchronous_uri_scheme_protocol(IMAGE_SCHEME, |ctx, request, responder| {
@@ -49,12 +143,15 @@ pub fn run() {
             let state = AppState::bootstrap(app, preopened)?;
             let has_corpus = state.corpus_dir.is_some();
             configure_window_and_menu(app, has_corpus)?;
+            app.manage(state.updates.clone());
+            app.manage(state.shell.clone());
             app.manage(state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             ipc::system::normalizer_reply,
             ipc::system::open_external,
+            ipc::system::app_quit,
             ipc::system::theme_set,
             ipc::materials::material_import_corpus,
             ipc::materials::material_open_url,
@@ -155,7 +252,7 @@ pub fn run() {
             ipc::mail::mail_block_sender,
             ipc::mail::mail_unsubscribe,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Quire Tauri application")
         .run(|app_handle, event| {
             if let RunEvent::Exit = event {

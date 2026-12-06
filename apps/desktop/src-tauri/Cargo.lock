@@ -2978,6 +2978,7 @@ name = "quire-desktop"
 version = "0.2.0-alpha.8"
 dependencies = [
  "base64 0.22.1",
+ "diesel",
  "futures-util",
  "quire-engine",
  "regex",

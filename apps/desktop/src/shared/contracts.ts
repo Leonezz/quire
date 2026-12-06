@@ -901,6 +901,8 @@ export interface ReadApiUpdates {
   openDownloadedUpdate: () => Promise<void>;
   /** Opens the release page in the browser. */
   openReleasePage: () => Promise<void>;
+  /** Exits the application cleanly (used by startup recovery dialogs). */
+  quitApp?: () => Promise<void>;
 }
 
 // --- Rendering feedback: a reader reports that a page rendered badly; the report is a bundle in the eval corpus's own layout ---

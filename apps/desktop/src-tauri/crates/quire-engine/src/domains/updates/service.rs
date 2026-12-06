@@ -5,6 +5,7 @@ use super::release_feed::{
 };
 use crate::domains::settings::SettingsStore;
 use crate::error::{EngineError, EngineResult};
+use crate::infra::net::apply_system_proxy;
 use crate::infra::time::now_iso;
 use crate::ports::{EventPublisher, HostShell};
 use base64::Engine as _;
@@ -332,8 +333,7 @@ impl UpdateService {
         shell: Arc<dyn HostShell>,
         quit_app: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
+        let http = apply_system_proxy(reqwest::Client::builder().timeout(Duration::from_secs(30)))
             .build()
             .expect("updates reqwest client");
         Self {
@@ -646,10 +646,10 @@ impl UpdateService {
             let zip_path = staging_root.join(&zip_file_name);
             let partial_path = staging_root.join(format!("{zip_file_name}.download"));
 
-            let client = reqwest::Client::builder()
-                .timeout(Duration::from_secs(600))
-                .build()
-                .map_err(|e| EngineError::msg(e.to_string()))?;
+            let client =
+                apply_system_proxy(reqwest::Client::builder().timeout(Duration::from_secs(600)))
+                    .build()
+                    .map_err(|e| EngineError::msg(e.to_string()))?;
             let resp = client
                 .get(&zip_url)
                 .header(reqwest::header::USER_AGENT, self.user_agent())
@@ -776,10 +776,10 @@ impl UpdateService {
             fs::create_dir_all(&self.cfg.downloads_dir)?;
             let target_path = self.cfg.downloads_dir.join(&file_name);
             let partial_path = self.cfg.downloads_dir.join(format!("{file_name}.download"));
-            let client = reqwest::Client::builder()
-                .timeout(Duration::from_secs(600))
-                .build()
-                .map_err(|e| EngineError::msg(e.to_string()))?;
+            let client =
+                apply_system_proxy(reqwest::Client::builder().timeout(Duration::from_secs(600)))
+                    .build()
+                    .map_err(|e| EngineError::msg(e.to_string()))?;
             let resp = client
                 .get(&url)
                 .header(reqwest::header::USER_AGENT, self.user_agent())
