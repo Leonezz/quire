@@ -5,14 +5,11 @@ import { normalizeIdentifier } from "micromark-util-normalize-identifier";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkStringify from "remark-stringify";
-import TurndownService from "turndown";
-import { gfm as turndownGfm } from "turndown-plugin-gfm";
 import { unified } from "unified";
 
 import { resolveDeferredImageSources } from "./deferred-image-sources";
 import { linkEmbeddedMedia } from "./embedded-media";
 import type { ContentRepresentation, NormalizationProblem, Sha256Identity } from "./model";
-import { trackingPixelRule } from "./image-policy";
 import {
   htmlStructureWithinBudget,
   jsonByteLengthWithin,
@@ -20,9 +17,10 @@ import {
   Utf8Budget,
   utf8ByteLength,
 } from "./output-budget";
-import { readerDocumentSchema } from "./reader-document-contract";
+import type { ReaderDocumentV2 } from "./reader-document-v2-contract";
 import { readerDocumentV2FromHtml, readerDocumentV2FromText } from "./reader-document-v2";
-import { normalizeSyntaxHighlightingHtml, textWithBreaks } from "./syntax-highlight-html";
+import { readerDocumentV2ToGfm, readerDocumentV2ToPlainText } from "./reader-document-v2-serialize";
+import { normalizeSyntaxHighlightingHtml } from "./syntax-highlight-html";
 
 type MdNode = {
   align?: Array<"center" | "left" | "right" | null>;
@@ -65,7 +63,6 @@ export type MarkdownRepresentationInput = {
   outputBudgetErrorCode: string;
 };
 
-const DROP_TAGS = new Set(["AUDIO", "BUTTON", "EMBED", "FORM", "IFRAME", "INPUT", "OBJECT", "SCRIPT", "STYLE", "SVG", "VIDEO"]);
 /** Tags whose drop loses something the page showed: a player, a demo, a plugin. */
 const EMBED_LOSS_TAGS = new Set(["audio", "embed", "iframe", "object", "video"]);
 const CONTAINER_TYPES = new Set(["blockquote", "delete", "emphasis", "link", "list", "listItem", "paragraph", "root", "strong", "table", "tableCell", "tableRow"]);
@@ -88,87 +85,6 @@ function safeUrl(rawValue: string, baseUri: string | undefined, purpose: "image"
   } catch {
     return undefined;
   }
-}
-
-function markdownFromHtml(
-  html: string,
-  baseUri: string | undefined,
-  producerKey: string,
-  producerEntryId: string | undefined,
-  rulesApplied: string[],
-  maxOutputBytes: number,
-  outputBudgetErrorCode: string,
-) {
-  const service = new TurndownService({ bulletListMarker: "-", codeBlockStyle: "fenced", headingStyle: "atx" });
-  service.use(turndownGfm);
-  // turndown-plugin-gfm accesses `node.rows[0].parentNode` unconditionally; drop rowless tables before it runs.
-  service.addRule("empty-table", {
-    filter: (node) => node.nodeName === "TABLE" && !((node as unknown as { rows?: ArrayLike<unknown> }).rows?.length),
-    replacement: () => "",
-  });
-  service.addRule("unsafe-elements", {
-    filter: (node) => DROP_TAGS.has(node.nodeName),
-    replacement: () => "",
-  });
-  // Multi-line <code> outside <pre> is a code block (see the reader conversion's same rule).
-  service.addRule("standalone-code-block", {
-    filter: (node) => node.nodeName === "CODE" && node.parentNode?.nodeName !== "PRE" && (node.textContent ?? "").includes("\n"),
-    replacement: (_content, node) => {
-      const element = node as unknown as { getAttribute(name: string): string | null; textContent: string | null };
-      const lang = (element.getAttribute("class") ?? "").split(/\s+/).find((token) => /^(?:lang|language)-/.test(token))?.replace(/^(?:lang|language)-/, "") ?? "";
-      const text = (element.textContent ?? "").replace(/\n$/, "");
-      return `\n\n\`\`\`${lang}\n${text}\n\`\`\`\n\n`;
-    },
-  });
-  // Medium writes <pre><span>line<br/>line</span></pre>: no <code> for Turndown's fence rule, and textContent drops the <br>.
-  // (Turndown's DOM answers a missed querySelector with undefined, so the <br> are counted.)
-  service.addRule("pre-line-breaks", {
-    filter: (node) => node.nodeName === "PRE" && node.getElementsByTagName("br").length > 0,
-    replacement: (_content, node) => {
-      // The same text the reader shows: the <pre>'s <code> child when it has one (reader-document-v2.ts).
-      const code = (Array.from(node.childNodes).find((child) => child.nodeName === "CODE") as HTMLElement | undefined) ?? node;
-      const lang = [code, node].flatMap((element) => (element.getAttribute("class") ?? "").split(/\s+/)).find((token) => /^(?:lang|language)-/.test(token))?.replace(/^(?:lang|language)-/, "") ?? "";
-      const text = textWithBreaks(code).replace(/\n$/, "");
-      const fence = "`".repeat(Math.max(3, ...Array.from(text.matchAll(/^`{3,}/gm), (match) => match[0].length + 1)));
-      return `\n\n${fence}${lang}\n${text}\n${fence}\n\n`;
-    },
-  });
-  service.addRule("safe-links", {
-    filter: "a",
-    replacement: (content, node) => {
-      const href = safeUrl(node.getAttribute("href") ?? "", baseUri, "link");
-      // A link around a card (div/figure) yields block separators inside its text; a link label is one line.
-      const label = content.replace(/\s*\n\s*/g, " ").replace(/[ \t]+/g, " ").trim();
-      if (!href) return label;
-      if (!label) return "";
-      return `[${label}](${href.replaceAll("(", "%28").replaceAll(")", "%29")})`;
-    },
-  });
-  service.addRule("safe-images", {
-    filter: "img",
-    replacement: (_content, node) => {
-      const src = safeUrl(node.getAttribute("src") ?? "", baseUri, "image");
-      if (!src) return "";
-      const trackingRule = trackingPixelRule({
-        alt: node.getAttribute("alt"),
-        height: node.getAttribute("height"),
-        producerEntryId,
-        producerKey,
-        title: node.getAttribute("title"),
-        url: src,
-        width: node.getAttribute("width"),
-      });
-      if (trackingRule) {
-        if (!rulesApplied.includes(trackingRule)) rulesApplied.push(trackingRule);
-        return "";
-      }
-      const alt = (node.getAttribute("alt") ?? "").replace(/[\[\]]/g, "");
-      return `![${alt}](${src.replaceAll("(", "%28").replaceAll(")", "%29")})`;
-    },
-  });
-  const markdown = service.turndown(html);
-  if (utf8ByteLength(markdown) > maxOutputBytes) throw new Error(outputBudgetErrorCode);
-  return markdown;
 }
 
 function asFlowChildren(nodes: MdNode[]) {
@@ -246,7 +162,7 @@ function protectTexDelimiters(content: string): ProtectedTexDelimiters {
     originalsByToken.set(token, expression);
     return token;
   });
-  const protectedByDelimiter = new Map(delimiters.map((delimiter, index) => [delimiter, tokens![index + 2]]));
+  const protectedByDelimiter = new Map(delimiters.map((delimiter, index) => [delimiter, tokens![index + 2]!]));
   for (const [delimiter, token] of protectedByDelimiter) originalsByToken.set(token, delimiter);
   let protectedContent = "";
   for (let index = 0; index < contentWithProtectedExpressions.length; index += 1) {
@@ -348,20 +264,22 @@ function protectTexExpressionsForStringify(root: MdNode): ProtectedTexExpression
 function rawHtmlVisibleText(
   html: string,
   baseUri: string | undefined,
+  maxDepth: number,
+  maxNodes: number,
   maxOutputBytes: number,
   outputBudgetErrorCode: string,
 ) {
-  const markdown = markdownFromHtml(
-    html,
+  const v2 = readerDocumentV2FromHtml({
     baseUri,
-    "scholarly-markdown",
-    undefined,
-    [],
+    html,
+    maxDepth,
+    maxNodes,
     maxOutputBytes,
     outputBudgetErrorCode,
-  );
-  const parsed = unified().use(remarkParse).use(remarkGfm).parse(markdown);
-  return toString(parsed).trim();
+    producerKey: "scholarly-markdown",
+    title: "Fragment",
+  });
+  return readerDocumentV2ToPlainText(v2.document);
 }
 
 function escapeHtml(value: string) {
@@ -431,13 +349,6 @@ function markdownNodeHtml(node: MdNode): string {
   }
 }
 
-function readerV1CompatibleTree(node: MdNode): MdNode {
-  const compatible = { ...node };
-  delete compatible.align;
-  if (node.children) compatible.children = node.children.map(readerV1CompatibleTree);
-  return compatible;
-}
-
 export function createMarkdownRepresentations(input: MarkdownRepresentationInput) {
   if (utf8ByteLength(input.content) > transformInputByteLimit(input.maxOutputBytes)) throw new Error(input.outputBudgetErrorCode);
   const parser = unified().use(remarkParse).use(remarkGfm);
@@ -459,8 +370,6 @@ export function createMarkdownRepresentations(input: MarkdownRepresentationInput
     outputBudget: projectionBudget,
   });
   if (!tree || tree.type !== "root") throw new Error("SOURCE_SAFE_REPRESENTATION_MISSING");
-  const parsedReaderDocument = readerDocumentSchema.safeParse(readerV1CompatibleTree(tree));
-  if (!parsedReaderDocument.success) throw new Error("SOURCE_SAFE_REPRESENTATION_MISSING");
   const rulesApplied = ["generic.safe-url-policy", "scholarly.markdown-to-reader-v2@1"];
   const readerV2Result = readerDocumentV2FromHtml({
     baseUri: input.baseUri,
@@ -478,14 +387,12 @@ export function createMarkdownRepresentations(input: MarkdownRepresentationInput
     fences: true,
     listItemIndent: "one",
   });
-  const readerContent = JSON.stringify(parsedReaderDocument.data);
   const readerV2Content = JSON.stringify(readerV2Result.document);
   const protectedAgentMath = protectTexExpressionsForStringify(tree);
   const agentContent = protectedAgentMath.restoreOutput(writer.stringify(tree as never)).trim();
   protectedAgentMath.restoreTree();
   const selectionContent = toString(tree as never).trim();
   const representations: ContentRepresentation[] = [
-    { content: readerContent, contentIdentity: sha256Identity(readerContent), purpose: "reader", schema: "reader.document.v1" },
     { content: readerV2Content, contentIdentity: sha256Identity(readerV2Content), purpose: "reader", schema: "reader.document.v2" },
     { content: agentContent, contentIdentity: sha256Identity(agentContent), purpose: "agent", schema: "agent.gfm.v1" },
     { content: selectionContent, contentIdentity: sha256Identity(selectionContent), purpose: "selection", schema: "selection.text.v1" },
@@ -516,6 +423,8 @@ function sanitizeNode(node: MdNode, input: {
     const value = rawHtmlVisibleText(
       node.value ?? "",
       input.baseUri,
+      input.maxDepth,
+      input.maxNodes,
       input.maxOutputBytes,
       input.outputBudgetErrorCode,
     );
@@ -626,6 +535,60 @@ function embedProblems(losses: readonly { code: string; sourceTag: string }[]): 
   return omitted ? [embeddedContentOmitted()] : [];
 }
 
+/**
+ * Projects a canonical `ReaderDocumentV2` AST into the three output representations:
+ * - `reader.document.v2` (sole structured reader AST)
+ * - `agent.gfm.v1` (GFM Markdown derived purely from the AST)
+ * - `selection.text.v1` (plain text derived purely from the AST)
+ */
+export function createRepresentationsFromReaderV2(input: {
+  document: ReaderDocumentV2;
+  maxOutputBytes: number;
+  outputBudgetErrorCode: string;
+  rulesApplied: string[];
+  title: string;
+}) {
+  const representationBudget = new Utf8Budget(input.maxOutputBytes, input.outputBudgetErrorCode);
+  representationBudget.consumeBytes(5);
+  const representations: ContentRepresentation[] = [];
+  const appendRepresentation = (
+    content: string,
+    purpose: ContentRepresentation["purpose"],
+    schema: ContentRepresentation["schema"],
+  ) => {
+    const representation: ContentRepresentation = {
+      content,
+      contentIdentity: sha256Identity(content),
+      purpose,
+      schema,
+    };
+    representationBudget.consumeJson(representation);
+    representations.push(representation);
+  };
+
+  jsonByteLengthWithin(input.document, representationBudget.remainingBytes, input.outputBudgetErrorCode);
+  const readerV2Content = JSON.stringify(input.document);
+  appendRepresentation(readerV2Content, "reader", "reader.document.v2");
+
+  const agentContent = readerDocumentV2ToGfm(input.document, { title: input.title });
+  if (utf8ByteLength(agentContent) > representationBudget.remainingBytes) {
+    throw new Error(input.outputBudgetErrorCode);
+  }
+  appendRepresentation(agentContent, "agent", "agent.gfm.v1");
+
+  const selectionContent = readerDocumentV2ToPlainText(input.document);
+  if (utf8ByteLength(selectionContent) > representationBudget.remainingBytes) {
+    throw new Error(input.outputBudgetErrorCode);
+  }
+  appendRepresentation(selectionContent, "selection", "selection.text.v1");
+
+  return {
+    problems: embedProblems(input.document.losses),
+    representations,
+    rulesApplied: [...input.rulesApplied, "generic.single-ir.reader-v2@1"],
+  };
+}
+
 export function createRepresentations(input: {
   baseUri?: string;
   content: string;
@@ -644,6 +607,7 @@ export function createRepresentations(input: {
     !htmlStructureWithinBudget(input.content, input.maxDepth, input.maxNodes)
   )
     throw new Error(input.outputBudgetErrorCode);
+
   const rulesApplied = ["generic.drop-active-content", "generic.safe-url-policy"];
   const linkedMedia = input.mediaType === "text/plain"
     ? undefined
@@ -651,14 +615,17 @@ export function createRepresentations(input: {
   if (linkedMedia?.images) rulesApplied.push("generic.image-objects@1");
   if (linkedMedia?.linked) rulesApplied.push("generic.embedded-media-links@1");
   if (linkedMedia?.removed) rulesApplied.push("generic.drop-widget-frames@1");
+
   const resolvedImages = linkedMedia === undefined
     ? undefined
-    : resolveDeferredImageSources(linkedMedia.html);
+    : resolveDeferredImageSources(linkedMedia.html, input.baseUri);
   if (resolvedImages?.replacements) rulesApplied.push("generic.deferred-image-source@1");
+
   const normalizedHtml = resolvedImages === undefined
     ? undefined
     : normalizeSyntaxHighlightingHtml(resolvedImages.html);
   if (normalizedHtml?.replacements) rulesApplied.push("generic.syntax-highlight-table-to-code@1");
+
   const normalizedContent = normalizedHtml?.html ?? input.content;
   if (
     utf8ByteLength(normalizedContent) > transformInputByteLimit(input.maxOutputBytes) ||
@@ -666,59 +633,11 @@ export function createRepresentations(input: {
       !htmlStructureWithinBudget(normalizedContent, input.maxDepth, input.maxNodes))
   )
     throw new Error(input.outputBudgetErrorCode);
-  const parser = unified().use(remarkParse).use(remarkGfm);
-  const parsed: MdNode = input.mediaType === "text/plain"
-    ? {
-        children: [{ children: [{ type: "text", value: input.content }], type: "paragraph" }],
-        type: "root",
-      }
-    : parser.parse(markdownFromHtml(
-        normalizedContent,
-        input.baseUri,
-        input.producerKey,
-        input.producerEntryId,
-        rulesApplied,
-        input.maxOutputBytes,
-        input.outputBudgetErrorCode,
-      )) as unknown as MdNode;
-  const definitions = markdownDefinitions(parsed, input.maxDepth, input.maxNodes);
-  const projectionBudget = new Utf8Budget(input.maxOutputBytes, input.outputBudgetErrorCode);
-  const tree = sanitizeNode(parsed, {
-    baseUri: input.baseUri,
-    definitions,
-    depth: 0,
-    htmlNodePolicy: "literal-text",
-    maxOutputBytes: input.maxOutputBytes,
-    maxDepth: input.maxDepth,
-    maxNodes: input.maxNodes,
-    nodes: { value: 0 },
-    outputBudgetErrorCode: input.outputBudgetErrorCode,
-    outputBudget: projectionBudget,
-  });
-  if (!tree || tree.type !== "root") throw new Error("SOURCE_SAFE_REPRESENTATION_MISSING");
-  const writer = unified().use(remarkParse).use(remarkGfm).use(remarkStringify, {
-    bullet: "-",
-    fences: true,
-    listItemIndent: "one",
-  });
-  const representationBudget = new Utf8Budget(input.maxOutputBytes, input.outputBudgetErrorCode);
-  representationBudget.consumeBytes(5);
-  const representations: ContentRepresentation[] = [];
-  const appendRepresentation = (content: string, purpose: ContentRepresentation["purpose"], schema: ContentRepresentation["schema"]) => {
-    const representation: ContentRepresentation = { content, contentIdentity: sha256Identity(content), purpose, schema };
-    representationBudget.consumeJson(representation);
-    representations.push(representation);
-  };
 
-  const parsedReaderDocument = readerDocumentSchema.safeParse(readerV1CompatibleTree(tree));
-  if (!parsedReaderDocument.success) throw new Error("SOURCE_SAFE_REPRESENTATION_MISSING");
-  jsonByteLengthWithin(parsedReaderDocument.data, representationBudget.remainingBytes, input.outputBudgetErrorCode);
-  const readerContent = JSON.stringify(parsedReaderDocument.data);
-  appendRepresentation(readerContent, "reader", "reader.document.v1");
   const readerV2Result = input.mediaType === "text/plain"
     ? {
         document: readerDocumentV2FromText(input.content, {
-          maxOutputBytes: representationBudget.remainingBytes,
+          maxOutputBytes: input.maxOutputBytes,
           outputBudgetErrorCode: input.outputBudgetErrorCode,
         }),
         rulesApplied: ["generic.plain-text-to-reader-v2"],
@@ -728,27 +647,22 @@ export function createRepresentations(input: {
         html: normalizedContent,
         maxDepth: input.maxDepth,
         maxNodes: input.maxNodes,
-        maxOutputBytes: representationBudget.remainingBytes,
+        maxOutputBytes: input.maxOutputBytes,
         outputBudgetErrorCode: input.outputBudgetErrorCode,
         producerEntryId: input.producerEntryId,
         producerKey: input.producerKey,
         title: input.title,
       });
+
   for (const rule of readerV2Result.rulesApplied) {
     if (!rulesApplied.includes(rule)) rulesApplied.push(rule);
   }
-  jsonByteLengthWithin(readerV2Result.document, representationBudget.remainingBytes, input.outputBudgetErrorCode);
-  const readerV2Content = JSON.stringify(readerV2Result.document);
-  appendRepresentation(readerV2Content, "reader", "reader.document.v2");
 
-  if (projectionBudget.usedBytes + utf8ByteLength(input.title) > representationBudget.remainingBytes) throw new Error(input.outputBudgetErrorCode);
-  const titleTree: MdNode = {
-    children: [{ children: [{ type: "text", value: input.title }], depth: 1, type: "heading" }, ...(tree.children ?? [])],
-    type: "root",
-  };
-  const agentContent = writer.stringify(titleTree as never).trim();
-  appendRepresentation(agentContent, "agent", "agent.gfm.v1");
-  const selectionContent = toString(tree as never).trim();
-  appendRepresentation(selectionContent, "selection", "selection.text.v1");
-  return { problems: embedProblems(readerV2Result.document.losses), representations, rulesApplied };
+  return createRepresentationsFromReaderV2({
+    document: readerV2Result.document,
+    maxOutputBytes: input.maxOutputBytes,
+    outputBudgetErrorCode: input.outputBudgetErrorCode,
+    rulesApplied,
+    title: input.title,
+  });
 }

@@ -1,6 +1,9 @@
 import { parseHTML } from "linkedom";
 
+import { compileSerializableRecipe } from "./agent-extract/recipe";
+import type { SerializableExtractionRecipe } from "./agent-extract/types";
 import type { ContentMaterialization, ContentRepresentation, NormalizationProblem } from "./model";
+import { applyEmailPlatformAdapter } from "./platforms/registry";
 import { createRepresentations, sha256Identity } from "./representations";
 
 export interface EmailNormalizeBudget {
@@ -15,6 +18,7 @@ export interface EmailNormalizeInput {
   title: string;
   baseUrl?: string;
   budget: EmailNormalizeBudget;
+  learnedRecipes?: readonly SerializableExtractionRecipe[];
 }
 
 export interface EmailNormalizeResult {
@@ -125,7 +129,11 @@ function unwrapLayoutTable(doc: Document, table: Element): void {
   replaceWithTag(doc, table, "div");
 }
 
-export function preprocessEmailHtml(rawHtml: string): {
+export function preprocessEmailHtml(
+  rawHtml: string,
+  baseUrl?: string,
+  learnedRecipes?: readonly SerializableExtractionRecipe[],
+): {
   cleanedHtml: string;
   plainFallback: string;
   webUrl?: string;
@@ -219,6 +227,31 @@ export function preprocessEmailHtml(rawHtml: string): {
   }
   if (removedTracking > 0) rulesApplied.push("email.strip-tracking@1");
 
+  // Apply dedicated ESP / newsletter platform adapter before generic layout-table unwrapping.
+  const platformResult = applyEmailPlatformAdapter({
+    body,
+    document,
+    rawHtml,
+    ...(baseUrl ? { baseUrl } : {}),
+  });
+  if (platformResult) {
+    rulesApplied.push(...platformResult.rulesApplied);
+    if (!webUrl && platformResult.webUrl) {
+      webUrl = platformResult.webUrl;
+    }
+  } else if (learnedRecipes?.length) {
+    const safeUrl = safeHttpBase(baseUrl) ?? "https://mail.local/";
+    for (let i = 0; i < learnedRecipes.length; i += 1) {
+      const compiled = compileSerializableRecipe(learnedRecipes[i]!, learnedRecipes[i]!.key ?? `learned-${i}`);
+      const applied = compiled.apply({ document, source: new URL(safeUrl) });
+      if (applied) {
+        body.innerHTML = applied.content;
+        rulesApplied.push(`email.learned-recipe.${applied.key}@${applied.version}`);
+        break;
+      }
+    }
+  }
+
   // Unwrap layout tables from innermost to outermost.
   const tables = [...body.querySelectorAll("table")].reverse();
   let unwrappedTables = 0;
@@ -302,7 +335,7 @@ export function normalizeEmail(input: EmailNormalizeInput): EmailNormalizeResult
   const problems: NormalizationProblem[] = [];
 
   if (input.html && input.html.trim().length > 0) {
-    const pre = preprocessEmailHtml(input.html);
+    const pre = preprocessEmailHtml(input.html, input.baseUrl, input.learnedRecipes);
     const effectiveBase = safeHttpBase(pre.webUrl) ?? safeHttpBase(input.baseUrl);
     if (pre.cleanedHtml.length > 0) {
       try {

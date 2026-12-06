@@ -1,11 +1,12 @@
 use super::item_store::ItemStore;
 use super::model::{SourceConfig, SourceRecord};
 use crate::error::{EngineError, EngineResult};
+use crate::infra::db::schema::{items, sources};
 use crate::infra::db::Db;
 use crate::infra::ids::random_hex_16;
 use crate::infra::time::now_iso;
 use chrono::{Duration, Utc};
-use rusqlite::{params, OptionalExtension};
+use diesel::prelude::*;
 use std::sync::Arc;
 
 pub struct SourceHealthUpdate<'a> {
@@ -17,35 +18,70 @@ pub struct SourceHealthUpdate<'a> {
     pub site_url: Option<&'a str>,
 }
 
-const SOURCE_COLS: &str = "id, kind, locator, title, site_url, added_at, interval_minutes, last_sync_at, last_success_at, last_error, failure_count, paused_at, config";
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = sources)]
+struct SourceRow {
+    id: String,
+    kind: String,
+    locator: String,
+    title: String,
+    site_url: Option<String>,
+    added_at: String,
+    interval_minutes: i64,
+    last_sync_at: Option<String>,
+    last_success_at: Option<String>,
+    last_error: Option<String>,
+    failure_count: i64,
+    paused_at: Option<String>,
+    config: String,
+}
 
-fn health_of_conn(conn: &rusqlite::Connection, source_id: &str) -> EngineResult<(u32, u32, f64)> {
-    let since = (Utc::now() - Duration::days(28)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let (item_count, kept_count, recent): (i64, Option<i64>, Option<i64>) = conn.query_row(
-        "SELECT COUNT(*), SUM(material_id IS NOT NULL), SUM(published_at >= ?1) FROM items WHERE source_id = ?2",
-        params![since, source_id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )?;
-    let weekly = (((recent.unwrap_or(0) as f64) / 4.0) * 10.0).round() / 10.0;
+#[derive(Insertable)]
+#[diesel(table_name = sources)]
+struct NewSourceRow<'a> {
+    id: &'a str,
+    kind: &'a str,
+    locator: &'a str,
+    title: &'a str,
+    site_url: Option<&'a str>,
+    added_at: &'a str,
+    interval_minutes: i64,
+    last_sync_at: Option<&'a str>,
+    last_success_at: Option<&'a str>,
+    last_error: Option<&'a str>,
+    failure_count: i64,
+    paused_at: Option<&'a str>,
+    config: &'a str,
+}
+
+fn health_of_conn(conn: &mut SqliteConnection, source_id: &str) -> EngineResult<(u32, u32, f64)> {
+    let since = (Utc::now() - Duration::days(28))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let item_count: i64 = items::table
+        .filter(items::source_id.eq(source_id))
+        .count()
+        .get_result(conn)?;
+    let kept_count: i64 = items::table
+        .filter(items::source_id.eq(source_id))
+        .filter(items::material_id.is_not_null())
+        .count()
+        .get_result(conn)?;
+    let recent: i64 = items::table
+        .filter(items::source_id.eq(source_id))
+        .filter(items::published_at.ge(&since))
+        .count()
+        .get_result(conn)?;
+    let weekly = (((recent as f64) / 4.0) * 10.0).round() / 10.0;
     Ok((
         item_count.max(0) as u32,
-        kept_count.unwrap_or(0).max(0) as u32,
+        kept_count.max(0) as u32,
         weekly,
     ))
 }
 
-fn row_to_source(
-    conn: &rusqlite::Connection,
-    row: &rusqlite::Row<'_>,
-) -> EngineResult<SourceRecord> {
-    let id: String = row.get(0)?;
-    let kind: String = row.get(1)?;
-    let config_raw: Option<String> = row.get(12).ok();
-    let mut parsed_cfg: SourceConfig = config_raw
-        .as_deref()
-        .and_then(|s| serde_json::from_str(s).ok())
-        .unwrap_or_default();
-    if kind == "youtube" && parsed_cfg.ignore_shorts.is_none() {
+fn into_source_record(conn: &mut SqliteConnection, row: SourceRow) -> EngineResult<SourceRecord> {
+    let mut parsed_cfg: SourceConfig = serde_json::from_str(&row.config).unwrap_or_default();
+    if row.kind == "youtube" && parsed_cfg.ignore_shorts.is_none() {
         parsed_cfg.ignore_shorts = Some(true);
     }
     let config = if parsed_cfg.ignore_shorts.is_some() {
@@ -53,21 +89,21 @@ fn row_to_source(
     } else {
         None
     };
-    let (item_count, kept_count, weekly_rate) = health_of_conn(conn, &id)?;
+    let (item_count, kept_count, weekly_rate) = health_of_conn(conn, &row.id)?;
     Ok(SourceRecord {
-        id,
-        kind,
-        locator: row.get(2)?,
-        title: row.get(3)?,
-        site_url: row.get(4)?,
+        id: row.id,
+        kind: row.kind,
+        locator: row.locator,
+        title: row.title,
+        site_url: row.site_url,
         config,
-        added_at: row.get(5)?,
-        interval_minutes: row.get::<_, i64>(6)?.max(1) as u32,
-        last_sync_at: row.get(7)?,
-        last_success_at: row.get(8)?,
-        last_error: row.get(9)?,
-        failure_count: row.get::<_, i64>(10)?.max(0) as u32,
-        paused_at: row.get(11)?,
+        added_at: row.added_at,
+        interval_minutes: row.interval_minutes.max(1) as u32,
+        last_sync_at: row.last_sync_at,
+        last_success_at: row.last_success_at,
+        last_error: row.last_error,
+        failure_count: row.failure_count.max(0) as u32,
+        paused_at: row.paused_at,
         item_count,
         kept_count,
         weekly_rate,
@@ -104,58 +140,64 @@ impl SourceStore {
         } else {
             "{}"
         };
-        self.db.with_conn(|conn| {
-            conn.execute(
-                &format!(
-                    "INSERT INTO sources ({SOURCE_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 30, NULL, NULL, NULL, 0, NULL, ?7)"
-                ),
-                params![id, kind, locator, title, site_url, added_at, default_cfg],
-            )?;
-            conn.query_row(
-                &format!("SELECT {SOURCE_COLS} FROM sources WHERE id = ?1"),
-                params![id],
-                |r| Ok(row_to_source(conn, r)),
-            )?
+        self.db.transaction(|conn| {
+            let new_row = NewSourceRow {
+                id: &id,
+                kind,
+                locator,
+                title,
+                site_url,
+                added_at: &added_at,
+                interval_minutes: 30,
+                last_sync_at: None,
+                last_success_at: None,
+                last_error: None,
+                failure_count: 0,
+                paused_at: None,
+                config: default_cfg,
+            };
+            diesel::insert_into(sources::table)
+                .values(&new_row)
+                .execute(conn)?;
+            let row = sources::table
+                .find(&id)
+                .select(SourceRow::as_select())
+                .first(conn)?;
+            into_source_record(conn, row)
         })
     }
 
     pub fn get(&self, id: &str) -> EngineResult<Option<SourceRecord>> {
         self.db.with_conn(|conn| {
-            let found = conn
-                .query_row(
-                    &format!("SELECT {SOURCE_COLS} FROM sources WHERE id = ?1"),
-                    params![id],
-                    |r| Ok(row_to_source(conn, r)),
-                )
+            let found = sources::table
+                .find(id)
+                .select(SourceRow::as_select())
+                .first(conn)
                 .optional()?;
-            found.transpose()
+            found.map(|r| into_source_record(conn, r)).transpose()
         })
     }
 
     pub fn by_locator(&self, locator: &str) -> EngineResult<Option<SourceRecord>> {
         self.db.with_conn(|conn| {
-            let found = conn
-                .query_row(
-                    &format!("SELECT {SOURCE_COLS} FROM sources WHERE locator = ?1"),
-                    params![locator],
-                    |r| Ok(row_to_source(conn, r)),
-                )
+            let found = sources::table
+                .filter(sources::locator.eq(locator))
+                .select(SourceRow::as_select())
+                .first(conn)
                 .optional()?;
-            found.transpose()
+            found.map(|r| into_source_record(conn, r)).transpose()
         })
     }
 
     pub fn list(&self) -> EngineResult<Vec<SourceRecord>> {
         self.db.with_conn(|conn| {
-            let mut stmt = conn.prepare(&format!(
-                "SELECT {SOURCE_COLS} FROM sources ORDER BY added_at, rowid"
-            ))?;
-            let rows = stmt.query_map([], |r| Ok(row_to_source(conn, r)))?;
-            let mut out = Vec::new();
-            for row in rows {
-                out.push(row??);
-            }
-            Ok(out)
+            let rows: Vec<SourceRow> = sources::table
+                .order((sources::added_at.asc(), sources::id.asc()))
+                .select(SourceRow::as_select())
+                .load(conn)?;
+            rows.into_iter()
+                .map(|r| into_source_record(conn, r))
+                .collect()
         })
     }
 
@@ -164,46 +206,54 @@ impl SourceStore {
         id: &str,
         update: SourceHealthUpdate<'_>,
     ) -> EngineResult<SourceRecord> {
-        self.db.with_conn(|conn| {
-            let changed = conn.execute(
-                "UPDATE sources SET last_sync_at = ?1, last_success_at = COALESCE(?2, last_success_at), last_error = ?3,
-                 failure_count = ?4, title = COALESCE(?5, title), site_url = COALESCE(?6, site_url) WHERE id = ?7",
-                params![
-                    update.last_sync_at,
-                    update.last_success_at,
-                    update.last_error,
-                    update.failure_count as i64,
-                    update.title,
-                    update.site_url,
-                    id
-                ],
-            )?;
-            if changed == 0 {
-                return Err(EngineError::code("SOURCE_NOT_FOUND"));
-            }
-            conn.query_row(
-                &format!("SELECT {SOURCE_COLS} FROM sources WHERE id = ?1"),
-                params![id],
-                |r| Ok(row_to_source(conn, r)),
-            )?
+        self.db.transaction(|conn| {
+            let existing: SourceRow = sources::table
+                .find(id)
+                .select(SourceRow::as_select())
+                .first(conn)
+                .optional()?
+                .ok_or_else(|| EngineError::code("SOURCE_NOT_FOUND"))?;
+
+            let next_success = update
+                .last_success_at
+                .map(String::from)
+                .or(existing.last_success_at);
+            let next_title = update.title.unwrap_or(&existing.title);
+            let next_site_url = update.site_url.map(String::from).or(existing.site_url);
+
+            diesel::update(sources::table.find(id))
+                .set((
+                    sources::last_sync_at.eq(Some(update.last_sync_at)),
+                    sources::last_success_at.eq(next_success.as_deref()),
+                    sources::last_error.eq(update.last_error),
+                    sources::failure_count.eq(update.failure_count as i64),
+                    sources::title.eq(next_title),
+                    sources::site_url.eq(next_site_url.as_deref()),
+                ))
+                .execute(conn)?;
+
+            let refreshed = sources::table
+                .find(id)
+                .select(SourceRow::as_select())
+                .first(conn)?;
+            into_source_record(conn, refreshed)
         })
     }
 
     pub fn pause(&self, id: &str, paused: bool) -> EngineResult<SourceRecord> {
         let paused_at = if paused { Some(now_iso()) } else { None };
-        self.db.with_conn(|conn| {
-            let changed = conn.execute(
-                "UPDATE sources SET paused_at = ?1 WHERE id = ?2",
-                params![paused_at, id],
-            )?;
+        self.db.transaction(|conn| {
+            let changed = diesel::update(sources::table.find(id))
+                .set(sources::paused_at.eq(paused_at.as_deref()))
+                .execute(conn)?;
             if changed == 0 {
                 return Err(EngineError::code("SOURCE_NOT_FOUND"));
             }
-            conn.query_row(
-                &format!("SELECT {SOURCE_COLS} FROM sources WHERE id = ?1"),
-                params![id],
-                |r| Ok(row_to_source(conn, r)),
-            )?
+            let row = sources::table
+                .find(id)
+                .select(SourceRow::as_select())
+                .first(conn)?;
+            into_source_record(conn, row)
         })
     }
 
@@ -213,7 +263,7 @@ impl SourceStore {
         }
         items.remove_undecided_of(id)?;
         self.db.with_conn(|conn| {
-            conn.execute("DELETE FROM sources WHERE id = ?1", params![id])?;
+            diesel::delete(sources::table.find(id)).execute(conn)?;
             Ok(())
         })
     }

@@ -252,8 +252,8 @@ describe("content normalization output budgets", () => {
     expect(() => createRepresentations(input)).toThrowError(ERROR_CODE);
   });
 
-  it("enforces one cumulative budget across all four representations", () => {
-    const input = representationInput(`<p>${"bounded ".repeat(75)}</p>`, 2_500);
+  it("enforces one cumulative budget across all three representations", () => {
+    const input = representationInput(`<p>${"bounded ".repeat(75)}</p>`, 1_900);
 
     expect(() => createRepresentations(input)).toThrowError(ERROR_CODE);
   });

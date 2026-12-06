@@ -1,30 +1,48 @@
-import { ArrowRight, Flag, Sparkles } from "lucide-react";
+import { ArrowRight, Flag, RotateCcw, Sparkles } from "lucide-react";
 import { Button, Icon, ShimmerText } from "@read/ui";
 import type { MaterialRecord } from "../../shared/contracts";
 
 export type RebuildState = "idle" | "running" | "failed";
 
 export interface RebuildProps {
-  /** Present when the material has a capture to rebuild from and no rebuilt version yet. */
+  /** Present when the material has a capture to rebuild from. */
   onRebuild?: (() => void) | undefined;
+  /** Restores `<id>.prev.json` when the material was extracted in place by the agent. */
+  onRevertRebuild?: (() => void) | undefined;
   rebuild: RebuildState;
   /** Why the last rebuild did not finish, when the bridge said. */
   rebuildError?: string | undefined;
 }
 
-/** Whether the agent can rebuild this material: there is a raw capture and it has not been rebuilt already. */
+/** Whether the agent can extract/rebuild this material from its raw HTML capture. */
 export function canRebuild(material: Pick<MaterialRecord, "capture" | "rebuiltAs" | "origin">): boolean {
   return material.capture !== undefined && material.rebuiltAs === undefined && material.origin !== "agent";
 }
 
-/** "Rebuild with the agent" / "Rebuilding…" / "A rebuilt version exists · Open", as one line for the banner and the Info panel. */
-export function RebuildAction({ material, onRebuild, rebuild, rebuildError, onOpenMaterial, size = "sm" }: RebuildProps & { material: MaterialRecord; onOpenMaterial: (id: string) => void; size?: "sm" | "md" }) {
+/** "Rebuild with the agent" / "Extracting…" / "Extracted in place · Revert", as one line for the banner and the Info panel. */
+export function RebuildAction({ material, onRebuild, onRevertRebuild, rebuild, rebuildError, onOpenMaterial, size = "sm" }: RebuildProps & { material: MaterialRecord; onOpenMaterial: (id: string) => void; size?: "sm" | "md" }) {
   if (material.rebuiltAs) {
     const id = material.rebuiltAs;
     return <span className="inline-flex items-center gap-1.5">A rebuilt version exists · <Button variant="plain" size={size} className="h-6 px-1.5 text-[12.5px]" onPress={() => onOpenMaterial(id)}>Open<ArrowRight /></Button></span>;
   }
+  if (rebuild === "running") {
+    return (
+      <span role="status" className="t-text-in inline-flex items-center gap-1.5">
+        <Icon of={Sparkles} size="sm" className="text-purple-text" />
+        <ShimmerText>Learning site structure with the agent…</ShimmerText>
+      </span>
+    );
+  }
+  if (material.extraction?.hasPrevious && onRevertRebuild) {
+    return (
+      <span className="inline-flex flex-wrap items-center gap-1.5">
+        <span>Extracted in place</span>
+        <Button variant="plain" size={size} className="h-6 gap-1 px-1.5 text-[12.5px]" onPress={onRevertRebuild}><RotateCcw />Revert</Button>
+        {onRebuild ? <Button variant="quiet" size={size} className="h-6 gap-1 px-1.5 text-[12.5px]" onPress={onRebuild}><Sparkles />Re-run</Button> : null}
+      </span>
+    );
+  }
   if (!onRebuild) return null;
-  if (rebuild === "running") return <span role="status" className="t-text-in inline-flex items-center gap-1.5"><Icon of={Sparkles} size="sm" className="text-purple-text" /><ShimmerText>Rebuilding…</ShimmerText></span>;
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
       <Button size={size} className="gap-1" onPress={onRebuild}><Sparkles />Rebuild with the agent</Button>
@@ -34,17 +52,16 @@ export function RebuildAction({ material, onRebuild, rebuild, rebuildError, onOp
 }
 
 /**
- * The reader's quality banner: why the page reads badly, the way to the original, and — when
- * there is a capture — the agent's rebuild (or the rebuilt version once it exists).
+ * The reader's quality banner: why the page reads provisionally or badly, the way to the original, and — when
+ * there is a capture — the agent's deterministic rule synthesis.
  */
-export function QualityBanner({ material, low, onOpenLink, onOpenMaterial, onReport, onRebuild, rebuild, rebuildError }: RebuildProps & { material: MaterialRecord; low: boolean; onOpenLink: (url: string) => void; onOpenMaterial: (id: string) => void; onReport: () => void }) {
+export function QualityBanner({ material, low, onOpenLink, onOpenMaterial, onReport, onRebuild, onRevertRebuild, rebuild, rebuildError }: RebuildProps & { material: MaterialRecord; low: boolean; onOpenLink: (url: string) => void; onOpenMaterial: (id: string) => void; onReport: () => void }) {
   const plain = material.quality.safety === "degraded_plaintext";
   if (!plain && !low) return null;
   const original = <a href={material.finalUrl} onClick={(event) => { event.preventDefault(); onOpenLink(material.finalUrl); }}>Open the original ↗</a>;
-  // The rebuild (or the rebuilt version) and the report, on one line: the report is always there, since a bad rendering is what the banner is about.
   const actions = (
     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-      <RebuildAction material={material} onRebuild={onRebuild} rebuild={rebuild} rebuildError={rebuildError} onOpenMaterial={onOpenMaterial} />
+      <RebuildAction material={material} onRebuild={onRebuild} onRevertRebuild={onRevertRebuild} rebuild={rebuild} rebuildError={rebuildError} onOpenMaterial={onOpenMaterial} />
       <Button size="sm" variant="quiet" className="gap-1" onPress={onReport}><Flag />Report…</Button>
     </div>
   );
@@ -58,10 +75,24 @@ export function QualityBanner({ material, low, onOpenLink, onOpenMaterial, onRep
     );
   }
   const summary = material.quality.completeness === "summary";
+  const uncontracted = material.extraction?.origin === "generic_fallback" && material.problems.length === 0;
   return (
     <div className="mb-6 grid gap-1.5 rounded-card bg-orange-soft p-4 text-[13px] text-label-2">
-      <strong className="text-[14px] text-label">{summary ? "Only a summary was available." : "The extraction may be incomplete."}</strong>
-      <span>{summary ? "The full text is fetched when the source allows it. " : `The extractors disagreed about this page (${material.problems.length} notes). `}{original}</span>
+      <strong className="text-[14px] text-label">
+        {summary
+          ? "Only a summary was available."
+          : uncontracted
+            ? "No site extraction rule yet."
+            : "The extraction may be incomplete."}
+      </strong>
+      <span>
+        {summary
+          ? "The full text is fetched when the source allows it. "
+          : uncontracted
+            ? "Showing a provisional extract until a deterministic site rule is built. "
+            : `The extractors disagreed about this page (${material.problems.length} notes). `}
+        {original}
+      </span>
       {actions}
     </div>
   );

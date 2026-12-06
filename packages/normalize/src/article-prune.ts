@@ -20,6 +20,8 @@ export interface PruneOptions {
   byline?: string | undefined;
   /** The page's URL: extractors resolve "#section" against it, so only links to it are in-page navigation. */
   source?: string | undefined;
+  /** True when a platform adapter already bounded the exact authored body container, skipping heuristic tail trimming. */
+  skipTailPrune?: boolean | undefined;
 }
 
 const TOC_HEADING = /^(table of )?contents?$|^(目录|目次)$|^in this (article|post)$|^on this page$/iu;
@@ -595,8 +597,10 @@ export function pruneArticleChrome(html: string, options: PruneOptions = {}): Pr
   normalizeTitleHeadings(doc, options.title, options.siteNames, rules);
   removeTableOfContents(doc, page, rules);
   removeNavigationLists(doc, page, rules);
-  removeTrailingChrome(doc, rules);
-  trimPromoTail(doc, rules);
+  if (!options.skipTailPrune) {
+    removeTrailingChrome(doc, rules);
+    trimPromoTail(doc, rules);
+  }
   trimPromoHead(doc, options.byline, rules);
   if (rules.length === 0) return { content: html, rulesApplied: [] };
   return { content: (document.body as unknown as Element).innerHTML, rulesApplied: rules };

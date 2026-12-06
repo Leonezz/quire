@@ -15,9 +15,7 @@ import remarkGfm from "remark-gfm";
 import { safeExternalUrl } from "./external-url";
 import { MathFormula } from "./MathFormula";
 import type {
-  ReaderDocumentV1,
   ReaderDocumentV2,
-  ReaderNode,
   ReaderV2CalloutKind,
   ReaderV2FlowNode,
   ReaderV2FootnoteDefinition,
@@ -623,12 +621,6 @@ function HostImage({
   );
 }
 
-function ReaderChildren({ children }: { children: ReaderNode[] }) {
-  return children.map((node, index) => (
-    <ReaderNodeView key={index} node={node} />
-  ));
-}
-
 function compactAccessibleMeaning(value: string) {
   return value.replace(/\s+/g, " ").trim().slice(0, 180);
 }
@@ -640,203 +632,10 @@ function tableRegionName(meaning: string) {
     : "Scrollable table";
 }
 
-function readerNodeText(node: ReaderNode): string {
-  switch (node.type) {
-    case "text":
-    case "inlineCode":
-      return node.value;
-    case "image":
-      return node.alt || node.title || "";
-    case "break":
-      return " ";
-    case "code":
-    case "thematicBreak":
-      return "";
-    case "heading":
-    case "paragraph":
-    case "emphasis":
-    case "strong":
-    case "delete":
-    case "link":
-    case "blockquote":
-    case "list":
-    case "listItem":
-    case "table":
-    case "tableRow":
-    case "tableCell":
-      return node.children.map(readerNodeText).join(" ");
-  }
-}
-
-function ReaderTable({
-  node,
-}: {
-  node: Extract<ReaderNode, { type: "table" }>;
-}) {
-  const [heading, ...body] = node.children;
-  const meaning =
-    heading?.type === "tableRow"
-      ? heading.children
-          .filter((cell) => cell.type === "tableCell")
-          .map((cell) => cell.children.map(readerNodeText).join(" "))
-          .join(" / ")
-      : "";
-
-  function row(rowNode: ReaderNode, header: boolean): ReactNode {
-    if (rowNode.type !== "tableRow") return null;
-    return (
-      <tr>
-        {rowNode.children.map((cell, index) => {
-          if (cell.type !== "tableCell") return null;
-          return header ? (
-            <th key={index} scope="col">
-              <ReaderChildren children={cell.children} />
-            </th>
-          ) : (
-            <td key={index}>
-              <ReaderChildren children={cell.children} />
-            </td>
-          );
-        })}
-      </tr>
-    );
-  }
-
-  return (
-    <div
-      aria-label={tableRegionName(meaning)}
-      className="reader-document-table"
-      role="region"
-      tabIndex={0}
-    >
-      <table>
-        {heading ? <thead>{row(heading, true)}</thead> : null}
-        {body.length > 0 ? (
-          <tbody>
-            {body.map((rowNode, index) => (
-              <Fragment key={index}>{row(rowNode, false)}</Fragment>
-            ))}
-          </tbody>
-        ) : null}
-      </table>
-    </div>
-  );
-}
-
 /** A run of document text, through the host's `renderText` when it has one. */
 function HostText({ value }: { value: string }): ReactNode {
   const { renderText } = useContext(ReaderHostPolicyContext);
   return renderText ? renderText(value) : value;
-}
-
-function ReaderNodeView({ node }: { node: ReaderNode }): ReactNode {
-  switch (node.type) {
-    case "text":
-      return <HostText value={node.value} />;
-    case "heading": {
-      const children = <ReaderChildren children={node.children} />;
-      if (node.depth === 1) return <h1>{children}</h1>;
-      if (node.depth === 2) return <h2>{children}</h2>;
-      if (node.depth === 3) return <h3>{children}</h3>;
-      if (node.depth === 4) return <h4>{children}</h4>;
-      if (node.depth === 5) return <h5>{children}</h5>;
-      return <h6>{children}</h6>;
-    }
-    case "paragraph":
-      return (
-        <p>
-          <ReaderChildren children={node.children} />
-        </p>
-      );
-    case "emphasis":
-      return (
-        <em>
-          <ReaderChildren children={node.children} />
-        </em>
-      );
-    case "strong":
-      return (
-        <strong>
-          <ReaderChildren children={node.children} />
-        </strong>
-      );
-    case "delete":
-      return (
-        <del>
-          <ReaderChildren children={node.children} />
-        </del>
-      );
-    case "link":
-      return (
-        <HostLink title={node.title ?? undefined} url={node.url}>
-          <ReaderChildren children={node.children} />
-        </HostLink>
-      );
-    case "image":
-      return (
-        <HostImage
-          alt={node.alt}
-          sourceUrl={node.url}
-          title={node.title ?? undefined}
-          width={(node as { width?: number }).width}
-          height={(node as { height?: number }).height}
-        />
-      );
-    case "code":
-      return (
-        <pre
-          aria-label={
-            node.lang ? `Scrollable ${node.lang} code` : "Scrollable code"
-          }
-          className="reader-document-code"
-          data-language={node.lang ?? undefined}
-          tabIndex={0}
-        >
-          <code className={node.lang ? `language-${node.lang}` : undefined}>
-            {node.value}
-          </code>
-        </pre>
-      );
-    case "inlineCode":
-      return <code>{node.value}</code>;
-    case "blockquote":
-      return (
-        <blockquote>
-          <ReaderChildren children={node.children} />
-        </blockquote>
-      );
-    case "list": {
-      const children = <ReaderChildren children={node.children} />;
-      return node.ordered ? (
-        <ol start={node.start ?? undefined}>{children}</ol>
-      ) : (
-        <ul>{children}</ul>
-      );
-    }
-    case "listItem":
-      return (
-        <li>
-          <ReaderChildren children={node.children} />
-        </li>
-      );
-    case "table":
-      return <ReaderTable node={node} />;
-    case "tableRow":
-    case "tableCell":
-      return null;
-    case "thematicBreak":
-      return <hr />;
-    case "break":
-      return <br />;
-  }
-}
-
-function StructuredReaderV1({ document }: { document: ReaderDocumentV1 }) {
-  return (
-    <div className="reader-document" data-reader-schema="reader.document.v1">
-      <ReaderChildren children={document.children} />
-    </div>
-  );
 }
 
 type ReaderV2RenderableNode = ReaderV2FlowNode | ReaderV2PhrasingNode;
@@ -1538,11 +1337,7 @@ export function ReaderDocumentSurface({
   if (resolution.status === "ready") {
     return (
       <ReaderHostPolicyContext.Provider value={hostPolicy}>
-        {resolution.schema === "reader.document.v2" ? (
-          <StructuredReaderV2 document={resolution.document} />
-        ) : (
-          <StructuredReaderV1 document={resolution.document} />
-        )}
+        <StructuredReaderV2 document={resolution.document} />
       </ReaderHostPolicyContext.Provider>
     );
   }

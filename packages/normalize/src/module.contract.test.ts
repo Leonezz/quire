@@ -8,7 +8,6 @@ import {
   applyArticleSiteAdapter,
   articleSiteAdapterRule,
 } from "./article-site-adapters";
-import { readerDocumentSchema } from "./reader-document-contract";
 import { readerDocumentV2Schema } from "./reader-document-v2-contract";
 import { readerDocumentV2FromHtml } from "./reader-document-v2";
 import { parseXmlDocument, rawText } from "./xml";
@@ -774,14 +773,10 @@ describe("ContentNormalizationModule", () => {
     const readerV2 = result.article.materialization.representations.find(
       (value) => value.schema === "reader.document.v2",
     );
-    const readerV1 = result.article.materialization.representations.find(
-      (value) => value.schema === "reader.document.v1",
-    );
     const agent = result.article.materialization.representations.find(
       (value) => value.schema === "agent.gfm.v1",
     );
     const document = JSON.parse(readerV2?.content ?? "{}");
-    const compatibilityDocument = JSON.parse(readerV1?.content ?? "{}");
     const expectedCode =
       "template <class T>\nclass SharedQueue {\n  void push();\n};";
 
@@ -801,16 +796,6 @@ describe("ContentNormalizationModule", () => {
       ),
     ).toHaveLength(1);
     expect(readerV2?.content).not.toContain("1234");
-    expect(compatibilityDocument.children).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          lang: "cpp",
-          type: "code",
-          value: expectedCode,
-        }),
-      ]),
-    );
-    expect(JSON.stringify(compatibilityDocument)).not.toContain("1234");
     expect(agent?.content).toContain(`\`\`\`cpp\n${expectedCode}\n\`\`\``);
     expect(agent?.content).not.toContain("1234");
     expect(result.article.materialization.provenance.rulesApplied).toContain(
@@ -1633,9 +1618,6 @@ describe("ContentNormalizationModule", () => {
     const readerV2 = representations.find(
       (value) => value.schema === "reader.document.v2",
     );
-    const readerV1 = representations.find(
-      (value) => value.schema === "reader.document.v1",
-    );
     const agent = representations.find(
       (value) => value.schema === "agent.gfm.v1",
     );
@@ -1643,7 +1625,6 @@ describe("ContentNormalizationModule", () => {
       (value) => value.schema === "selection.text.v1",
     );
 
-    expect(readerV1).toBeDefined();
     expect(agent).toBeDefined();
     expect(selection).toBeDefined();
     expect(readerV2).toBeDefined();
@@ -1922,10 +1903,10 @@ describe("ContentNormalizationModule", () => {
     expect(agent?.content).toContain("unsafe destination");
     expect(agent?.content).not.toContain("javascript:");
     expect(agent?.content).not.toContain("alert");
-    expect(reader).toMatchObject({ schema: "reader.document.v1" });
+    expect(reader).toMatchObject({ schema: "reader.document.v2" });
     expect(() => JSON.parse(reader?.content ?? "")).not.toThrow();
     expect(
-      readerDocumentSchema.safeParse(JSON.parse(reader?.content ?? "")).success,
+      readerDocumentV2Schema.safeParse(JSON.parse(reader?.content ?? "")).success,
     ).toBe(true);
     expect(selection).toMatchObject({ schema: "selection.text.v1" });
     expect(selection?.content).toContain("Hello paper");

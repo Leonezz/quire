@@ -1,9 +1,10 @@
-mod migrations;
+mod bootstrap;
+pub mod schema;
 
-pub use migrations::SCHEMA_VERSION;
+pub use bootstrap::SCHEMA_VERSION;
 
 use crate::error::{EngineError, EngineResult};
-use rusqlite::Connection;
+use diesel::prelude::*;
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -30,7 +31,7 @@ impl fmt::Display for DbOpenError {
 }
 
 pub struct Db {
-    conn: Mutex<Connection>,
+    conn: Mutex<SqliteConnection>,
 }
 
 impl Db {
@@ -42,21 +43,23 @@ impl Db {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| DbOpenError::Other(e.to_string()))?;
         }
-        let conn = Connection::open(path).map_err(|e| DbOpenError::Other(e.to_string()))?;
-        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
+        let url = path.to_string_lossy();
+        let mut conn = SqliteConnection::establish(&url)
+            .map_err(|e| DbOpenError::Other(e.to_string()))?;
+        bootstrap::configure_file_connection(&mut conn)
             .map_err(|e| DbOpenError::Other(e.to_string()))?;
         Self::init_checked(conn)
     }
 
     pub fn open_in_memory() -> EngineResult<Self> {
-        let conn = Connection::open_in_memory()?;
-        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        let mut conn = SqliteConnection::establish(":memory:")
+            .map_err(|e| EngineError::unavailable(e.to_string()))?;
+        bootstrap::configure_memory_connection(&mut conn)?;
         Self::init_checked(conn).map_err(|e| EngineError::unavailable(e.to_string()))
     }
 
-    fn init_checked(conn: Connection) -> Result<Self, DbOpenError> {
-        let version: i32 = conn
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
+    fn init_checked(mut conn: SqliteConnection) -> Result<Self, DbOpenError> {
+        let version = bootstrap::read_schema_version(&mut conn)
             .map_err(|e| DbOpenError::Other(e.to_string()))?;
         if version > SCHEMA_VERSION {
             return Err(DbOpenError::NewerSchema {
@@ -64,60 +67,42 @@ impl Db {
                 supported: SCHEMA_VERSION,
             });
         }
-        migrations::run_migrations(&conn).map_err(|e| DbOpenError::Other(e.to_string()))?;
+        bootstrap::ensure_schema(&mut conn).map_err(|e| DbOpenError::Other(e.to_string()))?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
     }
 
-    pub fn with_conn<T>(&self, f: impl FnOnce(&Connection) -> EngineResult<T>) -> EngineResult<T> {
-        let guard = self
+    pub fn with_conn<T>(
+        &self,
+        f: impl FnOnce(&mut SqliteConnection) -> EngineResult<T>,
+    ) -> EngineResult<T> {
+        let mut guard = self
             .conn
             .lock()
             .map_err(|_| EngineError::LockPoisoned("Database"))?;
-        f(&guard)
+        f(&mut guard)
+    }
+
+    pub fn transaction<T>(
+        &self,
+        f: impl FnOnce(&mut SqliteConnection) -> EngineResult<T>,
+    ) -> EngineResult<T> {
+        self.with_conn(|conn| conn.transaction(f))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rusqlite::params;
+    use diesel::connection::SimpleConnection;
 
     #[test]
-    fn creates_v4_schema_and_migrates_v3_legacy_overrides() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(migrations::SCHEMA_V1).unwrap();
-        migrations::migrate_to_v2(&conn).unwrap();
-        migrations::migrate_to_v3(&conn).unwrap();
-        conn.execute_batch("PRAGMA user_version = 3;").unwrap();
-        conn.execute(
-            "INSERT INTO material_meta (material_id, title, byline, published_at, tags, note, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                "0123456789abcdef",
-                "Custom Title",
-                "Ada Lovelace and Alan Turing",
-                "2026-09-19",
-                "[\"ml\",\"systems\"]",
-                "Great paper",
-                "2026-09-19T00:00:00Z"
-            ],
-        )
-        .unwrap();
-
-        let db = Db::init_checked(conn).unwrap();
-        db.with_conn(|c| {
-            let v: i32 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    fn initializes_v7_schema_cleanly_in_memory() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_conn(|conn| {
+            let v = bootstrap::read_schema_version(conn)?;
             assert_eq!(v, SCHEMA_VERSION);
-            let raw: String = c.query_row(
-                "SELECT overrides FROM material_meta WHERE material_id = '0123456789abcdef'",
-                [],
-                |r| r.get(0),
-            )?;
-            let parsed: serde_json::Value = serde_json::from_str(&raw)?;
-            assert_eq!(parsed["title"].as_str(), Some("Custom Title"));
-            assert_eq!(parsed["creators"].as_array().unwrap().len(), 2);
-            assert_eq!(parsed["tags"], serde_json::json!(["ml", "systems"]));
             Ok(())
         })
         .unwrap();
@@ -129,8 +114,8 @@ mod tests {
         let db_path = dir.path().join(DATABASE_FILE);
         let future_version = SCHEMA_VERSION + 1;
         {
-            let conn = Connection::open(&db_path).unwrap();
-            conn.execute_batch(&format!("PRAGMA user_version = {future_version};"))
+            let mut conn = SqliteConnection::establish(&db_path.to_string_lossy()).unwrap();
+            conn.batch_execute(&format!("PRAGMA user_version = {future_version};"))
                 .unwrap();
         }
 
@@ -146,8 +131,8 @@ mod tests {
             }
         );
 
-        let conn = Connection::open(&db_path).unwrap();
-        let preserved: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let mut conn = SqliteConnection::establish(&db_path.to_string_lossy()).unwrap();
+        let preserved = bootstrap::read_schema_version(&mut conn).unwrap();
         assert_eq!(preserved, future_version);
     }
 }

@@ -113,6 +113,8 @@ async fn materialize_feed_item(
         lang: item.signals.lang.clone(),
         meta,
         content,
+        capture_html: None,
+        extraction: None,
     }) {
         Ok(mat) => OpenUrlResult::success(mat, false),
         Err(msg) => OpenUrlResult::failure("NORMALIZE_FAILED", msg.to_string()),
@@ -158,6 +160,17 @@ async fn materialize_email_item(
         .and_then(|m| m.creators.as_ref())
         .and_then(|c| c.first())
         .map(|c| c.name.clone());
+    let capture_html = crate::domains::mail::read_archived_email_html(&item.id, items);
+    let extraction = if capture_html.is_some() {
+        Some(crate::domains::materials::model::ExtractionInfo {
+            origin: "generic_fallback".into(),
+            key: None,
+            updated_at: None,
+            has_previous: false,
+        })
+    } else {
+        None
+    };
     match store.save_from_feed(FeedMaterialInput {
         existing_id: item.material_id.clone(),
         is_email: true,
@@ -168,6 +181,8 @@ async fn materialize_email_item(
         lang: item.signals.lang.clone(),
         meta: current_meta,
         content,
+        capture_html,
+        extraction,
     }) {
         Ok(mat) => OpenUrlResult::success(mat, false),
         Err(msg) => OpenUrlResult::failure("NORMALIZE_FAILED", msg.to_string()),

@@ -1,20 +1,5 @@
-import type { ReaderDocument as ReaderDocumentV1 } from "@read/normalize/contract/v1";
 import type { ReaderDocumentV2 } from "@read/normalize/contract/v2";
 
-export type {
-  ReaderCode,
-  ReaderDocument as ReaderDocumentV1,
-  ReaderHeading,
-  ReaderImage,
-  ReaderInlineCode,
-  ReaderLink,
-  ReaderList,
-  ReaderListItem,
-  ReaderNode,
-  ReaderParentNode,
-  ReaderText,
-  ReaderVoidNode,
-} from "@read/normalize/contract/v1";
 export type {
   ReaderDocumentV2,
   ReaderV2Abbreviation,
@@ -43,4 +28,4 @@ export type {
   ReaderV2Text,
 } from "@read/normalize/contract/v2";
 
-export type ReaderDocument = ReaderDocumentV1 | ReaderDocumentV2;
+export type ReaderDocument = ReaderDocumentV2;

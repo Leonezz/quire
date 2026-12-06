@@ -504,6 +504,7 @@ impl MaterialStore {
             lineage: None,
             rebuilt_as: None,
             artifact: None,
+            extraction: None,
             aliases: None,
             canonical_url: None,
             pdf: None,

@@ -92,7 +92,6 @@ describe("scholarly Markdown representations", () => {
       outputBudgetErrorCode: "SOURCE_REPRESENTATION_BUDGET_EXCEEDED",
     });
 
-    const readerV1 = result.representations.find((value) => value.schema === "reader.document.v1");
     const readerV2 = result.representations.find((value) => value.schema === "reader.document.v2");
     const agent = result.representations.find((value) => value.schema === "agent.gfm.v1");
     const selection = result.representations.find((value) => value.schema === "selection.text.v1");
@@ -100,8 +99,6 @@ describe("scholarly Markdown representations", () => {
       expect(representation.content).not.toContain("password");
       expect(representation.content).not.toContain("user:");
     }
-    expect(readerV1?.content).toContain("https://doi.org/10.1000/reference.example");
-    expect(readerV1?.content).toContain("https://example.test/paper/figures/system.png");
     expect(readerV2?.content).toContain("https://doi.org/10.1000/reference.example");
     expect(readerV2?.content).toContain("https://example.test/paper/figures/system.png");
     expect(agent?.content).toContain("https://doi.org/10.1000/reference.example");
@@ -126,12 +123,9 @@ describe("scholarly Markdown representations", () => {
       outputBudgetErrorCode: "SOURCE_REPRESENTATION_BUDGET_EXCEEDED",
     });
 
-    const readerV1 = JSON.parse(result.representations.find((value) => value.schema === "reader.document.v1")!.content);
     const readerV2 = JSON.parse(result.representations.find((value) => value.schema === "reader.document.v2")!.content);
     const agent = result.representations.find((value) => value.schema === "agent.gfm.v1")!;
     const selection = result.representations.find((value) => value.schema === "selection.text.v1")!;
-    expect(JSON.stringify(readerV1)).toContain("\\\\(x_1 + \\\\text{*phase*}\\\\)");
-    expect(JSON.stringify(readerV1)).toContain("z = x^2");
     expect(readerV2.children[0].children).toEqual(expect.arrayContaining([
       expect.objectContaining({ display: false, format: "tex", type: "math", value: "x_1 + \\text{*phase*}" }),
     ]));

@@ -26,8 +26,9 @@ import type { NoteDraft } from "./NotesPanel";
 import { ReaderInspector, type ReaderPanel } from "./ReaderInspector";
 import { hostLabel } from "./ArtifactLineage";
 import { bytesLabel } from "./InfoFacts";
-import { QualityBanner, canRebuild, type RebuildState } from "./RebuildBanner";
-import { agentStore, useAgentRun } from "./agentStore";
+import { QualityBanner } from "./RebuildBanner";
+import { agentStore } from "./agentStore";
+import { useMaterialExtraction } from "./useMaterialExtraction";
 import { transcribeStore, useTranscriptionJob } from "./transcribeStore";
 import type { SettingsSection } from "./SettingsSheet";
 import { SelectionToolbar, type SelectionCapture } from "./SelectionToolbar";
@@ -212,15 +213,27 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   // "Rebuild with the agent": the store runs the rebuild in the material's conversation (the one the panel shows, or a new one the
   // panel then opens); the banner follows that run and switches once `rebuiltAs` arrives with the library change.
   const [panelSession, setPanelSession] = useState<string | undefined>(undefined);
-  const [rebuildSession, setRebuildSession] = useState<string | undefined>(undefined);
-  const [rebuildPhase, setRebuildPhase] = useState<{ kind: "idle" } | { kind: "starting" } | { kind: "failed"; error?: string | undefined }>({ kind: "idle" });
   const [cleanupError, setCleanupError] = useState<string | undefined>(undefined);
   const [youtubeSignIn, setYoutubeSignIn] = useState<{ busy?: boolean; connected?: boolean; error?: string } | undefined>(undefined);
-  const rebuildRun = useAgentRun(rebuildSession);
-  useEffect(() => { setRebuildSession(undefined); setRebuildPhase({ kind: "idle" }); setCleanupError(undefined); setYoutubeSignIn(undefined); }, [material.id]);
-  const rebuildOutcome = rebuildRun?.outcome;
-  useEffect(() => { if (rebuildOutcome && rebuildOutcome.status !== "done") setRebuildPhase({ kind: "failed", error: rebuildOutcome.message }); }, [rebuildOutcome]);
-  const rebuild: RebuildState = rebuildPhase.kind === "starting" || (rebuildRun !== undefined && rebuildOutcome === undefined) ? "running" : rebuildPhase.kind === "failed" ? "failed" : "idle";
+  useEffect(() => { setCleanupError(undefined); setYoutubeSignIn(undefined); }, [material.id]);
+  const revealAgentPanel = useCallback(() => {
+    setAsked(null);
+    setPanel("agent");
+    if (prefs.focus) setPrefs({ ...prefs, focus: false });
+  }, [prefs, setPrefs]);
+  const {
+    rebuild,
+    rebuildError,
+    rebuildSession,
+    setRebuildSession,
+    onRebuild,
+    onRevertRebuild,
+  } = useMaterialExtraction({
+    material,
+    panelSession,
+    onRevealAgentPanel: revealAgentPanel,
+    onMaterialSaved,
+  });
   const transcription = useTranscriptionJob(hasMedia ? material.id : undefined);
   const isYoutubeMaterial = material.media?.provider === "youtube";
   const isBotGatedYoutube = isYoutubeMaterial && material.media?.transcriptOrigin === "absent" && material.media?.durationSec === undefined;
@@ -313,17 +326,6 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       setCleanupError(cause instanceof Error ? cause.message : "The agent did not answer.");
     }
   }, [material.id, panelSession, prefs, setPrefs]);
-  const startRebuild = useCallback(async () => {
-    setAsked(null); setPanel("agent"); setRebuildPhase({ kind: "starting" });
-    // Focus mode hides the panel, and the rebuild is worth watching: leave it.
-    if (prefs.focus) setPrefs({ ...prefs, focus: false });
-    try {
-      const result = await agentStore.ask({ context: { kind: "material", materialId: material.id }, task: "rebuild", text: "", ...(panelSession ? { sessionId: panelSession } : {}) });
-      if (!result.ok) { setRebuildPhase({ kind: "failed", error: result.message }); return; }
-      setRebuildSession(result.sessionId); setRebuildPhase({ kind: "idle" });
-    } catch (cause: unknown) { setRebuildPhase({ kind: "failed", error: cause instanceof Error ? cause.message : "The agent did not answer." }); }
-  }, [material.id, panelSession, prefs, setPrefs]);
-  const onRebuild = canRebuild(material) ? () => void startRebuild() : undefined;
   const artifactVersions = useArtifactVersions(material, content, onMaterialSaved);
   // An artifact that fails while running: the agent reads it, finds the cause and edits it, in the material's conversation.
   const fixArtifact = useCallback((error: string) => {
@@ -332,7 +334,6 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     const text = `This artifact fails when it runs, with the error: ${error}\nRead it with material_read, find the cause and fix it with artifact_update.`;
     void agentStore.ask({ context: { kind: "material", materialId: material.id }, task: "ask", text, ...(panelSession ? { sessionId: panelSession } : {}) }).catch(() => undefined);
   }, [material.id, panelSession, prefs, setPrefs]);
-  const rebuildError = rebuildPhase.kind === "failed" ? rebuildPhase.error : undefined;
   // Focus mode closes the panel; an explicit request for one (button, i / n / ⌘J) leaves focus mode again.
   useEffect(() => { if (prefs.focus) setPanel(null); }, [prefs.focus]);
   useEffect(() => { if (panel !== null && prefs.focus) setPrefs({ ...prefs, focus: false }); }, [panel, prefs, setPrefs]);
@@ -1134,7 +1135,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const overlaySidePanels = bodyWidth < OVERLAY_PANEL_BREAKPOINT;
   const inspectorNode = panelOpen ? (
     <ReaderInspector material={material} views={views} panel={panel} onClose={() => setPanel(null)} subject={material.title} agentContext={agentContext} onClearSelection={() => setAsked(null)}
-      agentSessionId={rebuildSession} onAgentSessionChange={setPanelSession} onReport={reportFromChrome} onRebuild={onRebuild} rebuild={rebuild} rebuildError={rebuildError}
+      agentSessionId={rebuildSession} onAgentSessionChange={setPanelSession} onReport={reportFromChrome} onRebuild={onRebuild} onRevertRebuild={onRevertRebuild} rebuild={rebuild} rebuildError={rebuildError}
       annotations={annotations} annotationsError={annotationsError} mirroredViews={mirroredViews(view, textContent)} activeAnnotation={activeAnnotation} noteDraft={noteDraft} onNoteDraftChange={setNoteDraft}
       onJump={(annotation) => { const shown = shownAnnotation(annotation); if (shown) jumpTo(shown); else onJumpAcross(annotation); }} onUpdateNote={(id, note) => void update(id, { note })} onDeleteAnnotation={(id) => void remove(id)}
       sectionFor={(annotation) => sectionOf(placedRange(annotation))} placementOf={(annotation) => placements.get(annotation.id)?.status}
@@ -1267,7 +1268,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
                     {cleanupError ? <p role="alert" className="m-0 text-red-text">{cleanupError}</p> : null}
                   </div>
                 ) : null}
-                <QualityBanner material={material} low={quality.low} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onReport={reportFromChrome} onRebuild={onRebuild} rebuild={rebuild} rebuildError={rebuildError} />
+                <QualityBanner material={material} low={quality.low} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onReport={reportFromChrome} onRebuild={onRebuild} onRevertRebuild={onRevertRebuild} rebuild={rebuild} rebuildError={rebuildError} />
               </>} />
         {hasMedia ? (
           <div className="pointer-events-none absolute inset-x-4 bottom-3 z-25 flex justify-center">

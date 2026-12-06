@@ -255,8 +255,8 @@ describe("FeedbackStore.createSubmission", () => {
   });
 
   it("keeps a reader payload that is not JSON as text, with a warning", () => {
-    const kept = readerDocumentFileOf({ schema: "reader.document.v1", payload: "{oops" });
-    expect(JSON.parse(kept.text)).toEqual({ schema: "reader.document.v1", payload: "{oops" });
+    const kept = readerDocumentFileOf({ schema: "reader.document.v2", payload: "{oops" });
+    expect(JSON.parse(kept.text)).toEqual({ schema: "reader.document.v2", payload: "{oops" });
     expect(kept.warning).toMatch(/not valid JSON/);
   });
 

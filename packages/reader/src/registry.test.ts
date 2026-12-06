@@ -4,18 +4,6 @@ import { READER_PAYLOAD_LIMITS, resolveReaderDocument } from "./registry";
 
 const fallback = { reason: "invalid-payload", status: "fallback" } as const;
 
-function v1Document(value = "Readable text") {
-  return {
-    children: [
-      {
-        children: [{ type: "text", value }],
-        type: "paragraph",
-      },
-    ],
-    type: "root",
-  };
-}
-
 function v2Document(value = "Readable text") {
   return {
     children: [
@@ -30,12 +18,18 @@ function v2Document(value = "Readable text") {
 }
 
 describe("resolveReaderDocument", () => {
-  it("accepts normal v1 and v2 object or JSON payloads", () => {
+  it("accepts normal v2 object or JSON payloads and rejects unregistered schemas", () => {
     expect(
-      resolveReaderDocument("reader.document.v1", v1Document()),
+      resolveReaderDocument("reader.document.v1", v2Document()),
+    ).toEqual({
+      reason: "unregistered-schema",
+      status: "fallback",
+    });
+    expect(
+      resolveReaderDocument("reader.document.v2", v2Document()),
     ).toMatchObject({
-      document: v1Document(),
-      schema: "reader.document.v1",
+      document: v2Document(),
+      schema: "reader.document.v2",
       status: "ready",
     });
     expect(
@@ -87,13 +81,14 @@ describe("resolveReaderDocument", () => {
         type: "code",
         value: chunk,
       })),
+      losses: [],
       type: "root",
     });
     expect(new TextEncoder().encode(payload).byteLength).toBeGreaterThan(
       READER_PAYLOAD_LIMITS.maxBytes,
     );
 
-    expect(resolveReaderDocument("reader.document.v1", payload)).toEqual(
+    expect(resolveReaderDocument("reader.document.v2", payload)).toEqual(
       fallback,
     );
   });

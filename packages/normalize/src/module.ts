@@ -36,6 +36,7 @@ import {
   type XmlNode,
 } from "./xml";
 
+export * from "./agent-extract";
 export { normalizeArticleCapture } from "./article";
 export { normalizeEmail, preprocessEmailHtml } from "./email";
 export type { EmailNormalizeBudget, EmailNormalizeInput, EmailNormalizeResult } from "./email";

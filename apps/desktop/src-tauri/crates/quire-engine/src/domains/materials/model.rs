@@ -132,6 +132,19 @@ pub struct CaptureInfo {
     pub fetched_at: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtractionInfo {
+    /// "platform_adapter" | "learned_recipe" | "agent_recipe" | "agent_blocks" | "agent_payload" | "agent_markdown" | "generic_fallback"
+    pub origin: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_previous: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ReaderPayload {
@@ -249,6 +262,8 @@ pub struct MaterialSummary {
     pub rebuilt_as: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub artifact: Option<ArtifactInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extraction: Option<ExtractionInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -278,6 +293,8 @@ pub struct MaterialRecord {
     pub rebuilt_as: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub artifact: Option<ArtifactInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extraction: Option<ExtractionInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aliases: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]

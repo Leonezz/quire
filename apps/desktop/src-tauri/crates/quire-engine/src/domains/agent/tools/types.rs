@@ -331,6 +331,122 @@ impl ArtifactKind {
     }
 }
 
+/// Extraction modes supported by `extraction_test_spec` and `extraction_commit`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtractionMode {
+    Recipe,
+    Blocks,
+    ScriptPayload,
+    Markdown,
+}
+
+impl ExtractionMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Recipe => "recipe",
+            Self::Blocks => "blocks",
+            Self::ScriptPayload => "script_payload",
+            Self::Markdown => "markdown",
+        }
+    }
+}
+
+/// Format of a `script_payload` string field (`"html"` or `"markdown"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PayloadFormat {
+    Html,
+    Markdown,
+}
+
+impl PayloadFormat {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Html => "html",
+            Self::Markdown => "markdown",
+        }
+    }
+}
+
+/// Bounded list of non-empty strings (`MIN..=MAX` items, each `1..=MAX_LEN` chars).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct BoundedStrings<const MIN: usize, const MAX: usize, const MAX_LEN: usize>(Vec<String>);
+
+impl<const MIN: usize, const MAX: usize, const MAX_LEN: usize> BoundedStrings<MIN, MAX, MAX_LEN> {
+    pub fn as_slice(&self) -> &[String] {
+        &self.0
+    }
+}
+
+impl<'de, const MIN: usize, const MAX: usize, const MAX_LEN: usize> Deserialize<'de>
+    for BoundedStrings<MIN, MAX, MAX_LEN>
+{
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let items = Vec::<String>::deserialize(deserializer)
+            .map_err(|_| D::Error::custom(format!("must be an array of {MIN} to {MAX} strings.")))?;
+        if items.len() < MIN || items.len() > MAX {
+            return Err(D::Error::custom(format!(
+                "must have between {MIN} and {MAX} entries."
+            )));
+        }
+        let mut cleaned = Vec::with_capacity(items.len());
+        for raw in items {
+            let trimmed = raw.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(D::Error::custom("array entries must be non-empty strings."));
+            }
+            if trimmed.chars().count() > MAX_LEN {
+                return Err(D::Error::custom(format!(
+                    "entry exceeds {MAX_LEN} characters."
+                )));
+            }
+            cleaned.push(trimmed);
+        }
+        Ok(Self(cleaned))
+    }
+}
+
+impl<const MIN: usize, const MAX: usize, const MAX_LEN: usize> JsonSchema
+    for BoundedStrings<MIN, MAX, MAX_LEN>
+{
+    fn is_referenceable() -> bool {
+        false
+    }
+
+    fn schema_name() -> String {
+        format!("BoundedStrings_{MIN}_{MAX}_{MAX_LEN}")
+    }
+
+    fn json_schema(_gen: &mut SchemaGenerator) -> Schema {
+        let mut item_obj = SchemaObject {
+            instance_type: Some(SingleOrVec::Single(Box::new(InstanceType::String))),
+            ..Default::default()
+        };
+        item_obj.string = Some(Box::new(StringValidation {
+            min_length: Some(1),
+            max_length: Some(MAX_LEN as u32),
+            ..Default::default()
+        }));
+
+        let mut obj = SchemaObject {
+            instance_type: Some(SingleOrVec::Single(Box::new(InstanceType::Array))),
+            ..Default::default()
+        };
+        obj.array = Some(Box::new(ArrayValidation {
+            items: Some(SingleOrVec::Single(Box::new(Schema::Object(item_obj)))),
+            min_items: (MIN > 0).then_some(MIN as u32),
+            max_items: Some(MAX as u32),
+            ..Default::default()
+        }));
+        Schema::Object(obj)
+    }
+}
+
 /// Generates a flat, reference-free JSON Schema suitable for OpenAI / Codex `dynamicTools`.
 pub fn generate_tool_input_schema<T: JsonSchema>() -> serde_json::Value {
     let settings = SchemaSettings::draft07().with(|s| {

@@ -48,7 +48,7 @@ mod tests {
     }
 
     #[test]
-    fn generates_strict_flat_schemas_for_all_twelve_tools() {
+    fn generates_strict_flat_schemas_for_all_fifteen_tools() {
         let tools = agent_tools();
         let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(
@@ -66,6 +66,9 @@ mod tests {
                 "artifact_rewrite",
                 "transcript_read_raw",
                 "transcript_save_refined",
+                "extraction_inspect_capture",
+                "extraction_test_spec",
+                "extraction_commit",
             ]
         );
 

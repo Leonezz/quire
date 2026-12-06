@@ -549,6 +549,7 @@ describe("ReaderDocumentSurface", () => {
       fallback: { content: "fallback", format: "plain" } as const,
       payload: {
         type: "root",
+        losses: [],
         children: [
           {
             type: "paragraph",
@@ -564,7 +565,7 @@ describe("ReaderDocumentSurface", () => {
         ],
       },
       resolveImageSource,
-      schema: "reader.document.v1",
+      schema: "reader.document.v2",
     };
 
     await act(async () => root.render(<ReaderDocumentSurface {...props} />));
@@ -611,6 +612,7 @@ describe("ReaderDocumentSurface", () => {
           fallback={{ content: "fallback", format: "plain" }}
           payload={{
             type: "root",
+            losses: [],
             children: [
               {
                 type: "paragraph",
@@ -627,7 +629,7 @@ describe("ReaderDocumentSurface", () => {
           }}
           resolveImageSource={resolveImageSource}
           resolveRemoteImageSource={resolveRemoteImageSource}
-          schema="reader.document.v1"
+          schema="reader.document.v2"
         />,
       );
       await Promise.resolve();
@@ -649,6 +651,7 @@ describe("ReaderDocumentSurface", () => {
       fallback: { content: "fallback", format: "plain" },
       payload: {
         type: "root",
+        losses: [],
         children: [
           {
             type: "paragraph",
@@ -669,44 +672,76 @@ describe("ReaderDocumentSurface", () => {
           },
           {
             type: "table",
-            children: [
-              {
-                type: "tableRow",
-                children: [
-                  {
-                    type: "tableCell",
-                    children: [{ type: "text", value: "Topic" }],
-                  },
-                  {
-                    type: "tableCell",
-                    children: [{ type: "text", value: "Finding" }],
-                  },
-                ],
-              },
-            ],
+            caption: [],
+            foot: null,
+            bodies: [],
+            head: {
+              type: "tableSection",
+              children: [
+                {
+                  type: "tableRow",
+                  children: [
+                    {
+                      type: "tableCell",
+                      align: null,
+                      colSpan: 1,
+                      rowSpan: 1,
+                      header: true,
+                      scope: "col",
+                      children: [{ type: "paragraph", children: [{ type: "text", value: "Topic" }] }],
+                    },
+                    {
+                      type: "tableCell",
+                      align: null,
+                      colSpan: 1,
+                      rowSpan: 1,
+                      header: true,
+                      scope: "col",
+                      children: [{ type: "paragraph", children: [{ type: "text", value: "Finding" }] }],
+                    },
+                  ],
+                },
+              ],
+            },
           },
           {
             type: "table",
-            children: [
-              {
-                type: "tableRow",
-                children: [
-                  {
-                    type: "tableCell",
-                    children: [{ type: "text", value: "Model" }],
-                  },
-                  {
-                    type: "tableCell",
-                    children: [{ type: "text", value: "Accuracy" }],
-                  },
-                ],
-              },
-            ],
+            caption: [],
+            foot: null,
+            bodies: [],
+            head: {
+              type: "tableSection",
+              children: [
+                {
+                  type: "tableRow",
+                  children: [
+                    {
+                      type: "tableCell",
+                      align: null,
+                      colSpan: 1,
+                      rowSpan: 1,
+                      header: true,
+                      scope: "col",
+                      children: [{ type: "paragraph", children: [{ type: "text", value: "Model" }] }],
+                    },
+                    {
+                      type: "tableCell",
+                      align: null,
+                      colSpan: 1,
+                      rowSpan: 1,
+                      header: true,
+                      scope: "col",
+                      children: [{ type: "paragraph", children: [{ type: "text", value: "Accuracy" }] }],
+                    },
+                  ],
+                },
+              ],
+            },
           },
         ],
       },
       resolveRemoteImageSource: async () => undefined,
-      schema: "reader.document.v1",
+      schema: "reader.document.v2",
     });
 
     expect(
@@ -733,6 +768,7 @@ describe("ReaderDocumentSurface", () => {
           fallback={{ content: "fallback", format: "plain" }}
           payload={{
             type: "root",
+            losses: [],
             children: [
               {
                 type: "paragraph",
@@ -749,7 +785,7 @@ describe("ReaderDocumentSurface", () => {
           }}
           resolveImageSource={async () => undefined}
           resolveRemoteImageSource={resolveRemoteImageSource}
-          schema="reader.document.v1"
+          schema="reader.document.v2"
         />,
       );
       await Promise.resolve();
@@ -784,6 +820,7 @@ describe("ReaderDocumentSurface", () => {
     const secondRemoteResolver = vi.fn(async () => undefined);
     const payload = (version: string) => ({
       type: "root",
+      losses: [],
       children: [
         {
           type: "paragraph",
@@ -810,7 +847,7 @@ describe("ReaderDocumentSurface", () => {
             payload={payload(version)}
             resolveImageSource={resolvePinnedImage}
             resolveRemoteImageSource={resolveRemoteImageSource}
-            schema="reader.document.v1"
+            schema="reader.document.v2"
           />,
         );
         await Promise.resolve();
@@ -848,6 +885,7 @@ describe("ReaderDocumentSurface", () => {
           fallback={{ content: "fallback", format: "plain" }}
           payload={{
             type: "root",
+            losses: [],
             children: [
               {
                 type: "paragraph",
@@ -869,7 +907,7 @@ describe("ReaderDocumentSurface", () => {
             ],
           }}
           resolveImageSource={resolveImageSource}
-          schema="reader.document.v1"
+          schema="reader.document.v2"
         />,
       );
     });
@@ -910,10 +948,11 @@ describe("ReaderDocumentSurface", () => {
           fallback={{ content: "fallback", format: "plain" }}
           payload={{
             type: "root",
+            losses: [],
             children: [{ type: "paragraph", children: images }],
           }}
           resolveImageSource={resolveImageSource}
-          schema="reader.document.v1"
+          schema="reader.document.v2"
         />,
       );
       await Promise.resolve();
@@ -947,6 +986,7 @@ describe("ReaderDocumentSurface", () => {
           fallback={{ content: "fallback", format: "plain" }}
           payload={{
             type: "root",
+            losses: [],
             children: [
               {
                 type: "paragraph",
@@ -960,7 +1000,7 @@ describe("ReaderDocumentSurface", () => {
             ],
           }}
           resolveImageSource={resolveImageSource}
-          schema="reader.document.v1"
+          schema="reader.document.v2"
         />,
       );
       await Promise.resolve();
@@ -1003,6 +1043,7 @@ describe("ReaderDocumentSurface", () => {
             fallback={{ content: "fallback", format: "plain" }}
             payload={{
               type: "root",
+              losses: [],
               children: [
                 {
                   type: "paragraph",
@@ -1016,7 +1057,7 @@ describe("ReaderDocumentSurface", () => {
               ],
             }}
             resolveImageSource={neverSettles}
-            schema="reader.document.v1"
+            schema="reader.document.v2"
           />,
         );
       });
@@ -1028,6 +1069,7 @@ describe("ReaderDocumentSurface", () => {
             fallback={{ content: "fallback", format: "plain" }}
             payload={{
               type: "root",
+              losses: [],
               children: [
                 {
                   type: "paragraph",
@@ -1043,7 +1085,7 @@ describe("ReaderDocumentSurface", () => {
               ],
             }}
             resolveImageSource={resolvesLater}
-            schema="reader.document.v1"
+            schema="reader.document.v2"
           />,
         );
       });
@@ -1098,6 +1140,7 @@ describe("ReaderDocumentSurface", () => {
         fallback={{ content: "fallback", format: "plain" }}
         payload={{
           type: "root",
+          losses: [],
           children: [
             {
               type: "paragraph",
@@ -1111,7 +1154,7 @@ describe("ReaderDocumentSurface", () => {
           ],
         }}
         resolveImageSource={neverSettles}
-        schema="reader.document.v1"
+        schema="reader.document.v2"
       />
     );
 
@@ -1123,6 +1166,7 @@ describe("ReaderDocumentSurface", () => {
           fallback={{ content: "fallback", format: "plain" }}
           payload={{
             type: "root",
+            losses: [],
             children: [
               {
                 type: "paragraph",
@@ -1138,7 +1182,7 @@ describe("ReaderDocumentSurface", () => {
             ],
           }}
           resolveImageSource={overflowResolver}
-          schema="reader.document.v1"
+          schema="reader.document.v2"
         />,
       );
       await Promise.resolve();
@@ -1159,6 +1203,7 @@ describe("ReaderDocumentSurface", () => {
           fallback={{ content: "fallback", format: "plain" }}
           payload={{
             type: "root",
+            losses: [],
             children: [
               {
                 type: "paragraph",
@@ -1174,7 +1219,7 @@ describe("ReaderDocumentSurface", () => {
             ],
           }}
           resolveImageSource={laterResolver}
-          schema="reader.document.v1"
+          schema="reader.document.v2"
         />,
       );
       await Promise.resolve();
@@ -1205,6 +1250,7 @@ describe("ReaderDocumentSurface", () => {
           fallback={{ content: "fallback", format: "plain" }}
           payload={{
             type: "root",
+            losses: [],
             children: [
               {
                 type: "paragraph",
@@ -1218,7 +1264,7 @@ describe("ReaderDocumentSurface", () => {
             ],
           }}
           resolveImageSource={resolveImageSource}
-          schema="reader.document.v1"
+          schema="reader.document.v2"
         />,
       );
       await Promise.resolve();
@@ -1241,6 +1287,7 @@ describe("ReaderDocumentSurface", () => {
       imageSourceFor: () => largeSafeImage,
       payload: {
         type: "root",
+        losses: [],
         children: [
           {
             type: "paragraph",
@@ -1253,7 +1300,7 @@ describe("ReaderDocumentSurface", () => {
           },
         ],
       },
-      schema: "reader.document.v1",
+      schema: "reader.document.v2",
     });
 
     expect(
@@ -1275,6 +1322,7 @@ describe("ReaderDocumentSurface", () => {
       imageSourceFor: (sourceUrl) => sources[sourceUrl],
       payload: {
         type: "root",
+        losses: [],
         children: [
           {
             type: "paragraph",
@@ -1287,7 +1335,7 @@ describe("ReaderDocumentSurface", () => {
           },
         ],
       },
-      schema: "reader.document.v1",
+      schema: "reader.document.v2",
     });
 
     const resolved = surface.querySelectorAll(
@@ -1310,6 +1358,7 @@ describe("ReaderDocumentSurface", () => {
     };
     const payload = {
       type: "root",
+      losses: [],
       children: [
         {
           type: "paragraph",
@@ -1329,7 +1378,7 @@ describe("ReaderDocumentSurface", () => {
           hostImageSchemes,
           imageSourceFor: (sourceUrl) => sources[sourceUrl],
           payload,
-          schema: "reader.document.v1",
+          schema: "reader.document.v2",
         }).querySelectorAll('img[data-reader-image="resolved"]'),
         (image) => image.getAttribute("src"),
       );
@@ -1355,6 +1404,7 @@ describe("ReaderDocumentSurface", () => {
           hostImageSchemes={HOST_IMAGE_SCHEMES}
           payload={{
             type: "root",
+            losses: [],
             children: [
               {
                 type: "paragraph",
@@ -1370,7 +1420,7 @@ describe("ReaderDocumentSurface", () => {
             ],
           }}
           resolveImageSource={resolveImageSource}
-          schema="reader.document.v1"
+          schema="reader.document.v2"
         />,
       );
       await Promise.resolve();
@@ -1390,16 +1440,16 @@ describe("ReaderDocumentSurface", () => {
       renderSurface({
         fallback: { content: "fallback", format: "plain" },
         hostImageSchemes: ["https:"],
-        payload: { type: "root", children: [] },
-        schema: "reader.document.v1",
+        payload: { type: "root", losses: [], children: [] },
+        schema: "reader.document.v2",
       }),
     ).toThrow(/https: is not a host image scheme/);
     expect(() =>
       renderSurface({
         fallback: { content: "fallback", format: "plain" },
         hostImageSchemes: ["quire-image"],
-        payload: { type: "root", children: [] },
-        schema: "reader.document.v1",
+        payload: { type: "root", losses: [], children: [] },
+        schema: "reader.document.v2",
       }),
     ).toThrow(/quire-image is not a host image scheme/);
   });
@@ -1778,6 +1828,7 @@ describe("ReaderDocumentSurface", () => {
           fallback={{ content: "fallback", format: "plain" }}
           payload={{
             type: "root",
+            losses: [],
             children: [
               {
                 type: "paragraph",
@@ -1793,7 +1844,7 @@ describe("ReaderDocumentSurface", () => {
             ],
           }}
           resolveImageSource={async (sourceUrl) => sourceUrl}
-          schema="reader.document.v1"
+          schema="reader.document.v2"
         />,
       );
       await Promise.resolve();
@@ -1903,6 +1954,7 @@ describe("ReaderDocumentSurface", () => {
   it("renders the registered safe document schema with host-owned React elements", () => {
     const payload = JSON.stringify({
       type: "root",
+      losses: [],
       children: [
         {
           type: "heading",
@@ -1969,30 +2021,62 @@ describe("ReaderDocumentSurface", () => {
         { type: "code", lang: "ts", meta: null, value: "const result = 1;" },
         {
           type: "table",
-          children: [
+          caption: [],
+          foot: null,
+          head: {
+            type: "tableSection",
+            children: [
+              {
+                type: "tableRow",
+                children: [
+                  {
+                    type: "tableCell",
+                    align: null,
+                    colSpan: 1,
+                    rowSpan: 1,
+                    header: true,
+                    scope: "col",
+                    children: [{ type: "paragraph", children: [{ type: "text", value: "Metric" }] }],
+                  },
+                  {
+                    type: "tableCell",
+                    align: null,
+                    colSpan: 1,
+                    rowSpan: 1,
+                    header: true,
+                    scope: "col",
+                    children: [{ type: "paragraph", children: [{ type: "text", value: "Value" }] }],
+                  },
+                ],
+              },
+            ],
+          },
+          bodies: [
             {
-              type: "tableRow",
+              type: "tableSection",
               children: [
                 {
-                  type: "tableCell",
-                  children: [{ type: "text", value: "Metric" }],
-                },
-                {
-                  type: "tableCell",
-                  children: [{ type: "text", value: "Value" }],
-                },
-              ],
-            },
-            {
-              type: "tableRow",
-              children: [
-                {
-                  type: "tableCell",
-                  children: [{ type: "text", value: "Accuracy" }],
-                },
-                {
-                  type: "tableCell",
-                  children: [{ type: "text", value: "92%" }],
+                  type: "tableRow",
+                  children: [
+                    {
+                      type: "tableCell",
+                      align: null,
+                      colSpan: 1,
+                      rowSpan: 1,
+                      header: false,
+                      scope: null,
+                      children: [{ type: "paragraph", children: [{ type: "text", value: "Accuracy" }] }],
+                    },
+                    {
+                      type: "tableCell",
+                      align: null,
+                      colSpan: 1,
+                      rowSpan: 1,
+                      header: false,
+                      scope: null,
+                      children: [{ type: "paragraph", children: [{ type: "text", value: "92%" }] }],
+                    },
+                  ],
                 },
               ],
             },
@@ -2010,7 +2094,7 @@ describe("ReaderDocumentSurface", () => {
           : undefined,
       onOpenLink: () => undefined,
       payload,
-      schema: "reader.document.v1",
+      schema: "reader.document.v2",
     });
 
     expect(surface.querySelector('[role="status"]')).toBeNull();
@@ -2076,8 +2160,9 @@ describe("ReaderDocumentSurface", () => {
             ],
           },
         ],
+        losses: [],
       }),
-      schema: "reader.document.v1",
+      schema: "reader.document.v2",
     });
 
     expect(surface.querySelector("a")?.getAttribute("href")).toBe(
@@ -2149,9 +2234,10 @@ describe("ReaderDocumentSurface", () => {
       },
       payload: JSON.stringify({
         type: "root",
+        losses: [],
         children: [{ type: "html", value: "<script>unsafe()</script>" }],
       }),
-      schema: "reader.document.v1",
+      schema: "reader.document.v2",
     });
 
     expect(
@@ -2206,7 +2292,7 @@ describe("ReaderDocumentSurface", () => {
     const surface = renderSurface({
       fallback: { content: "Safe fallback", format: "plain" },
       payload,
-      schema: "reader.document.v1",
+      schema: "reader.document.v2",
     });
 
     expect(

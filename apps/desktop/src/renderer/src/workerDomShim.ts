@@ -29,9 +29,8 @@ function tableRowsOf(table: Element): Element[] {
 
 /**
  * LinkeDOM does not implement `HTMLTableElement.prototype.rows` (it creates `<table>` as a
- * plain `HTMLElement`) or `HTMLInputElement.prototype.checked`. Browser-bundled `turndown`
- * parses HTML via `window.DOMParser` (LinkeDOM here) and `turndown-plugin-gfm` dereferences
- * `node.rows[0]` on every `<table>` and `node.checked` on checkbox `<input>`s.
+ * plain `HTMLElement`) or `HTMLInputElement.prototype.checked`. Patch both getters so any
+ * browser-targeted HTML parser or table/form inspector inside the worker behaves like a browser DOM.
  */
 export function patchLinkedomPrototypes(dom: LinkedomParseResult): void {
   const htmlElementProto: object = dom.HTMLElement.prototype;
@@ -56,9 +55,8 @@ export function patchLinkedomPrototypes(dom: LinkedomParseResult): void {
 }
 
 // Dedicated Web Workers have no `document` or `window`, while browser builds of
-// `decode-named-character-reference` (micromark/remark) and `turndown` access `document`
-// and `window.DOMParser` at module initialization / runtime. Install a lightweight LinkeDOM
-// document before any normalizer dependencies evaluate.
+// `decode-named-character-reference` (micromark/remark) access `document` at runtime.
+// Install a lightweight LinkeDOM document before any normalizer dependencies evaluate.
 if (typeof globalThis.document === "undefined") {
   const dom = parseHTML("<!doctype html><html><head></head><body></body></html>");
   patchLinkedomPrototypes(dom);

@@ -18,9 +18,7 @@ type ReaderRepresentation = NonNullable<MaterialRecord["reader"]>;
 
 function readerOf(by: (schema: string) => string | undefined): ReaderRepresentation | undefined {
   const v2 = by("reader.document.v2");
-  if (v2) return { schema: "reader.document.v2", payload: v2 };
-  const v1 = by("reader.document.v1");
-  return v1 ? { schema: "reader.document.v1", payload: v1 } : undefined;
+  return v2 ? { schema: "reader.document.v2", payload: v2 } : undefined;
 }
 
 /** The reader document (v2 preferred), Markdown and plain text an article materialization produced. */

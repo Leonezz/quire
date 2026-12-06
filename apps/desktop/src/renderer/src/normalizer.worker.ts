@@ -1,13 +1,19 @@
 import "./workerDomShim";
 import {
+  applyAgentExtractionSpec,
   extractDescriptionChapters,
   formatShowNotesMarkdown,
+  inspectCapturedHtml,
   normalizeArticleCapture,
   normalizeEmail,
   normalizeTranscript,
   parseTranscriptCues,
   sha256Hex,
+  testAgentExtractionSpec,
   validateRefinedTranscript,
+  type AgentExtractionSpec,
+  type ExtractionProvenance,
+  type SerializableExtractionRecipe,
   type TranscriptChapter,
   type TranscriptCue,
   type TranscriptKeyframe,
@@ -50,6 +56,20 @@ interface WorkerJob {
   payload: Record<string, unknown>;
 }
 
+function deriveExtractionProvenance(rules: readonly string[]): ExtractionProvenance {
+  for (const rule of rules) {
+    const builtIn = /^(?:article\.site-adapter|email\.platform)\.([^@]+)@/u.exec(rule);
+    if (builtIn && builtIn[1] !== "unprefix-outlook") {
+      return { origin: "platform_adapter", key: builtIn[1] };
+    }
+    const learned = /^(?:article|email)\.learned-recipe\.([^@]+)@/u.exec(rule);
+    if (learned) {
+      return { origin: "learned_recipe", key: learned[1] };
+    }
+  }
+  return { origin: "generic_fallback" };
+}
+
 async function runJob(op: string, payload: Record<string, unknown>): Promise<unknown> {
   if (op === "normalizeHtml") {
     const bytes = fromBase64(String(payload.bytesBase64 ?? ""));
@@ -58,11 +78,15 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
     const origin = (payload.origin as MaterialRecord["origin"]) ?? "web";
     const fetchedAt = String(payload.fetchedAt ?? new Date().toISOString());
     const item = (payload.item as MaterialMeta | null | undefined) ?? undefined;
+    const learnedRecipes = Array.isArray(payload.learnedRecipes)
+      ? (payload.learnedRecipes as SerializableExtractionRecipe[])
+      : undefined;
     const contentIdentity = `sha256:${sha256Hex(bytes)}` as const;
 
     const outcome = normalizeArticleCapture({
       budget: NORMALIZE_BUDGET,
       capture: { baseLocator: finalUrl, bytes, contentIdentity, mediaType },
+      ...(learnedRecipes?.length ? { learnedRecipes } : {}),
     });
 
     if (!outcome.ok) {
@@ -85,6 +109,7 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
         quality: degradedQuality(outcome.problems),
         problems: outcome.problems,
         extracted: page.meta,
+        extraction: { origin: "generic_fallback" },
         ...(canonicalUrl ? { canonicalUrl } : {}),
       };
     }
@@ -107,6 +132,7 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
       ...(item ? { item } : {}),
     });
     const canonicalUrl = canonicalLinkOf(page.canonical, finalUrl);
+    const extraction = deriveExtractionProvenance(article.materialization.provenance.rulesApplied);
     return {
       title,
       ...(article.byline ? { byline: article.byline } : {}),
@@ -118,6 +144,7 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
       quality: article.materialization.quality,
       problems: outcome.problems,
       extracted: page.meta,
+      extraction,
       ...(canonicalUrl ? { canonicalUrl } : {}),
     };
   }
@@ -127,14 +154,19 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
     const text = typeof payload.text === "string" ? payload.text : undefined;
     const title = String(payload.title ?? "");
     const baseUrl = typeof payload.baseUrl === "string" ? payload.baseUrl : undefined;
+    const learnedRecipes = Array.isArray(payload.learnedRecipes)
+      ? (payload.learnedRecipes as SerializableExtractionRecipe[])
+      : undefined;
     const outcome = normalizeEmail({
       ...(html !== undefined ? { html } : {}),
       ...(text !== undefined ? { text } : {}),
       title,
       ...(baseUrl !== undefined ? { baseUrl } : {}),
+      ...(learnedRecipes?.length ? { learnedRecipes } : {}),
       budget: NORMALIZE_BUDGET,
     });
     const parts = pickRepresentations(outcome.materialization);
+    const extraction = deriveExtractionProvenance(outcome.rulesApplied);
     return {
       ...parts,
       readingMinutes: readingMinutes(parts.plain ?? parts.markdown ?? ""),
@@ -142,6 +174,65 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
       ...(outcome.webUrl ? { webUrl: outcome.webUrl } : {}),
       quality: outcome.materialization.quality,
       problems: outcome.problems,
+      extraction,
+    };
+  }
+
+  if (op === "inspectCapture") {
+    const bytes = fromBase64(String(payload.bytesBase64 ?? ""));
+    const url = String(payload.url ?? "https://capture.local/");
+    return inspectCapturedHtml({ bytes, url });
+  }
+
+  if (op === "testExtractionSpec") {
+    const bytes = fromBase64(String(payload.bytesBase64 ?? ""));
+    const url = String(payload.url ?? "https://capture.local/");
+    const mediaType = typeof payload.mediaType === "string" ? payload.mediaType : "text/html";
+    const spec = payload.spec as AgentExtractionSpec;
+    return testAgentExtractionSpec({
+      bytes,
+      url,
+      mediaType,
+      spec,
+      budget: NORMALIZE_BUDGET,
+    });
+  }
+
+  if (op === "applyExtractionSpec") {
+    const bytes = fromBase64(String(payload.bytesBase64 ?? ""));
+    const url = String(payload.url ?? "https://capture.local/");
+    const mediaType = typeof payload.mediaType === "string" ? payload.mediaType : "text/html";
+    const spec = payload.spec as AgentExtractionSpec;
+    const applied = applyAgentExtractionSpec({
+      bytes,
+      url,
+      mediaType,
+      spec,
+      budget: NORMALIZE_BUDGET,
+    });
+    if (!applied.ok) {
+      return {
+        ok: false,
+        error: applied.error,
+        report: applied.report,
+      };
+    }
+    const parts = pickRepresentations(applied.materialization);
+    return {
+      ok: true,
+      origin: applied.origin,
+      reusableForDomain: applied.reusableForDomain,
+      ...(applied.recipeToSave ? { recipeToSave: applied.recipeToSave } : {}),
+      title: applied.title,
+      ...(applied.byline ? { byline: applied.byline } : {}),
+      ...(applied.publishedAt ? { publishedAt: applied.publishedAt } : {}),
+      ...(applied.lang ? { lang: applied.lang } : {}),
+      ...(applied.dir ? { dir: applied.dir } : {}),
+      ...parts,
+      readingMinutes: readingMinutes(parts.plain ?? parts.markdown ?? ""),
+      quality: applied.materialization.quality,
+      problems: applied.problems,
+      report: applied.report,
     };
   }
 

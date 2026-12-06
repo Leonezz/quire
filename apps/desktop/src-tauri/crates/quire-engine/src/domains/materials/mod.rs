@@ -1,6 +1,7 @@
 pub mod annotations;
 pub mod artifacts;
 pub mod bibtex;
+pub mod extraction;
 pub mod figures;
 pub mod identity;
 pub mod ingest_podcast;
@@ -9,6 +10,7 @@ pub mod ingest_youtube;
 pub mod library;
 pub mod meta_store;
 pub mod model;
+pub mod recipe_store;
 pub mod store;
 pub mod stored;
 pub mod views;
@@ -27,6 +29,7 @@ pub use ingest_podcast::{podcast_episode_matches, PodcastEpisodeInput};
 pub use ingest_web::FeedMaterialInput;
 pub use library::{delete_materials, query_library, search_hits, storage_usage};
 pub use meta_store::{normalize_tags, validate_and_merge_meta, MetaStore, VALID_MATERIAL_KINDS};
+pub use recipe_store::{LearnedRecipeRecord, RecipeStore};
 pub use model::{
     is_material_view_id, view_label, ARTIFACT_TYPES, MATERIAL_VIEW_IDS, MAX_ARTIFACT_SOURCE,
     SHOWNOTES_VIEW_MEDIA_TYPE, TEXT_VIEW_MEDIA_TYPE, TRANSCRIPT_VIEW_MEDIA_TYPE,

@@ -1,5 +1,5 @@
-import type { ReaderDocumentV1, ReaderDocumentV2 } from "./model";
-import { readerDocumentSchema, readerDocumentV2Schema } from "./schema";
+import type { ReaderDocumentV2 } from "./model";
+import { readerDocumentV2Schema } from "./schema";
 
 export const READER_PAYLOAD_LIMITS = Object.freeze({
   maxBytes: 8 * 1024 * 1024,
@@ -199,11 +199,6 @@ function payloadIsWithinLimits(payload: unknown) {
 
 export type ReaderDocumentResolution =
   | {
-      document: ReaderDocumentV1;
-      schema: "reader.document.v1";
-      status: "ready";
-    }
-  | {
       document: ReaderDocumentV2;
       schema: "reader.document.v2";
       status: "ready";
@@ -217,7 +212,7 @@ export function resolveReaderDocument(
   schema: string,
   payload: unknown,
 ): ReaderDocumentResolution {
-  if (schema !== "reader.document.v1" && schema !== "reader.document.v2") {
+  if (schema !== "reader.document.v2") {
     return { reason: "unregistered-schema", status: "fallback" };
   }
 
@@ -236,14 +231,6 @@ export function resolveReaderDocument(
   try {
     if (!payloadIsWithinLimits(decoded)) {
       return { reason: "invalid-payload", status: "fallback" };
-    }
-
-    if (schema === "reader.document.v1") {
-      const parsed = readerDocumentSchema.safeParse(decoded);
-      if (!parsed.success) {
-        return { reason: "invalid-payload", status: "fallback" };
-      }
-      return { document: parsed.data, schema, status: "ready" };
     }
 
     const parsed = readerDocumentV2Schema.safeParse(decoded);

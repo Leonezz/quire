@@ -1,0 +1,325 @@
+import { describe, expect, it } from "vitest";
+
+import { normalizeArticleCapture } from "./article";
+import { normalizeEmail } from "./email";
+import type { ReaderDocumentV2 } from "./reader-document-v2-contract";
+import { readerDocumentV2ToGfm, readerDocumentV2ToPlainText } from "./reader-document-v2-serialize";
+import { sha256Identity } from "./representations";
+
+const ARTICLE_BUDGET = {
+  maxBytes: 8 * 1024 * 1024,
+  maxDepth: 120,
+  maxNodes: 100_000,
+  maxOutputBytes: 8 * 1024 * 1024,
+};
+
+const EMAIL_BUDGET = {
+  maxDepth: 120,
+  maxNodes: 100_000,
+  maxOutputBytes: 4 * 1024 * 1024,
+};
+
+function captureHtml(html: string, url: string) {
+  const bytes = new TextEncoder().encode(html);
+  return {
+    budget: ARTICLE_BUDGET,
+    capture: {
+      baseLocator: url,
+      bytes,
+      contentIdentity: sha256Identity(bytes),
+      mediaType: "text/html",
+    },
+  };
+}
+
+describe("Single IR serializers (ReaderDocumentV2 -> GFM & Plain)", () => {
+  it("serializes callouts, code, tables, math, figures, and footnotes from ReaderDocumentV2 without Turndown", () => {
+    const doc: ReaderDocumentV2 = {
+      type: "root",
+      losses: [],
+      children: [
+        {
+          type: "blockquote",
+          callout: "key-point",
+          children: [{ type: "paragraph", children: [{ type: "text", value: "Single IR keeps representations aligned." }] }],
+        },
+        {
+          type: "paragraph",
+          children: [
+            { type: "text", value: "Inline formula " },
+            { type: "math", display: false, format: "tex", label: null, value: "E = mc^2" },
+            { type: "text", value: " with note" },
+            { type: "footnoteReference", identifier: "1", label: "1" },
+            { type: "text", value: "." },
+          ],
+        },
+        {
+          type: "figure",
+          media: [{ type: "image", url: "https://example.com/arch.png", alt: "Architecture", title: null }],
+          caption: [{ type: "text", value: "Figure 1: Pipeline" }],
+          credit: [],
+        },
+        {
+          type: "code",
+          lang: "rust",
+          meta: null,
+          value: "fn main() {\n    println!(\"ok\");\n}",
+        },
+        {
+          type: "footnoteDefinition",
+          identifier: "1",
+          label: "1",
+          children: [{ type: "paragraph", children: [{ type: "text", value: "Footnote body." }] }],
+        },
+      ],
+    };
+
+    const gfm = readerDocumentV2ToGfm(doc, { title: "Architecture Note" });
+    expect(gfm).toContain("# Architecture Note");
+    expect(gfm).toContain("> [!IMPORTANT]\n> Single IR keeps representations aligned.");
+    expect(gfm).toContain("$E = mc^2$");
+    expect(gfm).toContain("[^1]");
+    expect(gfm).toContain("![Architecture](https://example.com/arch.png)");
+    expect(gfm).toContain("*Figure 1: Pipeline*");
+    expect(gfm).toContain("```rust\nfn main()");
+    expect(gfm).toContain("[^1]: Footnote body.");
+
+    const plain = readerDocumentV2ToPlainText(doc);
+    expect(plain).toContain("Single IR keeps representations aligned.");
+    expect(plain).toContain("Figure 1: Pipeline");
+    expect(plain).toContain("Footnote body.");
+  });
+});
+
+describe("Platform-first Web & Academic extractors", () => {
+  it("extracts Substack posts via .body.markup, keeping subtitle, CaptionedImage figures, and footnotes while stripping SubscribeWidget", () => {
+    const html = `<!doctype html><html><head><title>Latent Space</title></head><body>
+      <article class="typography newsletter-post post">
+        <div class="post-header">
+          <h1 class="post-title">The AI Engineer</h1>
+          <h3 class="subtitle">Why foundation models create a new discipline</h3>
+          <div class="byline-wrapper"><a href="https://substack.com/@swyx">swyx</a></div>
+        </div>
+        <div class="available-content">
+          <div class="body markup">
+            <p>${"Foundation models shift software engineering from training to inference orchestration. ".repeat(4)}</p>
+            <div class="captioned-image-container">
+              <figure>
+                <a class="image-link" data-component-name="Image2ToDOM" href="https://substackcdn.com/image.png">
+                  <div class="image2-inset">
+                    <picture><img data-attrs='{"src":"https://substack-post-media.s3.amazonaws.com/public/images/spectrum.png"}' alt="AI Spectrum"></picture>
+                    <div class="image-link-expand"><button class="restack-image">Restack</button></div>
+                  </div>
+                </a>
+                <figcaption class="image-caption">The AI Engineering Spectrum</figcaption>
+              </figure>
+            </div>
+            <div data-component-name="SubscribeWidget" class="subscription-widget-wrap">
+              <p>Subscribe now to get every issue in your inbox!</p>
+            </div>
+            <p>Postscript at the very end with <a class="footnote-anchor" id="footnote-anchor-1" href="#footnote-1">1</a> and <a href="https://github.com/example/repo">one link</a>.</p>
+            <div class="footnote" data-component-name="FootnoteToDOM">
+              <a id="footnote-1" href="#footnote-anchor-1" class="footnote-number">1</a>
+              <div class="footnote-content"><p>Closing footnote kept intact without tail truncation.</p></div>
+            </div>
+          </div>
+        </div>
+      </article>
+    </body></html>`;
+
+    const outcome = normalizeArticleCapture(captureHtml(html, "https://www.latent.space/p/ai-engineer"));
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    expect(outcome.problems).toEqual([]);
+    expect(outcome.article.title).toBe("The AI Engineer");
+    expect(outcome.article.materialization.provenance.rulesApplied).toContain("article.site-adapter.substack@1");
+    expect(outcome.article.materialization.representations.some((r) => (r.schema as string) === "reader.document.v1")).toBe(false);
+
+    const gfm = outcome.article.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(gfm).toContain("*Why foundation models create a new discipline*");
+    expect(gfm).toContain("https://substack-post-media.s3.amazonaws.com/public/images/spectrum.png");
+    expect(gfm).toContain("*The AI Engineering Spectrum*");
+    expect(gfm).not.toContain("Subscribe now to get every issue");
+    expect(gfm).toContain("Closing footnote kept intact without tail truncation.");
+  });
+
+  it("extracts Medium posts keeping zoom-wrapped figures and multi-line <br> code blocks", () => {
+    const html = `<!doctype html><html><head>
+      <meta property="al:ios:app_name" content="Medium">
+      <title>Yes you should understand backprop</title>
+    </head><body>
+      <article>
+        <h1 data-testid="storyTitle">Yes you should understand backprop</h1>
+        <div><a data-testid="authorName" href="/@karpathy">Andrej Karpathy</a><span data-testid="storyReadTime">8 min read</span></div>
+        <p>${"Backpropagation is not a leaky abstraction; failing to understand it causes silent bugs. ".repeat(4)}</p>
+        <figure class="paragraph-image">
+          <div role="button" tabindex="0">
+            <span class="speechify-ignore">Press enter or click to view image in full size</span>
+            <picture>
+              <source srcSet="https://miro.medium.com/v2/resize:fit:640/fig1.png 640w, https://miro.medium.com/v2/resize:fit:1400/fig1.png 1400w" type="image/webp">
+              <img alt="Vanishing gradients" width="700" height="300">
+            </picture>
+          </div>
+          <figcaption>Sigmoid saturation diagram</figcaption>
+        </figure>
+        <pre><span>z = 1 / (1 + np.exp(-np.dot(W, x)))<br>dx = np.dot(W.T, z * (1 - z))<br>dW = np.outer(z * (1 - z), x)</span></pre>
+      </article>
+    </body></html>`;
+
+    const outcome = normalizeArticleCapture(captureHtml(html, "https://karpathy.medium.com/yes-you-should-understand-backprop-e2f06eab496b"));
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    expect(outcome.article.byline).toBe("Andrej Karpathy");
+    expect(outcome.article.materialization.provenance.rulesApplied).toContain("article.site-adapter.medium@1");
+    const v2 = JSON.parse(outcome.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content) as ReaderDocumentV2;
+    const figure = v2.children.find((n) => n.type === "figure");
+    expect(figure).toBeDefined();
+    if (figure?.type === "figure") {
+      expect(figure.media[0]?.url).toBe("https://miro.medium.com/v2/resize:fit:1400/fig1.png");
+    }
+    const code = v2.children.find((n) => n.type === "code");
+    expect(code).toMatchObject({
+      type: "code",
+      value: "z = 1 / (1 + np.exp(-np.dot(W, x)))\ndx = np.dot(W.T, z * (1 - z))\ndW = np.outer(z * (1 - z), x)",
+    });
+    const gfm = outcome.article.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(gfm).not.toContain("Press enter or click to view image");
+  });
+
+  it("extracts WordPress posts cleanly even when dozens of <article class='comment-body'> and mini-post cards exist", () => {
+    const html = `<!doctype html><html><head><meta name="generator" content="WordPress 6.6"></head><body class="single-post">
+      <main>
+        <article id="post-90" class="post-90 post type-post">
+          <h1 class="entry-title">The Siege of Gondor</h1>
+          <div class="entry-content">
+            <p>${"Logistics and morale decide ancient sieges long before walls are breached. ".repeat(4)}</p>
+            <figure><img src="https://acoup.blog/wp-content/uploads/map.png" alt="Campaign map"><figcaption> Pelennor Fields </figcaption></figure>
+            <article id="mini-post-1" class="in-article-card"><p>Related mini card</p></article>
+            <p>Final historical conclusion paragraph kept intact.</p>
+            <div class="jp-relatedposts"><p>Related posts widget</p></div>
+          </div>
+        </article>
+        <section id="comments">
+          <article id="div-comment-1" class="comment-body"><p>First reader comment</p></article>
+          <article id="div-comment-2" class="comment-body"><p>Second reader comment</p></article>
+        </section>
+      </main>
+    </body></html>`;
+
+    const outcome = normalizeArticleCapture(captureHtml(html, "https://acoup.blog/2019/05/10/collections-the-siege-of-gondor/"));
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    expect(outcome.article.materialization.provenance.rulesApplied).toContain("article.site-adapter.wordpress@1");
+    const gfm = outcome.article.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(gfm).toContain("https://acoup.blog/wp-content/uploads/map.png");
+    expect(gfm).toContain("Final historical conclusion paragraph kept intact.");
+    expect(gfm).not.toContain("First reader comment");
+    expect(gfm).not.toContain("Related mini card");
+    expect(gfm).not.toContain("Related posts widget");
+  });
+});
+
+describe("Platform-first Email Newsletter extractors", () => {
+  it("transforms Cooperpress newsletter tables into section headings and item cards while stripping sponsor items", () => {
+    const html = `<html><body>
+      <table class="el-splitbar"><tr><td><a href="https://react.statuscode.com/issues/450">Read on the Web</a></td></tr></table>
+      <table class="masthead"><tr><td>React Status Banner</td></tr></table>
+      <table class="el-item item"><tr><td>
+        <p class="desc"><span class="mainlink"><a href="https://nextjs.org/blog/next-16">Next.js 16.5 Released</a></span> — Faster Turbopack builds and server caching improvements.</p>
+        <p class="name">Vercel Team</p>
+      </td></tr></table>
+      <table class="el-item item tag-sponsor"><tr><td>
+        <p class="desc"><span class="mainlink"><a href="https://sponsor.example.com">Buy Our SaaS</a></span> — Sponsored pitch.</p>
+        <p class="name">Sponsor <span class="som">sponsor</span></p>
+      </td></tr></table>
+      <table class="el-heading"><tr><td><p>Code &amp; Tools</p></td></tr></table>
+      <table class="el-item item"><tr><td>
+        <p class="desc"><span class="mainlink"><a href="https://storybook.js.org/releases/11">Storybook 11</a></span> — Component testing overhaul.</p>
+        <p class="name">Storybook Maintainers</p>
+      </td></tr></table>
+    </body></html>`;
+
+    const res = normalizeEmail({
+      html,
+      title: "Next.js 16.5 and Storybook 11",
+      baseUrl: "quire-mail://cooperpress.com/JzWbOX4nN8Eo2ivu",
+      budget: EMAIL_BUDGET,
+    });
+
+    expect(res.webUrl).toBe("https://react.statuscode.com/issues/450");
+    expect(res.rulesApplied).toContain("email.platform.cooperpress@1");
+    const gfm = res.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(gfm).toContain("### [Next.js 16.5 Released](https://nextjs.org/blog/next-16)");
+    expect(gfm).toContain("Faster Turbopack builds and server caching improvements.");
+    expect(gfm).toContain("## Code & Tools");
+    expect(gfm).toContain("### [Storybook 11](https://storybook.js.org/releases/11)");
+    expect(gfm).not.toContain("Buy Our SaaS");
+    expect(gfm).not.toContain("React Status Banner");
+  });
+
+  it("unprefixes Outlook-forwarded x_ classes so forwarded Cooperpress newsletters get full structured extraction", () => {
+    const html = `<html><body>
+      <div id="Signature">All the best, user</div>
+      <hr>
+      <div id="divRplyFwdMsg"><b>发件人:</b> JavaScript Weekly &lt;jsw@cooperpress.com&gt;</div>
+      <div id="x_preview" class="x_preheader x_noarchive">Preview text</div>
+      <table class="x_el-splitbar"><tr><td><a href="https://javascriptweekly.com/issues/780">Read on the Web</a></td></tr></table>
+      <table class="x_el-masthead"><tr><td>JavaScript Weekly Masthead</td></tr></table>
+      <table class="x_el-item x_item"><tr><td>
+        <p class="x_desc"><span class="x_mainlink"><a href="https://example.com/js-off">A month with JavaScript off</a></span> — Practical notes from browsing without JS.</p>
+        <p class="x_name">Jane Developer</p>
+      </td></tr></table>
+      <table class="x_el-item x_item"><tr><td>
+        <p class="x_desc"><span class="x_mainlink"><a href="https://sponsor.example.com">Cloud Ad</a></span> — Ad copy.</p>
+        <p class="x_name">Acme <span class="x_som"><span class="x_tag-sponsor">sponsor</span></span></p>
+      </td></tr></table>
+      <table class="x_el-subtable x_classifieds"><tr><td>Classifieds paid blurb</td></tr></table>
+    </body></html>`;
+
+    const res = normalizeEmail({
+      html,
+      title: "JavaScript Weekly Issue 780",
+      baseUrl: "quire-mail://outlook.com/8j9emp4LQaqVgokB",
+      budget: EMAIL_BUDGET,
+    });
+
+    expect(res.webUrl).toBe("https://javascriptweekly.com/issues/780");
+    expect(res.rulesApplied).toContain("email.platform.unprefix-outlook@1");
+    expect(res.rulesApplied).toContain("email.platform.cooperpress@1");
+    const gfm = res.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(gfm).toContain("### [A month with JavaScript off](https://example.com/js-off)");
+    expect(gfm).not.toContain("All the best");
+    expect(gfm).not.toContain("Cloud Ad");
+    expect(gfm).not.toContain("Classifieds paid blurb");
+    expect(gfm).not.toContain("JavaScript Weekly Masthead");
+  });
+
+  it("extracts Substack and Beehiiv HTML emails while stripping ESP utility chrome", () => {
+    const beehiivHtml = `<html><body>
+      <table><tr><td><a href="https://www.theembeddedrustacean.com/p/issue-42">Read Online</a> | <a href="https://www.theembeddedrustacean.com/subscribe">Sign Up</a></td></tr></table>
+      <h2>Embedded Rust News</h2>
+      <p>Hello Rustacean! Here is what shipped in embassy-rs this week.</p>
+      <table><tr><td><p class="copyright">© 2026 The Embedded Rustacean</p></td></tr></table>
+      <table><tr><td><p>Update your email preferences or <a href="https://link.mail.beehiiv.com/unsub">unsubscribe here</a></p></td></tr></table>
+      <table><tr><td><a href="https://www.beehiiv.com">Powered by beehiiv</a></td></tr></table>
+    </body></html>`;
+
+    const res = normalizeEmail({
+      html: beehiivHtml,
+      title: "The Embedded Rustacean #42",
+      budget: EMAIL_BUDGET,
+    });
+
+    expect(res.webUrl).toBe("https://www.theembeddedrustacean.com/p/issue-42");
+    expect(res.rulesApplied).toContain("email.platform.beehiiv@1");
+    const gfm = res.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(gfm).toContain("## Embedded Rust News");
+    expect(gfm).toContain("embassy-rs");
+    expect(gfm).not.toContain("Powered by beehiiv");
+    expect(gfm).not.toContain("© 2026 The Embedded Rustacean");
+    expect(gfm).not.toContain("Update your email preferences");
+  });
+});

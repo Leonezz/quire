@@ -1,6 +1,6 @@
 use crate::domains::feeds::model::ItemInput;
 use crate::domains::materials::model::{
-    ContentNormalizationQuality, MaterialMeta, MaterialViewContent, MediaChapter,
+    ContentNormalizationQuality, ExtractionInfo, MaterialMeta, MaterialViewContent, MediaChapter,
     NormalizationProblem, ReaderPayload, TranscriptAnchor,
 };
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,8 @@ pub struct NormalizedHtml {
     pub quality: ContentNormalizationQuality,
     pub problems: Vec<NormalizationProblem>,
     pub extracted: MaterialMeta,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extraction: Option<ExtractionInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub canonical_url: Option<String>,
 }
@@ -49,6 +51,8 @@ pub struct NormalizeEmailInput {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub learned_recipes: Option<Vec<serde_json::Value>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -68,6 +72,45 @@ pub struct NormalizedEmail {
     pub quality: ContentNormalizationQuality,
     #[serde(default)]
     pub problems: Vec<NormalizationProblem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extraction: Option<ExtractionInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppliedAgentExtraction {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(default)]
+    pub reusable_for_domain: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recipe_to_save: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub byline: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reader: Option<ReaderPayload>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plain: Option<String>,
+    #[serde(default)]
+    pub reading_minutes: u32,
+    #[serde(default)]
+    pub quality: ContentNormalizationQuality,
+    #[serde(default)]
+    pub problems: Vec<NormalizationProblem>,
+    pub report: serde_json::Value,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
