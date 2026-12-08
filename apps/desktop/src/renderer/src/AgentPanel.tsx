@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Plus, X } from "lucide-react";
 import { AgentToolLine, AgentTurn, Button, InspectorSection, ShimmerText } from "@read/ui";
-import type { AgentContext, AgentTask } from "../../shared/contracts";
+import type { AgentAttachment, AgentContext, AgentModelInfo, AgentSandboxMode, AgentTask, Settings } from "../../shared/contracts";
+import { read } from "./api";
 import { AgentComposer, taskLabel } from "./AgentComposer";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { SessionsMenu } from "./AgentSessions";
@@ -66,11 +67,66 @@ export function AgentPanel({ context, subject: rawSubject, sessionId, onSessionC
   const { status, statusError, turns, running, sessionError, loadingSession, askFailure, stopError, authRequired, ask, retry, stop, login, loadSession, newConversation } = agent;
   const sessions = useAgentSessions();
   const [armedTask, setArmedTask] = useState<AgentTask>("ask");
+  const [models, setModels] = useState<AgentModelInfo[]>([]);
+  const [composerSettings, setComposerSettings] = useState<{ model: string; effort: Settings["agentReasoningEffort"]; sandboxMode: AgentSandboxMode }>({
+    model: "",
+    effort: "",
+    sandboxMode: "readOnly",
+  });
   const transcriptRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const actions = context.kind === "library" ? libraryActions : materialActions;
   const available = status?.available === true;
   const canSend = available && !running;
+
+  const loadComposerConfig = useCallback(() => {
+    read.getSettings?.()
+      .then((loaded) => {
+        setComposerSettings({
+          model: loaded.agentModel,
+          effort: loaded.agentReasoningEffort,
+          sandboxMode: loaded.agentSandboxMode ?? "readOnly",
+        });
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const loadModels = useCallback(() => {
+    if (!available) return;
+    read.agentModels?.()
+      .then((list) => { if (Array.isArray(list)) setModels(list); })
+      .catch(() => undefined);
+  }, [available]);
+
+  useEffect(() => {
+    loadComposerConfig();
+    return read.onAgentStatusChanged?.(() => {
+      loadComposerConfig();
+      loadModels();
+    });
+  }, [loadComposerConfig, loadModels]);
+
+  useEffect(() => {
+    loadModels();
+  }, [loadModels]);
+
+  const updateComposerSetting = useCallback(async (patch: Partial<Pick<Settings, "agentModel" | "agentReasoningEffort" | "agentSandboxMode">>) => {
+    setComposerSettings((current) => ({
+      model: patch.agentModel ?? current.model,
+      effort: patch.agentReasoningEffort ?? current.effort,
+      sandboxMode: patch.agentSandboxMode ?? current.sandboxMode,
+    }));
+    try {
+      const next = await read.updateSettings(patch);
+      setComposerSettings({
+        model: next.agentModel,
+        effort: next.agentReasoningEffort,
+        sandboxMode: next.agentSandboxMode ?? "readOnly",
+      });
+    } catch {
+      loadComposerConfig();
+    }
+  }, [loadComposerConfig]);
   const contextSessions = useMemo(() => sessions.forContext(context), [sessions, context]);
   // A citation with a quote asked the reader to jump: the reader reports whether the passage was there.
   const jumpReport = useQuoteJumpReport();
@@ -93,8 +149,8 @@ export function AgentPanel({ context, subject: rawSubject, sessionId, onSessionC
     return () => window.removeEventListener("keydown", onKey);
   }, [running, stop]);
 
-  const send = useCallback((task: AgentTask, text: string) => {
-    void ask(task, text.trim());
+  const send = useCallback((task: AgentTask, text: string, attachments?: AgentAttachment[]) => {
+    void ask(task, text.trim(), attachments);
     setArmedTask("ask");
   }, [ask]);
 
@@ -139,7 +195,10 @@ export function AgentPanel({ context, subject: rawSubject, sessionId, onSessionC
 
       <div className={wide ? "mx-auto w-full max-w-[760px]" : ""}>
         <AgentComposer status={status} statusError={statusError} authRequired={authRequired} running={running} placeholder={placeholder}
-          armedTask={armedTask} onArmedTaskChange={setArmedTask} onSend={send} onStop={() => void stop()} onLogin={login} onOpenSettings={onOpenSettings} composerRef={composerRef} />
+          armedTask={armedTask} onArmedTaskChange={setArmedTask} onSend={send} onStop={() => void stop()} onLogin={login} onOpenSettings={onOpenSettings} composerRef={composerRef}
+          models={models} model={composerSettings.model} onModelChange={(next) => void updateComposerSetting({ agentModel: next })}
+          effort={composerSettings.effort} onEffortChange={(next) => void updateComposerSetting({ agentReasoningEffort: next })}
+          sandboxMode={composerSettings.sandboxMode} onSandboxModeChange={(next) => void updateComposerSetting({ agentSandboxMode: next })} />
       </div>
     </div>
   );

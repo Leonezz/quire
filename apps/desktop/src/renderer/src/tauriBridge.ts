@@ -153,6 +153,7 @@ if (isTauriRuntime() && !window.read) {
 
     // M2: Agent
     agentStatus: () => call("agent_status"),
+    agentModels: () => call("agent_models"),
     agentAsk: (request) => call("agent_ask", { request }),
     agentInterrupt: (sessionId) => call("agent_interrupt", { sessionId }),
     listAgentRuns: () => call("agent_runs"),

@@ -181,6 +181,7 @@ fn run_normal(preopened: PreopenedCore, context: tauri::Context) {
             ipc::feeds::event_stats,
             ipc::feeds::search_query,
             ipc::agent::agent_status,
+            ipc::agent::agent_models,
             ipc::agent::agent_ask,
             ipc::agent::agent_interrupt,
             ipc::agent::agent_runs,

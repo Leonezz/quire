@@ -79,13 +79,23 @@ pub struct TurnOptions {
     pub cwd: PathBuf,
     pub thread_id: Option<String>,
     pub prompt: String,
+    pub images: Vec<PathBuf>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub sandbox_mode: Option<String>,
     pub dynamic_tools: Vec<DynamicTool>,
     pub on_tool_call: ToolCallHandler,
     pub on_started: Box<dyn Fn(String, String) + Send + Sync>,
     pub on_delta: Box<dyn Fn(String) + Send + Sync>,
     pub on_tool: Box<dyn Fn(ToolProgress) + Send + Sync>,
+}
+
+fn sandbox_policy_json(mode: Option<&str>) -> serde_json::Value {
+    match mode {
+        Some("workspaceWrite") => serde_json::json!({ "type": "workspaceWrite" }),
+        Some("dangerFullAccess") => serde_json::json!({ "type": "dangerFullAccess" }),
+        _ => serde_json::json!({ "type": "readOnly" }),
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -488,6 +498,80 @@ impl CodexClient {
         }
     }
 
+    pub async fn models(&self) -> Result<Vec<super::model::AgentModelInfo>, CodexError> {
+        self.initialize().await?;
+        let res = self
+            .request("model/list", serde_json::json!({}), 15_000)
+            .await?;
+        let Some(items) = res.get("data").and_then(|v| v.as_array()) else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        for item in items {
+            if item.get("hidden").and_then(|v| v.as_bool()).unwrap_or(false) {
+                continue;
+            }
+            let model = item
+                .get("model")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if model.is_empty() {
+                continue;
+            }
+            let id = item
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&model)
+                .to_string();
+            let display_name = item
+                .get("displayName")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&model)
+                .to_string();
+            let description = item
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let is_default = item
+                .get("isDefault")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let supported_reasoning_efforts = item
+                .get("supportedReasoningEfforts")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|entry| {
+                            entry
+                                .get("reasoningEffort")
+                                .and_then(|v| v.as_str())
+                                .map(String::from)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let default_reasoning_effort = item
+                .get("defaultReasoningEffort")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            out.push(super::model::AgentModelInfo {
+                id,
+                model,
+                display_name,
+                description,
+                is_default,
+                supported_reasoning_efforts,
+                default_reasoning_effort,
+            });
+        }
+        Ok(out)
+    }
+
     async fn thread_for(&self, opts: &TurnOptions) -> Result<String, CodexError> {
         let tools_val: Vec<serde_json::Value> = opts
             .dynamic_tools
@@ -502,11 +586,12 @@ impl CodexClient {
             })
             .collect();
 
+        let sandbox_policy = sandbox_policy_json(opts.sandbox_mode.as_deref());
         let mut common = serde_json::json!({
             "approvalPolicy": "never",
             "approvalsReviewer": "user",
             "cwd": opts.cwd.to_string_lossy(),
-            "sandboxPolicy": { "type": "readOnly" },
+            "sandboxPolicy": sandbox_policy,
             "dynamicTools": tools_val,
         });
         if let Some(ref m) = opts.model {
@@ -584,13 +669,21 @@ impl CodexClient {
             turns.insert(thread_id.clone(), turn_state.clone());
         }
 
+        let sandbox_policy = sandbox_policy_json(opts.sandbox_mode.as_deref());
+        let mut input_items = vec![serde_json::json!({ "type": "text", "text": opts.prompt })];
+        for img_path in &opts.images {
+            input_items.push(serde_json::json!({
+                "type": "localImage",
+                "path": img_path.to_string_lossy(),
+            }));
+        }
         let mut start_params = serde_json::json!({
             "threadId": thread_id,
             "cwd": opts.cwd.to_string_lossy(),
             "approvalPolicy": "never",
             "approvalsReviewer": "user",
-            "sandboxPolicy": { "type": "readOnly" },
-            "input": [{ "type": "text", "text": opts.prompt }],
+            "sandboxPolicy": sandbox_policy,
+            "input": input_items,
         });
         if let Some(ref m) = opts.model {
             if !m.is_empty() {

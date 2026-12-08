@@ -194,6 +194,7 @@ export function createPreviewM2(deps: PreviewM2Deps): ReadApiM2 & PreviewOpenSes
 
   return {
     agentStatus: async () => status(),
+    agentModels: async () => [],
     agentLogin: async () => ({ available: false, running: 0, reason: "Signing in needs the desktop app with Codex installed; the browser preview cannot open the login flow." }),
     agentInterrupt: async (sessionId) => { interrupt(sessionId); },
     listAgentRuns: async () => [...runs.entries()].map(([sessionId, run]) => ({ sessionId, turnId: run.turnId, threadId: run.threadId, task: run.task, prompt: run.prompt, answer: run.answer, tools: run.tools.map((tool) => ({ ...tool })), startedAt: run.startedAt })),
