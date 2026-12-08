@@ -8,6 +8,7 @@ pub struct Settings {
     pub codex_path: String,
     pub agent_model: String,
     pub agent_reasoning_effort: String,
+    pub agent_sandbox_mode: String,
     pub data_directory: String,
     pub check_updates_automatically: bool,
     pub reflow_judge: String,

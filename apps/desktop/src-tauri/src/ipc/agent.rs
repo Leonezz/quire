@@ -1,7 +1,8 @@
 use super::bounded_str;
 use crate::app::AppState;
 use quire_engine::agent::{
-    AgentRequest, AgentResult, AgentRun, AgentSession, AgentSessionSummary, AgentStatus,
+    AgentModelInfo, AgentRequest, AgentResult, AgentRun, AgentSession, AgentSessionSummary,
+    AgentStatus,
 };
 use quire_engine::{EngineError, EngineResult};
 use tauri::State;
@@ -9,6 +10,11 @@ use tauri::State;
 #[tauri::command]
 pub async fn agent_status(state: State<'_, AppState>) -> EngineResult<AgentStatus> {
     Ok(state.agent.status().await)
+}
+
+#[tauri::command]
+pub async fn agent_models(state: State<'_, AppState>) -> EngineResult<Vec<AgentModelInfo>> {
+    Ok(state.agent.list_models().await)
 }
 
 #[tauri::command]
@@ -31,6 +37,14 @@ pub async fn agent_ask(
     }
     if request.text.chars().count() > 20_000 {
         return Err(EngineError::code("IPC_INVALID_AGENT_TEXT"));
+    }
+    if request.attachments.len() > 8 {
+        return Err(EngineError::code("IPC_TOO_MANY_ATTACHMENTS"));
+    }
+    for att in &request.attachments {
+        if att.data_base64.len() > 14 * 1024 * 1024 {
+            return Err(EngineError::code("IPC_ATTACHMENT_TOO_LARGE"));
+        }
     }
     Ok(state.agent.ask(request).await)
 }

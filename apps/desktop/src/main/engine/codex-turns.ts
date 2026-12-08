@@ -14,7 +14,7 @@ export interface ToolCall { tool: string; arguments: unknown; callId: string }
 /** `stopTurn`: the reply ends a turn that ran away (a loop of identical calls, too many calls); the turn fails with this reason. */
 export interface ToolReply { success: boolean; text: string; summary?: string; stopTurn?: string }
 export interface ToolProgress { tool: string; status: "running" | "done" | "failed"; summary?: string }
-export type ReasoningEffort = "low" | "medium" | "high";
+export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | (string & {});
 export interface TurnOptions {
   cwd: string;
   threadId?: string;

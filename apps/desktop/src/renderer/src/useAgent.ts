@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AgentContext, AgentFailureCode, AgentSession, AgentTask, AgentTurnRecord } from "../../shared/contracts";
+import type { AgentAttachment, AgentContext, AgentFailureCode, AgentSession, AgentTask, AgentTurnRecord } from "../../shared/contracts";
 import { read } from "./api";
 import { agentStore, needsSignIn, newPendingKey, useAgentRun, useAgentStatus, type RunState } from "./agentStore";
 import { contextKeyOf } from "./useAgentSessions";
@@ -169,9 +169,16 @@ export function useAgent(context: AgentContext, { sessionId: namedSessionId, lab
   const running = run !== undefined && run.outcome === undefined;
   const threadId = run?.threadId ?? session?.threadId;
 
-  const ask = useCallback(async (task: AgentTask, text: string) => {
+  const ask = useCallback(async (task: AgentTask, text: string, attachments?: AgentAttachment[]) => {
     setAskFailure(undefined);
-    const request = { context: contextRef.current, task, text, ...(threadId ? { threadId } : {}), ...(sessionRef.current ? { sessionId: sessionRef.current } : {}) };
+    const request = {
+      context: contextRef.current,
+      task,
+      text,
+      ...(attachments && attachments.length ? { attachments } : {}),
+      ...(threadId ? { threadId } : {}),
+      ...(sessionRef.current ? { sessionId: sessionRef.current } : {}),
+    };
     // Without a session the run shows under a key of this panel's; the store re-keys it when the bridge names the session.
     const key = request.sessionId ? undefined : newPendingKey();
     pendingKey.current = key;

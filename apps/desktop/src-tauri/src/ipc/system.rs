@@ -60,6 +60,7 @@ pub fn settings_update(
     if before.codex_path != after.codex_path
         || before.agent_model != after.agent_model
         || before.agent_reasoning_effort != after.agent_reasoning_effort
+        || before.agent_sandbox_mode != after.agent_sandbox_mode
     {
         state.publisher.agent_status_changed();
     }

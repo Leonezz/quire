@@ -48,6 +48,8 @@ struct StoredSettings {
     codex_path: String,
     agent_model: String,
     agent_reasoning_effort: String,
+    #[serde(default = "default_agent_sandbox_mode")]
+    agent_sandbox_mode: String,
     check_updates_automatically: bool,
     reflow_judge: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -68,6 +70,9 @@ struct StoredSettings {
     youtube_cookies_encrypted: Option<String>,
 }
 
+fn default_agent_sandbox_mode() -> String {
+    "readOnly".into()
+}
 fn default_asr_provider() -> String {
     "local".into()
 }
@@ -89,6 +94,7 @@ impl Default for StoredSettings {
             codex_path: String::new(),
             agent_model: String::new(),
             agent_reasoning_effort: String::new(),
+            agent_sandbox_mode: default_agent_sandbox_mode(),
             check_updates_automatically: true,
             reflow_judge: "rules".into(),
             typesafe_api_key_encrypted: None,
@@ -179,6 +185,11 @@ impl SettingsStore {
                 s.agent_reasoning_effort = eff;
             }
         }
+        if let Some(v) = obj.get("agentSandboxMode") {
+            if let Ok(mode) = Self::valid_sandbox_mode(v) {
+                s.agent_sandbox_mode = mode;
+            }
+        }
         if let Some(v) = obj.get("checkUpdatesAutomatically").and_then(|v| v.as_bool()) {
             s.check_updates_automatically = v;
         }
@@ -261,12 +272,31 @@ impl SettingsStore {
     fn valid_effort(val: &serde_json::Value) -> EngineResult<String> {
         let s = val.as_str().ok_or_else(|| {
             EngineError::validation(
-                "agentReasoningEffort must be \"\", \"low\", \"medium\" or \"high\".",
+                "agentReasoningEffort must be empty or a valid Codex reasoning effort.",
             )
         })?;
-        if !matches!(s, "" | "low" | "medium" | "high") {
+        if !s.is_empty()
+            && (s.len() > 32
+                || !s
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-'))
+        {
             return Err(EngineError::validation(
-                "agentReasoningEffort must be \"\", \"low\", \"medium\" or \"high\".",
+                "agentReasoningEffort must be empty or a valid Codex reasoning effort.",
+            ));
+        }
+        Ok(s.to_string())
+    }
+
+    fn valid_sandbox_mode(val: &serde_json::Value) -> EngineResult<String> {
+        let s = val.as_str().ok_or_else(|| {
+            EngineError::validation(
+                "agentSandboxMode must be \"readOnly\", \"workspaceWrite\" or \"dangerFullAccess\".",
+            )
+        })?;
+        if !matches!(s, "readOnly" | "workspaceWrite" | "dangerFullAccess") {
+            return Err(EngineError::validation(
+                "agentSandboxMode must be \"readOnly\", \"workspaceWrite\" or \"dangerFullAccess\".",
             ));
         }
         Ok(s.to_string())
@@ -319,6 +349,7 @@ impl SettingsStore {
             codex_path: cur.codex_path,
             agent_model: cur.agent_model,
             agent_reasoning_effort: cur.agent_reasoning_effort,
+            agent_sandbox_mode: cur.agent_sandbox_mode,
             data_directory: self.data_directory.clone(),
             check_updates_automatically: cur.check_updates_automatically,
             reflow_judge: cur.reflow_judge,
@@ -350,6 +381,7 @@ impl SettingsStore {
             "codexPath",
             "agentModel",
             "agentReasoningEffort",
+            "agentSandboxMode",
             "checkUpdatesAutomatically",
             "reflowJudge",
             "typesafeApiKey",
@@ -420,6 +452,9 @@ impl SettingsStore {
         }
         if let Some(v) = patch.get("agentReasoningEffort") {
             next.agent_reasoning_effort = Self::valid_effort(v)?;
+        }
+        if let Some(v) = patch.get("agentSandboxMode") {
+            next.agent_sandbox_mode = Self::valid_sandbox_mode(v)?;
         }
         if let Some(v) = patch.get("checkUpdatesAutomatically") {
             next.check_updates_automatically = Self::valid_flag("checkUpdatesAutomatically", v)?;
