@@ -35,14 +35,17 @@ export function ItemPreview({ item, actions, busy, failure, error, kept, onOpenL
   const duration = durationLabel(item.signals.durationSec);
   const pillText = item.sourceKind === "arxiv"
     ? "arXiv abstract"
-    : item.signals.media === "audio"
-      ? (item.signals.hasTranscript ? "podcast · transcript" : "podcast · show notes")
-      : item.signals.media === "video"
-        ? (item.signals.hasTranscript ? "video · captions" : "video")
-        : item.summaryOnly
-          ? "summary only"
-          : "feed full text";
+    : item.sourceKind === "email"
+      ? (item.summaryOnly ? "email · summary" : "email · newsletter")
+      : item.signals.media === "audio"
+        ? (item.signals.hasTranscript ? "podcast · transcript" : "podcast · show notes")
+        : item.signals.media === "video"
+          ? (item.signals.hasTranscript ? "video · captions" : "video")
+          : item.summaryOnly
+            ? "summary only"
+            : "RSS · full text";
   const pillWarn = item.summaryOnly && !item.signals.media;
+  const pillAccent = !pillWarn && item.sourceKind === "email";
   const chapters = item.signals.chapters ?? [];
   return (
     <div key={item.id} className="reader-enter flex min-h-0 flex-1 flex-col overflow-auto">
@@ -50,7 +53,7 @@ export function ItemPreview({ item, actions, busy, failure, error, kept, onOpenL
       <div className="px-9 pt-7">
         <div className="flex items-center gap-2 text-[12.5px] text-label-2">
           <span className="truncate">{item.sourceTitle}</span>
-          <span className={`whitespace-nowrap rounded-pill px-2 py-px text-[11.5px] font-medium ${pillWarn ? "bg-orange-soft text-orange-text" : "bg-fill"}`}>{pillText}</span>
+          <span className={`whitespace-nowrap rounded-pill px-2 py-px text-[11.5px] font-medium ${pillWarn ? "bg-orange-soft text-orange-text" : pillAccent ? "bg-accent-soft text-accent-text" : "bg-fill"}`}>{pillText}</span>
         </div>
         <h1 className="mb-1.5 mt-2.5 text-[24px] font-bold leading-[29px] tracking-[-.02em] text-balance">{item.title}</h1>
         <div className="flex flex-wrap gap-x-3 text-[12.5px] text-label-2"><span>{when}</span><span>{duration ?? `${item.readingMinutes} min`}</span>{item.openedAt ? <span>opened {dayLabel(item.openedAt).toLowerCase()}</span> : null}{item.keptAt ? <span className="inline-flex items-center gap-1"><Icon of={Bookmark} size="sm" className="fill-current" />kept</span> : null}</div>

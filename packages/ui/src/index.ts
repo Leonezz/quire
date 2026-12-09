@@ -5,7 +5,7 @@ export type { ToolbarPillTone } from "./primitives/Toolbar";
 export { Sidebar, SidebarSection, SidebarItem } from "./primitives/Sidebar";
 export type { SidebarItemProps, SidebarHealth } from "./primitives/Sidebar";
 export { ItemList, ItemListSkeleton, ItemGroup, ItemSection, ItemRow } from "./primitives/ItemList";
-export type { ItemRowProps, RowState, RowHealth } from "./primitives/ItemList";
+export type { ItemRowProps, RowState, RowHealth, RowOriginTone } from "./primitives/ItemList";
 export { Segmented, Segment } from "./primitives/Segmented";
 export { Panel, InspectorSection } from "./primitives/Panel";
 export type { PanelProps } from "./primitives/Panel";

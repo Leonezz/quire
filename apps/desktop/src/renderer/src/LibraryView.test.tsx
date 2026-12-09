@@ -45,6 +45,26 @@ describe("LibraryView notice", () => {
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByText("1 selected")).toBeTruthy();
   });
+
+  it("marks each library row with its provenance badge (Email vs Web)", () => {
+    api.read = mockRead();
+    const emailMat: MaterialSummary = {
+      ...summary("cccccccccccccccc", "Why ESLint isn't being rewritten in Rust"),
+      origin: "email",
+      kind: "newsletter",
+      publication: "JavaScript Weekly",
+    };
+    const mixedLib: Library = { ...library, materials: [emailMat, materials[0]!] };
+    render(
+      <SplitGroup id="content" aria-label="Content">
+        <LibraryView library={mixedLib} selected={new Set()} onSelectionChange={() => undefined} onOpenLink={() => undefined} onOpenMaterial={() => undefined} onOpenSettings={() => undefined} shell={shell} narrowed={false} />
+      </SplitGroup>,
+    );
+    const rows = screen.getAllByRole("row");
+    expect(rows[0]?.textContent).toContain("Email");
+    expect(rows[0]?.textContent).toContain("Newsletter · JavaScript Weekly");
+    expect(rows[1]?.textContent).toContain("Web");
+  });
 });
 
 describe("LibraryView delete", () => {

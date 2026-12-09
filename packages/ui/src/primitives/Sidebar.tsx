@@ -33,6 +33,8 @@ const healthLabel: Record<SidebarHealth, string> = { ok: "healthy", paused: "pau
 
 export interface SidebarItemProps extends ListBoxItemProps {
   icon?: React.ReactNode;
+  /** Secondary muted channel indicator placed before the count (hidden from accessible option text). */
+  trailingIcon?: React.ReactNode;
   label: string;
   count?: number | string;
   /** Something is running behind this scope: a small spinner before the count (the count then says how many). */
@@ -44,7 +46,7 @@ export interface SidebarItemProps extends ListBoxItemProps {
   ref?: Ref<HTMLDivElement> | undefined;
 }
 
-export function SidebarItem({ icon, label, count, busy = false, attention, health, quiet, className, ...props }: SidebarItemProps) {
+export function SidebarItem({ icon, trailingIcon, label, count, busy = false, attention, health, quiet, className, ...props }: SidebarItemProps) {
   return (
     <ListBoxItem
       {...props}
@@ -59,6 +61,7 @@ export function SidebarItem({ icon, label, count, busy = false, attention, healt
       {icon ? <span className="shrink-0 text-label-2 [&>svg:not(.icon)]:size-icon-md group-data-[selected]:text-accent">{icon}</span> : null}
       {health ? <span role="img" aria-label={healthLabel[health]} className={cx("size-[7px] shrink-0 rounded-full", health === "ok" && "bg-green", health === "paused" && "bg-orange", health === "failing" && "bg-red")} /> : null}
       <span className={cx("min-w-0 flex-1 truncate text-[13px] leading-5", quiet ? "text-label-3" : "font-medium text-label")}>{label}</span>
+      {trailingIcon ? <span aria-hidden="true" className="shrink-0 text-label-3 [&>svg:not(.icon)]:size-icon-sm">{trailingIcon}</span> : null}
       {attention ? <i aria-label="needs attention" className="size-[7px] rounded-full bg-orange" /> : null}
       {busy ? <i role="status" aria-label="running" className="block size-3 shrink-0 animate-spin rounded-full border-[1.5px] border-label-4 border-t-label-2" /> : null}
       {count !== undefined ? <small className={cx("text-[12px] font-medium tabular-nums", busy ? "text-label-2" : "text-label-3")}>{count}</small> : null}

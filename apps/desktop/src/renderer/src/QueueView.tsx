@@ -8,7 +8,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import type { ItemViewProps } from "./InboxView";
 import { MaterialReader } from "./MaterialReader";
 import { InlineError, ItemPreview, KeptNoticeLine } from "./ItemPreview";
-import { signalsOf, timeOf } from "./format";
+import { itemOriginBadge, signalsOf, timeOf } from "./format";
 import { useItemReader } from "./useItemReader";
 import { useLayout } from "./useLayoutMode";
 import { useQueueOrder, type Reorder } from "./useQueueOrder";
@@ -31,10 +31,13 @@ function QueueGroup({ title, items, selectedId, onSelect, onAction, onReorder }:
       <ItemList aria-label={title} items={items} disallowTypeAhead selectionMode="single" selectionBehavior="replace" disallowEmptySelection selectedKeys={selectedId ? new Set([selectedId]) : new Set()}
         onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; if (key !== undefined && String(key) !== selectedId) onSelect(String(key)); }}
         onAction={(key) => onAction(String(key))} dragAndDropHooks={dragAndDropHooks} className="shrink-0 py-0">
-        {(item) => (
-          <ItemRow id={item.id} title={item.title} source={item.sourceTitle} time={timeOf(item.publishedAt)} gist={item.gist} minutes={item.readingMinutes} signals={signalsOf(item.signals)} state="queued" kept={Boolean(item.keptAt)}
-            {...(item.introducedBy ? { tag: "agent" as const } : item.summaryOnly ? { tag: "summary" as const } : {})} />
-        )}
+        {(item) => {
+          const badge = itemOriginBadge(item);
+          return (
+            <ItemRow id={item.id} title={item.title} origin={badge.label} originTone={badge.tone} source={item.sourceTitle} time={timeOf(item.publishedAt)} gist={item.gist} minutes={item.readingMinutes} signals={signalsOf(item.signals)} state="queued" kept={Boolean(item.keptAt)}
+              {...(item.introducedBy ? { tag: "agent" as const } : item.summaryOnly ? { tag: "summary" as const } : {})} />
+          );
+        }}
       </ItemList>
     </>
   );

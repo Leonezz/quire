@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { BookOpen, FileText, Headphones, Inbox as InboxIcon, ListOrdered, PanelLeft, Sparkles, Tag, Video } from "lucide-react";
+import { BookOpen, FileText, Headphones, Inbox as InboxIcon, ListOrdered, Mail, PanelLeft, Rss, Sparkles, Tag, Video } from "lucide-react";
 import { Button, NowPlayingBar, Popover, Sidebar, SidebarItem, SidebarSection, ToolbarButton, type SidebarHealth } from "@read/ui";
 import type { ItemRecord, SourceRecord, TagCount } from "../../shared/contracts";
 import { sourceHealth } from "./format";
@@ -14,6 +14,16 @@ function cutIcon(cut: LibraryCut) {
     case "podcasts": return <Headphones />;
     case "videos": return <Video />;
     default: return <FileText />;
+  }
+}
+
+function sourceKindIcon(kind: SourceRecord["kind"]) {
+  switch (kind) {
+    case "email": return <Mail />;
+    case "podcast": return <Headphones />;
+    case "youtube": return <Video />;
+    case "arxiv": return <FileText />;
+    default: return <Rss />;
   }
 }
 
@@ -86,7 +96,7 @@ export function AppSidebar({ slideWidth, scope, onScope, inbox, queueCount, conv
           <SidebarItem id={ALL_TAGS_KEY} ref={allTagsRef} label={tags.length ? "All tags…" : "No tags yet"} quiet isDisabled={tags.length === 0} />
         </SidebarSection>
         <SidebarSection title="Sources">
-          {sources.map((source) => <SidebarItem key={source.id} id={`source:${source.id}`} health={sourceHealth(source).tone as SidebarHealth} label={source.title} count={undecided.get(source.id) ?? 0} />)}
+          {sources.map((source) => <SidebarItem key={source.id} id={`source:${source.id}`} health={sourceHealth(source).tone as SidebarHealth} trailingIcon={sourceKindIcon(source.kind)} label={source.title} count={undecided.get(source.id) ?? 0} />)}
           <SidebarItem id="sources" label="Manage sources…" quiet />
         </SidebarSection>
       </Sidebar>
