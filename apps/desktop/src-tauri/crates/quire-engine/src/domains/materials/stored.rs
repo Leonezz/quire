@@ -261,6 +261,8 @@ pub fn fallback_extracted_for(record: &StoredRecord) -> MaterialMeta {
         "preprint"
     } else if let Some(k) = meta.kind.as_deref() {
         k
+    } else if record.origin == "email" {
+        "newsletter"
     } else if record.origin == "feed" {
         "blogPost"
     } else if record.media_type == "application/pdf" {
@@ -274,11 +276,53 @@ pub fn fallback_extracted_for(record: &StoredRecord) -> MaterialMeta {
     meta
 }
 
+pub fn is_bare_url_host(candidate: &str, urls: &[&str]) -> bool {
+    let trimmed = candidate.trim().trim_start_matches("www.").to_lowercase();
+    if trimmed.is_empty() {
+        return false;
+    }
+    urls.iter().any(|u| {
+        Url::parse(u)
+            .ok()
+            .and_then(|parsed| parsed.host_str().map(|h| h.trim_start_matches("www.").to_lowercase()))
+            .is_some_and(|h| h == trimmed)
+    })
+}
+
+fn effective_origin_of(record: &StoredRecord) -> String {
+    if record.origin == "feed"
+        && (record.url.starts_with("quire-mail://")
+            || record.final_url.starts_with("quire-mail://")
+            || record
+                .item_meta
+                .as_ref()
+                .and_then(|m| m.kind.as_deref())
+                == Some("newsletter"))
+    {
+        return "email".into();
+    }
+    record.origin.clone()
+}
+
 pub fn extracted_of(record: &StoredRecord) -> MaterialMeta {
-    record
+    let mut ext = record
         .extracted
         .clone()
-        .unwrap_or_else(|| fallback_extracted_for(record))
+        .unwrap_or_else(|| fallback_extracted_for(record));
+    if let Some(ref current_title) = ext.title {
+        if is_bare_url_host(current_title, &[&record.final_url, &record.url]) {
+            if let Some(item_title) = record
+                .item_meta
+                .as_ref()
+                .and_then(|m| m.title.as_deref())
+                .map(str::trim)
+                .filter(|t| !t.is_empty() && !is_bare_url_host(t, &[&record.final_url, &record.url]))
+            {
+                ext.title = Some(item_title.to_string());
+            }
+        }
+    }
+    ext
 }
 
 pub fn apply_overrides(
@@ -456,16 +500,32 @@ pub fn effective_of(record: &StoredRecord, overrides: Option<MaterialMeta>) -> M
         .map(|v| v.id.clone())
         .collect();
     let artifact = artifact_info_of(record);
+    let origin = effective_origin_of(record);
+    let raw_title = meta.title.clone().unwrap_or_else(|| record.title.clone());
+    let title = if overrides.as_ref().and_then(|o| o.title.as_ref()).is_none()
+        && is_bare_url_host(&raw_title, &[&record.final_url, &record.url])
+    {
+        record
+            .item_meta
+            .as_ref()
+            .and_then(|m| m.title.as_deref())
+            .map(str::trim)
+            .filter(|t| !t.is_empty() && !is_bare_url_host(t, &[&record.final_url, &record.url]))
+            .map(String::from)
+            .unwrap_or(raw_title)
+    } else {
+        raw_title
+    };
     MaterialRecord {
         id: record.id.clone(),
         url: record.url.clone(),
         final_url: record.final_url.clone(),
-        title: meta.title.clone().unwrap_or_else(|| record.title.clone()),
+        title,
         byline,
         published_at,
         fetched_at: record.fetched_at.clone(),
         reading_minutes: record.reading_minutes,
-        origin: record.origin.clone(),
+        origin,
         media_type: record.media_type.clone(),
         quality: record.quality.clone(),
         lineage: record.lineage.clone(),
@@ -750,4 +810,66 @@ pub(super) fn is_legacy_collapsed_shownotes(record: &StoredRecord) -> bool {
         .or(record.plain.as_deref())
         .map_or(0, |s| s.chars().count());
     text_len >= 80 && is_single_paragraph_reader(&record.reader)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn promotes_legacy_newsletter_origin_to_email_and_recovers_hostname_clobbered_title() {
+        let rec = StoredRecord {
+            id: "7a9e27f64eb3af40".into(),
+            url: "https://javascriptweekly.com/issues/814".into(),
+            final_url: "https://javascriptweekly.com/issues/814".into(),
+            title: "javascriptweekly.com".into(),
+            byline: None,
+            published_at: Some("2026-12-08T19:41:07Z".into()),
+            fetched_at: "2026-12-09T13:11:12.373Z".into(),
+            reading_minutes: 5,
+            origin: "feed".into(),
+            media_type: "text/html".into(),
+            quality: ContentNormalizationQuality::default(),
+            lineage: None,
+            rebuilt_as: None,
+            artifact: None,
+            extraction: None,
+            aliases: None,
+            canonical_url: None,
+            pdf: None,
+            media: None,
+            capture: None,
+            arxiv_version: None,
+            extracted: Some(MaterialMeta {
+                kind: Some("newsletter".into()),
+                title: Some("javascriptweekly.com".into()),
+                publication: Some("JavaScript Weekly".into()),
+                ..Default::default()
+            }),
+            item_meta: Some(MaterialMeta {
+                kind: Some("newsletter".into()),
+                title: Some("Why ESLint isn't being rewritten in Rust".into()),
+                publication: Some("JavaScript Weekly".into()),
+                ..Default::default()
+            }),
+            views: None,
+            primary_view: None,
+            lang: Some("en".into()),
+            dir: None,
+            reader: None,
+            markdown: Some("Body".into()),
+            plain: Some("Body".into()),
+            time_anchors: None,
+            problems: Vec::new(),
+            artifact_source: None,
+        };
+
+        let effective = effective_of(&rec, None);
+        assert_eq!(effective.origin, "email");
+        assert_eq!(effective.title, "Why ESLint isn't being rewritten in Rust");
+        assert_eq!(
+            effective.meta.title.as_deref(),
+            Some("Why ESLint isn't being rewritten in Rust")
+        );
+    }
 }

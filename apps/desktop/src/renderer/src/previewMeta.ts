@@ -23,6 +23,7 @@ export function knownFieldsOf(raw: Record<string, unknown>): MaterialMeta {
 export function kindOfRecord(material: Pick<MaterialSummary, "origin" | "mediaType" | "url">): MaterialKind {
   if (material.origin === "agent") return "note";
   if (/^https?:\/\/(www\.)?arxiv\.org\//i.test(material.url)) return "preprint";
+  if (material.origin === "email") return "newsletter";
   if (material.origin === "feed") return "blogPost";
   if (material.mediaType === "application/pdf") return "document";
   return "webpage";

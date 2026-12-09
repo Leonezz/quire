@@ -54,4 +54,24 @@ describe("InboxView", () => {
     expect(decideItem).toHaveBeenLastCalledWith("b", "queue");
     expect(selectedRow()?.textContent).toContain("Quoting The New York Times");
   });
+
+  it("marks email newsletter items with an Email badge in the list and email · newsletter in the preview", () => {
+    api.read = mockRead();
+    const mailItem: ItemRecord = {
+      ...item("m1", "Why ESLint isn't being rewritten in Rust"),
+      sourceKind: "email",
+      sourceTitle: "JavaScript Weekly",
+    };
+    const rssItem: ItemRecord = {
+      ...item("r1", "This Week in Rust 680"),
+      sourceKind: "feed",
+      sourceTitle: "This Week in Rust",
+    };
+    render(<Inbox decided={new Set()} initial={[mailItem, rssItem]} />);
+    const rows = screen.getAllByRole("row").filter((r) => r.hasAttribute("data-key"));
+    expect(rows[0]?.textContent).toContain("Email");
+    expect(rows[0]?.textContent).toContain("JavaScript Weekly");
+    expect(rows[1]?.textContent).toContain("RSS");
+    expect(screen.getByText("email · newsletter")).toBeTruthy();
+  });
 });

@@ -8,6 +8,7 @@ import { ANNOTATION_COLORS, citationFor, useAnnotations } from "./annotations";
 import type { NoteDraft } from "./NotesPanel";
 import { ReaderInspector, type ReaderPanel } from "./ReaderInspector";
 import { hostLabel } from "./ArtifactLineage";
+import { materialOriginBadge } from "./format";
 import { headerParts } from "./materialMeta";
 import type { ReaderProps } from "./ReaderView";
 import { SelectionToolbar, type SelectionCapture } from "./SelectionToolbar";
@@ -165,7 +166,8 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
   ) : null;
 
   // The PDF has no header of its own, so creators · publication · date ride in the title bar before the host.
-  const subtitle = [...headerParts(material.meta), material.origin === "agent" ? "Agent" : hostLabel(material), pdf ? `${pdf.pages} pages` : "", `${content.readingMinutes} min`, `${progress}%`].filter(Boolean).join(" · ");
+  const originPrefix = material.origin === "agent" ? undefined : materialOriginBadge(material).label;
+  const subtitle = [...(originPrefix ? [originPrefix] : []), ...headerParts(material.meta), material.origin === "agent" ? "Agent" : hostLabel(material), pdf ? `${pdf.pages} pages` : "", `${content.readingMinutes} min`, `${progress}%`].filter(Boolean).join(" · ");
   const viewSwitch = { view, views: views.views, fetching: views.fetching, onSelect: views.select };
 
   return (

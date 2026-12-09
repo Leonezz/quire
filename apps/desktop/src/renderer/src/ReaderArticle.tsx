@@ -11,6 +11,7 @@ import { IMAGE_SCHEME, type ArtifactInfo, type ArtifactType, type MaterialRecord
 import { ArtifactSurface } from "./ArtifactCitations";
 import { ArtifactCanvas } from "./ArtifactFrame";
 import { hostLabel } from "./ArtifactLineage";
+import { materialOriginBadge } from "./format";
 import { headerParts } from "./materialMeta";
 import { prefsStyle, type ReadingPrefs } from "./readingPrefs";
 
@@ -261,6 +262,7 @@ export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLi
     ...(isShowNotes && hasSeekTime ? { renderText: renderShowNotesText } : {}),
   };
   const host = hostLabel(material);
+  const originBadge = material.origin === "agent" ? undefined : materialOriginBadge(material);
   const lineageCount = material.origin === "agent" ? (material.lineage?.length ?? 0) : 0;
   const handleArticleClick = useCallback((event: React.MouseEvent<HTMLElement>) => {
     if (!onSelectKeyframeTime || !(event.target instanceof Element)) return;
@@ -302,7 +304,16 @@ export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLi
         ) : null}
         {lineageCount && onShowSources
           ? <button type="button" data-reader-chrome="" className="mb-3 block select-none cursor-default border-0 bg-transparent p-0 text-[13px] font-medium text-accent-text hover:underline" onClick={onShowSources}>{host} · sources in Info</button>
-          : <p data-reader-chrome="" className="mb-3 select-none text-[13px] font-medium text-accent-text">{host}</p>}
+          : (
+            <p data-reader-chrome="" className="mb-3 flex select-none items-center gap-2 text-[13px] font-medium text-accent-text">
+              {originBadge ? (
+                <span className={`rounded-pill px-2 py-px text-[11px] font-medium leading-[15px] ${originBadge.tone === "accent" ? "bg-accent-soft text-accent-text" : "bg-fill text-label-2"}`}>
+                  {originBadge.label}
+                </span>
+              ) : null}
+              <span>{host}</span>
+            </p>
+          )}
         <h1>{material.title}</h1>
         <div data-reader-chrome="" className="mb-8 flex select-none flex-wrap gap-x-3 text-[12.5px] text-label-2">
           {headerParts(material.meta).map((part, index) => <span key={`${index}-${part}`}>{part}</span>)}

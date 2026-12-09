@@ -1,6 +1,6 @@
 use super::model::{ExtractionInfo, MaterialRecord};
 use super::store::MaterialStore;
-use super::stored::StoredRecord;
+use super::stored::{is_bare_url_host, StoredRecord};
 use crate::error::{EngineError, EngineResult};
 use crate::infra::time::now_iso;
 use std::fs;
@@ -106,7 +106,8 @@ impl MaterialStore {
         if save_domain_rule && applied.reusable_for_domain {
             if let Some(recipe_val) = applied.recipe_to_save {
                 let parsed = Url::parse(&stored.final_url).ok();
-                let is_mail = stored.final_url.starts_with("quire-mail://")
+                let is_mail = stored.origin == "email"
+                    || stored.final_url.starts_with("quire-mail://")
                     || (stored.origin == "feed"
                         && stored.extracted.as_ref().and_then(|e| e.kind.as_deref())
                             == Some("newsletter"));
@@ -121,9 +122,14 @@ impl MaterialStore {
         }
 
         if let Some(title) = applied.title.filter(|t| !t.trim().is_empty()) {
-            stored.title = title;
-            if let Some(ref mut ext_meta) = stored.extracted {
-                ext_meta.title = Some(stored.title.clone());
+            let clobbers_real_title = is_bare_url_host(&title, &[&stored.final_url, &stored.url])
+                && !stored.title.trim().is_empty()
+                && !is_bare_url_host(&stored.title, &[&stored.final_url, &stored.url]);
+            if !clobbers_real_title {
+                stored.title = title;
+                if let Some(ref mut ext_meta) = stored.extracted {
+                    ext_meta.title = Some(stored.title.clone());
+                }
             }
         }
         if let Some(byline) = applied.byline.filter(|b| !b.trim().is_empty()) {

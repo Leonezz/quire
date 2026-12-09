@@ -41,7 +41,8 @@ pub fn query_library(
             "articles" => m.media_type != "application/pdf" && m.origin != "agent",
             "pdf" => m.media_type == "application/pdf",
             "artifact" => m.origin == "agent",
-            "feed" => m.origin == "feed",
+            "feed" => m.origin == "feed" || m.origin == "email",
+            "email" => m.origin == "email",
             _ => true,
         })
         .filter(|m| {

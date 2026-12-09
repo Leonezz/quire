@@ -12,7 +12,7 @@ const KINDS: Record<Kind, (material: MaterialSummary) => boolean> = {
   articles: (material) => material.mediaType !== "application/pdf" && material.origin !== "agent",
   pdf: (material) => material.mediaType === "application/pdf",
   artifact: (material) => material.origin === "agent",
-  feed: (material) => material.origin === "feed",
+  feed: (material) => material.origin === "feed" || material.origin === "email",
 };
 
 const byFetched = (a: MaterialSummary, b: MaterialSummary) => b.fetchedAt.localeCompare(a.fetchedAt);

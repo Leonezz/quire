@@ -157,7 +157,7 @@ export interface MaterialSummary {
   publishedAt?: string;
   fetchedAt: string;
   readingMinutes: number;
-  origin: "web" | "feed" | "file" | "agent";
+  origin: "web" | "feed" | "email" | "file" | "agent";
   mediaType: string;
   quality: ContentNormalizationQuality;
   /** Agent artifacts only: the materials the artifact was written from, so every claim has a trail. */

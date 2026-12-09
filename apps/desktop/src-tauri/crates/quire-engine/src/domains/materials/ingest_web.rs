@@ -682,7 +682,11 @@ impl MaterialStore {
             published_at: input.published_at,
             fetched_at: now_iso(),
             reading_minutes: reading_minutes(plain_ref),
-            origin: "feed".into(),
+            origin: if input.is_email {
+                "email".into()
+            } else {
+                "feed".into()
+            },
             media_type: "text/html".into(),
             quality: ContentNormalizationQuality {
                 completeness: "declared_full".into(),

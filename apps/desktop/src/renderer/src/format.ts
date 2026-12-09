@@ -1,4 +1,4 @@
-import type { ItemSignals, SourceRecord } from "../../shared/contracts";
+import type { ItemRecord, ItemSignals, MaterialSummary, SourceRecord } from "../../shared/contracts";
 
 /** "09:12" — the time of day, for rows grouped by day. */
 export function timeOf(iso: string): string {
@@ -60,8 +60,33 @@ export function sourceKindLabel(kind: SourceRecord["kind"]): string {
     case "arxiv": return "arXiv";
     case "podcast": return "podcast";
     case "youtube": return "YouTube";
-    case "email": return "newsletter";
-    default: return "feed";
+    case "email": return "email";
+    default: return "RSS";
+  }
+}
+
+export interface OriginBadge {
+  label: string;
+  tone: "accent" | "neutral";
+}
+
+/** Compact channel badge for an Inbox / Queue item row. */
+export function itemOriginBadge(item: Pick<ItemRecord, "sourceKind" | "signals">): OriginBadge {
+  if (item.sourceKind === "email") return { label: "Email", tone: "accent" };
+  if (item.sourceKind === "arxiv") return { label: "arXiv", tone: "neutral" };
+  if (item.sourceKind === "podcast" || item.signals.media === "audio") return { label: "Podcast", tone: "neutral" };
+  if (item.sourceKind === "youtube" || item.signals.media === "video") return { label: "YouTube", tone: "neutral" };
+  return { label: "RSS", tone: "neutral" };
+}
+
+/** Compact provenance badge for a Library / Reader material. */
+export function materialOriginBadge(material: Pick<MaterialSummary, "origin">): OriginBadge {
+  switch (material.origin) {
+    case "email": return { label: "Email", tone: "accent" };
+    case "feed": return { label: "RSS", tone: "neutral" };
+    case "file": return { label: "File", tone: "neutral" };
+    case "agent": return { label: "Agent", tone: "neutral" };
+    case "web": return { label: "Web", tone: "neutral" };
   }
 }
 
