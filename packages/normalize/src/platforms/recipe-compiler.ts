@@ -2,7 +2,12 @@ import { parseHTML } from "linkedom";
 
 import { preextractArticleDocument } from "../article-preextract";
 import { unwrapLayoutTables } from "../layout-tables";
-import type { ArticlePlatformExtractor, DeclarativePlatformRecipe } from "./types";
+import type { ReaderV2CalloutKind } from "../reader-document-v2-contract";
+import type {
+  ArticlePlatformApplication,
+  ArticlePlatformExtractor,
+  DeclarativePlatformRecipe,
+} from "./types";
 
 export function squeeze(value: string | null | undefined): string {
   return (value ?? "").replace(/\s+/gu, " ").trim();
@@ -11,6 +16,71 @@ export function squeeze(value: string | null | undefined): string {
 export function metaValue(document: Document, selector: string): string | undefined {
   const val = squeeze(document.querySelector(selector)?.getAttribute("content"));
   return val || undefined;
+}
+
+export function hostIs(source: URL, domain: string): boolean {
+  const h = source.hostname.toLowerCase();
+  return h === domain || h.endsWith(`.${domain}`);
+}
+
+export function withDefaultByline(
+  extractor: ArticlePlatformExtractor,
+  defaultByline: string,
+): ArticlePlatformExtractor {
+  return {
+    key: extractor.key,
+    version: extractor.version,
+    apply(ctx): ArticlePlatformApplication | undefined {
+      const applied = extractor.apply(ctx);
+      if (!applied) return undefined;
+      return applied.byline ? applied : { ...applied, byline: defaultByline };
+    },
+  };
+}
+
+export function mapCalloutClassToKind(rawClass: string): ReaderV2CalloutKind {
+  const cls = rawClass.toLowerCase();
+  if (/\b(?:danger|error|caution|critical|deprecated|failure|bug)\b/u.test(cls)) {
+    return "caution";
+  }
+  if (/\b(?:warn|warning|attention)\b/u.test(cls)) {
+    return "warning";
+  }
+  if (/\b(?:important|key-point)\b/u.test(cls)) {
+    return "important";
+  }
+  if (/\b(?:tip|hint|success|check|done)\b/u.test(cls)) {
+    return "tip";
+  }
+  return "note";
+}
+
+export function replaceWithCalloutBlockquote(
+  doc: Document,
+  el: Element,
+  kind: ReaderV2CalloutKind,
+  titleEl: Element | null,
+  bodyContainer?: Element | null,
+): void {
+  const rawTitle = squeeze(titleEl?.textContent);
+  titleEl?.remove();
+  const bq = doc.createElement("blockquote");
+  bq.setAttribute("data-callout", kind);
+  if (
+    rawTitle &&
+    !/^(?:note|info|tip|hint|important|warning|caution|danger)$/iu.test(rawTitle)
+  ) {
+    const p = doc.createElement("p");
+    const strong = doc.createElement("strong");
+    strong.textContent = rawTitle;
+    p.appendChild(strong);
+    bq.appendChild(p);
+  }
+  const source = bodyContainer ?? el;
+  while (source.firstChild) {
+    bq.appendChild(source.firstChild);
+  }
+  el.replaceWith(bq);
 }
 
 export function firstText(
