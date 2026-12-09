@@ -37,7 +37,8 @@ fn is_degraded_title(title: &str, source_url: &str) -> bool {
 }
 
 fn scope_kind_for(stored: &StoredRecord) -> &'static str {
-    let is_mail = stored.final_url.starts_with("quire-mail://")
+    let is_mail = stored.origin == "email"
+        || stored.final_url.starts_with("quire-mail://")
         || (stored.origin == "feed"
             && stored.extracted.as_ref().and_then(|e| e.kind.as_deref()) == Some("newsletter"));
     if is_mail {

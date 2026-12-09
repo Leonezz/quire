@@ -1,6 +1,6 @@
 [package]
 name = "quire-desktop"
-version = "0.2.0-alpha.8"
+version = "0.2.0-alpha.10"
 description = "Quire — a quiet place to read everything you subscribe to"
 authors = ["Leonezz"]
 edition = "2021"
@@ -59,6 +59,7 @@ regex = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+diesel = { workspace = true }
 tempfile = { workspace = true }
 
 [profile.release]

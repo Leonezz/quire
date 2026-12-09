@@ -39,7 +39,7 @@ import { ReaderArticle } from "./ReaderArticle";
 import { ArtifactVersionBar, useArtifactVersions } from "./ArtifactVersions";
 import { read } from "./api";
 import type { MaterialRecord, MaterialViewContent } from "../../shared/contracts";
-import { durationLabel } from "./format";
+import { durationLabel, materialOriginBadge } from "./format";
 import { PIP_MAX_WIDTH, PIP_MIN_WIDTH, activeChapterOf, mediaStore, useMediaPlayback } from "./mediaStore";
 import { createLogger } from "./logger";
 import { VIDEO_DOCK_SLOT_ID } from "./YoutubeBridgeHost";
@@ -562,7 +562,8 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const resolveImage = useCallback((url: string) => read.resolveImage(url), []);
   const host = hostLabel(material);
   const mediaDur = durationLabel(material.media?.durationSec);
-  const subtitle = [material.origin === "agent" ? "Agent" : host, `${progress}%`, mediaDur ?? `${content.readingMinutes} min`].join(" · ");
+  const originPrefix = material.origin === "agent" ? undefined : materialOriginBadge(material).label;
+  const subtitle = [...(originPrefix ? [originPrefix] : []), material.origin === "agent" ? "Agent" : host, `${progress}%`, mediaDur ?? `${content.readingMinutes} min`].join(" · ");
   const viewSwitch = { view, views: views.views, fetching: views.fetching, onSelect: views.select };
   const panelOpen = panel !== null && !prefs.focus;
   const mediaPosition = isCurrentMedia ? playback.positionSec : 0;

@@ -152,6 +152,7 @@ function inferKind(input: KindInput): MaterialKind {
   if (signals.news) return "newsArticle";
   if (signals.blog) return "blogPost";
   if (input.itemKind) return input.itemKind;
+  if (input.origin === "email") return "newsletter";
   if (input.origin === "feed") return "blogPost";
   if (input.mediaType === "application/pdf") return "document";
   return "webpage";

@@ -6,7 +6,13 @@ import { InfoViews } from "./InfoViews";
 import { RebuildAction, type RebuildProps } from "./RebuildBanner";
 import type { MaterialViewController } from "./useMaterialView";
 
-const originLabel: Record<MaterialRecord["origin"], string> = { web: "Web page", feed: "From a feed", file: "Local file", agent: "Written by the agent" };
+const originLabel: Record<MaterialRecord["origin"], string> = {
+  web: "Web page",
+  feed: "From an RSS feed",
+  email: "From email",
+  file: "Local file",
+  agent: "Written by the agent",
+};
 
 export function bytesLabel(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

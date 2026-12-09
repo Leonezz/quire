@@ -44,5 +44,6 @@ export function qualityLabel(material: Pick<MaterialRecord, "origin" | "media" |
     }
   }
   if (q.conformance === "recoverable") return { text: "web extract · partial", low: true };
+  if (material.origin === "email") return { text: "email full text", low: false };
   return { text: material.origin === "feed" ? "feed full text" : "web extract", low: false };
 }

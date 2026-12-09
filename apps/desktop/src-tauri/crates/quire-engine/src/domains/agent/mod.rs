@@ -11,8 +11,8 @@ pub use codex::{
     ToolCallHandler, ToolProgress, ToolReply, TurnOptions, TurnOutcome,
 };
 pub use model::{
-    AgentContext, AgentEvent, AgentRequest, AgentResult, AgentRun, AgentSession,
-    AgentSessionSummary, AgentStatus, AgentToolRow, AgentTurnRecord,
+    AgentAttachment, AgentContext, AgentEvent, AgentModelInfo, AgentRequest, AgentResult, AgentRun,
+    AgentSession, AgentSessionSummary, AgentStatus, AgentToolRow, AgentTurnRecord,
 };
 pub use prompts::{build_prompt, task_instruction, PAGE_CHARS};
 pub use review::review_artifact;

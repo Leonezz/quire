@@ -159,7 +159,7 @@ export interface MaterialSummary {
   publishedAt?: string;
   fetchedAt: string;
   readingMinutes: number;
-  origin: "web" | "feed" | "file" | "agent";
+  origin: "web" | "feed" | "email" | "file" | "agent";
   mediaType: string;
   quality: ContentNormalizationQuality;
   /** Agent artifacts only: the materials the artifact was written from, so every claim has a trail. */
@@ -494,11 +494,32 @@ export type AgentContext =
 /** Canned intents map to prompt templates; "ask" sends the text as written. */
 export type AgentTask = "ask" | "explain" | "verify" | "related" | "summary" | "synthesis" | "rebuild" | "cleanup_transcript";
 
+export interface AgentAttachment {
+  name: string;
+  mediaType: string;
+  /** Base64-encoded file bytes. */
+  dataBase64: string;
+}
+
+export interface AgentModelInfo {
+  id: string;
+  model: string;
+  displayName: string;
+  description: string;
+  isDefault: boolean;
+  supportedReasoningEfforts: string[];
+  defaultReasoningEffort?: string;
+}
+
+export type AgentSandboxMode = "readOnly" | "workspaceWrite" | "dangerFullAccess";
+
 export interface AgentRequest {
   context: AgentContext;
   task: AgentTask;
-  /** The user's words; may be empty for a canned task. */
+  /** The user's words; may be empty for a canned task or when attachments are sent. */
   text: string;
+  /** Optional images or files attached to this turn. */
+  attachments?: AgentAttachment[];
   /** Continue an earlier conversation in the same panel. */
   threadId?: string;
   /** Append to a stored session; omitted starts a new one (the result carries its id). */
@@ -555,6 +576,8 @@ export type AgentEvent =
 
 export interface ReadApiM2 {
   agentStatus: () => Promise<AgentStatus>;
+  /** Dynamically lists models available from the connected Codex app-server. */
+  agentModels?: () => Promise<AgentModelInfo[]>;
   /** Starts one turn in the named (or a new) session and returns once it is running; see AgentResult. */
   agentAsk: (request: AgentRequest) => Promise<AgentResult>;
   /** Stops the turn running in that session; a no-op when none is. */
@@ -673,7 +696,9 @@ export interface Settings {
   codexPath: string;
   /** Model and reasoning effort passed to Codex; empty means Codex's own default. */
   agentModel: string;
-  agentReasoningEffort: "" | "low" | "medium" | "high";
+  agentReasoningEffort: "" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | (string & {});
+  /** Codex native sandbox policy for agent turns. */
+  agentSandboxMode?: AgentSandboxMode;
   /** Where materials, images and the database live (read-only, for the sheet). */
   dataDirectory: string;
   /** Check GitHub Releases for a newer alpha on launch and daily (default true). */
@@ -903,6 +928,8 @@ export interface ReadApiUpdates {
   openDownloadedUpdate: () => Promise<void>;
   /** Opens the release page in the browser. */
   openReleasePage: () => Promise<void>;
+  /** Exits the application cleanly (used by startup recovery dialogs). */
+  quitApp?: () => Promise<void>;
 }
 
 // --- Rendering feedback: a reader reports that a page rendered badly; the report is a bundle in the eval corpus's own layout ---

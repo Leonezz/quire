@@ -19,7 +19,8 @@ const PREVIEW_DATA_DIRECTORY = "~/Library/Application Support/Quire (preview: no
 const MIN_SYNC_MINUTES = 5;
 const MAX_SYNC_MINUTES = 1440;
 const MAX_MODEL_LENGTH = 64;
-const EFFORTS: readonly Settings["agentReasoningEffort"][] = ["", "low", "medium", "high"];
+const EFFORTS: readonly string[] = ["", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+const SANDBOX_MODES: readonly NonNullable<Settings["agentSandboxMode"]>[] = ["readOnly", "workspaceWrite", "dangerFullAccess"];
 const JUDGES: readonly Settings["reflowJudge"][] = ["rules", "jev"];
 const ASR_PROVIDERS = ["openai_compatible", "local"] as const;
 /** What the preview keeps: the editable settings plus whether a key was entered (never the key itself). */
@@ -30,6 +31,7 @@ const SETTINGS_DEFAULTS: PreviewStored = {
   codexPath: "",
   agentModel: "",
   agentReasoningEffort: "",
+  agentSandboxMode: "readOnly",
   checkUpdatesAutomatically: true,
   reflowJudge: "rules",
   typesafeApiKeySet: false,
@@ -59,7 +61,7 @@ const KINDS: Record<Kind, (material: MaterialSummary) => boolean> = {
   articles: (material) => material.mediaType !== "application/pdf" && material.origin !== "agent",
   pdf: (material) => material.mediaType === "application/pdf",
   artifact: (material) => material.origin === "agent",
-  feed: (material) => material.origin === "feed",
+  feed: (material) => material.origin === "feed" || material.origin === "email",
 };
 const byFetched = (a: MaterialSummary, b: MaterialSummary) => b.fetchedAt.localeCompare(a.fetchedAt);
 const byTitle = (a: MaterialSummary, b: MaterialSummary) => a.title.localeCompare(b.title, undefined, { sensitivity: "base", numeric: true }) || byFetched(a, b);
@@ -92,6 +94,7 @@ function validateSettings(patch: SettingsPatch, current: PreviewStored): Partial
     codexPath,
     agentModel,
     agentReasoningEffort,
+    agentSandboxMode,
     checkUpdatesAutomatically,
     reflowJudge,
     typesafeApiKey,
@@ -112,6 +115,7 @@ function validateSettings(patch: SettingsPatch, current: PreviewStored): Partial
   if (removeCachedMediaAfterFinish !== undefined && typeof removeCachedMediaAfterFinish !== "boolean") throw new Error("removeCachedMediaAfterFinish must be true or false.");
   if (agentModel !== undefined && agentModel.trim().length > MAX_MODEL_LENGTH) throw new Error(`agentModel must be at most ${MAX_MODEL_LENGTH} characters, or empty for Codex's default.`);
   if (agentReasoningEffort !== undefined && !EFFORTS.includes(agentReasoningEffort)) throw new Error('agentReasoningEffort must be "", "low", "medium" or "high".');
+  if (agentSandboxMode !== undefined && !SANDBOX_MODES.includes(agentSandboxMode)) throw new Error('agentSandboxMode must be "readOnly", "workspaceWrite" or "dangerFullAccess".');
   if (reflowJudge !== undefined && !JUDGES.includes(reflowJudge)) throw new Error('reflowJudge must be "rules" or "jev".');
   if (asrProvider !== undefined && !ASR_PROVIDERS.includes(asrProvider)) throw new Error('asrProvider must be "openai_compatible" or "local".');
   const keySet = typesafeApiKey !== undefined ? typesafeApiKey.trim().length > 0 : current.typesafeApiKeySet;
@@ -122,6 +126,7 @@ function validateSettings(patch: SettingsPatch, current: PreviewStored): Partial
     ...(codexPath !== undefined ? { codexPath: codexPath.trim() } : {}),
     ...(agentModel !== undefined ? { agentModel: agentModel.trim() } : {}),
     ...(agentReasoningEffort !== undefined ? { agentReasoningEffort } : {}),
+    ...(agentSandboxMode !== undefined ? { agentSandboxMode } : {}),
     ...(checkUpdatesAutomatically !== undefined ? { checkUpdatesAutomatically } : {}),
     ...(reflowJudge !== undefined ? { reflowJudge } : {}),
     ...(typesafeApiKey !== undefined ? { typesafeApiKeySet: keySet, ...(!keySet && current.reflowJudge === "jev" ? { reflowJudge: "rules" as const } : {}) } : {}),

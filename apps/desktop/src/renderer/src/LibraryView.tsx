@@ -9,7 +9,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { MaterialReader } from "./MaterialReader";
 import { hostLabel } from "./ArtifactLineage";
 import { InlineError } from "./ItemPreview";
-import { isTypingTarget, timeOf } from "./format";
+import { isTypingTarget, materialOriginBadge, timeOf } from "./format";
 import { KIND_LABELS, publicationOf } from "./materialMeta";
 import { viewLabel } from "./materialViews";
 import type { SettingsSection } from "./SettingsSheet";
@@ -137,8 +137,13 @@ export function LibraryView({ library, selected, onSelectionChange, onOpenLink, 
               if (mode === "compact" && next !== "all" && next.size === 1) showContent();
             }}
             className="t-reveal flex-1">
-            {(item) => <ItemRow id={item.id} title={item.title} source={rowSource(item)} time={timeOf(item.fetchedAt)} minutes={item.readingMinutes} state="read" signals={item.mediaType === "application/pdf" ? ["pdf"] : []} chips={item.tags}
-              {...rowTag(item)} {...(item.origin === "agent" && item.lineage?.length ? { detail: <span className="text-label-3">from {item.lineage.length} {item.lineage.length === 1 ? "material" : "materials"}</span> } : {})} />}
+            {(item) => {
+              const badge = materialOriginBadge(item);
+              return (
+                <ItemRow id={item.id} title={item.title} origin={badge.label} originTone={badge.tone} source={rowSource(item)} time={timeOf(item.fetchedAt)} minutes={item.readingMinutes} state="read" signals={item.mediaType === "application/pdf" ? ["pdf"] : []} chips={item.tags}
+                  {...rowTag(item)} {...(item.origin === "agent" && item.lineage?.length ? { detail: <span className="text-label-3">from {item.lineage.length} {item.lineage.length === 1 ? "material" : "materials"}</span> } : {})} />
+              );
+            }}
           </ItemList>
         ) : loading && !error ? (
           <ItemListSkeleton label="Loading the library" />

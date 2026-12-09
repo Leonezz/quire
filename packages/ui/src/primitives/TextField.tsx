@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import { Input, Label, TextArea, TextField as AriaTextField, Text, composeRenderProps, type TextFieldProps as AriaTextFieldProps } from "react-aria-components";
 import { useShake } from "./Motion";
 import { cx } from "../cx";
@@ -17,6 +18,19 @@ const inputClass = "rounded-control bg-fill px-3 text-label outline-none placeho
 export function TextField({ label, placeholder, description, errorMessage, multiline = false, maxRows = 6, className, ...props }: TextFieldProps) {
   // A new error shakes the field once; the message itself rises in.
   const inputRef = useShake<HTMLInputElement & HTMLTextAreaElement>(errorMessage);
+  const maxHeight = maxRows * 19 + 16;
+
+  // WebKit / WKWebView does not support CSS `field-sizing: content`, so grow multiline textareas explicitly.
+  useLayoutEffect(() => {
+    if (!multiline) return;
+    const node = inputRef.current;
+    if (!node) return;
+    node.style.height = "auto";
+    const next = Math.min(node.scrollHeight, maxHeight);
+    if (next > 0) node.style.height = `${next}px`;
+    node.style.overflowY = node.scrollHeight > maxHeight ? "auto" : "hidden";
+  }, [multiline, maxHeight, props.value, props.defaultValue, inputRef]);
+
   return (
     <AriaTextField {...props} className={composeRenderProps(className, (cls) => cx("group flex flex-col gap-1.5", cls))}>
       {label ? <Label className="text-[12.5px] font-medium text-label-2">{label}</Label> : null}
@@ -25,8 +39,8 @@ export function TextField({ label, placeholder, description, errorMessage, multi
           {...(placeholder !== undefined ? { placeholder } : {})}
           ref={inputRef}
           rows={1}
-          className={cx(inputClass, "t-shake min-h-9 resize-none py-2 text-[13.5px] leading-[19px] [field-sizing:content]")}
-          style={{ maxHeight: `${maxRows * 19 + 16}px` }}
+          className={cx(inputClass, "list-scroll t-shake min-h-9 resize-none overflow-y-hidden py-2 text-[13.5px] leading-[19px]")}
+          style={{ maxHeight: `${maxHeight}px` }}
         />
       ) : (
         <Input ref={inputRef} {...(placeholder !== undefined ? { placeholder } : {})} className={cx(inputClass, "t-shake h-9 text-[15px]")} />

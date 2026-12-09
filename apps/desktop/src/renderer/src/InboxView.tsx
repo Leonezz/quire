@@ -7,7 +7,7 @@ import { ContentColumn, ContentPane, EmptySentence, ListColumn, type ShellSlots 
 import { ErrorBoundary } from "./ErrorBoundary";
 import { MaterialReader } from "./MaterialReader";
 import { InlineError, ItemPreview, KeptNoticeLine } from "./ItemPreview";
-import { dayLabel, signalsOf, timeOf } from "./format";
+import { dayLabel, itemOriginBadge, signalsOf, timeOf } from "./format";
 import { useItemReader } from "./useItemReader";
 import { useLayout } from "./useLayoutMode";
 
@@ -58,10 +58,13 @@ export function InboxView({ items, selectedId, onSelect, refresh, onOpenLink, on
             onAction={(key) => { if (mode === "compact") showContent(); void readNow(String(key)); }} className="flex-1">
             {(group) => (
               <ItemSection id={group.id} title={group.title} items={group.items}>
-                {(item) => (
-                  <ItemRow id={item.id} title={item.title} source={item.sourceTitle} time={timeOf(item.publishedAt)} gist={item.gist} minutes={item.readingMinutes} signals={signalsOf(item.signals)} state="unread"
-                    {...(item.introducedBy ? { tag: "agent" as const } : item.summaryOnly ? { tag: "summary" as const } : {})} />
-                )}
+                {(item) => {
+                  const badge = itemOriginBadge(item);
+                  return (
+                    <ItemRow id={item.id} title={item.title} origin={badge.label} originTone={badge.tone} source={item.sourceTitle} time={timeOf(item.publishedAt)} gist={item.gist} minutes={item.readingMinutes} signals={signalsOf(item.signals)} state="unread"
+                      {...(item.introducedBy ? { tag: "agent" as const } : item.summaryOnly ? { tag: "summary" as const } : {})} />
+                  );
+                }}
               </ItemSection>
             )}
           </ItemList>

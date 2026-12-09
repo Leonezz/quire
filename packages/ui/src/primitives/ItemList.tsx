@@ -102,10 +102,14 @@ export function ItemSection<T extends object>({ title, className, items, childre
 export type RowState = "unread" | "read" | "queued";
 /** A source's health, shown as a coloured dot in the marker column (with a text label for assistive tech). */
 export type RowHealth = "ok" | "paused" | "failing";
+export type RowOriginTone = "accent" | "neutral";
 
 export interface ItemRowProps extends Omit<GridListItemProps, "children"> {
   title: string;
   source: string;
+  /** Short channel/origin pill ("Email", "RSS", "Web", "arXiv", "Podcast", "YouTube", "File", "Agent") placed before `source`. */
+  origin?: string;
+  originTone?: RowOriginTone;
   time?: string;
   gist?: string;
   minutes?: number;
@@ -127,7 +131,7 @@ export interface ItemRowProps extends Omit<GridListItemProps, "children"> {
 const tagLabel = { agent: "from Agent", summary: "summary only", artifact: "artifact", rebuilt: "rebuilt" } as const;
 const healthLabel: Record<RowHealth, string> = { ok: "healthy", paused: "paused", failing: "failing" };
 
-export function ItemRow({ title, source, time, gist, minutes, signals = [], state = "unread", tag, progress, chips = [], maxChips = 3, kept = false, health, detail, className, ...props }: ItemRowProps) {
+export function ItemRow({ title, source, origin, originTone = "neutral", time, gist, minutes, signals = [], state = "unread", tag, progress, chips = [], maxChips = 3, kept = false, health, detail, className, ...props }: ItemRowProps) {
   const shownChips = chips.slice(0, maxChips);
   const hiddenChips = chips.length - shownChips.length;
   return (
@@ -163,6 +167,11 @@ export function ItemRow({ title, source, time, gist, minutes, signals = [], stat
           {kept ? <Icon of={Bookmark} size="sm" label="kept" className="self-center fill-current text-label-3" /> : null}
         </div>
         <div className="flex min-w-0 items-center gap-1.5 text-[12.5px] leading-[17px] text-label-2">
+          {origin ? (
+            <span className={cx("shrink-0 rounded-pill px-1.5 text-[10.5px] font-medium leading-[15px]", originTone === "accent" ? "bg-accent-soft text-accent-text" : "bg-fill text-label-2")}>
+              {origin}
+            </span>
+          ) : null}
           <span className="min-w-0 truncate">{source}</span>
           {shownChips.length ? (
             <span className="flex shrink-0 items-center gap-1" aria-label={`tags: ${chips.join(", ")}`}>

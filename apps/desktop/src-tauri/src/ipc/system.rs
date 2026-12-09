@@ -4,9 +4,12 @@ use quire_engine::infra::ids::valid_hex_16;
 use quire_engine::materials::model::StorageUsage;
 use quire_engine::materials::storage_usage;
 use quire_engine::normalizer::BridgeReply;
+use quire_engine::ports::HostShell;
 use quire_engine::settings::Settings;
 use quire_engine::updates::model::UpdateState;
+use quire_engine::updates::UpdateService;
 use quire_engine::{EngineError, EngineResult};
+use std::sync::Arc;
 use tauri::{AppHandle, Manager, State, Theme};
 
 #[tauri::command]
@@ -16,8 +19,13 @@ pub fn normalizer_reply(state: State<'_, AppState>, reply: BridgeReply) -> Engin
 }
 
 #[tauri::command]
-pub fn open_external(state: State<'_, AppState>, url: String) -> EngineResult<()> {
-    state.shell.open_external_url(&url)
+pub fn open_external(shell: State<'_, Arc<dyn HostShell>>, url: String) -> EngineResult<()> {
+    shell.open_external_url(&url)
+}
+
+#[tauri::command]
+pub fn app_quit(app: AppHandle) {
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -52,6 +60,7 @@ pub fn settings_update(
     if before.codex_path != after.codex_path
         || before.agent_model != after.agent_model
         || before.agent_reasoning_effort != after.agent_reasoning_effort
+        || before.agent_sandbox_mode != after.agent_sandbox_mode
     {
         state.publisher.agent_status_changed();
     }
@@ -64,33 +73,33 @@ pub fn storage_usage_get(state: State<'_, AppState>) -> EngineResult<StorageUsag
 }
 
 #[tauri::command]
-pub fn update_state(state: State<'_, AppState>) -> EngineResult<UpdateState> {
-    Ok(state.updates.get_state())
+pub fn update_state(updates: State<'_, Arc<UpdateService>>) -> EngineResult<UpdateState> {
+    Ok(updates.get_state())
 }
 
 #[tauri::command]
-pub async fn update_check(state: State<'_, AppState>) -> EngineResult<UpdateState> {
-    Ok(state.updates.check().await)
+pub async fn update_check(updates: State<'_, Arc<UpdateService>>) -> EngineResult<UpdateState> {
+    Ok(updates.check().await)
 }
 
 #[tauri::command]
-pub async fn update_install(state: State<'_, AppState>) -> EngineResult<()> {
-    state.updates.install().await
+pub async fn update_install(updates: State<'_, Arc<UpdateService>>) -> EngineResult<()> {
+    updates.install().await
 }
 
 #[tauri::command]
-pub async fn update_download(state: State<'_, AppState>) -> EngineResult<()> {
-    state.updates.download().await
+pub async fn update_download(updates: State<'_, Arc<UpdateService>>) -> EngineResult<()> {
+    updates.download().await
 }
 
 #[tauri::command]
-pub fn update_open_downloaded(state: State<'_, AppState>) -> EngineResult<()> {
-    state.updates.open_downloaded()
+pub fn update_open_downloaded(updates: State<'_, Arc<UpdateService>>) -> EngineResult<()> {
+    updates.open_downloaded()
 }
 
 #[tauri::command]
-pub fn update_open_release(state: State<'_, AppState>) -> EngineResult<()> {
-    state.updates.open_release_page()
+pub fn update_open_release(updates: State<'_, Arc<UpdateService>>) -> EngineResult<()> {
+    updates.open_release_page()
 }
 
 #[tauri::command]

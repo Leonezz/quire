@@ -2,7 +2,8 @@ use super::codex::{
     CodexAccount, CodexClient, ToolCall, ToolCallHandler, ToolProgress, TurnOptions, TurnOutcome,
 };
 use super::model::{
-    AgentContext, AgentEvent, AgentRequest, AgentResult, AgentRun, AgentStatus, AgentToolRow,
+    AgentAttachment, AgentContext, AgentEvent, AgentModelInfo, AgentRequest, AgentResult, AgentRun,
+    AgentStatus, AgentToolRow,
 };
 use super::prompts::build_prompt;
 use super::session_store::{session_title_for, SessionStore, TurnInput};
@@ -109,6 +110,87 @@ impl AgentService {
             runs: Mutex::new(HashMap::new()),
             next_key: Mutex::new(1),
         }
+    }
+
+    pub async fn list_models(&self) -> Vec<AgentModelInfo> {
+        match self.client.models().await {
+            Ok(models) => models,
+            Err(err) => {
+                tracing::debug!(target: "codex", code = %err.code, "model/list unavailable: {}", err.message);
+                Vec::new()
+            }
+        }
+    }
+
+    fn prepare_attachments(&self, attachments: &[AgentAttachment]) -> (Vec<PathBuf>, String) {
+        if attachments.is_empty() {
+            return (Vec::new(), String::new());
+        }
+        use base64::Engine;
+        let dir = self.user_data.join("agent-attachments");
+        let _ = fs::create_dir_all(&dir);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let mut image_paths = Vec::new();
+        let mut file_notes = Vec::new();
+
+        for (idx, att) in attachments.iter().enumerate() {
+            let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(att.data_base64.trim()) else {
+                continue;
+            };
+            let safe_name: String = att
+                .name
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+                .take(80)
+                .collect();
+            let safe_name = if safe_name.is_empty() {
+                format!("attachment-{idx}")
+            } else {
+                safe_name
+            };
+            let path = dir.join(format!("{stamp}-{idx}-{safe_name}"));
+            if fs::write(&path, &bytes).is_err() {
+                continue;
+            }
+            if att.media_type.starts_with("image/") {
+                image_paths.push(path);
+            } else if bytes.len() <= 64 * 1024 {
+                if let Ok(text) = std::str::from_utf8(&bytes) {
+                    file_notes.push(format!(
+                        "<attached_file name=\"{}\" mediaType=\"{}\" path=\"{}\">\n{}\n</attached_file>",
+                        att.name,
+                        att.media_type,
+                        path.display(),
+                        text
+                    ));
+                } else {
+                    file_notes.push(format!(
+                        "<attached_file name=\"{}\" mediaType=\"{}\" path=\"{}\" bytes=\"{}\" />",
+                        att.name,
+                        att.media_type,
+                        path.display(),
+                        bytes.len()
+                    ));
+                }
+            } else {
+                file_notes.push(format!(
+                    "<attached_file name=\"{}\" mediaType=\"{}\" path=\"{}\" bytes=\"{}\" />",
+                    att.name,
+                    att.media_type,
+                    path.display(),
+                    bytes.len()
+                ));
+            }
+        }
+        let extra = if file_notes.is_empty() {
+            String::new()
+        } else {
+            format!("\n\nAttached files:\n{}", file_notes.join("\n\n"))
+        };
+        (image_paths, extra)
     }
 
     pub async fn status(&self) -> AgentStatus {
@@ -236,7 +318,11 @@ impl AgentService {
         };
 
         let library = self.store.list().unwrap_or_default();
-        let prompt = build_prompt(&request, &library, material.as_ref());
+        let (attached_images, attached_files_text) = self.prepare_attachments(&request.attachments);
+        let mut prompt = build_prompt(&request, &library, material.as_ref());
+        if !attached_files_text.is_empty() {
+            prompt.push_str(&attached_files_text);
+        }
         let cwd = self.user_data.join("agent");
         let _ = fs::create_dir_all(&cwd);
 
@@ -272,11 +358,29 @@ impl AgentService {
             k
         };
 
+        let stored_user_text = if request.text.trim().is_empty() && !request.attachments.is_empty() {
+            request
+                .attachments
+                .iter()
+                .map(|a| format!("[{}]", a.name))
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else if !request.attachments.is_empty() {
+            let names = request
+                .attachments
+                .iter()
+                .map(|a| format!("[{}]", a.name))
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("{}\n{}", request.text.trim(), names)
+        } else {
+            request.text.clone()
+        };
         let _ = self.sessions.append_turn(
             &session.id,
             TurnInput {
                 role: "user".into(),
-                text: request.text.clone(),
+                text: stored_user_text,
                 task: Some(request.task.clone()),
                 tools: None,
                 sources: None,
@@ -310,6 +414,7 @@ impl AgentService {
         let cur_settings = self.settings.get();
         let model = cur_settings.agent_model;
         let effort = cur_settings.agent_reasoning_effort;
+        let sandbox_mode = cur_settings.agent_sandbox_mode;
         let thread_id = request.thread_id.clone().or(session.thread_id.clone());
         let session_id = session.id.clone();
 
@@ -401,11 +506,17 @@ impl AgentService {
                     cwd,
                     thread_id,
                     prompt,
+                    images: attached_images,
                     model: if model.is_empty() { None } else { Some(model) },
                     effort: if effort.is_empty() {
                         None
                     } else {
                         Some(effort)
+                    },
+                    sandbox_mode: if sandbox_mode.is_empty() {
+                        None
+                    } else {
+                        Some(sandbox_mode)
                     },
                     dynamic_tools: agent_tools(),
                     on_tool_call,

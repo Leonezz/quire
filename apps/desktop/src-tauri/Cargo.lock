@@ -2975,9 +2975,10 @@ dependencies = [
 
 [[package]]
 name = "quire-desktop"
-version = "0.2.0-alpha.8"
+version = "0.2.0-alpha.10"
 dependencies = [
  "base64 0.22.1",
+ "diesel",
  "futures-util",
  "quire-engine",
  "regex",
@@ -2995,7 +2996,7 @@ dependencies = [
 
 [[package]]
 name = "quire-engine"
-version = "0.2.0-alpha.8"
+version = "0.2.0-alpha.10"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
