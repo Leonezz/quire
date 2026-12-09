@@ -161,7 +161,7 @@ const sanitizerSchema: SanitizeOptions = {
     blockquote: appendAttributes("blockquote", ["dataCallout"]),
     code: appendAttributes("code", ["className"]),
     div: appendAttributes("div", ["className", "role"]),
-    img: appendAttributes("img", ["alt", "height", "src", "title", "width"]),
+    img: appendAttributes("img", ["alt", "dataMaxDisplayWidth", "height", "src", "title", "width"]),
     math: ["display", "id", "mathVariant", "title"],
     section: appendAttributes("section", ["className", "role"]),
     span: appendAttributes("span", ["className", "role"]),
@@ -1075,28 +1075,103 @@ function imageFromElement(
     });
     return undefined;
   }
-  const size = declaredImageSize(element);
+  const geometry = declaredImageGeometry(element);
   return {
     alt: bounded(context, propertyString(element, "alt") ?? ""),
-    ...(size ? { height: size.height } : {}),
+    ...(geometry.intrinsic ? { height: geometry.intrinsic.height } : {}),
+    ...(geometry.maxDisplayWidth !== undefined ? { maxDisplayWidth: geometry.maxDisplayWidth } : {}),
     title: boundedNullable(context, propertyString(element, "title")),
     type: "image",
     url: bounded(context, url),
-    ...(size ? { width: size.width } : {}),
+    ...(geometry.intrinsic ? { width: geometry.intrinsic.width } : {}),
   };
 }
 
-/** Pixel width/height attributes (not percentages or "auto"); both are needed to reserve an aspect ratio. */
-function declaredImageSize(element: Element) {
-  const parse = (name: string) => {
-    const raw = propertyString(element, name)?.trim();
-    if (!raw || !/^\d+(?:px)?$/u.test(raw)) return undefined;
-    const value = Number.parseInt(raw, 10);
-    return value >= 1 && value <= 20_000 ? value : undefined;
+function parsePositivePixelAttr(raw: string | undefined): number | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed || !/^\d+(?:\.\d+)?(?:px)?$/iu.test(trimmed)) return undefined;
+  const value = Math.round(Number.parseFloat(trimmed));
+  return value >= 1 && value <= 20_000 ? value : undefined;
+}
+
+function parseStyleMaxPixelWidth(style: string | undefined): number | undefined {
+  if (!style) return undefined;
+  let cap: number | undefined;
+  for (const decl of style.split(";")) {
+    const colon = decl.indexOf(":");
+    if (colon <= 0) continue;
+    const prop = decl.slice(0, colon).trim().toLowerCase();
+    if (prop !== "width" && prop !== "max-width") continue;
+    const val = decl
+      .slice(colon + 1)
+      .replace(/!important/giu, "")
+      .trim();
+    const m = /^(\d+(?:\.\d+)?)px$/iu.exec(val);
+    if (!m) continue;
+    const px = Math.round(Number.parseFloat(m[1]!));
+    if (px >= 1 && px <= 20_000) {
+      cap = cap !== undefined ? Math.min(cap, px) : px;
+    }
+  }
+  return cap;
+}
+
+/**
+ * Before `rehype-sanitize` strips `style` attributes, extract any explicit pixel `width` / `max-width`
+ * declared on `<img>` (or its immediate single-image `<figure>` / `<a>` wrapper) into `data-max-display-width`.
+ */
+function preserveAuthoredImageDisplayWidths(root: Root) {
+  const walk = (node: Nodes, parentCap?: number) => {
+    if (!isElement(node)) return;
+    const ownStyleCap = parseStyleMaxPixelWidth(propertyString(node, "style"));
+    if (node.tagName === "img") {
+      const effectiveStyleCap =
+        ownStyleCap !== undefined && parentCap !== undefined
+          ? Math.min(ownStyleCap, parentCap)
+          : (ownStyleCap ?? parentCap);
+      if (effectiveStyleCap !== undefined) {
+        node.properties.dataMaxDisplayWidth = String(effectiveStyleCap);
+      }
+      return;
+    }
+    const propagateCap =
+      (node.tagName === "figure" || node.tagName === "a" || node.tagName === "span") &&
+      descendants(node, (c) => c.tagName === "img").length === 1
+        ? ownStyleCap !== undefined && parentCap !== undefined
+          ? Math.min(ownStyleCap, parentCap)
+          : (ownStyleCap ?? parentCap)
+        : undefined;
+    for (const child of node.children) {
+      walk(child, propagateCap);
+    }
   };
-  const width = parse("width");
-  const height = parse("height");
-  return width !== undefined && height !== undefined ? { width, height } : undefined;
+  for (const child of root.children) {
+    walk(child, undefined);
+  }
+}
+
+/**
+ * Separates intrinsic aspect-ratio dimensions (`width` + `height` pair) from authored display-width caps
+ * (`style="width/max-width: Npx"` or single-sided HTML `width="N"` on Retina icons/logos).
+ */
+function declaredImageGeometry(element: Element): {
+  intrinsic?: { width: number; height: number };
+  maxDisplayWidth?: number;
+} {
+  const width = parsePositivePixelAttr(propertyString(element, "width"));
+  const height = parsePositivePixelAttr(propertyString(element, "height"));
+  const styleCap = parsePositivePixelAttr(propertyString(element, "dataMaxDisplayWidth"));
+  const intrinsic = width !== undefined && height !== undefined ? { width, height } : undefined;
+  let maxDisplayWidth: number | undefined;
+  if (styleCap !== undefined) {
+    maxDisplayWidth = width !== undefined ? Math.min(styleCap, width) : styleCap;
+  } else if (width !== undefined && height === undefined) {
+    maxDisplayWidth = width;
+  }
+  return {
+    ...(intrinsic ? { intrinsic } : {}),
+    ...(maxDisplayWidth !== undefined ? { maxDisplayWidth } : {}),
+  };
 }
 
 function languageFromCode(element: Element) {
@@ -1683,6 +1758,7 @@ export function readerDocumentV2FromHtml(input: {
     rulesApplied: new Set(),
   };
   auditTree(parsed, input.maxDepth, input.maxNodes, context);
+  preserveAuthoredImageDisplayWidths(parsed);
   const sanitized = processor.runSync(parsed) as Root;
   const children = flowFromChildren(sanitized.children, "root", context);
   const duplicateTitleLoss = removeLeadingDuplicateTitle(children, input.title);

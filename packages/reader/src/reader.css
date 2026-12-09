@@ -389,9 +389,19 @@
 }
 
 .reader-body img {
+  display:inline-block;
+  vertical-align:middle;
   width:auto;
   max-width:100%;
   height:auto;
+  margin-inline:0;
+  border-radius:5px;
+}
+
+.reader-body .reader-figure-media img,
+.reader-body p > img:only-child,
+.reader-body p > a:only-child > img:only-child {
+  display:block;
   margin-inline:auto;
   border-radius:7px;
 }

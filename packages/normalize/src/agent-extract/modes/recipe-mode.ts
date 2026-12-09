@@ -33,7 +33,12 @@ export function executeRecipeMode(
     );
   }
 
-  const title = applied.title ?? fallbackTitleOf(ctx.document, ctx.safeBaseUrl);
+  const title =
+    applied.title ??
+    fallbackTitleOf(ctx.document, ctx.sourceUrl, {
+      rawHtml: ctx.rawHtml,
+      ...(ctx.fallbackTitle ? { fallbackTitle: ctx.fallbackTitle } : {}),
+    });
   const byline = applied.byline ?? fallbackBylineOf(ctx.document);
   const publishedAt = normalizedIsoDate(applied.publishedAt) ?? fallbackPublishedOf(ctx.document);
   const pruned = pruneArticleChrome(applied.content, {
@@ -66,9 +71,12 @@ export function executeRecipeMode(
     origin: "agent_recipe",
     reusableForDomain: reusable,
     title,
+    sourceUrl: ctx.sourceUrl,
+    ...(ctx.headTitle ? { headTitle: ctx.headTitle } : {}),
     ...(byline ? { byline } : {}),
     ...(publishedAt ? { publishedAt } : {}),
     rawPreCount: ctx.rawPreCount,
+    rawDataTableCount: ctx.rawDataTableCount,
   });
   if (report.words < 20 && (report.counts?.images ?? 0) === 0) {
     return failAgentExtraction(

@@ -127,8 +127,10 @@ function extractHeadSummary(document: Document): CaptureHeadSummary {
     }
   }
   const canonical = squeeze(document.querySelector("link[rel='canonical']")?.getAttribute("href")) || undefined;
+  const docTitle =
+    squeeze(document.title) || squeeze(document.querySelector("title")?.textContent);
   return {
-    ...(squeeze(document.title) ? { title: squeeze(document.title).slice(0, 240) } : {}),
+    ...(docTitle ? { title: docTitle.slice(0, 240) } : {}),
     ...(meta("meta[property='og:title'], meta[name='twitter:title']")
       ? { ogTitle: meta("meta[property='og:title'], meta[name='twitter:title']")!.slice(0, 240) }
       : {}),

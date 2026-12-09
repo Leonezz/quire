@@ -1,4 +1,29 @@
+import {
+  matchesCooperpressIssue,
+  transformCooperpressIssueDom,
+} from "../producers/cooperpress";
 import { compileDeclarativeRecipe, metaValue, squeeze } from "../recipe-compiler";
+
+export const cooperpressWebAdapter = compileDeclarativeRecipe({
+  key: "cooperpress",
+  version: "1",
+  match: ({ document, source }) =>
+    matchesCooperpressIssue(document, source.hostname),
+  rootSelectors: ["#content", "main", "body"],
+  metadataSelectors: {
+    title: [
+      "meta[property='og:title']",
+      "meta[name='twitter:title']",
+      "h1",
+      "title",
+    ],
+    byline: ["meta[property='og:site_name']"],
+  },
+  transform(root, doc) {
+    transformCooperpressIssueDom(root, doc);
+  },
+  skipTailPrune: true,
+});
 
 const TWIR_HOSTS = new Set(["this-week-in-rust.org", "www.this-week-in-rust.org"]);
 

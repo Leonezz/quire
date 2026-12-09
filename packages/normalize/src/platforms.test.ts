@@ -322,4 +322,58 @@ describe("Platform-first Email Newsletter extractors", () => {
     expect(gfm).not.toContain("© 2026 The Embedded Rustacean");
     expect(gfm).not.toContain("Update your email preferences");
   });
+
+  it("extracts Cooperpress web archive issues (javascriptweekly.com/issues/814) with full issue title and zero SVIX sponsor/masthead logos", () => {
+    const html = `<!doctype html><html><head>
+      <title>JavaScript Weekly Issue 814: December 8, 2026</title>
+      <meta property="og:title" content="JavaScript Weekly Issue 814: December 8, 2026">
+      <meta property="og:site_name" content="JavaScript Weekly">
+    </head><body>
+      <div id="content">
+        <div class="preheader">Plus TanStack Oracles, how Miro finally removed AngularJS, and a browser engine that runs in your browser.</div>
+        <table class="container" role="presentation"><tr><td>
+          <table class="el-splitbar"><tr><td>#814 — December 8, 2026 | <a href="https://javascriptweekly.com/issues/814">Read on the Web</a></td></tr></table>
+          <table><tr><td>Together with <a href="https://svix.com"><img src="https://res.cloudinary.com/cpress/svix-logo.png" alt="SVIX" width="140"></a></td></tr></table>
+          <table class="el-masthead"><tr><td>JavaScript Weekly <img src="https://res.cloudinary.com/cpress/jsw-logo.png" alt="JS" width="120"></td></tr></table>
+          <table class="el-item item"><tr><td>
+            <p class="desc"><span class="mainlink"><a href="https://humanwhocodes.com/blog/2026/12/eslint-rust/">Why Not Rewrite ESLint in Rust?</a></span> — As far back as 2021, people have written about Rust being used to 'replace' JavaScript tools, and ESLint's creator keeps getting asked why it hasn't followed suit. He explains that ESLint's plugin ecosystem, its volunteer team, and other things matter more.</p>
+            <p class="name">Nicholas C. Zakas</p>
+          </td></tr></table>
+          <table class="el-item item tag-sponsor"><tr><td>
+            <p class="desc"><span class="mainlink"><a href="https://svix.com">Webhooks as a Service</a></span> — Enterprise webhook delivery.</p>
+            <p class="name">Svix <span class="som">sponsor</span></p>
+          </td></tr></table>
+          <table class="el-heading"><tr><td><p>Code &amp; Tools</p></td></tr></table>
+          <table class="el-item item"><tr><td>
+            <p class="desc"><span class="mainlink"><a href="https://tanstack.com/oracles">TanStack Oracles</a></span> — Type-safe reactive query orchestration across edge runtimes and worker pools.</p>
+            <p class="name">Tanner Linsley</p>
+          </td></tr></table>
+        </td></tr></table>
+      </div>
+    </body></html>`;
+
+    const outcome = normalizeArticleCapture(
+      captureHtml(html, "https://javascriptweekly.com/issues/814"),
+    );
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    expect(outcome.article.title).toBe("JavaScript Weekly Issue 814: December 8, 2026");
+    expect(outcome.article.byline).toBe("JavaScript Weekly");
+    expect(outcome.article.materialization.provenance.rulesApplied).toContain(
+      "article.site-adapter.cooperpress@1",
+    );
+
+    const gfm = outcome.article.materialization.representations.find(
+      (r) => r.schema === "agent.gfm.v1",
+    )!.content;
+    expect(gfm).toContain("### [Why Not Rewrite ESLint in Rust?](https://humanwhocodes.com/blog/2026/12/eslint-rust/)");
+    expect(gfm).toContain("## Code & Tools");
+    expect(gfm).toContain("### [TanStack Oracles](https://tanstack.com/oracles)");
+    expect(gfm).not.toContain("svix-logo.png");
+    expect(gfm).not.toContain("jsw-logo.png");
+    expect(gfm).not.toContain("Together with");
+    expect(gfm).not.toContain("Read on the Web");
+    expect(gfm).not.toContain("Webhooks as a Service");
+  });
 });

@@ -2,6 +2,7 @@ import { parseHTML } from "linkedom";
 
 import { compileSerializableRecipe } from "./agent-extract/recipe";
 import type { SerializableExtractionRecipe } from "./agent-extract/types";
+import { unwrapLayoutTables } from "./layout-tables";
 import type { ContentMaterialization, ContentRepresentation, NormalizationProblem } from "./model";
 import { applyEmailPlatformAdapter } from "./platforms/registry";
 import { createRepresentations, sha256Identity } from "./representations";
@@ -80,53 +81,6 @@ function isTrackingImage(img: Element): boolean {
   const h = pxDimension(img.getAttribute("height"), style, "height");
   if ((w !== undefined && w <= 4) || (h !== undefined && h <= 4)) return true;
   return false;
-}
-
-function isDataTable(table: Element): boolean {
-  const role = (table.getAttribute("role") ?? "").toLowerCase();
-  if (role === "presentation" || role === "none") return false;
-  if (table.querySelector("table")) return false;
-  const rows = [...table.querySelectorAll("tr")];
-  if (rows.length < 2) return false;
-  if (table.querySelector("th, thead")) return true;
-  let maxCols = 0;
-  for (const row of rows) {
-    const cells = [...row.children].filter((c) => c.tagName === "TD" || c.tagName === "TH");
-    if (cells.length < 2) return false;
-    maxCols = Math.max(maxCols, cells.length);
-    for (const cell of cells) {
-      if (cell.querySelector("p, div, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, hr")) return false;
-    }
-  }
-  return maxCols >= 2;
-}
-
-function replaceWithTag(doc: Document, el: Element, tagName: string): Element {
-  const replacement = doc.createElement(tagName);
-  while (el.firstChild) replacement.appendChild(el.firstChild);
-  el.replaceWith(replacement);
-  return replacement;
-}
-
-function unwrapChildren(el: Element): void {
-  const parent = el.parentNode;
-  if (!parent) return;
-  while (el.firstChild) parent.insertBefore(el.firstChild, el);
-  el.remove();
-}
-
-function unwrapLayoutTable(doc: Document, table: Element): void {
-  for (const cell of [...table.querySelectorAll("td, th")]) {
-    if (cell.closest("table") === table) replaceWithTag(doc, cell, "div");
-  }
-  for (const row of [...table.querySelectorAll("tr, thead, tbody, tfoot, colgroup, col")]) {
-    if (row.tagName === "COLGROUP" || row.tagName === "COL") {
-      row.remove();
-    } else {
-      unwrapChildren(row);
-    }
-  }
-  replaceWithTag(doc, table, "div");
 }
 
 export function preprocessEmailHtml(
@@ -253,14 +207,7 @@ export function preprocessEmailHtml(
   }
 
   // Unwrap layout tables from innermost to outermost.
-  const tables = [...body.querySelectorAll("table")].reverse();
-  let unwrappedTables = 0;
-  for (const table of tables) {
-    if (!isDataTable(table)) {
-      unwrapLayoutTable(document, table);
-      unwrappedTables += 1;
-    }
-  }
+  const unwrappedTables = unwrapLayoutTables(document, body, "email");
   if (unwrappedTables > 0) rulesApplied.push("email.unwrap-layout-tables@1");
 
   // Prune trailing unsubscribe / postal-address footer blocks.

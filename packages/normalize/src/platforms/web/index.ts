@@ -1,6 +1,11 @@
 import type { ArticlePlatformExtractor } from "../types";
 import { rfcEditorAdapter, typechoKexueAdapter } from "./exact-sites";
-import { ghostAdapter, substackWebAdapter, thisWeekInRustAdapter } from "./newsletters";
+import {
+  cooperpressWebAdapter,
+  ghostAdapter,
+  substackWebAdapter,
+  thisWeekInRustAdapter,
+} from "./newsletters";
 import {
   cloudflareBlogAdapter,
   hugoJekyllAdapter,
@@ -17,6 +22,7 @@ import {
 export const WEB_PLATFORM_EXTRACTORS: readonly ArticlePlatformExtractor[] = [
   rfcEditorAdapter,
   typechoKexueAdapter,
+  cooperpressWebAdapter,
   thisWeekInRustAdapter,
   cloudflareBlogAdapter,
   arxivLatexmlAdapter,

@@ -94,18 +94,21 @@ export function useMaterialExtraction({
   );
 
   // Contract-only routing: when a captured page/newsletter has no deterministic contract yet
-  // (`generic_fallback` or `degraded_plaintext`) and the agent is signed in, automatically synthesize
-  // and commit its extraction rule in the background without stealing focus.
+  // (`generic_fallback` or `degraded_plaintext`), OR matched a single-sample `provisional` learned recipe
+  // that can now be cross-validated against sibling articles on the same domain, run one silent background
+  // extraction/verification pass without stealing focus.
   useEffect(() => {
-    const needsContract =
+    const needsContractOrVerification =
       material.capture !== undefined &&
       material.rebuiltAs === undefined &&
       material.origin !== "agent" &&
       (material.quality.safety === "degraded_plaintext" ||
-        material.extraction?.origin === "generic_fallback");
+        material.extraction?.origin === "generic_fallback" ||
+        (material.extraction?.origin === "learned_recipe" &&
+          material.extraction?.provisional === true));
     const agentSignedIn = Boolean(agentStatus?.available && agentStatus.account);
     if (
-      !needsContract ||
+      !needsContractOrVerification ||
       !agentSignedIn ||
       rebuild !== "idle" ||
       autoExtractedMaterials.has(material.id)
@@ -119,6 +122,7 @@ export function useMaterialExtraction({
     agentStatus?.available,
     material.capture,
     material.extraction?.origin,
+    material.extraction?.provisional,
     material.id,
     material.origin,
     material.quality.safety,

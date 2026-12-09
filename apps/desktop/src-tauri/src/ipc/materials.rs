@@ -69,7 +69,7 @@ pub async fn material_get(
         if is_empty_body {
             if let Ok(Some(item)) = state.items.by_material_id(&cid) {
                 if item.source_kind == EMAIL_KIND {
-                    if let Some((healed, link, healed_meta)) =
+                    if let Some((healed, link, healed_meta, healed_extraction)) =
                         heal_email_item(&item, &state.items, state.store.normalizer()).await
                     {
                         let byline = healed_meta
@@ -92,7 +92,7 @@ pub async fn material_get(
                             meta: healed_meta,
                             content: healed,
                             capture_html,
-                            extraction: None,
+                            extraction: healed_extraction,
                         }) {
                             state.publisher.library_changed();
                             state.publisher.sources_changed();

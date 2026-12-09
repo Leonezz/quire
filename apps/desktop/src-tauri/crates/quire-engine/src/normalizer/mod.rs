@@ -54,8 +54,10 @@ pub trait Normalizer: Send + Sync {
         &'a self,
         _bytes: &'a [u8],
         _url: &'a str,
+        _fallback_title: Option<&'a str>,
         _media_type: &'a str,
         _spec: &'a serde_json::Value,
+        _siblings: &'a [SiblingCaptureInput],
     ) -> BoxFuture<'a, EngineResult<serde_json::Value>> {
         Box::pin(async move {
             Err(EngineError::unavailable(
@@ -68,8 +70,10 @@ pub trait Normalizer: Send + Sync {
         &'a self,
         _bytes: &'a [u8],
         _url: &'a str,
+        _fallback_title: Option<&'a str>,
         _media_type: &'a str,
         _spec: &'a serde_json::Value,
+        _siblings: &'a [SiblingCaptureInput],
     ) -> BoxFuture<'a, EngineResult<AppliedAgentExtraction>> {
         Box::pin(async move {
             Err(EngineError::unavailable(
@@ -319,32 +323,40 @@ impl Normalizer for RpcNormalizerBridge {
         &'a self,
         bytes: &'a [u8],
         url: &'a str,
+        fallback_title: Option<&'a str>,
         media_type: &'a str,
         spec: &'a serde_json::Value,
+        siblings: &'a [SiblingCaptureInput],
     ) -> BoxFuture<'a, EngineResult<serde_json::Value>> {
         let payload = serde_json::json!({
             "bytesBase64": base64::engine::general_purpose::STANDARD.encode(bytes),
             "url": url,
+            "fallbackTitle": fallback_title,
             "mediaType": media_type,
             "spec": spec,
+            "siblings": siblings,
         });
-        Box::pin(async move { self.call("testExtractionSpec", payload, 30).await })
+        Box::pin(async move { self.call("testExtractionSpec", payload, 40).await })
     }
 
     fn apply_extraction_spec<'a>(
         &'a self,
         bytes: &'a [u8],
         url: &'a str,
+        fallback_title: Option<&'a str>,
         media_type: &'a str,
         spec: &'a serde_json::Value,
+        siblings: &'a [SiblingCaptureInput],
     ) -> BoxFuture<'a, EngineResult<AppliedAgentExtraction>> {
         let payload = serde_json::json!({
             "bytesBase64": base64::engine::general_purpose::STANDARD.encode(bytes),
             "url": url,
+            "fallbackTitle": fallback_title,
             "mediaType": media_type,
             "spec": spec,
+            "siblings": siblings,
         });
-        Box::pin(async move { self.call("applyExtractionSpec", payload, 35).await })
+        Box::pin(async move { self.call("applyExtractionSpec", payload, 45).await })
     }
 
     fn extract_meta<'a>(&'a self, input: ExtractMetaInput) -> BoxFuture<'a, EngineResult<ExtractedPageMeta>> {

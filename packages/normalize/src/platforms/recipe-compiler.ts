@@ -1,6 +1,7 @@
 import { parseHTML } from "linkedom";
 
 import { preextractArticleDocument } from "../article-preextract";
+import { unwrapLayoutTables } from "../layout-tables";
 import type { ArticlePlatformExtractor, DeclarativePlatformRecipe } from "./types";
 
 export function squeeze(value: string | null | undefined): string {
@@ -20,7 +21,11 @@ export function firstText(
   if (!selectors) return undefined;
   for (const selector of selectors) {
     for (const el of Array.from(root.querySelectorAll(selector))) {
-      const text = squeeze(el.textContent);
+      const raw =
+        el.tagName.toUpperCase() === "META"
+          ? el.getAttribute("content")
+          : el.textContent;
+      const text = squeeze(raw);
       if (text) return text.slice(0, maxLen);
     }
   }
@@ -148,9 +153,15 @@ export function compileDeclarativeRecipe(
       const sandboxDoc = parseHTML(`<!doctype html><html><body></body></html>`).document;
       const wrapper = sandboxDoc.createElement("article");
       wrapper.setAttribute("data-platform-adapter", recipe.key);
-      wrapper.innerHTML = matchedRoot.innerHTML;
+      wrapper.innerHTML =
+        matchedRoot.tagName.toUpperCase() === "TABLE"
+          ? matchedRoot.outerHTML
+          : matchedRoot.innerHTML;
       sandboxDoc.body.appendChild(wrapper);
       const preextractionRules = preextractArticleDocument(sandboxDoc, context.source.toString());
+      if (unwrapLayoutTables(sandboxDoc, wrapper, "web-safe") > 0) {
+        preextractionRules.push("article.preextract.layout-tables@1");
+      }
 
       const content = wrapper.outerHTML.trim();
       if (!content || squeeze(wrapper.textContent).length < minChars) return undefined;

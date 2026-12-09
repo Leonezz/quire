@@ -1,5 +1,7 @@
 import { parseHTML } from "linkedom";
 
+import { unwrapSingleLayoutTable } from "./layout-tables";
+
 /**
  * Generic chrome that survives extraction inside the article region:
  * an in-page table of contents (redundant with the reader's own contents
@@ -281,8 +283,21 @@ function removeNavigationLists(document: Document, page: string | undefined, rul
   if (changed) rules.push("article.prune.navigation-lists@1");
 }
 
-/** Permalink anchors ("#", "¶", icon-only links, links to the heading itself) are removed; a heading that is itself a link is unwrapped. */
-function cleanHeadings(document: Document, rules: string[]) {
+function isExternalOutboundHeadingLink(href: string, page: string | undefined): boolean {
+  if (!page || !href || href.startsWith("#")) return false;
+  try {
+    const target = new URL(href, page);
+    const originPage = new URL(page);
+    if (target.protocol !== "http:" && target.protocol !== "https:") return false;
+    const normHost = (h: string) => h.toLowerCase().replace(/^www\./u, "");
+    return normHost(target.hostname) !== normHost(originPage.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Permalink anchors ("#", "¶", icon-only links, links to the heading itself) are removed; a heading that is itself a same-site link is unwrapped, while outbound newsletter/linkblog item links are preserved. */
+function cleanHeadings(document: Document, page: string | undefined, rules: string[]) {
   let changed = false;
   const letters = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
   const fragmentOf = (href: string) => {
@@ -302,12 +317,16 @@ function cleanHeadings(document: Document, rules: string[]) {
     const headingText = (heading.textContent ?? "").trim();
     for (const link of Array.from(heading.querySelectorAll("a"))) {
       const text = (link.textContent ?? "").trim();
+      const href = link.getAttribute("href") ?? "";
       const isPermalink = PERMALINK_TEXT.test(text) || PERMALINK_CLASS.test(link.getAttribute("class") ?? "") || link.getAttribute("aria-hidden") === "true" || linksToOwnHeading(link, heading, text);
       const id = link.getAttribute("id") ?? link.getAttribute("name");
       if (id && !heading.id) heading.setAttribute("id", id);
       if (isPermalink && text !== headingText) { link.remove(); changed = true; continue; }
-      if (text === headingText || text.length >= headingText.length * 0.9) {
-        // The heading is the link: keep the words, drop the link.
+      if (
+        (text === headingText || text.length >= headingText.length * 0.9) &&
+        !isExternalOutboundHeadingLink(href, page)
+      ) {
+        // The heading is a same-site/self link: keep the words, drop the link.
         link.replaceWith(...Array.from(link.childNodes));
         changed = true;
       }
@@ -354,10 +373,12 @@ function normalizeTitleHeadings(document: Document, title: string | undefined, s
   if (demoted) rules.push("article.prune.demote-h1@1");
 }
 
-/** Old hand-made pages lay the essay out in a single-column table; the cells become the flow. */
+/** Old hand-made pages and HTML newsletter archives lay prose out in presentation or single-column tables; the cells become the flow. */
 function unwrapLayoutTables(document: Document, rules: string[]) {
   for (let pass = 0; pass < 5; pass += 1) {
     const tables = Array.from(document.querySelectorAll("table")).filter((table) => {
+      const role = (table.getAttribute("role") ?? "").trim().toLowerCase();
+      if (role === "presentation" || role === "none") return true;
       if (table.querySelector("th, caption")) return false;
       const rows = Array.from(table.querySelectorAll(":scope > tbody > tr, :scope > tr"));
       if (rows.length === 0 || !rows.every((row) => row.children.length === 1 && row.children[0]?.tagName.toLowerCase() === "td")) return false;
@@ -367,9 +388,7 @@ function unwrapLayoutTables(document: Document, rules: string[]) {
     });
     if (tables.length === 0) return;
     for (const table of tables) {
-      const wrapper = document.createElement("div");
-      for (const cell of Array.from(table.querySelectorAll("td"))) wrapper.append(...Array.from(cell.childNodes));
-      table.replaceWith(wrapper);
+      unwrapSingleLayoutTable(document, table);
     }
     rules.push("article.prune.layout-table@1");
   }
@@ -593,7 +612,7 @@ export function pruneArticleChrome(html: string, options: PruneOptions = {}): Pr
   unwrapCodeBlockquotes(doc, rules);
   removeFootnoteBackrefs(doc, rules);
   unwrapLayoutTables(doc, rules);
-  cleanHeadings(doc, rules);
+  cleanHeadings(doc, page, rules);
   normalizeTitleHeadings(doc, options.title, options.siteNames, rules);
   removeTableOfContents(doc, page, rules);
   removeNavigationLists(doc, page, rules);

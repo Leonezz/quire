@@ -133,12 +133,15 @@ async fn materialize_email_item(
     let mut current_content = items.content(&item.id).ok().flatten();
     let mut current_url = item.link.clone();
     let mut current_meta = meta;
+    let capture_html = crate::domains::mail::read_archived_email_html(&item.id, items);
+    let mut current_extraction = None;
 
-    let needs_heal = current_content
-        .as_ref()
-        .is_none_or(|c| c.reader.is_none());
+    let needs_heal = capture_html.is_some()
+        || current_content
+            .as_ref()
+            .is_none_or(|c| c.reader.is_none());
     if needs_heal {
-        if let Some((healed, link, healed_meta)) =
+        if let Some((healed, link, healed_meta, healed_extraction)) =
             heal_email_item(item, items, store.normalizer()).await
         {
             current_content = Some(healed);
@@ -146,6 +149,7 @@ async fn materialize_email_item(
             if healed_meta.is_some() {
                 current_meta = healed_meta;
             }
+            current_extraction = healed_extraction;
         }
     }
 
@@ -160,17 +164,15 @@ async fn materialize_email_item(
         .and_then(|m| m.creators.as_ref())
         .and_then(|c| c.first())
         .map(|c| c.name.clone());
-    let capture_html = crate::domains::mail::read_archived_email_html(&item.id, items);
-    let extraction = if capture_html.is_some() {
-        Some(crate::domains::materials::model::ExtractionInfo {
+    let extraction = current_extraction.or_else(|| {
+        capture_html.as_ref().map(|_| crate::domains::materials::model::ExtractionInfo {
             origin: "generic_fallback".into(),
             key: None,
             updated_at: None,
             has_previous: false,
+            provisional: false,
         })
-    } else {
-        None
-    };
+    });
     match store.save_from_feed(FeedMaterialInput {
         existing_id: item.material_id.clone(),
         is_email: true,

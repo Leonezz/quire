@@ -33,8 +33,10 @@ export type ReaderV2Link = {
 
 export type ReaderV2Image = {
   alt: string;
-  /** Intrinsic pixel size when the source declared one; lets the reader reserve space before the image loads. */
+  /** Intrinsic pixel size when the source declared both dimensions; reserves aspect ratio before load. */
   height?: number;
+  /** Authored CSS/HTML pixel width cap (`style="width/max-width: Npx"` or single-sided `width="N"`). */
+  maxDisplayWidth?: number;
   title: string | null;
   type: "image";
   url: string;
@@ -221,6 +223,7 @@ const readerV2NodeSchema: z.ZodType<unknown> = z.lazy(() =>
     z.object({
       alt: z.string(),
       height: z.number().int().min(1).max(20_000).optional(),
+      maxDisplayWidth: z.number().int().min(1).max(20_000).optional(),
       title: titleSchema,
       type: z.literal("image"),
       url: z.string().refine((value) => isAllowedUrl(value, "image")),

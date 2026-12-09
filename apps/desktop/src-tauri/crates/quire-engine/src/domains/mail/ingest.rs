@@ -448,7 +448,7 @@ mod tests {
         assert_eq!(broken.link, "quire-mail://stratechery.com/m1");
         assert!(items.content(&item.id).unwrap().unwrap().reader.is_none());
 
-        let (healed_content, healed_link, healed_meta) =
+        let (healed_content, healed_link, healed_meta, _) =
             heal_email_item(&broken, &items, &StubEmailNormalizer)
                 .await
                 .expect("should heal from archived .eml.gz");

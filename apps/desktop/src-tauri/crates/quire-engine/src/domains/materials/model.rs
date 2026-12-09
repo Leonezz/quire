@@ -143,6 +143,8 @@ pub struct ExtractionInfo {
     pub updated_at: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_previous: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub provisional: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -454,7 +454,7 @@ impl MaterialStore {
                 .unwrap_or_default();
             let learned_values: Vec<serde_json::Value> =
                 learned_rows.iter().map(|r| r.recipe.clone()).collect();
-            let normalized = self
+            let mut normalized = self
                 .normalizer
                 .normalize_html_with_recipes(
                     bytes,
@@ -468,10 +468,13 @@ impl MaterialStore {
                 .await
                 .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
 
-            if let Some(ref ext) = normalized.extraction {
+            if let Some(ref mut ext) = normalized.extraction {
                 if ext.origin == "learned_recipe" {
                     if let Some(ref hit_id) = ext.key {
                         let _ = recipe_store.record_hit(hit_id);
+                        if let Some(matched) = learned_rows.iter().find(|r| &r.id == hit_id) {
+                            ext.provisional = matched.is_provisional();
+                        }
                     }
                 } else if ext.origin == "generic_fallback" && !learned_rows.is_empty() {
                     let _ = recipe_store.record_miss_all("host", &host_key);

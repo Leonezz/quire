@@ -3,7 +3,7 @@ use super::parse::{find_web_version, parse_mail};
 use super::store::MailMessageStore;
 use crate::domains::feeds::model::{ItemContent, ItemRecord};
 use crate::domains::feeds::ItemStore;
-use crate::domains::materials::model::MaterialMeta;
+use crate::domains::materials::model::{ExtractionInfo, MaterialMeta};
 use crate::domains::materials::RecipeStore;
 use crate::error::EngineResult;
 use crate::normalizer::Normalizer;
@@ -55,7 +55,7 @@ pub async fn heal_email_item(
     item: &ItemRecord,
     items: &ItemStore,
     normalizer: &dyn Normalizer,
-) -> Option<(ItemContent, String, Option<MaterialMeta>)> {
+) -> Option<(ItemContent, String, Option<MaterialMeta>, Option<ExtractionInfo>)> {
     let raw = read_raw_eml_bytes_for_item(&item.id, items)?;
     let parsed = parse_mail(&raw);
     let initial_web = parsed.html.as_deref().and_then(find_web_version);
@@ -69,8 +69,18 @@ pub async fn heal_email_item(
             .unwrap_or_default();
     let learned_vals = (!learned_rows.is_empty())
         .then(|| learned_rows.iter().map(|r| r.recipe.clone()).collect());
-    let issue =
+    let mut issue =
         normalize_parsed_mail(normalizer, &parsed, &item.title, base_url, learned_vals).await;
+    if let Some(ref mut ext) = issue.extraction {
+        if ext.origin == "learned_recipe" {
+            if let Some(ref hit_id) = ext.key {
+                let _ = RecipeStore::record_hit_on(items.db(), hit_id);
+                if let Some(matched) = learned_rows.iter().find(|r| &r.id == hit_id) {
+                    ext.provisional = matched.is_provisional();
+                }
+            }
+        }
+    }
     let resolved_web = issue.web_url.or(initial_web);
     let final_link = resolved_web.clone().unwrap_or_else(|| item.link.clone());
 
@@ -90,5 +100,5 @@ pub async fn heal_email_item(
         &issue.content,
         Some(&meta),
     );
-    Some((issue.content, final_link, Some(meta)))
+    Some((issue.content, final_link, Some(meta), issue.extraction))
 }

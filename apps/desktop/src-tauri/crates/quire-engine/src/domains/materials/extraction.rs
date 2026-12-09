@@ -1,14 +1,124 @@
 use super::model::{ExtractionInfo, MaterialRecord};
+use super::recipe_store::RecipeStore;
 use super::store::MaterialStore;
 use super::stored::StoredRecord;
 use crate::error::{EngineError, EngineResult};
+use crate::infra::ids::valid_hex_16;
 use crate::infra::time::now_iso;
+use crate::normalizer::SiblingCaptureInput;
+use base64::Engine;
 use std::fs;
 use url::Url;
 
+const MAX_SIBLING_CAPTURE_BYTES: usize = 2 * 1024 * 1024;
+const DEFAULT_SIBLING_LIMIT: usize = 2;
+
+fn normalized_domain_of(raw_url: &str) -> Option<String> {
+    let parsed = Url::parse(raw_url).ok()?;
+    let host = RecipeStore::normalize_scope_key(parsed.host_str()?);
+    if host.is_empty() || host == "capture.local" || host == "mail.local" {
+        None
+    } else {
+        Some(host)
+    }
+}
+
+fn is_degraded_title(title: &str, source_url: &str) -> bool {
+    let cleaned = title.trim().to_ascii_lowercase();
+    let stripped = cleaned.strip_prefix("www.").unwrap_or(&cleaned);
+    if stripped.is_empty()
+        || stripped == "untitled"
+        || stripped == "(no subject)"
+        || stripped == "capture.local"
+    {
+        return true;
+    }
+    normalized_domain_of(source_url).is_some_and(|host| stripped == host)
+}
+
+fn scope_kind_for(stored: &StoredRecord) -> &'static str {
+    let is_mail = stored.final_url.starts_with("quire-mail://")
+        || (stored.origin == "feed"
+            && stored.extracted.as_ref().and_then(|e| e.kind.as_deref()) == Some("newsletter"));
+    if is_mail {
+        "email_sender"
+    } else {
+        "host"
+    }
+}
+
 impl MaterialStore {
+    /// Discovers up to `limit` sibling captures from the same normalized domain in the local library
+    /// so `mode="recipe"` rules are automatically cross-validated across multiple articles.
+    pub(super) fn find_sibling_captures(
+        &self,
+        exclude_id: &str,
+        final_url: &str,
+        limit: usize,
+    ) -> Vec<SiblingCaptureInput> {
+        let Some(target_domain) = normalized_domain_of(final_url) else {
+            return Vec::new();
+        };
+        let Ok(entries) = fs::read_dir(self.dir()) else {
+            return Vec::new();
+        };
+
+        let mut candidates: Vec<(String, StoredRecord)> = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.len() != 21 || !name.ends_with(".json") || !valid_hex_16(&name[..16]) {
+                continue;
+            }
+            let id = &name[..16];
+            if id == exclude_id || !self.html_path(id).is_file() {
+                continue;
+            }
+            let Ok(json_bytes) = fs::read(entry.path()) else {
+                continue;
+            };
+            let Ok(record) = serde_json::from_slice::<StoredRecord>(&json_bytes) else {
+                continue;
+            };
+            let same_domain = normalized_domain_of(&record.final_url).as_deref()
+                == Some(target_domain.as_str())
+                || normalized_domain_of(&record.url).as_deref() == Some(target_domain.as_str());
+            if same_domain {
+                candidates.push((record.fetched_at.clone(), record));
+            }
+        }
+
+        candidates.sort_by(|a, b| b.0.cmp(&a.0));
+
+        let mut out = Vec::new();
+        for (_, rec) in candidates {
+            if out.len() >= limit {
+                break;
+            }
+            let Ok(Some(bytes)) = self.capture_bytes(&rec.id) else {
+                continue;
+            };
+            if bytes.is_empty() || bytes.len() > MAX_SIBLING_CAPTURE_BYTES {
+                continue;
+            }
+            let media_type = rec
+                .capture
+                .as_ref()
+                .map(|c| c.media_type.clone())
+                .unwrap_or_else(|| "text/html".into());
+            out.push(SiblingCaptureInput {
+                id: rec.id,
+                url: rec.final_url,
+                title: (!rec.title.trim().is_empty()).then_some(rec.title),
+                media_type: Some(media_type),
+                bytes_base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+            });
+        }
+        out
+    }
+
     /// Inspects a material's stored raw HTML capture, returning its compact DOM skeleton,
-    /// `[B0..Bn]` candidate block index, `<head>` metadata, and hydration script summary.
+    /// `[B0..Bn]` candidate block index, `<head>` metadata, hydration script summary,
+    /// active learned recipe (if any), and available sibling sample count on the same domain.
     pub async fn inspect_material_capture(&self, id: &str) -> EngineResult<serde_json::Value> {
         let stored = self.require_stored(id)?;
         let bytes = self.capture_bytes(id)?.ok_or_else(|| {
@@ -21,11 +131,38 @@ impl MaterialStore {
             .normalizer
             .inspect_capture(&bytes, &stored.final_url)
             .await?;
+        let siblings = self.find_sibling_captures(id, &stored.final_url, DEFAULT_SIBLING_LIMIT);
+
         if let Some(obj) = inspected.as_object_mut() {
             obj.insert("id".into(), serde_json::json!(stored.id));
             obj.insert("currentTitle".into(), serde_json::json!(stored.title));
+            obj.insert("siblingSampleCount".into(), serde_json::json!(siblings.len()));
+            if !siblings.is_empty() {
+                let sib_meta: Vec<serde_json::Value> = siblings
+                    .iter()
+                    .map(|s| serde_json::json!({ "id": s.id, "url": s.url, "title": s.title }))
+                    .collect();
+                obj.insert("siblingSamples".into(), serde_json::Value::Array(sib_meta));
+            }
             if let Some(ref ext) = stored.extraction {
                 obj.insert("currentExtraction".into(), serde_json::to_value(ext)?);
+            }
+            if let Some(domain) = normalized_domain_of(&stored.final_url) {
+                let scope_kind = scope_kind_for(&stored);
+                if let Ok(active_recipes) = self.meta.recipes().list_for_scope(scope_kind, &domain)
+                {
+                    if let Some(first) = active_recipes.first() {
+                        obj.insert(
+                            "activeLearnedRecipe".into(),
+                            serde_json::json!({
+                                "id": first.id,
+                                "status": first.status,
+                                "sampleCount": first.sample_count,
+                                "recipe": first.recipe,
+                            }),
+                        );
+                    }
+                }
             }
             if !stored.problems.is_empty() {
                 obj.insert(
@@ -37,7 +174,8 @@ impl MaterialStore {
         Ok(inspected)
     }
 
-    /// Dry-runs an agent extraction spec against the stored raw HTML capture without mutating the library.
+    /// Dry-runs an agent extraction spec against the stored raw HTML capture (and up to 2 sibling captures
+    /// from the same domain when `mode="recipe"`) without mutating the library.
     pub async fn test_material_extraction(
         &self,
         id: &str,
@@ -55,13 +193,29 @@ impl MaterialStore {
             .as_ref()
             .map(|c| c.media_type.as_str())
             .unwrap_or("text/html");
+        let is_recipe = spec.get("mode").and_then(|m| m.as_str()) == Some("recipe");
+        let siblings = if is_recipe {
+            self.find_sibling_captures(id, &stored.final_url, DEFAULT_SIBLING_LIMIT)
+        } else {
+            Vec::new()
+        };
+        let fallback_title = (!stored.title.trim().is_empty()).then_some(stored.title.as_str());
+
         self.normalizer
-            .test_extraction_spec(&bytes, &stored.final_url, media_type, spec)
+            .test_extraction_spec(
+                &bytes,
+                &stored.final_url,
+                fallback_title,
+                media_type,
+                spec,
+                &siblings,
+            )
             .await
     }
 
     /// Commits a verified agent extraction spec in place on `id`, saving `<id>.prev.json` for one-click
-    /// revert and optionally persisting reusable `mode="recipe"` rules to `RecipeStore` for the host/sender.
+    /// revert and optionally persisting reusable `mode="recipe"` rules to `RecipeStore` (automatically
+    /// promoting `status` to `"verified"` when cross-validated against `>= 1` sibling capture).
     pub async fn commit_material_extraction(
         &self,
         id: &str,
@@ -81,10 +235,24 @@ impl MaterialStore {
             .map(|c| c.media_type.as_str())
             .unwrap_or("text/html")
             .to_string();
+        let is_recipe = spec.get("mode").and_then(|m| m.as_str()) == Some("recipe");
+        let siblings = if is_recipe {
+            self.find_sibling_captures(id, &stored.final_url, DEFAULT_SIBLING_LIMIT)
+        } else {
+            Vec::new()
+        };
+        let fallback_title = (!stored.title.trim().is_empty()).then_some(stored.title.as_str());
 
         let applied = self
             .normalizer
-            .apply_extraction_spec(&bytes, &stored.final_url, &media_type, spec)
+            .apply_extraction_spec(
+                &bytes,
+                &stored.final_url,
+                fallback_title,
+                &media_type,
+                spec,
+                &siblings,
+            )
             .await?;
         if !applied.ok {
             return Err(EngineError::validation(
@@ -101,29 +269,62 @@ impl MaterialStore {
             fs::write(&prev_path, serde_json::to_string(&stored)?)?;
         }
 
+        let (passed_siblings, failed_siblings) = applied
+            .report
+            .get("siblingReports")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                let passed = arr
+                    .iter()
+                    .filter(|item| item.get("ok").and_then(|o| o.as_bool()) == Some(true))
+                    .count();
+                (passed, arr.len().saturating_sub(passed))
+            })
+            .unwrap_or((0, 0));
+
+        let sample_count = if failed_siblings == 0 {
+            1 + passed_siblings as i64
+        } else {
+            1
+        };
+
+        let mut report = applied.report;
         let mut saved_rule_scope: Option<String> = None;
         let mut rule_id: Option<String> = None;
         if save_domain_rule && applied.reusable_for_domain {
             if let Some(recipe_val) = applied.recipe_to_save {
-                let parsed = Url::parse(&stored.final_url).ok();
-                let is_mail = stored.final_url.starts_with("quire-mail://")
-                    || (stored.origin == "feed"
-                        && stored.extracted.as_ref().and_then(|e| e.kind.as_deref())
-                            == Some("newsletter"));
-                if let Some(host) = parsed.as_ref().and_then(|u| u.host_str()) {
-                    let scope_kind = if is_mail { "email_sender" } else { "host" };
-                    if let Ok(rid) = self.meta.recipes().save_recipe(scope_kind, host, recipe_val) {
+                if let Some(host) = normalized_domain_of(&stored.final_url) {
+                    let scope_kind = scope_kind_for(&stored);
+                    if let Ok((rid, status)) = self.meta.recipes().save_recipe_with_samples(
+                        scope_kind,
+                        &host,
+                        recipe_val,
+                        sample_count,
+                    ) {
                         saved_rule_scope = Some(format!("{scope_kind}:{host}"));
                         rule_id = Some(rid);
+                        if let Some(rep_obj) = report.as_object_mut() {
+                            rep_obj.insert("savedRuleStatus".into(), serde_json::json!(status));
+                            rep_obj.insert(
+                                "savedRuleSampleCount".into(),
+                                serde_json::json!(sample_count),
+                            );
+                        }
                     }
                 }
             }
         }
 
         if let Some(title) = applied.title.filter(|t| !t.trim().is_empty()) {
-            stored.title = title;
-            if let Some(ref mut ext_meta) = stored.extracted {
-                ext_meta.title = Some(stored.title.clone());
+            // Never clobber a meaningful existing title (e.g. from MIME Subject or feed metadata)
+            // with a degraded bare-hostname fallback.
+            if !is_degraded_title(&title, &stored.final_url)
+                || is_degraded_title(&stored.title, &stored.final_url)
+            {
+                stored.title = title;
+                if let Some(ref mut ext_meta) = stored.extracted {
+                    ext_meta.title = Some(stored.title.clone());
+                }
             }
         }
         if let Some(byline) = applied.byline.filter(|b| !b.trim().is_empty()) {
@@ -152,11 +353,12 @@ impl MaterialStore {
             key: rule_id.or(saved_rule_scope.clone()),
             updated_at: Some(now_iso()),
             has_previous: true,
+            provisional: false,
         });
 
         let saved = self.save_stored(stored)?;
         let decorated = self.decorate(&saved)?;
-        Ok((decorated, saved_rule_scope, applied.report))
+        Ok((decorated, saved_rule_scope, report))
     }
 
     /// Restores a material's pre-agent extraction from `<id>.prev.json`.

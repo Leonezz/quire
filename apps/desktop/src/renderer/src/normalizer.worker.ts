@@ -14,6 +14,7 @@ import {
   type AgentExtractionSpec,
   type ExtractionProvenance,
   type SerializableExtractionRecipe,
+  type SiblingCaptureSample,
   type TranscriptChapter,
   type TranscriptCue,
   type TranscriptKeyframe,
@@ -68,6 +69,20 @@ function deriveExtractionProvenance(rules: readonly string[]): ExtractionProvena
     }
   }
   return { origin: "generic_fallback" };
+}
+
+function decodeSiblingSamples(raw: unknown): SiblingCaptureSample[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map((item) => ({
+      id: String(item.id ?? ""),
+      url: String(item.url ?? "https://capture.local/"),
+      ...(typeof item.title === "string" && item.title.trim() ? { title: item.title } : {}),
+      ...(typeof item.mediaType === "string" ? { mediaType: item.mediaType } : {}),
+      bytes: fromBase64(String(item.bytesBase64 ?? "")),
+    }))
+    .filter((item) => item.id.length > 0 && item.bytes.byteLength > 0);
 }
 
 async function runJob(op: string, payload: Record<string, unknown>): Promise<unknown> {
@@ -187,28 +202,38 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
   if (op === "testExtractionSpec") {
     const bytes = fromBase64(String(payload.bytesBase64 ?? ""));
     const url = String(payload.url ?? "https://capture.local/");
+    const fallbackTitle =
+      typeof payload.fallbackTitle === "string" ? payload.fallbackTitle : undefined;
     const mediaType = typeof payload.mediaType === "string" ? payload.mediaType : "text/html";
     const spec = payload.spec as AgentExtractionSpec;
+    const siblings = decodeSiblingSamples(payload.siblings);
     return testAgentExtractionSpec({
       bytes,
       url,
+      ...(fallbackTitle ? { fallbackTitle } : {}),
       mediaType,
       spec,
       budget: NORMALIZE_BUDGET,
+      ...(siblings.length ? { siblings } : {}),
     });
   }
 
   if (op === "applyExtractionSpec") {
     const bytes = fromBase64(String(payload.bytesBase64 ?? ""));
     const url = String(payload.url ?? "https://capture.local/");
+    const fallbackTitle =
+      typeof payload.fallbackTitle === "string" ? payload.fallbackTitle : undefined;
     const mediaType = typeof payload.mediaType === "string" ? payload.mediaType : "text/html";
     const spec = payload.spec as AgentExtractionSpec;
+    const siblings = decodeSiblingSamples(payload.siblings);
     const applied = applyAgentExtractionSpec({
       bytes,
       url,
+      ...(fallbackTitle ? { fallbackTitle } : {}),
       mediaType,
       spec,
       budget: NORMALIZE_BUDGET,
+      ...(siblings.length ? { siblings } : {}),
     });
     if (!applied.ok) {
       return {

@@ -10,13 +10,19 @@ export {
   isSpecificDomainRecipe,
   validateSerializableRecipeSelectors,
 } from "./recipe";
+export { isDegradedTitle } from "./report";
 export type {
   AgentExtractionApplyInput,
   AgentExtractionApplyOutcome,
   AgentExtractionApplySuccess,
   AgentExtractionCounts,
+  AgentExtractionDiagnostic,
+  AgentExtractionDiagnosticCode,
   AgentExtractionSpec,
   AgentExtractionTestReport,
+  AgentMediaOutlineEntry,
+  AgentMediaPosition,
+  AgentSiblingSampleReport,
   BlockSelectionSpec,
   CaptureBlockEntry,
   CaptureHeadSummary,
@@ -28,4 +34,5 @@ export type {
   GuardedMarkdownSpec,
   ScriptPayloadSpec,
   SerializableExtractionRecipe,
+  SiblingCaptureSample,
 } from "./types";

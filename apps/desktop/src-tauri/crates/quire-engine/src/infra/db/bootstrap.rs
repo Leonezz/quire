@@ -4,7 +4,7 @@ use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use sea_query::{Alias, ColumnDef, Index, IndexOrder, SqliteQueryBuilder, Table};
 
-pub const SCHEMA_VERSION: i32 = 7;
+pub const SCHEMA_VERSION: i32 = 8;
 
 pub(super) fn read_schema_version(conn: &mut SqliteConnection) -> EngineResult<i32> {
     let version = pragma_user_version::table
@@ -296,6 +296,18 @@ fn build_schema_statements() -> Vec<String> {
             .col(ColumnDef::new(Alias::new("scope_key")).text().not_null())
             .col(ColumnDef::new(Alias::new("recipe_json")).text().not_null())
             .col(
+                ColumnDef::new(Alias::new("status"))
+                    .text()
+                    .not_null()
+                    .default("provisional"),
+            )
+            .col(
+                ColumnDef::new(Alias::new("sample_count"))
+                    .big_integer()
+                    .not_null()
+                    .default(1),
+            )
+            .col(
                 ColumnDef::new(Alias::new("hit_count"))
                     .big_integer()
                     .not_null()
@@ -334,6 +346,28 @@ pub(super) fn ensure_schema(conn: &mut SqliteConnection) -> EngineResult<()> {
     }
     for ddl in build_schema_statements() {
         conn.batch_execute(&ddl)?;
+    }
+    if version == 7 {
+        let add_status = Table::alter()
+            .table(Alias::new("learned_extraction_recipes"))
+            .add_column(
+                ColumnDef::new(Alias::new("status"))
+                    .text()
+                    .not_null()
+                    .default("provisional"),
+            )
+            .to_string(SqliteQueryBuilder);
+        let add_sample_count = Table::alter()
+            .table(Alias::new("learned_extraction_recipes"))
+            .add_column(
+                ColumnDef::new(Alias::new("sample_count"))
+                    .big_integer()
+                    .not_null()
+                    .default(1),
+            )
+            .to_string(SqliteQueryBuilder);
+        let _ = conn.batch_execute(&add_status);
+        let _ = conn.batch_execute(&add_sample_count);
     }
     if version < SCHEMA_VERSION {
         conn.batch_execute(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;

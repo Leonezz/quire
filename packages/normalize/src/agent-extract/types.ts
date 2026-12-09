@@ -1,4 +1,8 @@
-import type { ArticleCaptureNormalizationBudget, ContentMaterialization, NormalizationProblem } from "../model";
+import type {
+  ArticleCaptureNormalizationBudget,
+  ContentMaterialization,
+  NormalizationProblem,
+} from "../model";
 import type { ReaderV2CalloutKind } from "../reader-document-v2-contract";
 
 export type ExtractionOrigin =
@@ -133,16 +137,73 @@ export interface AgentExtractionCounts {
   footnotes: number;
 }
 
+export type AgentMediaPosition =
+  | "before_first_heading"
+  | "in_body"
+  | "after_last_heading";
+
+export interface AgentMediaOutlineEntry {
+  index: number;
+  role: "figure" | "inline";
+  position: AgentMediaPosition;
+  url: string;
+  alt: string;
+  width?: number;
+  height?: number;
+  maxDisplayWidth?: number;
+  linkUrl?: string;
+  linkHost?: string;
+  externalLink: boolean;
+}
+
+export type AgentExtractionDiagnosticCode =
+  | "TITLE_DEGRADED_TO_HOSTNAME"
+  | "CODE_BLOCKS_DROPPED"
+  | "DATA_TABLES_DROPPED"
+  | "LEADING_UNCONSTRAINED_EXTERNAL_MEDIA"
+  | "SIBLING_SAMPLE_FAILED"
+  | "REPEATED_TEMPLATE_BOUNDARY";
+
+export interface AgentExtractionDiagnostic {
+  code: AgentExtractionDiagnosticCode;
+  severity: "warning" | "info";
+  message: string;
+}
+
+export interface SiblingCaptureSample {
+  id: string;
+  url: string;
+  title?: string;
+  mediaType?: string;
+  bytes: Uint8Array;
+}
+
+export interface AgentSiblingSampleReport {
+  id: string;
+  url: string;
+  ok: boolean;
+  error?: string;
+  title?: string;
+  words: number;
+  firstBlocks: string[];
+  lastBlocks: string[];
+}
+
 export interface AgentExtractionTestReport {
   ok: boolean;
   error?: string;
   origin?: ExtractionOrigin;
   reusableForDomain: boolean;
   title?: string;
+  headTitle?: string;
   byline?: string;
   publishedAt?: string;
   words: number;
   counts?: AgentExtractionCounts;
+  mediaOutline: AgentMediaOutlineEntry[];
+  diagnostics: AgentExtractionDiagnostic[];
+  siblingReports?: AgentSiblingSampleReport[];
+  repeatedBoundaryBlocks?: string[];
   firstBlocks: string[];
   lastBlocks: string[];
   notes: string[];
@@ -151,9 +212,11 @@ export interface AgentExtractionTestReport {
 export interface AgentExtractionApplyInput {
   bytes: Uint8Array;
   url: string;
+  fallbackTitle?: string;
   mediaType?: string;
   spec: AgentExtractionSpec;
   budget: ArticleCaptureNormalizationBudget;
+  siblings?: readonly SiblingCaptureSample[];
 }
 
 export interface AgentExtractionApplySuccess {
