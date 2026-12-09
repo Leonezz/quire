@@ -1,6 +1,6 @@
 [package]
 name = "quire-desktop"
-version = "0.2.0-alpha.10"
+version = "0.2.0-alpha.11"
 description = "Quire — a quiet place to read everything you subscribe to"
 authors = ["Leonezz"]
 edition = "2021"
