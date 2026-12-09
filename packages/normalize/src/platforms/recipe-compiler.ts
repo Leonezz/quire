@@ -41,7 +41,10 @@ export function firstDatetime(
     for (const el of Array.from(root.querySelectorAll(selector))) {
       const attr = squeeze(el.getAttribute("datetime") ?? el.getAttribute("content"));
       if (attr) return attr;
-      const text = squeeze(el.textContent);
+      const text = squeeze(el.textContent).replace(
+        /^(?:written|published|posted|updated)\s+(?:on\s+)?/iu,
+        "",
+      );
       if (text) return text;
     }
   }

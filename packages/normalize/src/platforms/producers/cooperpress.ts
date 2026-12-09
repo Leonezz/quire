@@ -16,6 +16,24 @@ const COOPERPRESS_DOMAINS = [
   "serverless.email",
 ] as const;
 
+const COOPERPRESS_PUBLICATION_BY_DOMAIN: Readonly<Record<string, string>> = {
+  "javascriptweekly.com": "JavaScript Weekly",
+  "react.statuscode.com": "React Status",
+  "nodeweekly.com": "Node Weekly",
+  "postgresweekly.com": "Postgres Weekly",
+  "golangweekly.com": "Golang Weekly",
+  "rubyweekly.com": "Ruby Weekly",
+  "frontendfoc.us": "Frontend Focus",
+  "dbweekly.com": "DB Weekly",
+  "mobiledevweekly.com": "Mobile Dev Weekly",
+  "serverless.email": "Serverless Status",
+};
+
+export function cooperpressPublicationOf(hostname: string): string | undefined {
+  const lower = hostname.trim().toLowerCase().replace(/^www\./u, "");
+  return COOPERPRESS_PUBLICATION_BY_DOMAIN[lower];
+}
+
 export function isCooperpressHost(hostnameOrUrl: string | undefined): boolean {
   if (!hostnameOrUrl) return false;
   let host = hostnameOrUrl.trim().toLowerCase();

@@ -29,7 +29,7 @@ export interface PruneOptions {
 const TOC_HEADING = /^(table of )?contents?$|^(目录|目次)$|^in this (article|post)$|^on this page$/iu;
 // "Further reading" and "Discussion and Review" head papers, references and reviews the author wrote (hf-rlhf, karpathy-rnn, distill).
 const TRAILING_CHROME_HEADING =
-  /^(related( (posts?|articles?|content|reading|stories))?:?|share( this)?( (post|article))?:?|newsletter|subscribe( to .*)?|comments?|comment on this (article|post)|leave a (comment|reply)|(read|you might) (next|also like)|you may also like|more (from|like this|by) .*|more (from|like this)|recommended.*|sponsored.*|tags?|footer|about the author|written by.*|explore more.*|also in .*|next (article|post|up)|year in review|all (articles|content|posts)|discuss|discuss (on|this)\b.*|read my book|my book|buy (my|the) book|support (me|this|my work).*|sponsors?)$/iu;
+  /^(related( (posts?|articles?|content|reading|stories))?:?|share( this| on)?( (post|article))?:?|newsletter|subscribe( to .*)?|comments?|comment on this (article|post)|leave a (comment|reply)|(read|you might) (next|also like)|read more:?|more posts?:?|you may also like|more (from|like this|by) .*|more (from|like this)|recommended.*|sponsored.*|tags?|footer|about the author|written by.*|explore more.*|also in .*|next (article|post|up)|year in review|all (articles|content|posts)|discuss|discuss (on|this)\b.*|read my book|my book|buy (my|the) book|support (me|this|my work).*|sponsors?)$/iu;
 const COMMENTS_HEADING = /^(comments?|comment on this (article|post)|leave a (comment|reply))$/iu;
 /** A chrome-worded section longer than this in prose is the author's writing (comment threads excepted). */
 const MAX_TRAILING_CHROME_PROSE = 800;

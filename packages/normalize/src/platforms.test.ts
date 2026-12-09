@@ -376,4 +376,95 @@ describe("Platform-first Email Newsletter extractors", () => {
     expect(gfm).not.toContain("Read on the Web");
     expect(gfm).not.toContain("Webhooks as a Service");
   });
+
+  it("extracts VitePress, Docusaurus, Starlight, and MediaWiki pages with semantic callouts, Shiki code languages, and display MathML", () => {
+    const vitepressHtml = `<!doctype html><html><head><meta name="generator" content="VitePress v2.0"></head><body>
+      <aside class="VPSidebar">Sidebar nav</aside>
+      <div id="VPContent"><main class="main"><div class="vp-doc"><div>
+        <h1 id="guide">Markdown Extensions <a class="header-anchor" href="#guide">#</a></h1>
+        <p>${"VitePress compiles Markdown files into Vue components with Shiki syntax highlighting and custom containers. ".repeat(3)}</p>
+        <div class="tip custom-block"><p class="custom-block-title">Custom Tip</p><p>Always pin your Node version in CI.</p></div>
+        <div class="language-ts"><button class="copy">Copy</button><span class="lang">ts</span><pre><code>const x: number = 42;</code></pre></div>
+      </div></div></main></div>
+    </body></html>`;
+    const vp = normalizeArticleCapture(captureHtml(vitepressHtml, "https://vitepress.dev/guide/markdown"));
+    expect(vp.ok).toBe(true);
+    if (vp.ok) {
+      expect(vp.article.materialization.provenance.rulesApplied).toContain("article.site-adapter.vitepress@1");
+      const gfm = vp.article.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+      expect(gfm).toContain("> [!TIP]");
+      expect(gfm).toContain("Custom Tip");
+      expect(gfm).toContain("```ts\nconst x: number = 42;\n```");
+      expect(gfm).not.toContain("Sidebar nav");
+    }
+
+    const wikiHtml = `<!doctype html><html><head><meta name="generator" content="MediaWiki 1.48"></head><body>
+      <h1 id="firstHeading">Attention (machine learning)</h1>
+      <div id="mw-content-text"><div class="mw-parser-output">
+        <table class="infobox"><tr><td>Infobox chrome</td></tr></table>
+        <p>${"In machine learning, attention is a mechanism that computes soft weights over input tokens. ".repeat(3)}</p>
+        <p>Scaled dot-product formula: <span class="mwe-math-element"><math display="block"><mi>A</mi><mo>=</mo><mi>Q</mi><msup><mi>K</mi><mi>T</mi></msup></math></span> where Q and K are matrices.</p>
+        <h2>Variants <span class="mw-editsection">[<a href="/w/edit">edit</a>]</span></h2>
+        <p>Multi-head attention projects queries and keys across parallel subspaces.</p>
+      </div></div>
+    </body></html>`;
+    const wiki = normalizeArticleCapture(
+      captureHtml(wikiHtml, "https://en.wikipedia.org/wiki/Attention_(machine_learning)"),
+    );
+    expect(wiki.ok).toBe(true);
+    if (wiki.ok) {
+      expect(wiki.article.title).toBe("Attention (machine learning)");
+      expect(wiki.article.materialization.provenance.rulesApplied).toContain(
+        "article.site-adapter.mediawiki@1",
+      );
+      const gfm = wiki.article.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+      expect(gfm).not.toContain("Infobox chrome");
+      expect(gfm).not.toContain("[edit]");
+      expect(gfm).toContain("Multi-head attention projects queries");
+    }
+  });
+
+  it("extracts Stripe engineering blog code editors (aria-hidden CodeEditor.finalCode) and Buttondown emails", () => {
+    const stripeHtml = `<!doctype html><html><body>
+      <article class="BlogPost">
+        <h1 class="BlogPost__title">Designing robust APIs with idempotency</h1>
+        <div class="BlogPost__authorList"><span class="BlogPost__authorName">Brandur Leach</span></div>
+        <time class="BlogPostDate" datetime="2017-02-22T00:00-08:00">February 22, 2017</time>
+        <section class="BlogPost__body">
+          <p>${"Network failures leave clients uncertain whether a mutation executed on the remote server. ".repeat(3)}</p>
+          <div class="BlogBodyCodeSnippet">
+            <div class="CodeEditor" aria-hidden="true" data-js-language-mode="bash">
+              <div data-js-target="CodeEditor.finalCode" style="display:none">curl https://api.stripe.com/v1/charges -H "Idempotency-Key: k1"</div>
+              <code class="CodeEditor__scrollContainer"><pre class="CodeSyntax">~ curl ...</pre></code>
+            </div>
+          </div>
+        </section>
+      </article>
+    </body></html>`;
+    const stripe = normalizeArticleCapture(captureHtml(stripeHtml, "https://stripe.com/blog/idempotency"));
+    expect(stripe.ok).toBe(true);
+    if (stripe.ok) {
+      expect(stripe.article.byline).toBe("Brandur Leach");
+      expect(stripe.article.materialization.provenance.rulesApplied).toContain(
+        "article.site-adapter.stripe-blog@1",
+      );
+      const gfm = stripe.article.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+      expect(gfm).toContain('```bash\ncurl https://api.stripe.com/v1/charges -H "Idempotency-Key: k1"\n```');
+    }
+
+    const bdRes = normalizeEmail({
+      html: `<html><body>
+        <p><a href="https://buttondown.com/cassidoo/archive/issue-390/">View in browser</a></p>
+        <div class="email-body"><p>Welcome to this week's rendezvous with web engineering and developer tools.</p></div>
+        <div class="buttondown-footer"><p>Powered by <a href="https://buttondown.com/refer/cassidoo">Buttondown</a></p></div>
+      </body></html>`,
+      title: "Rendezvous with Cassidoo #390",
+      budget: EMAIL_BUDGET,
+    });
+    expect(bdRes.webUrl).toBe("https://buttondown.com/cassidoo/archive/issue-390/");
+    expect(bdRes.rulesApplied).toContain("email.platform.buttondown@1");
+    const bdGfm = bdRes.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(bdGfm).toContain("rendezvous with web engineering");
+    expect(bdGfm).not.toContain("Powered by");
+  });
 });

@@ -128,14 +128,28 @@ export const wordpressAdapter = compileDeclarativeRecipe({
     if (!isWp) return false;
     return (
       document.querySelector(
-        "article.type-post .entry-content, article[id^='post-']:not(.in-article-card) .entry-content, .single-post .entry-content, article[id^='post-']:not(.in-article-card):not(.comment-body) .article-content, article#post-main .post__content",
+        [
+          "article.type-post .entry-content",
+          "article.type-post .content-inner",
+          "article.type-post .post-content",
+          "article[id^='post-']:not(.in-article-card):not(.comment-body) .entry-content",
+          "article[id^='post-']:not(.in-article-card):not(.comment-body) .article-content",
+          ".single-post .post__content__section .post__content",
+          ".single-post section.post__content",
+          ".single-post .entry-content",
+          "article#post-main .post__content",
+        ].join(", "),
       ) !== null
     );
   },
   rootSelectors: [
     "article.type-post .entry-content",
+    "article.type-post .content-inner",
+    "article.type-post .post-content",
     "article[id^='post-']:not(.in-article-card):not(.comment-body) .entry-content",
     "article[id^='post-']:not(.in-article-card):not(.comment-body) .article-content",
+    ".single-post .post__content__section .post__content",
+    ".single-post section.post__content",
     ".single-post .entry-content",
     "div.entry-content",
   ],
@@ -144,15 +158,29 @@ export const wordpressAdapter = compileDeclarativeRecipe({
   metadataSelectors: {
     title: [
       "article.type-post .entry-title",
+      "h1.post__title__title",
       "article[id^='post-']:not(.in-article-card) h1",
       "h1.entry-title",
-      "h1",
+      "main#start-of-content h1",
     ],
-    byline: [".author.vcard a", "a[rel='author']", ".byline .author"],
-    publishedAt: ["time.entry-date[datetime]", "article.type-post time[datetime]"],
+    byline: [
+      ".author.vcard a",
+      "span.meta-author a",
+      "a[rel='author']",
+      "a.author",
+      ".byline .author",
+      "meta[name='author']",
+    ],
+    publishedAt: [
+      "meta[property='article:published_time']",
+      "time.entry-date[datetime]",
+      "article.type-post time[datetime]",
+      "main time[datetime]",
+      "span.meta-date.published",
+    ],
   },
   leadSelectors: {
-    subtitle: [".entry-subtitle", ".post-subtitle", ".standfirst"],
+    subtitle: [".entry-subtitle", ".post-subtitle", ".standfirst", ".post__title__excerpt"],
     heroFigure: [
       "article.type-post > .post-thumbnail img",
       "article.type-post > figure.post-thumbnail",
@@ -175,40 +203,138 @@ export const wordpressAdapter = compileDeclarativeRecipe({
     ".wp-block-post-comments",
     ".essb_links",
     ".heateor_sss_sharing_container",
+    ".nectar-social",
+    ".post-tags",
     "a[href*='twitter.com/share']",
     "a[href*='twitter.com/intent/tweet']",
   ],
 });
 
+/**
+ * Movable Type blogs (`ruanyifeng.com/blog`, classic `#alpha .entry-asset` archives):
+ * isolates `.entry-asset article.hentry` / `#main-content` while excluding `#related_entries` and `#comments`.
+ */
+export const movableTypeAdapter: ArticlePlatformExtractor = {
+  key: "movable-type",
+  version: "1",
+  apply({ document, source }) {
+    const gen = metaValue(document, "meta[name='generator']") ?? "";
+    const bodyClass = document.body?.getAttribute("class") ?? "";
+    const isMt =
+      /movable\s*type/iu.test(gen) ||
+      /\bmt-entry-archive\b/iu.test(bodyClass) ||
+      document.querySelector("#alpha .entry-asset article.hentry") !== null;
+    if (!isMt) return undefined;
+
+    const rawAuthor = squeeze(
+      document.querySelector(".entry-asset .asset-header .vcard.author, .asset-meta .vcard.author")
+        ?.textContent,
+    );
+    const byline = rawAuthor.replace(/^(?:作者|author)\s*[:：]\s*/iu, "").trim() || undefined;
+    const rawDate =
+      squeeze(
+        document
+          .querySelector(".entry-asset abbr.published, .asset-meta abbr.published")
+          ?.getAttribute("title"),
+      ) ||
+      squeeze(
+        document.querySelector(".entry-asset abbr.published, .asset-meta .published")?.textContent,
+      )
+        .replace(/^(?:日期|date)\s*[:：]\s*/iu, "")
+        .trim() ||
+      undefined;
+
+    const recipe = compileDeclarativeRecipe({
+      key: "movable-type",
+      version: "1",
+      match: () => true,
+      rootSelectors: [
+        ".entry-asset #main-content",
+        ".entry-asset article.hentry",
+        ".entry-asset .asset-content",
+        ".entry-asset .asset-body",
+      ],
+      excludeRootSelector: "#comments, #related_entries, .comments",
+      metadataSelectors: {
+        title: ["h1#page-title", ".entry-asset .asset-name"],
+      },
+      removeSelectors: [".asset-footer", ".asset-meta", "#related_entries", "#comments"],
+      skipTailPrune: true,
+    });
+    const applied = recipe.apply({ document, source });
+    if (!applied) return undefined;
+    return {
+      ...applied,
+      ...(byline ? { byline } : {}),
+      ...(rawDate ? { publishedAt: rawDate } : {}),
+    };
+  },
+};
+
+const SSG_BODY_SELECTORS = [
+  "article.post-single .post-content", // Hugo PaperMod (lilianweng, etc.)
+  "article.entry .entry-content", // Hugo Minimo (hillelwayne)
+  "article .post-content",
+  "article.post-content",
+  "article .article-content",
+  "article .e-content",
+  ".post > .post-content",
+  "article.hentry .entry-content",
+  "article.hentry > main", // jvns.ca
+  "article.post .entry", // Jekyll Now (jalammar, *.github.io)
+  "article .entry-content", // Pelican / Octopress / Hexo (eli.thegreenplace.net)
+  "div.note.single .notebody", // eugeneyan.com
+  "article #markdownBody.markdownBody", // Hakyll (gwern.net)
+  "#markdownBody.markdownBody",
+  ".page-html .markup-container.page-markup", // Zola / custom (fasterthanli.me)
+  "div.content.posts article", // Hugo Coder (mtlynch.io)
+  "main > content", // Hugo custom <content> (vickiboykis.com)
+  "main > article.single", // nullprogram.com
+  "div.site > div.post", // brendangregg.com
+  "div#wrap > div#content .col-md-8", // Hakyll Bootstrap (colah.github.io)
+] as const;
+
 export const hugoJekyllAdapter = compileDeclarativeRecipe({
   key: "ssg-blog",
   version: "1",
-  match: ({ document }) => {
+  match: ({ document, source }) => {
     const gen = metaValue(document, "meta[name='generator']") ?? "";
-    const hasSsgFingerprint =
-      /\b(?:hugo|jekyll|hexo|zola|eleventy)\b/iu.test(gen) ||
+    const host = source.hostname.toLowerCase();
+    const hasExplicitSsgTemplate = document.querySelector(SSG_BODY_SELECTORS.join(", ")) !== null;
+    if (hasExplicitSsgTemplate) return true;
+    const isSsgHostOrGen =
+      /\b(?:hugo|jekyll|hexo|zola|eleventy|hakyll|pelican)\b/iu.test(gen) ||
+      host.endsWith(".github.io") ||
       document.querySelector("div.highlighter-rouge, table.lntable, div.chroma") !== null;
-    if (!hasSsgFingerprint) return false;
-    return (
-      document.querySelector(
-        "article .post-content, article.post-content, article .article-content, article .e-content, .post > .post-content, article.hentry .entry-content, article.post .entry",
-      ) !== null
-    );
+    return isSsgHostOrGen && document.querySelector("main > article") !== null;
   },
-  rootSelectors: [
-    "article .post-content",
-    "article.post-content",
-    "article .article-content",
-    "article .e-content",
-    ".post > .post-content",
-    "article.hentry .entry-content",
-    "article.post .entry",
-  ],
-  excludeRootSelector: "aside, footer, nav, #comments, .related",
+  rootSelectors: [...SSG_BODY_SELECTORS, "main > article"],
+  excludeRootSelector: "aside, footer, nav, #comments, .comments, .related",
   metadataSelectors: {
-    title: ["h1.post-title", "h1.entry-title", "article h1", "h1"],
-    byline: [".post-author", ".author-name", "span[itemprop='author']", "a[rel='author']"],
-    publishedAt: ["time[datetime]", ".post-date", ".post-meta time"],
+    title: [
+      "h1.post-title",
+      "h1.entry-title",
+      "h1.page-title",
+      "div.note.single h1.title",
+      "article.entry h1.title",
+      "div.content.posts h1.title",
+    ],
+    byline: [
+      "meta[name='author']",
+      ".post-author",
+      ".author-name",
+      "span[itemprop='author']",
+      "a[rel='author']",
+    ],
+    publishedAt: [
+      "meta[property='article:published_time']",
+      "time[datetime]",
+      "time.date",
+      "time.meta",
+      ".post-date",
+      ".post-meta time",
+      "article.post .date",
+    ],
   },
   leadSelectors: {
     heroFigure: ["article .post-cover img", "article > figure.cover-image"],
@@ -217,13 +343,38 @@ export const hugoJekyllAdapter = compileDeclarativeRecipe({
     ".post-nav",
     ".paginav",
     ".pagination",
+    "#more-posts",
     "#comments",
+    "#comments_button",
     ".utterances",
     ".giscus",
     "#disqus_thread",
     ".share-buttons",
+    ".share",
+    ".sharing",
     ".post-tags",
     ".related-posts",
+    "#table-of-contents",
+    ".toc",
+    "noscript",
   ],
-  skipTailPrune: true,
+  transform(root, doc) {
+    // Pelican / Docutils reStructuredText inline code literals (`<tt class="docutils literal">`).
+    for (const tt of Array.from(root.querySelectorAll("tt"))) {
+      const code = doc.createElement("code");
+      code.textContent = tt.textContent ?? "";
+      tt.replaceWith(code);
+    }
+    const dateDiv = root.querySelector(":scope > .date, .date");
+    if (dateDiv) {
+      const cleaned = squeeze(dateDiv.textContent).replace(/^written\s+on\s+/iu, "");
+      if (/^[A-Z][a-z]+\s+\d{1,2},\s+\d{4}$/u.test(cleaned)) {
+        const time = doc.createElement("time");
+        time.setAttribute("datetime", cleaned);
+        time.textContent = cleaned;
+        dateDiv.replaceWith(time);
+      }
+    }
+  },
+  skipTailPrune: false,
 });

@@ -542,6 +542,13 @@ function flowFromParagraphPhrasing(
 
   for (let index = 0; index < children.length; ) {
     const node = children[index];
+    if (node.type === "math" && node.display) {
+      foundDisplayMath = true;
+      flush();
+      result.push(node);
+      index += 1;
+      continue;
+    }
     if (node.type !== "text" && node.type !== "break") {
       pending.push(node);
       index += 1;
@@ -976,18 +983,32 @@ function phrasingFromChild(
   );
 }
 
+function forceInlinePhrasing(nodes: ReaderV2PhrasingNode[]): ReaderV2PhrasingNode[] {
+  return nodes.map((node) => {
+    if (node.type === "math" && node.display) {
+      return { ...node, display: false };
+    }
+    if ("children" in node && Array.isArray(node.children)) {
+      return { ...node, children: forceInlinePhrasing(node.children) } as ReaderV2PhrasingNode;
+    }
+    return node;
+  });
+}
+
 function phrasingFromChildren(
   children: RootContent[],
   parentPath: string,
   context: Context,
   insideLink = false,
+  allowTopLevelDisplayMath = false,
 ) {
-  return compactPhrasing(
+  const compact = compactPhrasing(
     children.flatMap((child, index) =>
       phrasingFromChild(child, index, parentPath, context, insideLink),
     ),
     false,
   );
+  return allowTopLevelDisplayMath ? compact : forceInlinePhrasing(compact);
 }
 
 /** KaTeX and Pandoc mark display math with a class: <span class="katex-display">, <span class="math display">. */
@@ -998,7 +1019,7 @@ function isDisplayMathElement(element: Element) {
 /** Pandoc writes display math as <p><span class="math display">TeX</span></p>: the formula is a block, and the paragraph splits around it. */
 function flowFromParagraph(element: Element, path: string, context: Context): ReaderV2FlowNode[] {
   if (!element.children.some((child) => isElement(child) && isDisplayMathElement(child)))
-    return flowFromParagraphPhrasing(phrasingFromChildren(element.children, path, context), context);
+    return flowFromParagraphPhrasing(phrasingFromChildren(element.children, path, context, false, true), context);
   const result: ReaderV2FlowNode[] = [];
   let pending: ReaderV2PhrasingNode[] = [];
   const flush = () => {
