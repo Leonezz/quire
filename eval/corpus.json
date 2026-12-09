@@ -534,5 +534,117 @@
       "images",
       "feedback"
     ]
+  },
+  {
+    "slug": "jsweekly-728",
+    "url": "https://javascriptweekly.com/issues/728",
+    "framework": "cooperpress",
+    "tags": [
+      "lists"
+    ]
+  },
+  {
+    "slug": "twir-578",
+    "url": "https://this-week-in-rust.org/blog/2024/12/18/this-week-in-rust-578/",
+    "framework": "zola",
+    "tags": [
+      "lists"
+    ]
+  },
+  {
+    "slug": "rustbook-ownership",
+    "url": "https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html",
+    "framework": "mdbook",
+    "tags": [
+      "code"
+    ]
+  },
+  {
+    "slug": "pythondocs-sorting",
+    "url": "https://docs.python.org/3/howto/sorting.html",
+    "framework": "sphinx",
+    "tags": [
+      "code"
+    ]
+  },
+  {
+    "slug": "docusaurus-admonitions",
+    "url": "https://docusaurus.io/docs/markdown-features/admonitions",
+    "framework": "docusaurus",
+    "tags": [
+      "code"
+    ]
+  },
+  {
+    "slug": "vitepress-markdown",
+    "url": "https://vitepress.dev/guide/markdown",
+    "framework": "vitepress",
+    "tags": [
+      "code"
+    ]
+  },
+  {
+    "slug": "starlight-authoring",
+    "url": "https://starlight.astro.build/guides/authoring-content/",
+    "framework": "starlight",
+    "tags": [
+      "code"
+    ]
+  },
+  {
+    "slug": "mdn-event-loop",
+    "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Event_loop",
+    "framework": "mdn",
+    "tags": [
+      "code"
+    ]
+  },
+  {
+    "slug": "wikipedia-attention",
+    "url": "https://en.wikipedia.org/wiki/Attention_(machine_learning)",
+    "framework": "mediawiki",
+    "tags": [
+      "math",
+      "images"
+    ]
+  },
+  {
+    "slug": "tailscale-nat",
+    "url": "https://tailscale.com/blog/how-nat-traversal-works",
+    "framework": "hugo",
+    "tags": [
+      "images"
+    ]
+  },
+  {
+    "slug": "flyio-docker",
+    "url": "https://fly.io/blog/docker-without-docker/",
+    "framework": "custom",
+    "tags": [
+      "code",
+      "images"
+    ]
+  },
+  {
+    "slug": "stripe-idempotency",
+    "url": "https://stripe.com/blog/idempotency",
+    "framework": "custom",
+    "tags": [
+      "code"
+    ]
+  },
+  {
+    "slug": "martinfowler-techdebt",
+    "url": "https://martinfowler.com/bliki/TechnicalDebt.html",
+    "framework": "custom",
+    "tags": []
+  },
+  {
+    "slug": "eli-raft",
+    "url": "https://eli.thegreenplace.net/2020/implementing-raft-part-0-introduction/",
+    "framework": "pelican",
+    "tags": [
+      "images"
+    ]
   }
 ]

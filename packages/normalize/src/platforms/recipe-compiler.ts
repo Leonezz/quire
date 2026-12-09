@@ -1,7 +1,13 @@
 import { parseHTML } from "linkedom";
 
 import { preextractArticleDocument } from "../article-preextract";
-import type { ArticlePlatformExtractor, DeclarativePlatformRecipe } from "./types";
+import { unwrapLayoutTables } from "../layout-tables";
+import type { ReaderV2CalloutKind } from "../reader-document-v2-contract";
+import type {
+  ArticlePlatformApplication,
+  ArticlePlatformExtractor,
+  DeclarativePlatformRecipe,
+} from "./types";
 
 export function squeeze(value: string | null | undefined): string {
   return (value ?? "").replace(/\s+/gu, " ").trim();
@@ -12,6 +18,71 @@ export function metaValue(document: Document, selector: string): string | undefi
   return val || undefined;
 }
 
+export function hostIs(source: URL, domain: string): boolean {
+  const h = source.hostname.toLowerCase();
+  return h === domain || h.endsWith(`.${domain}`);
+}
+
+export function withDefaultByline(
+  extractor: ArticlePlatformExtractor,
+  defaultByline: string,
+): ArticlePlatformExtractor {
+  return {
+    key: extractor.key,
+    version: extractor.version,
+    apply(ctx): ArticlePlatformApplication | undefined {
+      const applied = extractor.apply(ctx);
+      if (!applied) return undefined;
+      return applied.byline ? applied : { ...applied, byline: defaultByline };
+    },
+  };
+}
+
+export function mapCalloutClassToKind(rawClass: string): ReaderV2CalloutKind {
+  const cls = rawClass.toLowerCase();
+  if (/\b(?:danger|error|caution|critical|deprecated|failure|bug)\b/u.test(cls)) {
+    return "caution";
+  }
+  if (/\b(?:warn|warning|attention)\b/u.test(cls)) {
+    return "warning";
+  }
+  if (/\b(?:important|key-point)\b/u.test(cls)) {
+    return "important";
+  }
+  if (/\b(?:tip|hint|success|check|done)\b/u.test(cls)) {
+    return "tip";
+  }
+  return "note";
+}
+
+export function replaceWithCalloutBlockquote(
+  doc: Document,
+  el: Element,
+  kind: ReaderV2CalloutKind,
+  titleEl: Element | null,
+  bodyContainer?: Element | null,
+): void {
+  const rawTitle = squeeze(titleEl?.textContent);
+  titleEl?.remove();
+  const bq = doc.createElement("blockquote");
+  bq.setAttribute("data-callout", kind);
+  if (
+    rawTitle &&
+    !/^(?:note|info|tip|hint|important|warning|caution|danger)$/iu.test(rawTitle)
+  ) {
+    const p = doc.createElement("p");
+    const strong = doc.createElement("strong");
+    strong.textContent = rawTitle;
+    p.appendChild(strong);
+    bq.appendChild(p);
+  }
+  const source = bodyContainer ?? el;
+  while (source.firstChild) {
+    bq.appendChild(source.firstChild);
+  }
+  el.replaceWith(bq);
+}
+
 export function firstText(
   root: ParentNode,
   selectors: readonly string[] | undefined,
@@ -20,7 +91,11 @@ export function firstText(
   if (!selectors) return undefined;
   for (const selector of selectors) {
     for (const el of Array.from(root.querySelectorAll(selector))) {
-      const text = squeeze(el.textContent);
+      const raw =
+        el.tagName.toUpperCase() === "META"
+          ? el.getAttribute("content")
+          : el.textContent;
+      const text = squeeze(raw);
       if (text) return text.slice(0, maxLen);
     }
   }
@@ -36,7 +111,10 @@ export function firstDatetime(
     for (const el of Array.from(root.querySelectorAll(selector))) {
       const attr = squeeze(el.getAttribute("datetime") ?? el.getAttribute("content"));
       if (attr) return attr;
-      const text = squeeze(el.textContent);
+      const text = squeeze(el.textContent).replace(
+        /^(?:written|published|posted|updated)\s+(?:on\s+)?/iu,
+        "",
+      );
       if (text) return text;
     }
   }
@@ -148,9 +226,15 @@ export function compileDeclarativeRecipe(
       const sandboxDoc = parseHTML(`<!doctype html><html><body></body></html>`).document;
       const wrapper = sandboxDoc.createElement("article");
       wrapper.setAttribute("data-platform-adapter", recipe.key);
-      wrapper.innerHTML = matchedRoot.innerHTML;
+      wrapper.innerHTML =
+        matchedRoot.tagName.toUpperCase() === "TABLE"
+          ? matchedRoot.outerHTML
+          : matchedRoot.innerHTML;
       sandboxDoc.body.appendChild(wrapper);
       const preextractionRules = preextractArticleDocument(sandboxDoc, context.source.toString());
+      if (unwrapLayoutTables(sandboxDoc, wrapper, "web-safe") > 0) {
+        preextractionRules.push("article.preextract.layout-tables@1");
+      }
 
       const content = wrapper.outerHTML.trim();
       if (!content || squeeze(wrapper.textContent).length < minChars) return undefined;

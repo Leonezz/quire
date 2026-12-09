@@ -14,7 +14,7 @@ use crate::infra::db::Db;
 use crate::normalizer::{
     AppliedAgentExtraction, BuiltTextView, CompiledReact, ExtractMetaInput, ExtractedPageMeta,
     NormalizeTranscriptInput, NormalizedHtml, NormalizedMarkdown, NormalizedTranscriptResult,
-    Normalizer, ParsedFeedResult, PdfInspection,
+    Normalizer, ParsedFeedResult, PdfInspection, SiblingCaptureInput,
 };
 use crate::ports::{BoxFuture, NoopEvents};
 use std::collections::HashSet;
@@ -95,6 +95,7 @@ impl Normalizer for MockExtractionNormalizer {
                     key,
                     updated_at: None,
                     has_previous: false,
+                    provisional: false,
                 }),
                 canonical_url: None,
             })
@@ -122,10 +123,25 @@ impl Normalizer for MockExtractionNormalizer {
         &'a self,
         _bytes: &'a [u8],
         _url: &'a str,
+        _fallback_title: Option<&'a str>,
         _media_type: &'a str,
         spec: &'a serde_json::Value,
+        siblings: &'a [SiblingCaptureInput],
     ) -> BoxFuture<'a, EngineResult<serde_json::Value>> {
         let roots = spec.get("rootSelectors").cloned().unwrap_or_default();
+        let sib_reports: Vec<serde_json::Value> = siblings
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "id": s.id,
+                    "url": s.url,
+                    "ok": true,
+                    "words": 400,
+                    "firstBlocks": ["Sibling opening"],
+                    "lastBlocks": ["Sibling closing"],
+                })
+            })
+            .collect();
         Box::pin(async move {
             Ok(serde_json::json!({
                 "ok": true,
@@ -133,6 +149,9 @@ impl Normalizer for MockExtractionNormalizer {
                 "reusableForDomain": true,
                 "words": 420,
                 "rootSelectors": roots,
+                "mediaOutline": [],
+                "diagnostics": [],
+                "siblingReports": sib_reports,
                 "firstBlocks": ["Opening paragraph"],
                 "lastBlocks": ["Closing conclusion"],
                 "notes": [],
@@ -144,10 +163,25 @@ impl Normalizer for MockExtractionNormalizer {
         &'a self,
         _bytes: &'a [u8],
         _url: &'a str,
+        _fallback_title: Option<&'a str>,
         _media_type: &'a str,
         spec: &'a serde_json::Value,
+        siblings: &'a [SiblingCaptureInput],
     ) -> BoxFuture<'a, EngineResult<AppliedAgentExtraction>> {
         let roots = spec.get("rootSelectors").cloned().unwrap_or_default();
+        let sib_reports: Vec<serde_json::Value> = siblings
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "id": s.id,
+                    "url": s.url,
+                    "ok": true,
+                    "words": 400,
+                    "firstBlocks": ["Sibling opening"],
+                    "lastBlocks": ["Sibling closing"],
+                })
+            })
+            .collect();
         Box::pin(async move {
             Ok(AppliedAgentExtraction {
                 ok: true,
@@ -172,7 +206,11 @@ impl Normalizer for MockExtractionNormalizer {
                 reading_minutes: 4,
                 quality: ContentNormalizationQuality::default(),
                 problems: Vec::new(),
-                report: serde_json::json!({ "ok": true, "words": 420 }),
+                report: serde_json::json!({
+                    "ok": true,
+                    "words": 420,
+                    "siblingReports": sib_reports,
+                }),
             })
         })
     }
@@ -317,6 +355,8 @@ async fn closed_loop_agent_extraction_updates_in_place_learns_domain_rule_and_re
     .await
     .unwrap();
     assert_eq!(commit_out.data["savedDomainRule"], "host:indielab.dev");
+    assert_eq!(commit_out.data["report"]["savedRuleStatus"], "provisional");
+    assert_eq!(commit_out.data["report"]["savedRuleSampleCount"], 1);
 
     let upgraded = store.get(id1).unwrap().unwrap();
     assert_eq!(upgraded.title, "Verified Systems Essay");
@@ -346,10 +386,60 @@ async fn closed_loop_agent_extraction_updates_in_place_learns_domain_rule_and_re
         second.extraction.as_ref().unwrap().origin,
         "learned_recipe"
     );
+    // Single-sample recipe starts provisional until cross-validated against Article #2.
+    assert!(second.extraction.as_ref().unwrap().provisional);
     assert_eq!(
         second.markdown.as_deref(),
         Some("Clean deterministic body extracted by learned recipe.")
     );
+
+    // Cross-validating on id2 automatically discovers id1 as a sibling sample and promotes the domain rule to "verified"!
+    let inspect2 = ExtractionInspectCaptureTool::execute(
+        &ctx,
+        &mut cache,
+        serde_json::from_value(serde_json::json!({ "id": id2 })).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(inspect2.data["siblingSampleCount"], 1);
+    assert_eq!(
+        inspect2.data["activeLearnedRecipe"]["status"],
+        "provisional"
+    );
+
+    let commit2 = ExtractionCommitTool::execute(
+        &ctx,
+        &mut cache,
+        serde_json::from_value(serde_json::json!({
+            "id": id2,
+            "mode": "recipe",
+            "root_selectors": [".essay-prose"],
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(commit2.data["report"]["savedRuleStatus"], "verified");
+    assert_eq!(commit2.data["report"]["savedRuleSampleCount"], 2);
+
+    // Article #3 now matches the verified rule with provisional == false!
+    let id3 = "1122334455667788";
+    let rec3 = store
+        .materialize_any(MaterializeInput {
+            bytes: b"<html><body><main><div class='essay-prose'><p>Essay 3</p></div></main></body></html>",
+            media_type: "text/html",
+            final_url: "https://indielab.dev/posts/three",
+            requested_url: "https://indielab.dev/posts/three",
+            origin: "web",
+            id: id3,
+            item_meta: None,
+        })
+        .await
+        .unwrap();
+    store.save_stored(rec3).unwrap();
+    let third = store.get(id3).unwrap().unwrap();
+    assert_eq!(third.extraction.as_ref().unwrap().origin, "learned_recipe");
+    assert!(!third.extraction.as_ref().unwrap().provisional);
 
     let reverted = store.revert_material_extraction(id1).unwrap();
     assert_eq!(reverted.title, "Initial Title");

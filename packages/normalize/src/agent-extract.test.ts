@@ -272,4 +272,80 @@ describe("Agent Extraction Layer (@read/normalize)", () => {
     });
     expect(emailRes.rulesApplied).toContain("email.learned-recipe.sys-mail@1");
   });
+
+  it("emits zero-heuristic structural invariant diagnostics, mediaOutline geometry, and multi-article repeatedBoundaryBlocks", () => {
+    const issueA = `<!doctype html><html><body>
+      <div class="newsletter-shell">
+        <p class="sponsor-slot">Together with Acme Cloud</p>
+        <p class="sponsor-logo"><a href="https://acme-sponsor.example"><img src="https://cdn.digest.dev/acme-banner.png" alt="Acme"></a></p>
+        <h2>Systems Section</h2>
+        <p>${"Detailed analysis of Linux kernel eBPF verifier state pruning and bounded loop convergence across production workloads. ".repeat(3)}</p>
+        <p><img src="https://cdn.digest.dev/icon.png" alt="Note" style="width: 20px"> Inline badge inside body paragraph.</p>
+        <p class="footer-cta">Subscribe to Digest Weekly and share with your team every Tuesday!</p>
+      </div>
+      <pre><code>struct bpf_reg_state {};</code></pre>
+      <table><thead><tr><th>Kernel</th><th>Verifier Time</th></tr></thead><tbody><tr><td>6.11</td><td>12ms</td></tr></tbody></table>
+    </body></html>`;
+
+    const issueB = `<!doctype html><html><body>
+      <div class="newsletter-shell">
+        <p class="sponsor-slot">Together with Acme Cloud</p>
+        <p class="sponsor-logo"><a href="https://acme-sponsor.example"><img src="https://cdn.digest.dev/acme-banner.png" alt="Acme"></a></p>
+        <h2>Storage Section</h2>
+        <p>${"NVMe-oF TCP queue mapping strategies reduce tail latency under mixed read-modify-write bursts on modern flash arrays. ".repeat(3)}</p>
+        <p class="footer-cta">Subscribe to Digest Weekly and share with your team every Tuesday!</p>
+      </div>
+    </body></html>`;
+
+    const report = testAgentExtractionSpec({
+      bytes: encode(issueA),
+      url: "https://digest.dev/issues/10",
+      budget: BUDGET,
+      spec: {
+        mode: "recipe",
+        rootSelectors: [".newsletter-shell"],
+      },
+      siblings: [
+        {
+          id: "sib-11",
+          url: "https://digest.dev/issues/11",
+          bytes: encode(issueB),
+        },
+      ],
+    });
+
+    expect(report.ok).toBe(true);
+    const codes = report.diagnostics.map((d) => d.code);
+    expect(codes).toContain("TITLE_DEGRADED_TO_HOSTNAME");
+    expect(codes).toContain("CODE_BLOCKS_DROPPED");
+    expect(codes).toContain("DATA_TABLES_DROPPED");
+    expect(codes).toContain("LEADING_UNCONSTRAINED_EXTERNAL_MEDIA");
+    expect(codes).toContain("REPEATED_TEMPLATE_BOUNDARY");
+
+    expect(report.mediaOutline).toHaveLength(2);
+    expect(report.mediaOutline[0]).toMatchObject({
+      index: 0,
+      role: "figure",
+      position: "before_first_heading",
+      externalLink: true,
+      linkHost: "acme-sponsor.example",
+    });
+    expect(report.mediaOutline[1]).toMatchObject({
+      index: 1,
+      role: "inline",
+      position: "in_body",
+      maxDisplayWidth: 20,
+      externalLink: false,
+    });
+
+    expect(report.siblingReports).toHaveLength(1);
+    expect(report.siblingReports?.[0]?.ok).toBe(true);
+    expect(report.repeatedBoundaryBlocks).toEqual(
+      expect.arrayContaining([
+        "Together with Acme Cloud",
+        "Subscribe to Digest Weekly and share with your team every Tuesday!",
+        "[media:before_first_heading] https://cdn.digest.dev/acme-banner.png",
+      ]),
+    );
+  });
 });

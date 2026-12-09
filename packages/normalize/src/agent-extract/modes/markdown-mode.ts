@@ -79,7 +79,10 @@ export function executeMarkdownMode(
   const title =
     spec.metadata?.title?.trim() ||
     /^#\s+(.+)$/mu.exec(spec.markdown)?.[1]?.trim() ||
-    fallbackTitleOf(ctx.document, ctx.safeBaseUrl);
+    fallbackTitleOf(ctx.document, ctx.sourceUrl, {
+      rawHtml: ctx.rawHtml,
+      ...(ctx.fallbackTitle ? { fallbackTitle: ctx.fallbackTitle } : {}),
+    });
   const byline = spec.metadata?.byline?.trim() || fallbackBylineOf(ctx.document);
   const publishedAt =
     normalizedIsoDate(spec.metadata?.publishedAt) ?? fallbackPublishedOf(ctx.document);
@@ -97,9 +100,12 @@ export function executeMarkdownMode(
     origin: "agent_markdown",
     reusableForDomain: false,
     title,
+    sourceUrl: ctx.sourceUrl,
+    ...(ctx.headTitle ? { headTitle: ctx.headTitle } : {}),
     ...(byline ? { byline } : {}),
     ...(publishedAt ? { publishedAt } : {}),
     rawPreCount: ctx.rawPreCount,
+    rawDataTableCount: ctx.rawDataTableCount,
   });
 
   return {

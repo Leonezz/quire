@@ -433,12 +433,14 @@ function HostImage({
   title,
   width,
   height,
+  maxDisplayWidth,
 }: {
   alt: string;
   sourceUrl: string;
   title?: string;
   width?: number;
   height?: number;
+  maxDisplayWidth?: number;
 }) {
   const {
     hostImageSchemes,
@@ -607,6 +609,8 @@ function HostImage({
     );
   }
 
+  const effectiveMaxWidth = maxDisplayWidth ?? width;
+
   return (
     <img
       alt={alt}
@@ -616,6 +620,11 @@ function HostImage({
       loading="lazy"
       referrerPolicy="no-referrer"
       src={resolvedSource}
+      style={
+        effectiveMaxWidth !== undefined
+          ? { maxWidth: `min(100%, ${effectiveMaxWidth}px)` }
+          : undefined
+      }
       title={title}
     />
   );
@@ -1120,10 +1129,11 @@ function ReaderV2NodeView({
       return (
         <HostImage
           alt={node.alt}
+          height={node.height}
+          maxDisplayWidth={node.maxDisplayWidth}
           sourceUrl={node.url}
           title={node.title ?? undefined}
-          width={(node as { width?: number }).width}
-          height={(node as { height?: number }).height}
+          width={node.width}
         />
       );
     case "code":
@@ -1184,9 +1194,12 @@ function ReaderV2NodeView({
             {node.media.map((image, index) => (
               <HostImage
                 alt={image.alt}
+                height={image.height}
                 key={index}
+                maxDisplayWidth={image.maxDisplayWidth}
                 sourceUrl={image.url}
                 title={image.title ?? undefined}
+                width={image.width}
               />
             ))}
           </div>

@@ -1,5 +1,6 @@
 import type { EmailPlatformAdapter, EmailPlatformContext, EmailPlatformResult } from "../types";
 import { beehiivEmailAdapter } from "./beehiiv";
+import { buttondownEmailAdapter } from "./buttondown";
 import { cooperpressEmailAdapter } from "./cooperpress";
 import { stripOutlookClassPrefixes } from "./outlook";
 import { substackEmailAdapter } from "./substack";
@@ -8,6 +9,7 @@ export const EMAIL_PLATFORM_ADAPTERS: readonly EmailPlatformAdapter[] = [
   cooperpressEmailAdapter,
   substackEmailAdapter,
   beehiivEmailAdapter,
+  buttondownEmailAdapter,
 ];
 
 export function applyEmailPlatformAdapter(

@@ -127,6 +127,8 @@ diesel::table! {
         scope_kind -> Text,
         scope_key -> Text,
         recipe_json -> Text,
+        status -> Text,
+        sample_count -> BigInt,
         hit_count -> BigInt,
         fail_count -> BigInt,
         created_at -> Text,

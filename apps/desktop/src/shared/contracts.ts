@@ -147,6 +147,8 @@ export interface ExtractionInfo {
   key?: string;
   updatedAt?: string;
   hasPrevious?: boolean;
+  /** True when `origin === "learned_recipe"` came from a single-sample rule not yet cross-validated against a 2nd article. */
+  provisional?: boolean;
 }
 
 export interface MaterialSummary {

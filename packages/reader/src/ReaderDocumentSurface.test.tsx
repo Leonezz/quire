@@ -2302,4 +2302,56 @@ describe("ReaderDocumentSurface", () => {
     ).toBe("invalid-payload");
     expect(surface.textContent).toContain("Safe fallback");
   });
+
+  it("caps rendered figure and inline image display widths from maxDisplayWidth or intrinsic width", () => {
+    const surface = renderSurface({
+      fallback: { content: "Fallback", format: "plain" },
+      hostImageSchemes: HOST_IMAGE_SCHEMES,
+      imageSourceFor: (url) => `quire-image:${encodeURIComponent(url)}`,
+      payload: {
+        type: "root",
+        losses: [],
+        children: [
+          {
+            type: "figure",
+            caption: [],
+            credit: [],
+            media: [
+              {
+                type: "image",
+                url: "https://cdn.example.com/logo@2x.png",
+                alt: "Newsletter masthead",
+                title: null,
+                width: 480,
+                height: 160,
+                maxDisplayWidth: 120,
+              },
+            ],
+          },
+          {
+            type: "paragraph",
+            children: [
+              {
+                type: "image",
+                url: "https://cdn.example.com/badge.svg",
+                alt: "Badge",
+                title: null,
+                maxDisplayWidth: 24,
+              },
+              { type: "text", value: " Sponsored note" },
+            ],
+          },
+        ],
+      },
+      schema: "reader.document.v2",
+    });
+
+    const images = [...surface.querySelectorAll("img[data-reader-image='resolved']")];
+    expect(images).toHaveLength(2);
+    expect(images[0]?.getAttribute("width")).toBe("480");
+    expect(images[0]?.getAttribute("height")).toBe("160");
+    expect(images[0]?.getAttribute("style")).toContain("max-width:min(100%, 120px)");
+    expect(images[1]?.hasAttribute("width")).toBe(false);
+    expect(images[1]?.getAttribute("style")).toContain("max-width:min(100%, 24px)");
+  });
 });

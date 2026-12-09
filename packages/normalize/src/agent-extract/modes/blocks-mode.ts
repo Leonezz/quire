@@ -111,7 +111,12 @@ export function executeBlocksMode(
   }
 
   const preRules = preextractArticleDocument(outDoc, ctx.safeBaseUrl);
-  const title = spec.metadata?.title?.trim() || fallbackTitleOf(ctx.document, ctx.safeBaseUrl);
+  const title =
+    spec.metadata?.title?.trim() ||
+    fallbackTitleOf(ctx.document, ctx.sourceUrl, {
+      rawHtml: ctx.rawHtml,
+      ...(ctx.fallbackTitle ? { fallbackTitle: ctx.fallbackTitle } : {}),
+    });
   const byline = spec.metadata?.byline?.trim() || fallbackBylineOf(ctx.document);
   const publishedAt =
     normalizedIsoDate(spec.metadata?.publishedAt) ?? fallbackPublishedOf(ctx.document);
@@ -132,9 +137,12 @@ export function executeBlocksMode(
     origin: "agent_blocks",
     reusableForDomain: false,
     title,
+    sourceUrl: ctx.sourceUrl,
+    ...(ctx.headTitle ? { headTitle: ctx.headTitle } : {}),
     ...(byline ? { byline } : {}),
     ...(publishedAt ? { publishedAt } : {}),
     rawPreCount: ctx.rawPreCount,
+    rawDataTableCount: ctx.rawDataTableCount,
   });
   if (report.words < 15 && (report.counts?.images ?? 0) === 0) {
     return failAgentExtraction(

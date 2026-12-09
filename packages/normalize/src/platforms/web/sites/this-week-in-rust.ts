@@ -1,0 +1,17 @@
+import { compileDeclarativeRecipe, hostIs } from "../../recipe-compiler";
+
+export const thisWeekInRustAdapter = compileDeclarativeRecipe({
+  key: "this-week-in-rust",
+  version: "1",
+  match: ({ document, source }) =>
+    hostIs(source, "this-week-in-rust.org") &&
+    document.querySelector(".post-content") !== null,
+  rootSelectors: ["article.post-content", "article .post-content", ".post-content"],
+  metadataSelectors: {
+    title: [".post-title a", "h1.post-title", ".post-title", "meta[property='og:title']"],
+    byline: ["meta[name='author']"],
+    publishedAt: [".post-title time[datetime]", "time[datetime]"],
+  },
+  removeSelectors: [".share-buttons", "nav", "footer"],
+  skipTailPrune: true,
+});
