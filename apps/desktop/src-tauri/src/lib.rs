@@ -5,8 +5,8 @@ pub mod youtube;
 
 use app::events::TauriEventPublisher;
 use app::{
-    build_update_service, configure_window_and_menu, AppState, NewerSchemaCore, PreopenedCore,
-    StartupOutcome,
+    bind_single_instance_listener, build_update_service, configure_window_and_menu,
+    focus_main_window, AppState, NewerSchemaCore, PreopenedCore, StartupOutcome,
 };
 use protocols::{artifact_protocol_response, image_protocol_response, media_protocol_response};
 use quire_engine::infra::ids::{ARTIFACT_SCHEME, IMAGE_SCHEME, MEDIA_SCHEME};
@@ -19,13 +19,14 @@ use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 pub fn run() {
     let context = tauri::generate_context!();
     match PreopenedCore::open() {
-        StartupOutcome::Abort => {}
+        StartupOutcome::Abort | StartupOutcome::AlreadyRunning => {}
         StartupOutcome::NewerSchema(core) => run_newer_schema_recovery(core, context),
         StartupOutcome::Ready(preopened) => run_normal(preopened, context),
     }
 }
 
-fn run_newer_schema_recovery(core: NewerSchemaCore, mut context: tauri::Context) {
+fn run_newer_schema_recovery(mut core: NewerSchemaCore, mut context: tauri::Context) {
+    let instance_guard = core.instance_guard.take();
     context.config_mut().app.windows.clear();
 
     tauri::Builder::default()
@@ -75,6 +76,10 @@ fn run_newer_schema_recovery(core: NewerSchemaCore, mut context: tauri::Context)
             });
 
             configure_window_and_menu(app, false)?;
+            if let Some(guard) = instance_guard {
+                bind_single_instance_listener(&guard, handle.clone(), None);
+                app.manage(guard);
+            }
             app.manage(updates.clone());
             app.manage(shell);
 
@@ -98,16 +103,25 @@ fn run_newer_schema_recovery(core: NewerSchemaCore, mut context: tauri::Context)
         ])
         .build(context)
         .expect("error while building Quire update recovery window")
-        .run(|app_handle, event| {
-            if let RunEvent::Exit = event {
+        .run(|app_handle, event| match event {
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } => {
+                focus_main_window(app_handle);
+            }
+            RunEvent::Exit => {
                 if let Some(updates) = app_handle.try_state::<Arc<UpdateService>>() {
                     updates.stop();
                 }
             }
+            _ => {}
         });
 }
 
-fn run_normal(preopened: PreopenedCore, context: tauri::Context) {
+fn run_normal(mut preopened: PreopenedCore, context: tauri::Context) {
+    let instance_guard = preopened.instance_guard.take();
     tauri::Builder::default()
         .plugin(tauri_plugin_deep_link::init())
         .register_asynchronous_uri_scheme_protocol(IMAGE_SCHEME, |ctx, request, responder| {
@@ -143,6 +157,14 @@ fn run_normal(preopened: PreopenedCore, context: tauri::Context) {
             let state = AppState::bootstrap(app, preopened)?;
             let has_corpus = state.corpus_dir.is_some();
             configure_window_and_menu(app, has_corpus)?;
+            if let Some(guard) = instance_guard {
+                bind_single_instance_listener(
+                    &guard,
+                    app.handle().clone(),
+                    Some(state.account.clone()),
+                );
+                app.manage(guard);
+            }
             app.manage(state.updates.clone());
             app.manage(state.shell.clone());
             app.manage(state);
@@ -255,11 +277,19 @@ fn run_normal(preopened: PreopenedCore, context: tauri::Context) {
         ])
         .build(context)
         .expect("error while building Quire Tauri application")
-        .run(|app_handle, event| {
-            if let RunEvent::Exit = event {
+        .run(|app_handle, event| match event {
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } => {
+                focus_main_window(app_handle);
+            }
+            RunEvent::Exit => {
                 if let Some(state) = app_handle.try_state::<AppState>() {
                     state.shutdown();
                 }
             }
+            _ => {}
         });
 }
