@@ -1,4 +1,5 @@
 use super::events::{TauriEventPublisher, TauriNormalizerTransport};
+use super::single_instance::{InstanceLockOutcome, SingleInstanceGuard};
 use crate::youtube::{TauriYoutubeCookieProvider, YoutubeStageManager};
 use quire_engine::account::{AccountService, AccountServiceConfig, DEFAULT_API_URL};
 use quire_engine::agent::{AgentService, AgentServiceDeps, CodexClient, SessionStore};
@@ -129,6 +130,7 @@ pub struct PreopenedCore {
     pub data_dir: PathBuf,
     pub settings: Arc<SettingsStore>,
     pub db: Arc<Db>,
+    pub instance_guard: Option<SingleInstanceGuard>,
 }
 
 /// Minimal persistence handles when the local SQLite database uses a newer schema version than
@@ -139,12 +141,66 @@ pub struct NewerSchemaCore {
     pub settings: Arc<SettingsStore>,
     pub found: i32,
     pub supported: i32,
+    pub instance_guard: Option<SingleInstanceGuard>,
 }
 
 pub enum StartupOutcome {
     Ready(PreopenedCore),
     NewerSchema(NewerSchemaCore),
+    AlreadyRunning,
     Abort,
+}
+
+pub fn focus_main_window(handle: &AppHandle) {
+    let h = handle.clone();
+    let _ = handle.run_on_main_thread(move || {
+        #[cfg(target_os = "macos")]
+        let _ = h.show();
+        if let Some(win) = h.get_webview_window("main") {
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_focus();
+        }
+    });
+}
+
+fn dispatch_auth_deep_link(handle: &AppHandle, account: &Arc<AccountService>, url: &url::Url) {
+    if url.scheme() == "quire" && url.host_str() == Some("auth") {
+        let acc = account.clone();
+        let h = handle.clone();
+        let link = url.to_string();
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = acc.complete_sign_in(&link).await {
+                tracing::warn!(
+                    target: "quire::account",
+                    error = %e.message,
+                    "sign-in callback failed"
+                );
+            }
+            focus_main_window(&h);
+        });
+    }
+}
+
+pub fn bind_single_instance_listener(
+    guard: &SingleInstanceGuard,
+    handle: AppHandle,
+    account: Option<Arc<AccountService>>,
+) {
+    guard.spawn_listener(move |args| {
+        tracing::info!(
+            args_count = args.len(),
+            "secondary Quire launch detected; focusing existing window"
+        );
+        if let Some(ref acc) = account {
+            for arg in args.iter().skip(1) {
+                if let Ok(parsed) = url::Url::parse(arg) {
+                    dispatch_auth_deep_link(&handle, acc, &parsed);
+                }
+            }
+        }
+        focus_main_window(&handle);
+    });
 }
 
 impl PreopenedCore {
@@ -152,6 +208,44 @@ impl PreopenedCore {
         let startup_version = env!("CARGO_PKG_VERSION");
         let home = std::env::var("HOME").unwrap_or_else(|_| "/Users".into());
         let data_dir = default_data_dir(&home);
+        let args: Vec<String> = std::env::args().collect();
+
+        let guard = match SingleInstanceGuard::acquire(&data_dir, &args) {
+            Ok(InstanceLockOutcome::Primary(guard)) => guard,
+            Ok(InstanceLockOutcome::SecondaryNotified { pid }) => {
+                if let Some(pid) = pid {
+                    eprintln!(
+                        "Quire is already running (pid {pid}, data_dir={}); focused existing window.",
+                        data_dir.display()
+                    );
+                } else {
+                    eprintln!(
+                        "Quire is already running (data_dir={}); focused existing window.",
+                        data_dir.display()
+                    );
+                }
+                return StartupOutcome::AlreadyRunning;
+            }
+            Ok(InstanceLockOutcome::SecondaryLockHeld { pid }) => {
+                if let Some(pid) = pid {
+                    eprintln!(
+                        "Quire is already running (pid {pid}, data_dir={}); exiting duplicate instance.",
+                        data_dir.display()
+                    );
+                } else {
+                    eprintln!(
+                        "Quire is already running (data_dir={}); exiting duplicate instance.",
+                        data_dir.display()
+                    );
+                }
+                return StartupOutcome::AlreadyRunning;
+            }
+            Err(err) => {
+                show_startup_error_prompt("Quire Could Not Start", &err);
+                return StartupOutcome::Abort;
+            }
+        };
+
         let log_file = logging::init_logging(&data_dir);
         tracing::info!(
             version = %startup_version,
@@ -166,7 +260,15 @@ impl PreopenedCore {
             data_dir,
             Arc::new(KeychainAesEncryptor::default()),
         ) {
-            Ok(outcome) => outcome,
+            Ok(StartupOutcome::Ready(mut core)) => {
+                core.instance_guard = Some(guard);
+                StartupOutcome::Ready(core)
+            }
+            Ok(StartupOutcome::NewerSchema(mut core)) => {
+                core.instance_guard = Some(guard);
+                StartupOutcome::NewerSchema(core)
+            }
+            Ok(other) => other,
             Err((title, message)) => {
                 show_startup_error_prompt(&title, &message);
                 StartupOutcome::Abort
@@ -212,6 +314,7 @@ impl PreopenedCore {
                     settings,
                     found,
                     supported,
+                    instance_guard: None,
                 }));
             }
             Err(DbOpenError::Other(err)) => {
@@ -228,6 +331,7 @@ impl PreopenedCore {
             data_dir,
             settings,
             db,
+            instance_guard: None,
         }))
     }
 }
@@ -270,6 +374,7 @@ impl AppState {
             data_dir,
             settings,
             db,
+            instance_guard: _,
         } = core;
         let handle = app.handle().clone();
         let rt_handle = tauri::async_runtime::handle().inner().clone();
@@ -394,19 +499,7 @@ impl AppState {
             let handle_dl = handle.clone();
             app.deep_link().on_open_url(move |event| {
                 for url in event.urls() {
-                    if url.scheme() == "quire" && url.host_str() == Some("auth") {
-                        let acc = account_dl.clone();
-                        let h = handle_dl.clone();
-                        let link = url.to_string();
-                        tauri::async_runtime::spawn(async move {
-                            if let Err(e) = acc.complete_sign_in(&link).await {
-                                tracing::warn!(target: "quire::account", error = %e.message, "sign-in callback failed");
-                            }
-                            if let Some(w) = h.get_webview_window("main") {
-                                let _ = w.set_focus();
-                            }
-                        });
-                    }
+                    dispatch_auth_deep_link(&handle_dl, &account_dl, &url);
                 }
             });
         }
