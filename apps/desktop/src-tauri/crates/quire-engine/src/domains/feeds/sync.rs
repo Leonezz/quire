@@ -1,4 +1,5 @@
 use super::arxiv::arxiv_query_url;
+use super::ruanyf_weekly::{weekly_items, WEEKLY_LOCATOR, WEEKLY_README_URL};
 use super::detect::{detect_source, subscription_of};
 use super::item_store::ItemStore;
 use super::model::{AddSourceResult, SourceRecord, SyncSourceResult};
@@ -43,6 +44,18 @@ pub async fn sync_source(
                 .await
                 .map_err(|e| ("SYNC_FAILED".into(), e.to_string()))?;
             Ok((source.title.clone(), None, parsed.items))
+        } else if source.locator.trim_end_matches('/') == WEEKLY_LOCATOR {
+            let url = assert_public_http_url(WEEKLY_README_URL).map_err(|e| (e.code, e.message))?;
+            let page = fetch_page(http, &url, FEED_ACCEPT)
+                .await
+                .map_err(|e| (e.code, e.message))?;
+            let readme = String::from_utf8_lossy(&page.bytes);
+            let items = weekly_items(&readme, 30);
+            Ok((
+                source.title.clone(),
+                Some(WEEKLY_LOCATOR.into()),
+                items,
+            ))
         } else {
             let url = assert_public_http_url(&source.locator).map_err(|e| (e.code, e.message))?;
             let page = fetch_page(http, &url, FEED_ACCEPT)
