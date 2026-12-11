@@ -17,7 +17,9 @@ use crate::domains::feeds::{
 use crate::domains::youtube::parse_youtube_video_id;
 use crate::error::EngineResult;
 use crate::infra::ids::{id_for, sha256_hex};
-use crate::infra::net::{assert_public_http_url, fetch_page, PAGE_ACCEPT};
+use crate::infra::net::{
+    assert_public_http_url, fetch_page, github_raw_markdown_url, PAGE_ACCEPT,
+};
 use crate::infra::text::reading_minutes;
 use crate::infra::time::now_iso;
 use crate::normalizer::ExtractMetaInput;
@@ -162,14 +164,22 @@ impl MaterialStore {
                 false,
             ));
         }
-        let page = fetch_page(&self.http, &url, PAGE_ACCEPT)
+        let raw_markdown_url = github_raw_markdown_url(&url);
+        let mut page = fetch_page(&self.http, raw_markdown_url.as_ref().unwrap_or(&url), PAGE_ACCEPT)
             .await
             .map_err(|e| (e.code, e.message))?;
+        if raw_markdown_url.is_some() {
+            // raw.githubusercontent.com serves text/plain; force text/markdown so it goes through the AST pipeline.
+            page.media_type = "text/markdown".into();
+        }
         let final_url = Url::parse(&page.final_url)
             .map_err(|_| ("URL_INVALID".into(), "Invalid final URL.".into()))?;
 
         let mut page_keys = request_keys_of(&final_url);
-        if !is_pdf(&page.bytes, &page.media_type) && is_html_media(&page.media_type) {
+        if raw_markdown_url.is_none()
+            && !is_pdf(&page.bytes, &page.media_type)
+            && is_html_media(&page.media_type)
+        {
             let head_slice = &page.bytes[..page.bytes.len().min(256 * 1024)];
             if let Ok(ext) = self
                 .normalizer
@@ -220,10 +230,13 @@ impl MaterialStore {
             }
         }
 
-        let id = previous
-            .as_ref()
-            .map(|p| p.id.clone())
-            .unwrap_or_else(|| material_id_of(&final_url));
+        let id = previous.as_ref().map(|p| p.id.clone()).unwrap_or_else(|| {
+            if raw_markdown_url.is_some() {
+                material_id_of(&url)
+            } else {
+                material_id_of(&final_url)
+            }
+        });
         let item_meta = match (
             previous.as_ref().and_then(|p| p.item_meta.as_ref()),
             item.as_ref(),
