@@ -16,8 +16,22 @@ use crate::infra::db::Db;
 use crate::infra::time::now_iso;
 use crate::normalizer::Normalizer;
 use base64::Engine;
+use regex::Regex;
 use serde::Deserialize;
 use std::path::Path;
+use std::sync::LazyLock;
+
+fn is_opaque_list_name(name: &str) -> bool {
+    static SUFFIX_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\s*(?:mc\s*)?list$").unwrap());
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let stripped = SUFFIX_RE.replace(trimmed, "");
+    let stripped = stripped.trim();
+    stripped.len() >= 12 && stripped.bytes().all(|b| b.is_ascii_hexdigit())
+}
 
 pub use super::archive::{heal_email_item, read_archived_email_html};
 
@@ -59,13 +73,12 @@ pub struct MailIngest<'a> {
 }
 
 impl MailIngest<'_> {
-    fn source_for(&self, sender: &WireSender) -> EngineResult<SourceRecord> {
+    fn source_for(&self, sender: &WireSender, display_name: &str) -> EngineResult<SourceRecord> {
         let locator = source_locator(&sender.key);
         if let Some(existing) = self.sources.by_locator(&locator)? {
             return Ok(existing);
         }
-        self.sources
-            .add(EMAIL_KIND, &locator, &sender.display_name, None)
+        self.sources.add(EMAIL_KIND, &locator, display_name, None)
     }
 
     /// Files one message. Returns true when a new Inbox item was created.
@@ -77,8 +90,19 @@ impl MailIngest<'_> {
             .decode(&m.raw)
             .map_err(|e| EngineError::validation(format!("bad base64: {e}")))?;
         let parsed = parse_mail(&raw);
-        let source = self.source_for(&m.sender)?;
-        let publication = m.sender.display_name.clone();
+        let display_name = if is_opaque_list_name(&m.sender.display_name) {
+            parsed
+                .from_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&m.sender.display_name)
+                .to_string()
+        } else {
+            m.sender.display_name.clone()
+        };
+        let source = self.source_for(&m.sender, &display_name)?;
+        let publication = display_name.clone();
         let title = clean_subject(&m.subject, &publication);
         let initial_web = parsed.html.as_deref().and_then(find_web_version);
         let fallback_url = format!("quire-mail://{}/{}", domain_of(&m.from), m.id);
@@ -177,7 +201,7 @@ impl MailIngest<'_> {
                 last_success_at: Some(&now),
                 last_error: None,
                 failure_count: 0,
-                title: Some(&m.sender.display_name),
+                title: Some(&display_name),
                 site_url: None,
             },
         );
@@ -327,6 +351,48 @@ mod tests {
         sources.pause(&source.id, true).unwrap();
         assert!(ingest.ingest(&wire("m3", 3, "<b@x>")).await.unwrap());
         assert_eq!(items.inbox().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_from_name_when_sender_display_name_is_opaque_list_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let sources = SourceStore::new(db.clone());
+        let items = ItemStore::new(db.clone());
+        let ingest = MailIngest {
+            normalizer: &NoWebView,
+            sources: &sources,
+            items: &items,
+            db: &db,
+            data_dir: tmp.path(),
+        };
+
+        let raw = "From: This Week in Rust <rust@thisweekinrust.org>\r\nSubject: This Week in Rust #681\r\nDate: Wed, 09 Dec 2026 11:13:00 +0000\r\nMessage-ID: <twir681@x>\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hello Rustaceans.</p>\r\n";
+        let msg = WireMessage {
+            seq: 1,
+            id: "twir-1".into(),
+            received_at: "2026-12-09T11:13:07.000Z".into(),
+            to: "quiet-brook.7hsakq@quire.zhuwenq.cc".into(),
+            plus_tag: None,
+            sender: WireSender {
+                id: "s-mc".into(),
+                key: "fd84c1c757e02889a9b08d289.mc.list-manage.com".into(),
+                display_name: "fd84c1c757e02889a9b08d289mc list".into(),
+            },
+            from: "rust@thisweekinrust.org".into(),
+            subject: "This Week in Rust #681".into(),
+            message_id: Some("<twir681@x>".into()),
+            auth: serde_json::json!({}),
+            flags: vec![],
+            raw: base64::engine::general_purpose::STANDARD.encode(raw),
+        };
+
+        assert!(ingest.ingest(&msg).await.unwrap());
+        let source = sources
+            .by_locator("email:fd84c1c757e02889a9b08d289.mc.list-manage.com")
+            .unwrap()
+            .unwrap();
+        assert_eq!(source.title, "This Week in Rust");
     }
 
     struct StubEmailNormalizer;

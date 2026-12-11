@@ -19,14 +19,23 @@ export function parseFrom(raw: string | null): { name: string; address: string }
   return { name: "", address: (bare?.[1] ?? "").toLowerCase() };
 }
 
+/** True when a List-Id description is empty or an opaque ESP identifier (e.g. Mailchimp hash + "mc list"). */
+export function isOpaqueListName(name: string): boolean {
+  const trimmed = name.trim();
+  if (!trimmed) return true;
+  const stripped = trimmed.replace(/\s*(mc\s*)?list$/i, "").trim();
+  return stripped.length >= 12 && /^[0-9a-f]+$/i.test(stripped);
+}
+
 /** List-Id: Stratechery <stratechery.list-id.example.com> → stratechery.list-id.example.com */
 export function parseListId(raw: string | null): { id: string; name: string } | null {
   if (!raw) return null;
   const m = /<([^<>]+)>/.exec(raw);
   const id = (m?.[1] ?? raw).trim().toLowerCase();
   if (!id) return null;
-  const name = m ? raw.slice(0, m.index).trim().replace(/^"(.*)"$/, "$1") : "";
-  return { id, name: decodeEncodedWords(name) };
+  const rawName = m ? raw.slice(0, m.index).trim().replace(/^"(.*)"$/, "$1") : "";
+  const decoded = decodeEncodedWords(rawName);
+  return { id, name: isOpaqueListName(decoded) ? "" : decoded };
 }
 
 const VERDICTS: readonly AuthVerdict[] = ["pass", "fail", "softfail", "neutral", "none", "temperror", "permerror"];
