@@ -5,6 +5,7 @@ pub mod event_store;
 pub mod inbox;
 pub mod item_store;
 pub mod model;
+pub mod ruanyf_weekly;
 pub mod source_store;
 pub mod sync;
 

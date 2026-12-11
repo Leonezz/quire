@@ -1,6 +1,7 @@
 use super::apple_podcasts::{detect_apple_podcast, is_audio_stream_url, parse_apple_podcast_url};
 use super::arxiv::arxiv_category_from_input;
 use super::model::SourceDetection;
+use super::ruanyf_weekly::{is_weekly_url, WEEKLY_LOCATOR, WEEKLY_TITLE};
 use crate::domains::youtube::{classify_youtube_url, detect_youtube_target_with_cookies};
 use crate::infra::net::{assert_public_http_url, fetch_page, FetchError, FEED_ACCEPT};
 use regex::Regex;
@@ -122,6 +123,12 @@ pub async fn detect_source_with_cookies(
         format!("https://{value}")
     };
     let url = assert_public_http_url(&normalized)?;
+    if is_weekly_url(&url) {
+        return Ok(SourceDetection::Feed {
+            url: WEEKLY_LOCATOR.into(),
+            title: Some(WEEKLY_TITLE.into()),
+        });
+    }
     if let Some(apple) = parse_apple_podcast_url(url.as_str()) {
         return detect_apple_podcast(client, &apple, url.as_str()).await;
     }

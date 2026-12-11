@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeEncodedWords, parseAuthResults, parseFrom, parseListId, parseRecipient, unsubscribeOptions } from "../src/mailparse";
+import { decodeEncodedWords, isOpaqueListName, parseAuthResults, parseFrom, parseListId, parseRecipient, unsubscribeOptions } from "../src/mailparse";
 
 describe("mail header parsing", () => {
   it("parses From with display names, quotes and encoded words", () => {
@@ -11,8 +11,15 @@ describe("mail header parsing", () => {
 
   it("parses List-Id", () => {
     expect(parseListId("Lil'Log <lillog.substack.com>")).toEqual({ id: "lillog.substack.com", name: "Lil'Log" });
+    expect(parseListId("Stratechery <stratechery.list-id.example.com>")).toEqual({ id: "stratechery.list-id.example.com", name: "Stratechery" });
+    expect(parseListId('"fd84c1c757e02889a9b08d289mc list" <fd84c1c757e02889a9b08d289.mc.list-manage.com>')).toEqual({
+      id: "fd84c1c757e02889a9b08d289.mc.list-manage.com",
+      name: "",
+    });
     expect(parseListId("<bare.example.com>")).toEqual({ id: "bare.example.com", name: "" });
     expect(parseListId(null)).toBeNull();
+    expect(isOpaqueListName("fd84c1c757e02889a9b08d289mc list")).toBe(true);
+    expect(isOpaqueListName("Stratechery")).toBe(false);
   });
 
   it("reads SPF / DKIM / DMARC verdicts", () => {
