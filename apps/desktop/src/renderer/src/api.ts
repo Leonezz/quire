@@ -2,7 +2,7 @@ import type { Annotation, AnnotationPage, AnnotationQuery, MaterialRecord, Mater
 import sample from "./dev/sample-material.json";
 import samplePdf from "./dev/sample-pdf.json";
 import samplePlain from "./dev/sample-plaintext.json";
-import { createPreviewM1 } from "./previewM1";
+import { createPreviewM1, PREVIEW_MEDIA_STATE_PREFIX } from "./previewM1";
 import { createPreviewM2, previewArtifacts } from "./previewM2";
 import { createPreviewFeedback } from "./previewFeedback";
 import { createPreviewAccount } from "./previewAccount";
@@ -156,16 +156,25 @@ const browserPreview: ReadApi = {
   revertMaterialExtraction: async () => { throw new Error("Reverting agent extraction requires the desktop app."); },
   getMediaState: async (materialId) => {
     try {
-      const raw = localStorage.getItem(`read:preview-media-state:${materialId}`);
+      const raw = localStorage.getItem(PREVIEW_MEDIA_STATE_PREFIX + materialId);
       return raw ? (JSON.parse(raw) as MediaState) : undefined;
     } catch {
       return undefined;
     }
   },
+  listPlaybackPositions: async () => {
+    const positions: MediaState[] = [];
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(PREVIEW_MEDIA_STATE_PREFIX)) continue;
+      const state = await browserPreview.getMediaState(key.slice(PREVIEW_MEDIA_STATE_PREFIX.length));
+      if (state && state.positionSec > 0 && (state.durationSec ?? 0) > 0) positions.push(state);
+    }
+    return positions;
+  },
   saveMediaState: async (state) => {
     try {
       const saved: MediaState = { ...state, updatedAt: state.updatedAt ?? new Date().toISOString() };
-      localStorage.setItem(`read:preview-media-state:${state.materialId}`, JSON.stringify(saved));
+      localStorage.setItem(PREVIEW_MEDIA_STATE_PREFIX + state.materialId, JSON.stringify(saved));
     } catch {
       // Storage may be unavailable in restricted contexts.
     }

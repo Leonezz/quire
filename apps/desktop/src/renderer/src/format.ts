@@ -90,6 +90,17 @@ export function materialOriginBadge(material: Pick<MaterialSummary, "origin">): 
   }
 }
 
+/** Local documents often have the generic bibliographic kind "webpage". */
+export function fileFormat(mediaType: string): string {
+  switch (mediaType) {
+    case "text/markdown": case "text/x-markdown": return "Markdown";
+    case "text/plain": return "Plain text";
+    case "text/html": case "application/xhtml+xml": return "HTML";
+    case "application/pdf": return "PDF";
+    default: return "Document";
+  }
+}
+
 /** The host of a feed URL, the arXiv category, or the newsletter sender key. */
 export function sourceLocatorLabel(source: SourceRecord): string {
   if (source.kind === "arxiv") return source.locator;

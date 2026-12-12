@@ -45,6 +45,8 @@ export type ReaderDocumentSurfaceProps = {
    */
   hostImageSchemes?: readonly string[];
   imageSourceFor?: (sourceUrl: string) => string | undefined;
+  /** Omit a plain leading H1 when the host has already rendered the same document title. */
+  omitLeadingTitle?: string;
   onOpenLink?: (url: string) => void;
   payload: unknown;
   /**
@@ -1397,6 +1399,7 @@ export function ReaderDocumentSurface({
   fallbackLabel = "Reader fallback",
   hostImageSchemes,
   imageSourceFor,
+  omitLeadingTitle,
   onOpenLink,
   payload,
   renderText,
@@ -1433,9 +1436,14 @@ export function ReaderDocumentSurface({
   ]);
 
   if (resolution.status === "ready") {
+    const { document } = resolution;
+    const first = document.children[0];
+    const duplicate = omitLeadingTitle && first?.type === "heading" && first.depth === 1 &&
+      !first.anchor && first.children.every((node) => node.type === "text") &&
+      readerV2PhrasingText(first.children).trim() === omitLeadingTitle;
     return (
       <ReaderHostPolicyContext.Provider value={hostPolicy}>
-        <StructuredReaderV2 document={resolution.document} />
+        <StructuredReaderV2 document={duplicate ? { ...document, children: document.children.slice(1) } : document} />
       </ReaderHostPolicyContext.Provider>
     );
   }
@@ -1480,7 +1488,8 @@ export function ReaderDocumentSurface({
               remarkPlugins={[remarkGfm]}
               skipHtml
             >
-              {fallback.content}
+              {omitLeadingTitle ? fallback.content.replace(/^(?:[ \t]*\r?\n)* {0,3}#[ \t]+([^\r\n]+)(?:\r?\n|$)/,
+                (line, title: string) => title.trim() === omitLeadingTitle ? "" : line) : fallback.content}
             </ReactMarkdown>
           </div>
         ) : (

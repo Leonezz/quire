@@ -220,6 +220,7 @@ fn run_normal(mut preopened: PreopenedCore, context: tauri::Context) {
             ipc::system::settings_update,
             ipc::system::storage_usage_get,
             ipc::media::media_state_get,
+            ipc::media::media_state_list_positions,
             ipc::media::media_state_save,
             ipc::media::media_cache_download,
             ipc::media::media_cache_remove,

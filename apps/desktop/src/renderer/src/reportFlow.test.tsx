@@ -31,10 +31,10 @@ const packaged: RenderingFeedback = {
 const WINDOW_BOX = { top: 52, bottom: 852, left: 240, right: 1240, width: 1000, height: 800, x: 240, y: 52, toJSON: () => undefined };
 const PASSAGE_BOX = { top: 400.4, bottom: 420.6, left: 500.2, right: 619.5, width: 119.3, height: 20.2, x: 500.2, y: 400.4, toJSON: () => undefined };
 
-async function mount() {
+async function mount(record: MaterialRecord = material) {
   api.read = mockRead({
     platform: "darwin",
-    getMaterial: vi.fn(async () => material), listAnnotations: vi.fn(async () => []), resolveImage: vi.fn(async (url: string) => url),
+    getMaterial: vi.fn(async () => record), listAnnotations: vi.fn(async () => []), resolveImage: vi.fn(async (url: string) => url),
     feedbackSubmit: vi.fn(async () => packaged),
   });
   const view = render(<MaterialReader id={ID} onOpenLink={() => undefined} onOpenMaterial={() => undefined} />);
@@ -79,6 +79,24 @@ describe("isReportShortcut", () => {
 });
 
 describe("Reporting from the reader", () => {
+  it("does not suggest a site rule or a fake source for a local HTML file", async () => {
+    const finalUrl = "https://file.local/My+notes.html";
+    await mount({ ...material, origin: "file", url: "file:///My+notes.html", finalUrl, views: [{ ...material.views[0], url: finalUrl }], extraction: { origin: "generic_fallback" } });
+    expect(screen.getByRole("button", { name: "Quality: HTML" })).toBeTruthy();
+    expect(screen.queryByText(/No site extraction rule/)).toBeNull();
+    expect(screen.queryByRole("link", { name: /Open.*original/ })).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Info (i)" })); await flush(); });
+    expect(document.querySelector('a[href^="https://file.local/"]')).toBeNull();
+    expect(screen.getByText("About").parentElement?.textContent).toContain("My notes.html");
+    expect(within(screen.getByText("About").parentElement!).queryByRole("button", { name: "Open", hidden: true })).toBeNull();
+  });
+
+  it("keeps the quality warning and the source link for a web page", async () => {
+    await mount({ ...material, extraction: { origin: "generic_fallback" } });
+    expect(screen.getByText("No site extraction rule yet.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Open original/ }).getAttribute("href")).toBe(material.finalUrl);
+  });
+
   it("⌥⌘R opens the panel, and the report carries the reader's viewport and the reading settings", async () => {
     await mount();
     expect(screen.queryByRole("dialog")).toBeNull();

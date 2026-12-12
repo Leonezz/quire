@@ -327,7 +327,7 @@ mod tests {
         assert_eq!(items.queue().unwrap().len(), 1);
 
         items.decide(&queued.id, "unqueue").unwrap();
-        items.mark_opened(&queued.id, "material").unwrap();
+        items.mark_opened(&queued.id, "material", false).unwrap();
         assert!(items.inbox().unwrap().is_empty());
         assert_eq!(sources.list().unwrap()[0].undecided_count, 0);
         assert!(items.for_source(&src.id).unwrap()[0].opened_at.is_some());

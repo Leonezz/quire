@@ -309,6 +309,32 @@ pub fn extracted_of(record: &StoredRecord) -> MaterialMeta {
         .extracted
         .clone()
         .unwrap_or_else(|| fallback_extracted_for(record));
+    if record.origin == "file" {
+        // The normalizer's base URL for relative paths is not an external source.
+        if ext
+            .url
+            .as_deref()
+            .is_some_and(|url| url.starts_with("https://file.local/"))
+        {
+            ext.url = None;
+        }
+        // Decode only a filename fallback, never an authored title or override.
+        if let Some(name) = record.url.strip_prefix("file:///") {
+            let fallback = if record.media_type == "application/pdf" {
+                name.trim_end_matches(".pdf").trim_end_matches(".PDF")
+            } else {
+                name
+            };
+            if ext.title.as_deref() == Some(fallback) || ext.title.as_deref() == Some("file.local")
+            {
+                // Older files used + for a space and %2B for a literal plus.
+                if let Some((decoded, _)) = url::form_urlencoded::parse(fallback.as_bytes()).next()
+                {
+                    ext.title = Some(decoded.into_owned());
+                }
+            }
+        }
+    }
     if let Some(ref current_title) = ext.title {
         if is_bare_url_host(current_title, &[&record.final_url, &record.url]) {
             if let Some(item_title) = record
@@ -815,6 +841,26 @@ pub(super) fn is_legacy_collapsed_shownotes(record: &StoredRecord) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_imports_hide_internal_urls_and_decode_only_filename_titles() {
+        for name in [
+            "C%2B%2B+%E7%AC%94%E8%AE%B0.md",
+            "C%2B%2B%20%E7%AC%94%E8%AE%B0.md",
+        ] {
+            let mut rec: StoredRecord = serde_json::from_value(serde_json::json!({
+                "id": "0123456789abcdef", "origin": "file", "mediaType": "text/markdown",
+                "url": format!("file:///{name}"), "finalUrl": format!("https://file.local/{name}"),
+                "title": name, "readingMinutes": 1, "fetchedAt": "2026-12-12T00:00:00Z"
+            }))
+            .unwrap();
+            let local = effective_of(&rec, None);
+            assert_eq!(local.title, "C++ 笔记.md");
+            assert_eq!(local.meta.url, None);
+            rec.title = "A + B".into();
+            assert_eq!(effective_of(&rec, None).title, "A + B");
+        }
+    }
 
     #[test]
     fn promotes_legacy_newsletter_origin_to_email_and_recovers_hostname_clobbered_title() {

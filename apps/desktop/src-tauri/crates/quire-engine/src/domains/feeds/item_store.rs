@@ -1,7 +1,7 @@
 use super::model::{ItemContent, ItemInput, ItemRecord, ItemSignals};
 use crate::domains::materials::model::{MaterialMeta, ReaderPayload};
 use crate::error::{EngineError, EngineResult};
-use crate::infra::db::schema::{items, quire_contains};
+use crate::infra::db::schema::{items, media_states, quire_contains};
 use crate::infra::db::Db;
 use crate::infra::ids::sha256_hex;
 use crate::infra::time::now_iso;
@@ -473,7 +473,12 @@ impl ItemStore {
         })
     }
 
-    pub fn mark_opened(&self, id: &str, material_id: &str) -> EngineResult<ItemRecord> {
+    pub fn mark_opened(
+        &self,
+        id: &str,
+        material_id: &str,
+        restart: bool,
+    ) -> EngineResult<ItemRecord> {
         let now = now_iso();
         self.db.transaction(|conn| {
             let mut ts: ItemDecisionTimestamps = items::table
@@ -483,7 +488,7 @@ impl ItemStore {
                 .optional()?
                 .ok_or_else(|| EngineError::code("ITEM_NOT_FOUND"))?;
             if ts.opened_at.is_none() {
-                ts.opened_at = Some(now);
+                ts.opened_at = Some(now.clone());
             }
             let next_state = state_of(&ts.queued_at, &ts.dismissed_at, &ts.opened_at, &ts.kept_at);
             diesel::update(items::table.find(id))
@@ -493,6 +498,19 @@ impl ItemStore {
                     items::state.eq(next_state),
                 ))
                 .execute(conn)?;
+            if restart {
+                // Completion belongs to the material, like mark_finished. Preserve reading
+                // history, queue order, downloaded files and playback preferences.
+                diesel::update(items::table.filter(items::material_id.eq(material_id)))
+                    .set(items::finished_at.eq(None::<String>))
+                    .execute(conn)?;
+                diesel::update(media_states::table.find(material_id))
+                    .set((
+                        media_states::position_sec.eq(0.0),
+                        media_states::updated_at.eq(now),
+                    ))
+                    .execute(conn)?;
+            }
             let updated = items::table
                 .find(id)
                 .select(ItemRow::as_select())
@@ -687,16 +705,56 @@ mod tests {
         items.decide(&a, "queue")?;
         items.decide(&a, "unqueue")?;
         assert_eq!(items.inbox()?[0].id, b);
-        let opened = items.mark_opened(&a, "n")?;
-        assert_eq!(items.mark_opened(&a, "m")?.opened_at, opened.opened_at);
-        items.mark_opened(&b, "m")?;
+        let opened = items.mark_opened(&a, "n", false)?;
+        assert_eq!(
+            items.mark_opened(&a, "m", false)?.opened_at,
+            opened.opened_at
+        );
+        items.mark_opened(&b, "m", false)?;
         assert_eq!(items.mark_finished("m")?, 2);
         assert_eq!(items.mark_finished("m")?, 0);
         assert_eq!(items.unlink_material("m")?, 2);
         assert!(items.get(&a)?.unwrap().material_id.is_none());
         assert!(items.inbox()?.is_empty());
-        assert!(items.mark_opened("missing", "m").is_err());
+        assert!(items.mark_opened("missing", "m", false).is_err());
         assert!(items.mark_kept("missing", "m").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn only_read_again_clears_completion_and_rewinds_linked_playback() -> EngineResult<()> {
+        use crate::domains::media::{MediaState, MediaStateStore};
+
+        let items = store();
+        let media = MediaStateStore::new(items.db.clone());
+        items.upsert("s", "Notes", "feed", &[input("a", "A"), input("b", "B")])?;
+        let a = item_id_for("s", "a");
+        let b = item_id_for("s", "b");
+        items.decide(&a, "queue")?;
+        let first = items.mark_opened(&a, "m", false)?;
+        items.mark_opened(&b, "m", false)?;
+        items.mark_finished("m")?;
+        media.save(MediaState {
+            material_id: "m".into(),
+            position_sec: 98.0,
+            duration_sec: Some(100.0),
+            playback_speed: 1.5,
+            updated_at: String::new(),
+        })?;
+        assert!(items.mark_opened(&a, "m", false)?.finished_at.is_some());
+        assert!(items.mark_opened("missing", "m", true).is_err());
+        assert_eq!(media.get("m")?.unwrap().position_sec, 98.0);
+        assert!(media.list_positions()?.is_empty());
+        let restarted = items.mark_opened(&a, "m", true)?;
+        assert!(restarted.finished_at.is_none());
+        assert!(items.get(&b)?.unwrap().finished_at.is_none());
+        assert_eq!(restarted.opened_at, first.opened_at);
+        assert_eq!(restarted.queue_position, first.queue_position);
+        let state = media.get("m")?.unwrap();
+        assert_eq!(state.position_sec, 0.0);
+        assert_eq!(state.duration_sec, Some(100.0));
+        assert_eq!(state.playback_speed, 1.5);
+        assert_eq!(items.mark_finished("m")?, 2);
         Ok(())
     }
 

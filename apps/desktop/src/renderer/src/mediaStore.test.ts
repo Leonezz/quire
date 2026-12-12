@@ -56,6 +56,23 @@ afterEach(() => {
 });
 
 describe("mediaStore", () => {
+  it("discards the same player's old playhead on Read again without stopping other sessions", async () => {
+    const mat = episode();
+    const saveMediaState = vi.fn(async () => undefined);
+    api.read = mockRead({
+      getMediaState: async () => ({ materialId: mat.id, positionSec: 99, durationSec: 100, playbackSpeed: 1.5, updatedAt: "" }),
+      saveMediaState,
+    });
+    const store = createMediaStore();
+    await store.play(mat);
+    store.resetForReread("other");
+    expect(store.getState()).toMatchObject({ playing: true, positionSec: 99 });
+    store.resetForReread(mat.id);
+    expect(store.getState().materialId).toBeUndefined();
+    expect(saveMediaState).toHaveBeenCalledExactlyOnceWith({ materialId: mat.id, positionSec: 0, durationSec: 100, playbackSpeed: 1.5 });
+    expect(api.read.recordReadingEvent).not.toHaveBeenCalled();
+  });
+
   it("ignores restored time, passive updates, a paused seek and a snippet near the end", async () => {
     const mat = episode();
     api.read = mockRead({

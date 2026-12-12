@@ -11,7 +11,7 @@ export function mockRead(overrides: Partial<ReadApi> = {}): ReadApi {
     "fetchMaterialView", "getMaterialView", "setPrimaryView",
     "getUpdateState", "checkForUpdates", "installUpdate", "downloadUpdate", "openDownloadedUpdate", "openReleasePage", "onUpdateState",
     "feedbackSubmit", "onFeedbackProgress", "feedbackCopyScreenshot", "feedbackCreate", "feedbackList", "feedbackDelete", "feedbackOpenIssue", "feedbackSetIssueUrl", "feedbackReveal", "onFeedbackChanged",
-    "getMediaState", "saveMediaState", "downloadMediaCache", "removeMediaCache", "clearMediaCache", "onMediaCacheProgress",
+    "getMediaState", "listPlaybackPositions", "saveMediaState", "downloadMediaCache", "removeMediaCache", "clearMediaCache", "onMediaCacheProgress",
     "startTranscription", "cancelTranscription", "listTranscriptionJobs", "onTranscribeEvent", "asrModelStatus", "downloadAsrModel", "onAsrModelProgress", "testAsrConnection", "signInYoutube", "signOutYoutube",
     "youtubeStageSync", "youtubeStageCommand", "onYoutubeStageState",
     "accountStatus", "accountRefresh", "accountSignIn", "accountCancelSignIn", "accountSignOut", "accountDelete", "accountDevices", "accountRemoveDevice",

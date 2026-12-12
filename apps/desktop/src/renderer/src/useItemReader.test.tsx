@@ -1,24 +1,27 @@
 // @vitest-environment jsdom
 import { act, renderHook } from "@testing-library/react";
+import { documentReadingPositionKey } from "@read/reader";
+import { loadReaderState, readerStateKey, saveReaderState } from "@read/reader-pdf";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ItemRecord } from "../../shared/contracts";
+import type { ItemRecord, MaterialRecord } from "../../shared/contracts";
 import { mockRead } from "./testApi";
 
 const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi").mockRead> }));
 vi.mock("./api", () => ({ get read() { return api.read; }, isPreview: true }));
 
 import { neighbourOf, useItemReader } from "./useItemReader";
+import { forgetReadingProgress, rememberReadingProgress, useReadingProgress } from "./readingProgress";
 
 const item = (id: string): ItemRecord => ({ id, sourceId: "s", sourceTitle: "S", sourceKind: "feed", title: id, gist: "", link: `https://x/${id}`, publishedAt: "2026-09-18T00:00:00.000Z", fetchedAt: "2026-09-18T00:00:00.000Z", readingMinutes: 1, signals: {}, summaryOnly: false });
 
-function setup(selectedId: string) {
+function setup(selectedId: string, finished: ItemRecord[] = []) {
   const onSelect = vi.fn();
   const refresh = vi.fn(async () => undefined);
-  const hook = renderHook(() => useItemReader({ orderedIds: ["a", "b", "c"], selectedId, onSelect, refresh, leavesOnRead: true, leavesOnKeep: true, shortcuts: { q: "queue", e: "dismiss" } }));
+  const hook = renderHook(() => useItemReader({ orderedIds: ["a", "b", "c"], selectedId, onSelect, refresh, finished, leavesOnRead: true, leavesOnKeep: true, shortcuts: { q: "queue", e: "dismiss" } }));
   return { ...hook, onSelect, refresh };
 }
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { forgetReadingProgress(["m1"]); localStorage.clear(); vi.restoreAllMocks(); });
 
 describe("neighbourOf", () => {
   it("lands on the next row, or the previous one for the last row", () => {
@@ -56,8 +59,47 @@ describe("useItemReader", () => {
     api.read = mockRead({ readItem: vi.fn(async () => ({ ok: true as const, material: { id: "m1" } as never })) });
     const { result, onSelect } = setup("b");
     await act(async () => { await result.current.readNow("b"); });
+    expect(api.read.readItem).toHaveBeenCalledWith("b", false);
     expect(result.current.reading).toEqual({ itemId: "b", materialId: "m1" });
     expect(onSelect).toHaveBeenCalledWith("c");
+  });
+
+  it("rewinds only the requested material on Read again and accepts progress for the next pass", async () => {
+    const doc = documentReadingPositionKey("m1:web:reader.document.v2");
+    const other = documentReadingPositionKey("m10:web:reader.document.v2");
+    localStorage.setItem(doc, "old");
+    localStorage.setItem(other, "keep");
+    const pdf = readerStateKey("m1:pdf");
+    saveReaderState(pdf, { ...loadReaderState(pdf), page: 12, pageOffset: 0.85, zoom: 1.75, rotation: 90 });
+    rememberReadingProgress("m1", "document", 1, true);
+    const summary = renderHook(() => useReadingProgress().get("m1"));
+    api.read = mockRead({ readItem: vi.fn(async () => ({ ok: true as const, material: { id: "m1" } as MaterialRecord })) });
+    const { result } = setup("b", [item("b")]);
+    await act(async () => { await result.current.readNow("b"); });
+    expect(api.read.readItem).toHaveBeenCalledWith("b", true);
+    expect(localStorage.getItem(doc)).toBeNull();
+    expect(localStorage.getItem(other)).toBe("keep");
+    expect(loadReaderState(pdf)).toMatchObject({ page: 1, pageOffset: 0, zoom: 1.75, rotation: 90 });
+    expect(summary.result.current).toBeUndefined();
+    act(() => { rememberReadingProgress("m1", "document", 0.49, false); });
+    expect(summary.result.current).toMatchObject({ fraction: 0.49, finished: false });
+  });
+
+  it("keeps the old position and completion on failed restart and normal reopen", async () => {
+    const key = documentReadingPositionKey("m1:markdown");
+    localStorage.setItem(key, "keep");
+    rememberReadingProgress("m1", "document", 1, true);
+    const summary = renderHook(() => useReadingProgress().get("m1"));
+    api.read = mockRead({ readItem: async (_id, restart) => restart
+      ? { ok: false, code: "X", message: "offline" }
+      : { ok: true, material: { id: "m1" } as MaterialRecord } });
+    const { result } = setup("b", [item("b")]);
+    await act(async () => { await result.current.readNow("b"); });
+    expect(result.current.failure?.message).toBe("offline");
+    await act(async () => { await result.current.readNow("a"); });
+    expect(result.current.reading?.materialId).toBe("m1");
+    expect(localStorage.getItem(key)).toBe("keep");
+    expect(summary.result.current?.finished).toBe(true);
   });
 
   it("keeps a read failure on the item it belongs to", async () => {

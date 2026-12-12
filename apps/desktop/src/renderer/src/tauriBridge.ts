@@ -146,7 +146,7 @@ if (isTauriRuntime() && !window.read) {
     listInbox: () => call("item_inbox"),
     listQueue: () => call("item_queue"),
     getItem: async (id) => (await call<ItemRecord | null>("item_get", { id })) ?? undefined,
-    readItem: (id) => call("item_read", { id }),
+    readItem: (id, restart = false) => call("item_read", { id, restart }),
     decideItem: (id, decision) => call("item_decide", { id, decision }),
     reorderQueue: (ids) => call("item_reorder", { ids }),
     recordReadingEvent: (kind, ref) => call("event_record", { kind, reference: ref }),
@@ -215,6 +215,7 @@ if (isTauriRuntime() && !window.read) {
     // Media playback state & offline cache
     getMediaState: async (materialId) =>
       (await call<MediaState | null>("media_state_get", { materialId })) ?? undefined,
+    listPlaybackPositions: () => call("media_state_list_positions"),
     saveMediaState: (mediaState) =>
       call("media_state_save", { mediaState: { updatedAt: "", ...mediaState } }),
     downloadMediaCache: (materialId) => call("media_cache_download", { materialId }),

@@ -29,7 +29,7 @@ function TextViewReportLine({ material }: { material: Pick<MaterialRecord, "id" 
  * failed, with the error and Retry), "Make primary" for a stored view that is not the primary, and the view's source.
  * The text view's row also carries the reflow's report.
  */
-export function InfoViews({ material, views, onOpenLink }: { material: Pick<MaterialRecord, "id" | "views">; views: MaterialViewController; onOpenLink: (url: string) => void }) {
+export function InfoViews({ material, views, onOpenLink }: { material: Pick<MaterialRecord, "id" | "views" | "origin">; views: MaterialViewController; onOpenLink: (url: string) => void }) {
   const [promoting, setPromoting] = useState<MaterialViewId | undefined>(undefined);
   const [error, setError] = useState<{ view: MaterialViewId; message: string } | undefined>(undefined);
   const makePrimary = async (view: MaterialViewId) => {
@@ -66,7 +66,7 @@ export function InfoViews({ material, views, onOpenLink }: { material: Pick<Mate
               {view.status === "ready" && !isPrimary ? <Button size="sm" variant="plain" className="h-6 px-1.5" isDisabled={busy} onPress={() => void makePrimary(view.id)}>{promoting === view.id ? "Making primary…" : "Make primary"}</Button> : null}
               {view.status === "available" ? <Button size="sm" variant="plain" className="h-6 px-1.5" isDisabled={busy} onPress={() => void views.fetch(view.id)}>{fetching ? busyText : verb === "build" ? "Build" : "Fetch"}</Button> : null}
               {view.status === "failed" ? <Button size="sm" variant="plain" className="h-6 px-1.5" isDisabled={busy} onPress={() => void views.fetch(view.id)}>{fetching ? busyText : "Retry"}</Button> : null}
-              <Button size="sm" variant="quiet" className="h-6 px-1.5" onPress={() => onOpenLink(view.url)}>Open</Button>
+              {material.origin !== "file" ? <Button size="sm" variant="quiet" className="h-6 px-1.5" onPress={() => onOpenLink(view.url)}>Open</Button> : null}
             </span>
           </li>
         );

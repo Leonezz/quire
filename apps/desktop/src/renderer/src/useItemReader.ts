@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ItemDecision } from "../../shared/contracts";
+import { documentReadingPositionKey } from "@read/reader";
+import { loadReaderState, readerStateKey, saveReaderState } from "@read/reader-pdf";
+import type { ItemDecision, ItemRecord } from "../../shared/contracts";
 import { read } from "./api";
 import { blocksBackgroundShortcut, isTypingTarget } from "./format";
+import { mediaStore } from "./mediaStore";
+import { forgetReadingProgress } from "./readingProgress";
 
 export interface ReaderTarget { itemId: string; materialId: string }
 export interface ReadFailure { itemId: string; message: string; action: "read" | "keep" }
@@ -18,6 +22,22 @@ export function neighbourOf(ids: readonly string[], id: string): string | undefi
   return ids[index + 1] ?? ids[index - 1];
 }
 
+/** Rewind every view of this material before mounting the reader. Keep PDF display preferences. */
+function restartReading(materialId: string) {
+  mediaStore.resetForReread(materialId);
+  forgetReadingProgress([materialId]);
+  try {
+    const documents = documentReadingPositionKey(`${materialId}:`);
+    const pdfs = readerStateKey(`${materialId}:`);
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(documents)) localStorage.removeItem(key);
+      if (key.startsWith(pdfs)) saveReaderState(key, { ...loadReaderState(key), page: 1, pageOffset: 0 });
+    }
+  } catch {
+    // As in the reader, unavailable local storage must not prevent opening an item.
+  }
+}
+
 interface Options {
   /** Every row id in display order (across groups). */
   orderedIds: readonly string[];
@@ -30,6 +50,8 @@ interface Options {
   leavesOnKeep: boolean;
   /** Letter shortcuts to decisions, e.g. { q: "queue", e: "dismiss" }. */
   shortcuts: Partial<Record<string, ItemDecision>>;
+  /** Read Later's Finished group. Opening the same item from source history should just resume it. */
+  finished?: readonly ItemRecord[];
 }
 
 /**
@@ -38,7 +60,7 @@ interface Options {
  * selection on, and the keyboard map (Enter / letters / ↓ ↑) while focus is not in a text field
  * and the reader is closed.
  */
-export function useItemReader({ orderedIds, selectedId, onSelect, refresh, leavesOnRead, leavesOnKeep, shortcuts }: Options) {
+export function useItemReader({ orderedIds, selectedId, onSelect, refresh, leavesOnRead, leavesOnKeep, shortcuts, finished }: Options) {
   const [reading, setReading] = useState<ReaderTarget | undefined>(undefined);
   const [failure, setFailure] = useState<ReadFailure | undefined>(undefined);
   const [kept, setKept] = useState<KeptNotice | undefined>(undefined);
@@ -53,17 +75,20 @@ export function useItemReader({ orderedIds, selectedId, onSelect, refresh, leave
   const select = useCallback((id: string | undefined) => { onSelect(id); closeReader(); setKept(undefined); setDecisionError(undefined); }, [onSelect, closeReader]);
 
   const readNow = useCallback(async (id: string) => {
+    if (busy || reading?.itemId === id) return;
+    const restart = finished?.some((item) => item.id === id) ?? false;
     setBusy("read"); setFailure(undefined); setDecisionError(undefined);
     try {
-      const result = await read.readItem(id);
+      const result = await read.readItem(id, restart);
       if (!result.ok) { setFailure({ itemId: id, message: result.message, action: "read" }); return; }
+      if (restart) restartReading(result.material.id);
       setReading({ itemId: id, materialId: result.material.id });
       if (leavesOnRead) onSelect(neighbourOf(orderedIds, id));
       await refresh();
     } catch (cause: unknown) {
       setFailure({ itemId: id, message: cause instanceof Error ? cause.message : "Could not open this item.", action: "read" });
     } finally { setBusy(undefined); }
-  }, [leavesOnRead, onSelect, orderedIds, refresh]);
+  }, [busy, finished, leavesOnRead, onSelect, orderedIds, reading, refresh]);
 
   const keep = useCallback(async (id: string) => {
     setBusy("keep"); setFailure(undefined); setDecisionError(undefined); setKept(undefined);

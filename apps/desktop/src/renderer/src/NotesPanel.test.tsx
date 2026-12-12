@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeTextQuoteV2Locator } from "@read/reader";
 import type { Annotation, MaterialRecord } from "../../shared/contracts";
-import { flush, mockRead } from "./testApi";
+import { deferred, flush, mockRead } from "./testApi";
 
 const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi").mockRead> }));
 vi.mock("./api", () => ({ get read() { return api.read; }, isPreview: true }));
@@ -103,6 +103,101 @@ describe("NotesPanel placements", () => {
 });
 
 describe("Notes in the reader", () => {
+  async function openNotes() {
+    const reader = render(<MaterialReader id={ID} onOpenLink={() => undefined} onOpenMaterial={() => undefined} />);
+    await act(flush);
+    await act(async () => { fireEvent.keyDown(document.body, { key: "n" }); await flush(); });
+    return reader;
+  }
+
+  function edit(value: string) {
+    fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+    const input = screen.getByRole("textbox", { name: "Note" });
+    fireEvent.change(input, { target: { value } });
+    return input;
+  }
+
+  beforeEach(() => {
+    api.read = mockRead({
+      getMaterial: vi.fn(async () => material), listAnnotations: vi.fn(async () => [placedNote]),
+      saveAnnotation: vi.fn(async (entry) => entry), resolveImage: vi.fn(async (url: string) => url),
+    });
+  });
+
+  it("saves once on blur and flushes a second edit when the reader is removed without blurring", async () => {
+    const reader = await openNotes();
+    const input = edit("  先问一个问题。  ");
+    await act(async () => { fireEvent.blur(input); await flush(); });
+    expect(api.read.saveAnnotation).toHaveBeenCalledExactlyOnceWith({ ...placedNote, note: "先问一个问题。" });
+    fireEvent.click(screen.getByText("先问一个问题。"));
+    fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Revised" } });
+    reader.unmount();
+    await flush();
+    expect(api.read.saveAnnotation).toHaveBeenCalledTimes(2);
+    expect(api.read.saveAnnotation).toHaveBeenLastCalledWith({ ...placedNote, note: "Revised" });
+  });
+
+  it("ignores IME confirmation, cancels on Escape, and skips unchanged or blank edits", async () => {
+    await openNotes();
+    const input = edit("草稿");
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    expect(screen.getByRole("textbox", { name: "Note" })).toBe(input);
+    fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.blur(edit("  "));
+    await act(flush);
+    expect(api.read.saveAnnotation).not.toHaveBeenCalled();
+    const final = edit("Confirmed");
+    fireEvent.keyDown(final, { key: "Enter" });
+    await act(flush);
+    expect(api.read.saveAnnotation).toHaveBeenCalledExactlyOnceWith({ ...placedNote, note: "Confirmed" });
+  });
+
+  it("keeps a failed edit across navigation and offers a retry", async () => {
+    vi.mocked(api.read.saveAnnotation).mockRejectedValueOnce(new Error("disk full"));
+    const reader = await openNotes();
+    edit("Keep this thought");
+    reader.unmount();
+    await openNotes();
+    expect(screen.getByRole("alert").textContent).toContain("Couldn’t save this note");
+    expect(screen.getByText("Keep this thought")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await act(flush);
+    expect(api.read.saveAnnotation).toHaveBeenCalledTimes(2);
+    expect(api.read.saveAnnotation).toHaveBeenLastCalledWith({ ...placedNote, note: "Keep this thought" });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("serializes overlapping edits and does not revert to the older text", async () => {
+    const first = deferred<Annotation>();
+    vi.mocked(api.read.saveAnnotation).mockReturnValueOnce(first.promise);
+    await openNotes();
+    fireEvent.blur(edit("First"));
+    await act(flush);
+    fireEvent.click(screen.getByText("First"));
+    const input = screen.getByRole("textbox", { name: "Note" });
+    fireEvent.change(input, { target: { value: "Second" } });
+    fireEvent.blur(input);
+    await act(flush);
+    expect(api.read.saveAnnotation).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Copy all as Markdown" }));
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("Second"));
+    await act(async () => { first.resolve({ ...placedNote, note: "First" }); await flush(); });
+    expect(api.read.saveAnnotation).toHaveBeenLastCalledWith({ ...placedNote, note: "Second" });
+    expect(screen.getByText("Second")).toBeTruthy();
+  });
+
+  it("does not recreate a deleted highlight when its editor unmounts", async () => {
+    vi.mocked(api.read.deleteAnnotation).mockResolvedValue(undefined);
+    await openNotes();
+    edit("Discard this");
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await act(flush);
+    expect(api.read.deleteAnnotation).toHaveBeenCalledExactlyOnceWith(ID, placedNote.id);
+    expect(api.read.saveAnnotation).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+  });
+
   it("re-places an edited highlight approximately and lists a removed one as unplaced", async () => {
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { callback(0); return 1; });
     vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);

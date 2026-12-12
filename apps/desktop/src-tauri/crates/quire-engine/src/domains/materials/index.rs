@@ -4,6 +4,7 @@ use super::model::{MaterialMeta, MaterialSummary};
 use super::store::{record_id, MaterialStore};
 use super::stored::{effective_of, search_fields_of, summary_of};
 use crate::error::{EngineError, EngineResult};
+use crate::infra::db::schema::pragma_user_version;
 use crate::infra::ids::sha256_hex;
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
@@ -223,6 +224,19 @@ impl MaterialStore {
     ) -> EngineResult<Vec<MaterialSummary>> {
         let conn = &mut self.connection()?;
         let ready = conn.transaction::<_, EngineError, _>(|conn| {
+            // Old local-file summaries could contain a form-encoded filename.
+            // Reproject just these files once, including their searchable text.
+            if pragma_user_version::table
+                .select(pragma_user_version::user_version)
+                .first::<i32>(conn)?
+                == 0
+            {
+                conn.batch_execute(
+                    "UPDATE entries SET stamp='' WHERE json_valid(summary)
+                     AND json_extract(summary, '$.origin')='file';
+                     PRAGMA user_version=1;",
+                )?;
+            }
             let mut ready = true;
             let mut cached: HashMap<_, _> =
                 diesel::sql_query("SELECT id, stamp, indexed FROM entries")
@@ -338,6 +352,43 @@ mod tests {
         .unwrap();
         store.save_stored(record).unwrap();
         (dir, store)
+    }
+
+    #[test]
+    fn refreshes_cached_local_filenames_once_without_reindexing_web_pages() {
+        let (_dir, store) = fixture();
+        let mut file = store.require_stored(ID).unwrap();
+        file.id = "1111111111111111".into();
+        file.origin = "file".into();
+        file.url = "file:///Reading+Notes.txt".into();
+        file.final_url = "https://file.local/Reading+Notes.txt".into();
+        file.title = "Reading+Notes.txt".into();
+        store.save_stored(file).unwrap();
+        store.list().unwrap();
+        store.warm_search_index().unwrap();
+        store
+            .connection()
+            .unwrap()
+            .batch_execute(
+                "UPDATE entries SET summary=json_set(summary,'$.title','Reading+Notes.txt')
+             WHERE id='1111111111111111';
+             PRAGMA user_version=0;",
+            )
+            .unwrap();
+        let list = store.list().unwrap();
+        assert!(list.iter().any(|m| m.title == "Reading Notes.txt"));
+        assert_eq!(store.search("reading notes").unwrap().len(), 1);
+        let indexed = || {
+            diesel::sql_query("SELECT id, stamp, indexed FROM entries WHERE indexed=1")
+                .load::<Stamp>(&mut store.connection().unwrap())
+                .unwrap()
+        };
+        let web = indexed();
+        assert_eq!(web.len(), 1);
+        assert_eq!(web[0].id, ID);
+        store.warm_search_index().unwrap();
+        store.list().unwrap();
+        assert_eq!(indexed().len(), 2);
     }
 
     #[test]

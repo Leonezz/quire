@@ -65,6 +65,16 @@ export function QualityBanner({ material, low, onOpenLink, onOpenMaterial, onRep
       <Button size="sm" variant="quiet" className="gap-1" onPress={onReport}><Flag />Report…</Button>
     </div>
   );
+  if (material.origin === "file") {
+    return (
+      <div className="mb-6 grid gap-1.5 rounded-card bg-orange-soft p-4 text-[13px] text-label-2">
+        <strong className="text-[14px] text-label">
+          {plain ? "Only plain text could be read from this file." : material.quality.completeness === "summary" ? "Only a summary was available." : "Some content from this file may be missing."}
+        </strong>
+        {actions}
+      </div>
+    );
+  }
   if (plain) {
     return (
       <div className="mb-6 grid gap-2 rounded-card bg-content-2 p-4 text-[13px] text-label-2">

@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { SplitGroup } from "@read/ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Annotation, AnnotationPage, MaterialSummary } from "../../shared/contracts";
 import { read } from "./api";
+import { useAnnotations } from "./annotations";
 import { HighlightsView } from "./HighlightsView";
 import { rememberedView } from "./materialViews";
-import { deferred } from "./testApi";
+import { deferred, flush } from "./testApi";
 import { LayoutContext } from "./useLayoutMode";
 
 const sources = [
@@ -42,6 +43,24 @@ function show(compact = false) {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
 
 describe("HighlightsView", () => {
+  it("waits for an edit from a reader that just closed before querying highlights", async () => {
+    const save = deferred<Annotation>();
+    const revised = { ...first, note: "New note" };
+    vi.spyOn(read, "listAnnotations").mockResolvedValue([first]);
+    vi.spyOn(read, "saveAnnotation").mockReturnValueOnce(save.promise);
+    const query = vi.spyOn(read, "queryAnnotations").mockResolvedValue(page(revised));
+    const reader = renderHook(() => useAnnotations(first.materialId));
+    await act(flush);
+    act(() => reader.result.current.updateNote(first.id, revised.note));
+    reader.unmount();
+    show();
+    await act(flush);
+    expect(query).not.toHaveBeenCalled();
+    await act(async () => { save.resolve(revised); await flush(); });
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(within(screen.getByRole("article")).getByText(revised.note)).toBeTruthy();
+  });
+
   it("reads one page across materials and opens the original quote in the saved view", async () => {
     const query = vi.spyOn(read, "queryAnnotations").mockResolvedValue(page(first, second));
     const list = vi.spyOn(read, "listAnnotations");

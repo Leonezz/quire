@@ -316,7 +316,10 @@ impl MaterialStore {
         } else {
             media_type
         };
-        let encoded: String = url::form_urlencoded::byte_serialize(clean_name.as_bytes()).collect();
+        // This is a path segment. Keep literal pluses escaped and use %20 for spaces.
+        let encoded = url::form_urlencoded::byte_serialize(clean_name.as_bytes())
+            .collect::<String>()
+            .replace('+', "%20");
         let locator = format!("https://file.local/{encoded}");
         let file_url = format!("file:///{encoded}");
         match self

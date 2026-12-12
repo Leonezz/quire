@@ -259,6 +259,7 @@ export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLi
     resolveImageSource: resolveImage,
     resolveRemoteImageSource: resolveImage,
     showFallbackNotice: false,
+    ...(material.origin === "file" && content.view === "markdown" ? { omitLeadingTitle: material.title } : {}),
     ...(isShowNotes && hasSeekTime ? { renderText: renderShowNotesText } : {}),
   };
   const host = hostLabel(material);

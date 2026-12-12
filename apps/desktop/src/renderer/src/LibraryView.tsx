@@ -9,7 +9,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { MaterialReader } from "./MaterialReader";
 import { hostLabel } from "./ArtifactLineage";
 import { InlineError } from "./ItemPreview";
-import { blocksBackgroundShortcut, isTypingTarget, materialOriginBadge, timeOf } from "./format";
+import { blocksBackgroundShortcut, fileFormat, isTypingTarget, materialOriginBadge, timeOf } from "./format";
 import { KIND_LABELS, publicationOf } from "./materialMeta";
 import { viewLabel } from "./materialViews";
 import type { SettingsSection } from "./SettingsSheet";
@@ -22,7 +22,8 @@ import type { MaterialQuoteJump } from "./quoteJump";
 export function rowSource(item: MaterialSummary): string {
   const where = publicationOf(item) ?? (item.origin === "agent" ? "Agent" : item.origin === "file" ? "Local file" : hostLabel({ ...item, finalUrl: item.url }));
   const views = item.readyViews.length > 1 ? ` · ${item.readyViews.map(viewLabel).join(" + ")}` : "";
-  return `${KIND_LABELS[item.kind]} · ${where}${views}`;
+  const kind = item.origin === "file" && (item.kind === "webpage" || item.kind === "document") ? fileFormat(item.mediaType) : KIND_LABELS[item.kind];
+  return `${kind} · ${where}${views}`;
 }
 function rowTag(item: MaterialSummary): { tag: "artifact" | "rebuilt" | "summary" } | Record<string, never> {
   if (item.origin === "agent") return { tag: "artifact" };
