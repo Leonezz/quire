@@ -100,6 +100,8 @@ const podcastMaterial: MaterialRecord = {
 beforeEach(() => {
   localStorage.clear();
   mediaStore.stop();
+  // Keep exact seek destinations stable while React flushes the player UI.
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   setReadingPrefs(DEFAULT_PREFS);
   vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
     cb(0);
@@ -111,6 +113,7 @@ beforeEach(() => {
 afterEach(() => {
   mediaStore.stop();
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 

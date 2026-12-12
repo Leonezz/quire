@@ -156,14 +156,8 @@ export interface PreviewOpenSessionApi { onAgentOpenSession: (listener: (session
 /** The main process tells the window when the agent's availability changed (a setting was saved); the preview's never does. */
 export interface PreviewAgentStatusApi { onAgentStatusChanged: (listener: () => void) => () => void }
 
-interface ScriptedRun {
-  turnId: string;
+interface ScriptedRun extends Omit<AgentRun, "sessionId"> {
   threadId: string;
-  task: AgentTask;
-  prompt: string;
-  answer: string;
-  tools: AgentRun["tools"];
-  startedAt: string;
   timers: readonly number[];
   /** Ends the turn: the event goes out first, then the agent record (and the artifact for a rebuild) is stored. */
   finish: (result: { ok: true } | { ok: false; code: "TURN_INTERRUPTED"; message: string }) => void;
@@ -197,7 +191,7 @@ export function createPreviewM2(deps: PreviewM2Deps): ReadApiM2 & PreviewOpenSes
     agentModels: async () => [],
     agentLogin: async () => ({ available: false, running: 0, reason: "Signing in needs the desktop app with Codex installed; the browser preview cannot open the login flow." }),
     agentInterrupt: async (sessionId) => { interrupt(sessionId); },
-    listAgentRuns: async () => [...runs.entries()].map(([sessionId, run]) => ({ sessionId, turnId: run.turnId, threadId: run.threadId, task: run.task, prompt: run.prompt, answer: run.answer, tools: run.tools.map((tool) => ({ ...tool })), startedAt: run.startedAt })),
+    listAgentRuns: async () => [...runs.entries()].map(([sessionId, { timers: _timers, finish: _finish, ...run }]) => ({ sessionId, ...run, tools: run.tools.map((tool) => ({ ...tool })) })),
     onAgentEvent: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     onAgentOpenSession: () => () => undefined,
     onAgentStatusChanged: () => () => undefined,
@@ -210,16 +204,27 @@ export function createPreviewM2(deps: PreviewM2Deps): ReadApiM2 & PreviewOpenSes
       const contextId = request.context.kind === "library" ? undefined : request.context.materialId;
       const material = contextId ? await deps.getMaterial(contextId) : undefined;
       if (contextId && !material) return { ok: false, code: "TURN_FAILED", message: `Material ${contextId} is not in the library.` };
-      const session = request.sessionId ? getSession(request.sessionId) : createSession(request.context, titleFor(request, material?.title));
+      const references: MaterialRecord[] = [];
+      for (const id of new Set(request.referenceIds)) {
+        const entry = id === contextId ? material : await deps.getMaterial(id);
+        if (!entry) return { ok: false, code: "TURN_FAILED", message: "A referenced article is no longer in your library." };
+        references.push(entry);
+      }
+      const selected = references.length ? { referenceIds: references.map((entry) => entry.id) } : {};
+      const session = request.sessionId ? getSession(request.sessionId) : createSession(request.context, titleFor(request, material?.title ?? references[0]?.title));
       if (!session) return { ok: false, code: "TURN_FAILED", message: `Session ${request.sessionId} no longer exists; start a new one.` };
       const sessionId = session.id;
-      appendTurn(sessionId, { role: "user", text: request.text, task: request.task });
+      appendTurn(sessionId, { role: "user", text: request.text, task: request.task, ...selected });
       const rebuild = request.task === "rebuild" && material ? { material, artifact: rebuiltArtifactOf(material) } : undefined;
       const citation = materials.find((candidate) => candidate.id !== contextId && /^[a-f0-9]{16}$/.test(candidate.id))?.id;
       const quoted = materials.some((candidate) => candidate.id === QUOTED_ID);
       // What the scripted turn "retrieved": the material asked about, the one it cites (or wrote) and the one it quotes.
-      const sources = rebuild ? [rebuild.material.id, rebuild.artifact.id] : [contextId, citation, quoted ? QUOTED_ID : undefined].filter((id): id is string => id !== undefined);
-      const text = rebuild ? rebuildAnswer(rebuild.material, rebuild.artifact.id) : scriptedAnswer(request, subjectOf(request.context, materials), citation, quoted);
+      const sources = rebuild ? [rebuild.material.id, rebuild.artifact.id]
+        : references.length ? references.filter(referenceText).map((entry) => entry.id)
+        : [contextId, citation, quoted ? QUOTED_ID : undefined].filter((id): id is string => id !== undefined);
+      const text = rebuild ? rebuildAnswer(rebuild.material, rebuild.artifact.id)
+        : references.length ? referencePreview(references)
+        : scriptedAnswer(request, subjectOf(request.context, materials), citation, quoted);
       const threadId = request.threadId ?? session.threadId ?? newId("thread");
       const turnId = newId("turn");
       const chunks = chunksOf(text);
@@ -251,6 +256,11 @@ export function createPreviewM2(deps: PreviewM2Deps): ReadApiM2 & PreviewOpenSes
         tool(600, "material_source", "done", `${rebuild.material.title} → ${rebuild.material.capture?.byteLength ?? 0} bytes`);
         tool(700, "artifact_write", "running", `"${rebuild.artifact.title}"`);
         tool(1300, "artifact_write", "done", `"${rebuild.artifact.title}" → ${rebuild.artifact.id}`);
+      } else if (references.length) {
+        references.forEach((entry, index) => {
+          tool(40 + index * 20, "material_read", "running", entry.title);
+          tool(50 + index * 20, "material_read", "done", entry.title);
+        });
       } else {
         tool(120, "library_search", "running", `"${request.context.kind === "library" ? "recent" : "highlight"}"`);
         tool(480, "library_search", "done", `"${request.context.kind === "library" ? "recent" : "highlight"}" → ${Math.min(4, materials.length)} hits`);
@@ -259,8 +269,23 @@ export function createPreviewM2(deps: PreviewM2Deps): ReadApiM2 & PreviewOpenSes
       chunks.forEach((delta, index) => at(start + index * CHUNK_MS, () => { patchRun(sessionId, (run) => ({ ...run, answer: run.answer + delta })); emit({ type: "delta", sessionId, turnId, delta }); }));
       at(start + chunks.length * CHUNK_MS + 60, () => finish({ ok: true }));
       const timers = steps.map(({ ms, step }) => window.setTimeout(step, ms));
-      runs.set(sessionId, { turnId, threadId, task: request.task, prompt: request.text, answer: "", tools: [], startedAt: new Date().toISOString(), timers, finish });
+      runs.set(sessionId, { turnId, threadId, task: request.task, prompt: request.text, ...selected, answer: "", tools: [], startedAt: new Date().toISOString(), timers, finish });
       return { ok: true, sessionId, turnId };
     },
   };
+}
+
+function referenceText(entry: MaterialRecord) {
+  return entry.plain?.trim() || entry.markdown?.trim() || entry.artifactSource?.trim();
+}
+
+/** Show real excerpts for the demo instead of inventing claims about the selected articles. */
+function referencePreview(materials: MaterialRecord[]): string {
+  const items = materials.map((entry) => {
+    const text = referenceText(entry)?.replace(/\s+/g, " ");
+    if (!text) return `- ${entry.title} — No readable text available.`;
+    const excerpt = text.length > 160 ? text.slice(0, 160).trimEnd() + "…" : text;
+    return `- “${excerpt}” [${entry.id}]`;
+  });
+  return ["**Preview** · From your library", "", ...items].join("\n");
 }

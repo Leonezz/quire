@@ -76,10 +76,19 @@ export function QualityBanner({ material, low, onOpenLink, onOpenMaterial, onRep
     );
   }
   if (plain) {
+    const tooLarge = material.problems.some((entry) => entry.code === "SOURCE_ARTICLE_TOO_LARGE");
     return (
       <div className="mb-6 grid gap-2 rounded-card bg-content-2 p-4 text-[13px] text-label-2">
-        <strong className="text-[16px] text-label">Could not extract an article from this page.</strong>
-        <span>What the page returned is shown below as plain text. {original} for the full page.</span>
+        <strong className="text-[16px] text-label">{tooLarge ? "This page is too large to extract in full." : "Could not extract an article from this page."}</strong>
+        <span>{material.plain?.trim() ? "A plain text preview follows. " : null}{original} for the full page.</span>
+        {actions}
+      </div>
+    );
+  }
+  if (material.quality.warnings.some((entry) => entry.code === "SOURCE_EMBEDDED_CONTENT_OMITTED")) {
+    return (
+      <div className="mb-6 grid gap-1.5 rounded-card bg-content-2 p-4 text-[13px] text-label-2">
+        <span>Some embedded media is missing from this copy. {original}</span>
         {actions}
       </div>
     );

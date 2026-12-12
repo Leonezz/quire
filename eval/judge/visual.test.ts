@@ -18,6 +18,7 @@ import { ARTICLE_BOUNDARY, buildVisualPrompt, INVENTORY_MAX, SEVERITY_RULES, SOU
 import { DEFAULT_MAX_IMAGES, JUDGE_MODES, loadCapture, MissingCaptureError, planImages, type VisualInput } from "./visual";
 
 const metrics = (overrides: Partial<RenderMetrics> = {}): RenderMetrics => ({
+  internalLinks: { total: 3, broken: 0, samples: [] },
   images: { total: 4, broken: 0, brokenSrc: [] },
   overflow: { count: 0, samples: [] },
   rawMarkup: { count: 0, samples: [] },

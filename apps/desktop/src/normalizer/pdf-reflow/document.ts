@@ -25,6 +25,11 @@ export interface Assembled { document: ReaderDocumentV2; markdown: string; plain
 const text = (value: string): ReaderV2PhrasingNode => ({ type: "text", value });
 
 function figureLabel(block: DocumentBlock): string {
+  if (block.region?.kind === "equation") {
+    const number = block.region.consumed.map((line) => /\(\d{1,3}[a-z]?\)\s*$/.exec(line.text)?.[0]).find(Boolean);
+    return `Equation${number ? " " + number : ""}, page ${block.page}`;
+  }
+  if (block.region?.kind === "illustration") return `Illustration, page ${block.page}`;
   return `${block.region?.kind === "table" ? "Table" : "Figure"} ${block.number ?? 0}`;
 }
 
@@ -115,10 +120,18 @@ export function assembleDocument(blocks: readonly DocumentBlock[], sizes: Readon
   const lines: string[] = [];
   const markdown: string[] = [];
   const anchors: TextViewAnchor[] = [];
+  const losses: ReaderDocumentV2["losses"] = [];
   const entries: { block: DocumentBlock; node: ReaderV2FlowNode }[] = [];
   let offset = 0;
   let titleSeen = false;
   for (const block of blocks) {
+    if (block.region && (!block.asset || block.region.kind === "equation")) {
+      losses.push({
+        code: block.asset ? "TEXT_VIEW_EQUATION_AS_IMAGE" : "TEXT_VIEW_CROP_FAILED",
+        sourcePath: `page[${block.page}]/figure[${block.number}]`,
+        sourceTag: block.region.kind, fallback: "text",
+      });
+    }
     const { line, pieces } = plainLineOf(block);
     if (line.length === 0) continue;
     anchors.push(...anchorsOf(block, offset, line, pieces, sizes));
@@ -130,5 +143,5 @@ export function assembleDocument(blocks: readonly DocumentBlock[], sizes: Readon
     markdown.push(markdownOf(block, line));
     entries.push({ block, node: flowOf(block, line) });
   }
-  return { document: { type: "root", children: sectioned(entries), losses: [] }, markdown: markdown.join("\n\n"), plain: lines.join("\n\n"), anchors };
+  return { document: { type: "root", children: sectioned(entries), losses }, markdown: markdown.join("\n\n"), plain: lines.join("\n\n"), anchors };
 }

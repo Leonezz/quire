@@ -177,6 +177,7 @@ export function buildMetrics(facts: PageFacts, title: string, failedImageSources
   const broken = facts.images.filter((image) => image.broken);
   const headings = headingChecks(facts.headings, title);
   return {
+    internalLinks: { total: facts.internalLinks.total, broken: facts.internalLinks.missing.length, samples: facts.internalLinks.missing.slice(0, MAX_SAMPLES) },
     images: { total: facts.images.length, broken: broken.length, brokenSrc: brokenImageSources(facts.images, failedImageSources) },
     overflow: classifyOverflow(facts.overflow),
     rawMarkup: scanRawMarkup(facts.prose),

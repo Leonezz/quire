@@ -31,10 +31,12 @@ describe("RenderHarness", () => {
   it("renders the article alone and flags ready once the body is up", async () => {
     api.read = mockRead({ getMaterial: vi.fn(async () => material()) });
     render(<RenderHarness id="0123456789abcdef" />);
-    await waitFor(() => expect(html.dataset.renderReady).toBe("1"));
+    // Readiness includes the initial React render and two animation frames.
+    await waitFor(() => expect(html.dataset.renderReady).toBe("1"), { timeout: 5_000 });
     expect(html.dataset.renderError).toBeUndefined();
     expect(html.dataset.theme).toBe("light");
     const article = document.querySelector("[data-render-article]")!;
+    expect(article.classList.contains("@container/page")).toBe(true);
     expect(article.querySelector("h1")?.textContent).toBe("Attention");
     expect(article.textContent).toContain("example.org");
     expect(article.textContent).toContain("Lilian Weng");

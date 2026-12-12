@@ -46,6 +46,7 @@ export interface PageFacts {
   images: { src: string; broken: boolean; label: string; original: string; alt: string; caption: string; top: number }[];
   /** Absolute hrefs of the article's links and srcs of its media (video, audio, iframe, source, embed, object), for matching embeds. */
   links: string[];
+  internalLinks: { total: number; missing: string[] };
   media: string[];
   overflow: OverflowCandidate[];
   /** Reader math elements: their status and whether they hold an error node. */
@@ -72,7 +73,7 @@ export interface FactSelectors {
 export function collectPageFacts(selectors: FactSelectors): PageFacts {
   const empty: PageFacts = {
     found: false, box: { left: 0, top: 0, width: 0, height: 0 }, documentScrolls: true, documentHeight: 0, text: "", prose: [],
-    images: [], links: [], media: [], overflow: [], math: [], strayMathErrors: 0, headings: [], counts: { codeBlocks: 0, tables: 0, figures: 0, lists: 0, footnotes: 0 }, lists: [], tables: [], code: [],
+    images: [], links: [], internalLinks: { total: 0, missing: [] }, media: [], overflow: [], math: [], strayMathErrors: 0, headings: [], counts: { codeBlocks: 0, tables: 0, figures: 0, lists: 0, footnotes: 0 }, lists: [], tables: [], code: [],
   };
   const root = document.querySelector<HTMLElement>(selectors.root);
   if (!root) return empty;
@@ -146,6 +147,14 @@ export function collectPageFacts(selectors: FactSelectors): PageFacts {
     return { src: "", broken: true, label, original: "", alt, caption, top };
   });
   const links = Array.from(article.querySelectorAll<HTMLAnchorElement>("a[href]"), (link) => link.href).filter(Boolean);
+  const fragments = Array.from(article.querySelectorAll<HTMLAnchorElement>('a[href^="#"]'));
+  const targets = new Set(Array.from(article.querySelectorAll("[id], a[name]")).flatMap((el) => [el.id, el.getAttribute("name")]));
+  const missing = fragments.flatMap((link) => {
+    const id = link.getAttribute("href")!.slice(1);
+    if (id && targets.has(id)) return [];
+    try { if (id && targets.has(decodeURIComponent(id))) return []; } catch { /* malformed fragment */ }
+    return [(link.textContent?.trim() || link.getAttribute("aria-label") || `#${id}`).slice(0, 80)];
+  });
   const media = Array.from(article.querySelectorAll("video, audio, iframe, source, embed, object"), (element) => element.getAttribute("src") || element.getAttribute("data") || "")
     .flatMap((src) => { try { return src ? [new URL(src, document.baseURI).href] : []; } catch { return []; } }); // an unparsable src names nothing to match
   const errorSelector = ".katex-error, merror, .temml-error";
@@ -175,7 +184,7 @@ export function collectPageFacts(selectors: FactSelectors): PageFacts {
   const code = Array.from(article.querySelectorAll<HTMLElement>("pre:not(pre pre)"), (pre) => ({ text: pre.innerText, top: pre.getBoundingClientRect().top + window.scrollY }));
   return {
     found: true, box, documentScrolls: scroller.scrollHeight >= box.top + box.height - 1, documentHeight: scroller.scrollHeight,
-    text: article.innerText, prose, images, links, media, overflow, math, strayMathErrors, headings,
+    text: article.innerText, prose, images, links, internalLinks: { total: fragments.length, missing }, media, overflow, math, strayMathErrors, headings,
     counts: { codeBlocks: count("pre:not(pre pre)"), tables: count("table"), figures: count("figure"), lists: count("ul, ol:not(.reader-footnotes > ol)"), footnotes: count("[data-reader-footnote-definition]") },
     lists, tables, code,
   };

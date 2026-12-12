@@ -9,17 +9,14 @@ export function textViewReportText(report: TextViewReport): string {
   return [plural(report.pages, "page"), plural(report.columns, "column"), `${plural(report.furnitureLines, "furniture line")} dropped`, plural(report.headings, "heading"), plural(report.paragraphs, "paragraph"), plural(report.figures, "figure"), degraded, ...judged].join(" · ");
 }
 
-/**
- * The text view's own quality banner: the pages the reflow could not read are missing from the view,
- * and the PDF view still has them. Nothing when every page reflowed.
- */
-export function TextViewBanner({ report, onOpenPdf }: { report: TextViewReport; onOpenPdf: () => void }) {
+/** Distinguish missing content from equations preserved as non-selectable images. */
+export function TextViewBanner({ report, equationsAsImages, onOpenPdf }: { report: TextViewReport; equationsAsImages: boolean; onOpenPdf: () => void }) {
   const count = report.degradedPages.length;
-  if (count === 0) return null;
+  if (count === 0 && !equationsAsImages) return null;
   return (
-    <div role="status" className="t-toast mb-6 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-card bg-orange-soft p-4 text-[13px] text-label-2">
-      <strong className="text-[14px] text-label">{count} {count === 1 ? "page" : "pages"} could not be reflowed</strong>
-      <span>(p. {report.degradedPages.join(", ")}) ·</span>
+    <div role="status" className={`t-toast mb-6 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-card p-4 text-[13px] text-label-2 ${count ? "bg-orange-soft" : "bg-content-2"}`}>
+      {count > 0 ? <strong className="text-[14px] text-label">Some content could not be reflowed (p. {report.degradedPages.join(", ")}).</strong> : null}
+      {equationsAsImages ? <span>Some equations are shown as images and cannot be selected as text.</span> : null}
       <Button size="sm" variant="plain" className="h-6 px-1.5" onPress={onOpenPdf}>Open the PDF view</Button>
     </div>
   );

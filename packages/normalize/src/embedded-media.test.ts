@@ -329,6 +329,7 @@ describe("embedded media in a normalized article", () => {
     const omitted = { code: "SOURCE_EMBEDDED_CONTENT_OMITTED", recoverBy: "none", scope: "representation", severity: "warning" };
     expect(outcome.article.materialization.quality.warnings).toEqual([omitted]);
     expect(outcome.problems).toEqual([omitted]);
+    expect(outcome.article.materialization.quality.completeness).toBe("ambiguous");
     expect(representation(outcome, "reader.document.v2")).not.toContain("does not support");
     expect(representation(outcome, "agent.gfm.v1")).not.toContain("does not support");
   });

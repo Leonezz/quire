@@ -1,4 +1,4 @@
-import { compileDeclarativeRecipe, hostIs, squeeze, withDefaultByline } from "../../recipe-compiler";
+import { compileDeclarativeRecipe, hostIs, withDefaultByline } from "../../recipe-compiler";
 
 /** OpenAI Research & Index (`openai.com/index/...`, `openai.com/.../index/...`). */
 export const openaiAdapter = withDefaultByline(
@@ -15,6 +15,8 @@ export const openaiAdapter = withDefaultByline(
     },
     removeSelectors: [
       "nav",
+      "a > .sr-only:not(:only-child)",
+      "[data-article-hero-copy-region='meta']",
       "section#citations",
       "button",
       "[role='button']",
@@ -22,15 +24,11 @@ export const openaiAdapter = withDefaultByline(
       "form",
       "a[href*='platform.openai.com/playground']",
     ],
-    transform(root) {
-      const h1 = root.querySelector("h1");
-      if (!h1) return;
-      // Strip hero date/category eyebrow elements placed above <h1> inside the hero header.
-      for (const el of Array.from(root.querySelectorAll("p, time, span, div"))) {
-        if (!(el.compareDocumentPosition(h1) & 4)) continue;
-        if (el.contains(h1)) continue;
-        if (squeeze(el.textContent).length < 80 && !el.querySelector("img, figure")) {
-          el.remove();
+    transform(root, doc) {
+      // The hero relies on flex gaps between its links, which disappear in prose.
+      for (const link of Array.from(root.querySelectorAll("[data-article-hero-copy-region='support'] a + a"))) {
+        if (link.previousSibling === link.previousElementSibling) {
+          link.before(doc.createTextNode(" · "));
         }
       }
     },

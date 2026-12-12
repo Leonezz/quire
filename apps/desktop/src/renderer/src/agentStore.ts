@@ -27,6 +27,7 @@ export interface RunState {
   context?: AgentContext | undefined;
   task: AgentTask;
   prompt: string;
+  referenceIds?: string[];
   answer: string;
   tools: readonly RunTool[];
   startedAt: string;
@@ -69,7 +70,7 @@ const newKey = () => `tool-${Date.now().toString(36)}-${Math.random().toString(3
 export const newPendingKey = () => `pending:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 function runOfSnapshot(run: AgentRun): RunState {
-  return { sessionId: run.sessionId, turnId: run.turnId, threadId: run.threadId, task: run.task, prompt: run.prompt, answer: run.answer, tools: run.tools.map((tool) => ({ key: newKey(), ...tool })), startedAt: run.startedAt };
+  return { ...run, tools: run.tools.map((tool) => ({ key: newKey(), ...tool })) };
 }
 
 function applyEvent(run: RunState, event: AgentEvent): RunState {
@@ -100,8 +101,10 @@ export function createAgentStore(api: AgentStoreApi) {
   const set = (next: AgentStoreState) => { state = next; for (const listener of listeners) listener(); };
   const setRuns = (runs: ReadonlyMap<string, RunState>) => set({ ...state, runs });
 
+  // Merge with the current runs after the bridge replies, including turns restored while it was busy.
+  const updateStatus = (status: AgentStatus) => set({ ...state, status, statusError: undefined });
   const refreshStatus = async () => {
-    try { set({ ...state, status: await api.agentStatus(), statusError: undefined }); }
+    try { updateStatus(await api.agentStatus()); }
     catch (cause: unknown) { set({ ...state, statusError: cause instanceof Error ? cause.message : "Could not reach the agent." }); }
   };
 
@@ -149,7 +152,9 @@ export function createAgentStore(api: AgentStoreApi) {
     for (const entry of snapshot) {
       const existing = runs.get(entry.sessionId);
       // Deltas may have landed since the snapshot was taken: the longer answer is the current one.
-      runs.set(entry.sessionId, existing && existing.answer.length >= entry.answer.length ? { ...existing, turnId: entry.turnId, threadId: entry.threadId, task: entry.task, prompt: entry.prompt, startedAt: entry.startedAt } : runOfSnapshot(entry));
+      runs.set(entry.sessionId, existing && existing.answer.length >= entry.answer.length
+        ? { ...existing, ...entry, answer: existing.answer, tools: existing.tools }
+        : runOfSnapshot(entry));
     }
     setRuns(runs);
   };
@@ -157,7 +162,11 @@ export function createAgentStore(api: AgentStoreApi) {
   /** Shows the turn at once, under its session id or under `key` until the bridge names the session. */
   const begin = (key: string, request: AgentRequest) => {
     clearTimer(key);
-    const run: RunState = { sessionId: key, context: request.context, task: request.task, prompt: request.text, answer: "", tools: [], startedAt: new Date().toISOString(), pending: true, ...(request.threadId ? { threadId: request.threadId } : {}) };
+    const run: RunState = {
+      sessionId: key, context: request.context, task: request.task, prompt: request.text, answer: "", tools: [], startedAt: new Date().toISOString(), pending: true,
+      ...(request.referenceIds?.length ? { referenceIds: request.referenceIds } : {}),
+      ...(request.threadId ? { threadId: request.threadId } : {}),
+    };
     setRuns(new Map(state.runs).set(key, run));
   };
   /** The bridge refused (or broke): the shown turn goes, and the finished run it replaced comes back for its remaining grace. */
@@ -176,6 +185,7 @@ export function createAgentStore(api: AgentStoreApi) {
     if (key !== result.sessionId) runs.delete(key);
     runs.set(result.sessionId, {
       sessionId: result.sessionId, turnId: result.turnId, threadId: base?.threadId ?? request.threadId, task: request.task, prompt: request.text,
+      ...(request.referenceIds?.length ? { referenceIds: request.referenceIds } : {}),
       answer: base?.answer ?? "", tools: base?.tools ?? [], startedAt: shown?.startedAt ?? base?.startedAt ?? new Date().toISOString(), outcome: base?.outcome,
     });
     const adopted = key === result.sessionId ? state.adopted : new Map(state.adopted).set(key, result.sessionId);
@@ -204,7 +214,7 @@ export function createAgentStore(api: AgentStoreApi) {
     },
     refreshStatus,
     login: async () => {
-      try { set({ ...state, status: await api.agentLogin(), statusError: undefined }); }
+      try { updateStatus(await api.agentLogin()); }
       catch (cause: unknown) { set({ ...state, statusError: cause instanceof Error ? cause.message : "Signing in failed." }); }
     },
     /**

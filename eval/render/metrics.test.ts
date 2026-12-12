@@ -99,6 +99,7 @@ describe("brokenImageSources", () => {
 describe("buildMetrics", () => {
   it("assembles RenderMetrics from page facts", () => {
     const facts: PageFacts = {
+      internalLinks: { total: 7, missing: ["Listing 4-1", "†"] },
       found: true, box: { left: 0, top: 0, width: 1280, height: 4000.4 }, documentScrolls: true, documentHeight: 4000, text: "Title\none two three",
       prose: ["one $x$ two"], images: [{ src: "", broken: true, label: "fig", original: "", alt: "fig", caption: "", top: 0 }, { src: "blob:a", broken: false, label: "", original: "https://e.com/a.png", alt: "", caption: "", top: 10 }], links: [], media: [],
       overflow: [candidate({ exceeds: true, path: "img", width: 1300 })], math: [], strayMathErrors: 0,
@@ -108,6 +109,7 @@ describe("buildMetrics", () => {
       code: [{ text: "x".repeat(130), top: 0 }, { text: "a\nb\n", top: 0 }],
     };
     expect(buildMetrics(facts, "Title", ["https://e.com/fig.png"])).toEqual({
+      internalLinks: { total: 7, broken: 2, samples: ["Listing 4-1", "†"] },
       images: { total: 2, broken: 1, brokenSrc: ["https://e.com/fig.png"] },
       overflow: { count: 1, samples: [{ path: "img", width: 1300 }] },
       rawMarkup: { count: 0, samples: [] },

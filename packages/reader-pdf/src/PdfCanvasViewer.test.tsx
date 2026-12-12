@@ -10,7 +10,7 @@ const pdfMockState = vi.hoisted(() => ({
   deferredPageRenders: new Map<number, () => void>(),
   deferPageRenders: false,
   // Every document the mock loaded and every page proxy it handed out, to see what the viewer releases.
-  documents: [] as { destroy: () => Promise<void>; file?: string }[],
+  documents: [] as { destroy: () => Promise<void>; file?: string; wasmUrl?: string }[],
   pageProxies: new Map<number, { cleanup: () => boolean }>(),
   nativeRotations: {} as Record<number, number>,
   resolveDeferredSearch: undefined as
@@ -45,11 +45,13 @@ vi.mock("react-pdf", () => ({
   Document: ({
     children,
     file,
+    options,
     onItemClick,
     onLoadSuccess,
   }: {
     children: React.ReactNode;
     file?: string;
+    options?: { wasmUrl?: string };
     onItemClick?: (input: {
       dest?: unknown;
       pageIndex: number;
@@ -79,7 +81,7 @@ vi.mock("react-pdf", () => ({
       pdfMockState.deferPageLoads = Boolean(file?.includes("late-page-load"));
       const numPages = file?.includes("large") ? 12 : 3;
       const destroy = vi.fn(async () => undefined);
-      pdfMockState.documents.push({ destroy, file });
+      pdfMockState.documents.push({ destroy, file, wasmUrl: options?.wasmUrl });
       onLoadSuccess?.({
         getDestination: async (id) =>
           id === "intro" ? [{ gen: 0, num: 2 }, { name: "Fit" }] : null,
@@ -113,7 +115,7 @@ vi.mock("react-pdf", () => ({
         numPages,
       });
       setReady(true);
-    }, [file, onLoadSuccess]);
+    }, [file, onLoadSuccess, options]);
     return (
       <div className="react-pdf__Document">
         {ready && file?.includes("internal-link") ? (
@@ -390,6 +392,7 @@ describe("PdfCanvasViewer", () => {
     });
     await flushViewer();
 
+    expect(pdfMockState.documents[0]?.wasmUrl).toBe("/pdfjs/wasm/");
     expect(
       view.container.querySelector('[aria-label="PDF reader toolbar"]'),
     ).toBeTruthy();

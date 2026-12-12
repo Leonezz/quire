@@ -30,6 +30,7 @@ export interface UncertaintyContext {
 }
 
 export function judgeKindOf(block: Block): JudgeKind {
+  if (block.region?.kind === "equation") return "math";
   if (block.kind === "heading") return "heading";
   if (block.kind === "listItem") return "list_item";
   if (block.kind === "figure") return block.region?.caption.length ? "caption" : "table";
@@ -77,7 +78,7 @@ function startsLikeEquation(block: Block): boolean {
  * it in reading order; a block beside a figure is uncertain (a label, a stray caption line).
  */
 export function isCertain(block: Block, context: UncertaintyContext, neighbours: readonly (Block | undefined)[], inReferences = false): boolean {
-  if (block.kind === "figure") return (block.region?.caption.length ?? 0) > 0;
+  if (block.kind === "figure") return block.region?.kind === "equation" || block.region?.kind === "illustration" || (block.region?.caption.length ?? 0) > 0;
   if (block.kind === "heading") return numberedDepth(block.text) !== undefined;
   if (startsLikeEquation(block) || block.pieces.length < 2 || !isBodySized(block, context.bodySize)) return false;
   const top = topOf(block, context.sizes.get(block.page));

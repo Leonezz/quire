@@ -11,6 +11,7 @@ export interface AgentTurnState {
   id: string;
   task: AgentTask;
   prompt: string;
+  referenceIds?: string[];
   /** What the user bubble shows (the panel knows the subject). */
   label: string;
   answer: string;
@@ -26,16 +27,19 @@ export interface AgentTurnState {
 }
 
 /** A question the bridge refused to start (busy, unavailable, signed out): shown inline, the words kept for Retry. */
-export interface AskFailure { code: AgentFailureCode; message: string; task: AgentTask; text: string }
+export interface AskFailure { code: AgentFailureCode; message: string; task: AgentTask; text: string; referenceIds?: string[] }
 
-export type LabelOf = (task: AgentTask, text: string) => string;
+export type LabelOf = (task: AgentTask, text: string, referenceCount?: number) => string;
 
 /** A stored session's user/agent records as panel turns: each user record opens a turn, the agent record that follows closes it. */
 export function turnsOfSession(records: readonly AgentTurnRecord[], labelOf: LabelOf): AgentTurnState[] {
   return records.reduce<AgentTurnState[]>((turns, record) => {
     if (record.role === "user") {
       const task = record.task ?? "ask";
-      return [...turns, { id: record.id, task, prompt: record.text, label: labelOf(task, record.text), answer: "", tools: [], status: "failed", error: "No answer was recorded for this turn." }];
+      return [...turns, {
+        id: record.id, task, prompt: record.text, label: labelOf(task, record.text, record.referenceIds?.length), answer: "", tools: [], status: "failed", error: "No answer was recorded for this turn.",
+        ...(record.referenceIds?.length ? { referenceIds: record.referenceIds } : {}),
+      }];
     }
     const open = turns[turns.length - 1];
     if (!open) return turns;
@@ -51,7 +55,8 @@ export function turnsOfSession(records: readonly AgentTurnRecord[], labelOf: Lab
 export function turnOfRun(run: RunState, labelOf: LabelOf): AgentTurnState {
   const { outcome } = run;
   return {
-    id: `run-${run.startedAt}`, task: run.task, prompt: run.prompt, label: labelOf(run.task, run.prompt), tools: run.tools,
+    id: `run-${run.startedAt}`, task: run.task, prompt: run.prompt, label: labelOf(run.task, run.prompt, run.referenceIds?.length), tools: run.tools,
+    ...(run.referenceIds?.length ? { referenceIds: run.referenceIds } : {}),
     answer: outcome?.text ?? run.answer, status: outcome?.status ?? "running", error: outcome?.message, code: outcome?.code, sources: outcome?.sources,
     pending: run.pending === true,
   };
@@ -74,6 +79,8 @@ export function mergeTurns(records: readonly AgentTurnRecord[], run: RunState | 
 interface Options {
   /** Open this stored session instead of the context's most recent one; a later value opens that one. */
   sessionId?: string | undefined;
+  /** An explicit New conversation starts empty even when this context already has a session. */
+  startFresh?: boolean;
   labelOf: LabelOf;
   onSessionChange?: ((sessionId: string | undefined) => void) | undefined;
 }
@@ -85,7 +92,7 @@ const EMPTY: readonly AgentTurnRecord[] = [];
  * from the agent store. Asking goes to the store; the run keeps going when the panel unmounts, and a panel
  * mounting later finds it there. Only this session's run holds the composer — other sessions run in parallel.
  */
-export function useAgent(context: AgentContext, { sessionId: namedSessionId, labelOf, onSessionChange }: Options) {
+export function useAgent(context: AgentContext, { sessionId: namedSessionId, startFresh = false, labelOf, onSessionChange }: Options) {
   const { status, statusError } = useAgentStatus();
   const [session, setSession] = useState<AgentSession | undefined>(undefined);
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
@@ -95,7 +102,7 @@ export function useAgent(context: AgentContext, { sessionId: namedSessionId, lab
   const [stopError, setStopError] = useState<string | undefined>(undefined);
   // A question asked before this panel had a session: the store shows it under this key until the bridge names one.
   const pendingKey = useRef<string | undefined>(undefined);
-  const run = useAgentRun(sessionId, pendingKey, context);
+  const run = useAgentRun(sessionId, pendingKey, startFresh ? undefined : context);
   const threadKey = contextKeyOf(context);
   const contextRef = useRef(context);
   contextRef.current = context;
@@ -104,6 +111,14 @@ export function useAgent(context: AgentContext, { sessionId: namedSessionId, lab
   onSessionChangeRef.current = onSessionChange;
   // Session loads race with context changes and "New conversation": only the latest one lands.
   const generation = useRef(0);
+  const navigating = useRef(false);
+  // Quiet reloads follow the current conversation. Only navigation invalidates a pending ask.
+  const conversation = useRef(0);
+  const clearTurnErrors = useCallback(() => {
+    conversation.current += 1;
+    setAskFailure(undefined);
+    setStopError(undefined);
+  }, []);
   useEffect(() => { onSessionChangeRef.current?.(sessionId); }, [sessionId]);
 
   const showSession = useCallback((next: AgentSession | undefined) => {
@@ -115,8 +130,10 @@ export function useAgent(context: AgentContext, { sessionId: namedSessionId, lab
 
   /** Loads a session into the panel. A quiet load (a reload behind a running turn) keeps the id when the record is not there yet. */
   const loadSession = useCallback(async (id: string | undefined, { quiet = false } = {}) => {
+    // A background event for the previous session cannot cancel a History selection.
+    if (quiet && navigating.current) return;
     const mine = ++generation.current;
-    if (!quiet) setLoadingSession(true);
+    if (!quiet) { navigating.current = true; clearTurnErrors(); setLoadingSession(true); }
     setSessionError(undefined);
     try {
       const next = id ? await read.getAgentSession(id) : undefined;
@@ -128,14 +145,16 @@ export function useAgent(context: AgentContext, { sessionId: namedSessionId, lab
       showSession(next);
     } catch (cause: unknown) {
       if (generation.current === mine) { showSession(undefined); setSessionError(cause instanceof Error ? cause.message : "Could not load the conversation."); }
-    } finally { if (generation.current === mine) setLoadingSession(false); }
-  }, [showSession]);
+    } finally { if (generation.current === mine) { navigating.current = false; setLoadingSession(false); } }
+  }, [clearTurnErrors, showSession]);
 
   const newConversation = useCallback(() => {
     generation.current += 1;
-    setLoadingSession(false); setSessionError(undefined); setAskFailure(undefined);
+    navigating.current = false;
+    clearTurnErrors();
+    setLoadingSession(false); setSessionError(undefined);
     showSession(undefined);
-  }, [showSession]);
+  }, [clearTurnErrors, showSession]);
 
   // A new context shows its most recent stored conversation; a named session takes precedence and is followed when it changes.
   const namedRef = useRef<string | undefined>(undefined);
@@ -147,20 +166,24 @@ export function useAgent(context: AgentContext, { sessionId: namedSessionId, lab
     }
     // The name was dropped (the caller stopped naming one): the shown session stays.
     if (namedRef.current) { namedRef.current = undefined; return; }
+    if (startFresh) { newConversation(); return; }
+    clearTurnErrors();
     const mine = ++generation.current;
+    navigating.current = true;
     setLoadingSession(true); setSessionError(undefined);
     read.listAgentSessions()
       .then((sessions) => {
         if (generation.current !== mine) return;
         const recent = sessions.find((entry) => contextKeyOf(entry.context) === threadKey);
-        if (recent) void loadSession(recent.id); else { showSession(undefined); setLoadingSession(false); }
+        if (recent) void loadSession(recent.id); else { navigating.current = false; showSession(undefined); setLoadingSession(false); }
       })
       .catch((cause: unknown) => {
         if (generation.current !== mine) return;
+        navigating.current = false;
         showSession(undefined); setLoadingSession(false);
         setSessionError(cause instanceof Error ? cause.message : "Could not load the conversations.");
       });
-  }, [threadKey, namedSessionId, loadSession, showSession]);
+  }, [threadKey, namedSessionId, startFresh, newConversation, clearTurnErrors, loadSession, showSession]);
 
   // The stored turns follow the bridge: a finished run lands there and takes the live bubble's place.
   useEffect(() => read.onAgentSessionsChanged(() => { if (sessionRef.current) void loadSession(sessionRef.current, { quiet: true }); }), [loadSession]);
@@ -169,13 +192,16 @@ export function useAgent(context: AgentContext, { sessionId: namedSessionId, lab
   const running = run !== undefined && run.outcome === undefined;
   const threadId = run?.threadId ?? session?.threadId;
 
-  const ask = useCallback(async (task: AgentTask, text: string, attachments?: AgentAttachment[]) => {
+  const ask = useCallback(async (task: AgentTask, text: string, attachments?: AgentAttachment[], referenceIds?: string[]) => {
     setAskFailure(undefined);
+    const mine = conversation.current;
+    const references = referenceIds?.length ? { referenceIds } : {};
     const request = {
       context: contextRef.current,
       task,
       text,
       ...(attachments && attachments.length ? { attachments } : {}),
+      ...references,
       ...(threadId ? { threadId } : {}),
       ...(sessionRef.current ? { sessionId: sessionRef.current } : {}),
     };
@@ -183,22 +209,28 @@ export function useAgent(context: AgentContext, { sessionId: namedSessionId, lab
     const key = request.sessionId ? undefined : newPendingKey();
     pendingKey.current = key;
     const forget = () => { if (pendingKey.current === key) pendingKey.current = undefined; };
+    const refuse = (code: AgentFailureCode, message: string): AskFailure => {
+      forget();
+      const failure = { code, message, task, text, ...references };
+      setAskFailure(failure);
+      return failure;
+    };
     try {
       const result = await agentStore.ask(request, key);
+      if (conversation.current !== mine) return;
       if (result.ok) {
         if (result.sessionId !== sessionRef.current) { sessionRef.current = result.sessionId; setSessionId(result.sessionId); void loadSession(result.sessionId, { quiet: true }); }
         return;
       }
-      forget();
-      setAskFailure({ code: result.code, message: result.message, task, text });
+      return refuse(result.code, result.message);
     } catch (cause: unknown) {
-      forget();
-      setAskFailure({ code: "TURN_FAILED", message: cause instanceof Error ? cause.message : "The agent did not answer.", task, text });
+      if (conversation.current !== mine) return;
+      return refuse("TURN_FAILED", cause instanceof Error ? cause.message : "The agent did not answer.");
     }
   }, [threadId, loadSession]);
 
   /** Sends a turn's question again (a timeout, a refusal) as a new turn. */
-  const retry = useCallback((turn: Pick<AgentTurnState, "task" | "prompt">) => ask(turn.task, turn.prompt), [ask]);
+  const retry = useCallback((turn: Pick<AgentTurnState, "task" | "prompt" | "referenceIds">) => ask(turn.task, turn.prompt, undefined, turn.referenceIds), [ask]);
 
   const stop = useCallback(async () => {
     const id = sessionRef.current;

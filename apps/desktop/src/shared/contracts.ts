@@ -542,6 +542,8 @@ export interface AgentRequest {
   text: string;
   /** Optional images or files attached to this turn. */
   attachments?: AgentAttachment[];
+  /** Library materials the user selected for this turn, in selection order. */
+  referenceIds?: string[];
   /** Continue an earlier conversation in the same panel. */
   threadId?: string;
   /** Append to a stored session; omitted starts a new one (the result carries its id). */
@@ -565,6 +567,7 @@ export interface AgentRun {
   threadId?: string;
   task: AgentTask;
   prompt: string;
+  referenceIds?: string[];
   /** The answer accumulated from deltas so far. */
   answer: string;
   /** One row per call; a call repeating the row before it folds into it as `count` (shared/agent-tool-rows.ts). */
@@ -781,6 +784,8 @@ export interface AgentTurnRecord {
   role: "user" | "agent";
   text: string;
   task?: AgentTask;
+  /** User turns only. These selections are independent of the agent's retrieved sources. */
+  referenceIds?: string[];
   tools?: { name: string; status: "done" | "failed"; summary?: string; count?: number }[];
   /** Agent turns: the material ids retrieved during that turn; citations outside this set are unverified. */
   sources?: string[];

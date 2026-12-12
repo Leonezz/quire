@@ -241,7 +241,7 @@ describe("renderReport", () => {
 
 describe("renderReport with render captures", () => {
   const metrics = (broken: number, overflow: number, raw: number, math: number) => ({
-    images: { total: 4, broken, brokenSrc: Array.from({ length: broken }, (_, i) => `https://x.test/${i}.png`) }, overflow: { count: overflow, samples: [] }, rawMarkup: { count: raw, samples: [] },
+    images: { total: 4, broken, brokenSrc: Array.from({ length: broken }, (_, i) => `https://x.test/${i}.png`) }, overflow: { count: overflow, samples: [] }, internalLinks: { total: 0, broken: 0, samples: [] }, rawMarkup: { count: raw, samples: [] },
     mathErrors: math, unmarkedLists: 0, collapsedCode: 0, emptyCellTables: { count: 0, samples: [] }, emptyHeadings: 0, duplicateTitleHeadings: 0, counts: { codeBlocks: 0, tables: 0, figures: 4, lists: 0, footnotes: 0, headings: 3, words: 900 }, height: 5000,
   });
   const render = (m: ReturnType<typeof metrics>) => ({ manifestKey: "mk", tiles: { rendered: ["rendered-01.png"], reference: [] }, sent: { rendered: 1, reference: 0 }, truncated: { rendered: false, reference: false }, metrics: m, warnings: [], failedReferenceRequests: 0 });

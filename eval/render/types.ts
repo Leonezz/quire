@@ -10,6 +10,8 @@
 
 /** Facts measured in the rendered reader page; the judge treats them as ground truth, not as opinions. */
 export interface RenderMetrics {
+  /** Includes section references, footnotes and their backlinks. */
+  internalLinks: { total: number; broken: number; samples: string[] };
   /** Images in the article and how many failed to load (naturalWidth 0 after load or error), with their src. */
   images: { total: number; broken: number; brokenSrc: string[] };
   /** Elements wider than the reading column (horizontal overflow), as short CSS-ish paths with their width. */

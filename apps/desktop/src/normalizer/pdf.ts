@@ -1,3 +1,5 @@
+import { WorkerCanvasFactory } from "./pdf-reflow/crop";
+
 /** What the engine learns about a PDF before it is stored. Rendering happens in the renderer. */
 export interface PdfInspection {
   pages: number;
@@ -36,15 +38,22 @@ function loadPdfjs(): Promise<PdfjsModule> {
   return pdfjsModule;
 }
 
-function standardFontDataUrl(): string | undefined {
-  const nodeRequire = (globalThis as { require?: { resolve?: (id: string) => string } }).require;
-  if (typeof nodeRequire?.resolve !== "function") return undefined;
-  try {
-    const pkgPath = nodeRequire.resolve("pdfjs-dist/package.json");
-    return pkgPath.replace(/package\.json$/, "standard_fonts/");
-  } catch {
-    return undefined;
+interface NodeRuntime {
+  getBuiltinModule?(id: "module"): { createRequire(url: string): { resolve(id: string): string } };
+}
+
+function pdfResources() {
+  // In Node, PDF.js reads these files directly from disk, including in ESM tests.
+  const node = (globalThis as { process?: NodeRuntime }).process;
+  if (node?.getBuiltinModule) {
+    const nodeRequire = node.getBuiltinModule("module").createRequire(import.meta.url);
+    const root = nodeRequire.resolve("pdfjs-dist/package.json").replace(/package\.json$/, "");
+    return { cMapUrl: root + "cmaps/", standardFontDataUrl: root + "standard_fonts/", wasmUrl: root + "wasm/" };
   }
+  return {
+    cMapUrl: "/pdfjs/cmaps/", wasmUrl: "/pdfjs/wasm/", standardFontDataUrl: "/pdfjs/standard_fonts/",
+    ...(typeof OffscreenCanvas !== "undefined" ? { CanvasFactory: WorkerCanvasFactory } : {}),
+  };
 }
 
 function cleanText(value: unknown): string | undefined {
@@ -93,12 +102,12 @@ function toPdfError(error: unknown): PdfError {
 /** Opens the document with pdf.js, runs `use`, and always destroys the loading task. */
 export async function withPdfDocument<T>(bytes: Uint8Array, use: (doc: PdfDocument) => Promise<T>): Promise<T> {
   const pdfjs = await loadPdfjs();
-  const fontUrl = standardFontDataUrl();
   const task = pdfjs.getDocument({
     data: bytes.slice(),
     disableFontFace: true,
-    useSystemFonts: fontUrl === undefined,
-    ...(fontUrl ? { standardFontDataUrl: fontUrl } : {}),
+    useSystemFonts: false,
+    useWorkerFetch: false,
+    ...pdfResources(),
   });
   try {
     const doc = await task.promise;

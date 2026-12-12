@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Paperclip, RotateCcw, Shield, ShieldAlert, Square, X } from "lucide-react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowUp, AtSign, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Paperclip, RotateCcw, Shield, ShieldAlert, Square, X } from "lucide-react";
 import { Button, DialogTrigger, Icon, MenuSelect, Popover, type MenuSelectOption } from "@read/ui";
 import type { AgentAttachment, AgentModelInfo, AgentSandboxMode, AgentStatus, AgentTask, Settings } from "../../shared/contracts";
+import { MAX_REFERENCES, ReferenceChips, useReferencePicker, type ArticleReferences } from "./AgentReferences";
 
 export const taskLabel: Record<AgentTask, string> = { ask: "Ask", explain: "Explain", verify: "Verify", related: "Find related", summary: "Summarise", synthesis: "Synthesise", rebuild: "Rebuild", cleanup_transcript: "Clean up transcript" };
 
@@ -72,7 +73,15 @@ async function readAttachmentFile(file: File): Promise<PendingAttachment> {
   };
 }
 
+export interface AgentComposerHandle {
+  focus: () => void;
+  submit: (action?: { task: AgentTask; text?: string }) => void;
+}
+
 export interface AgentComposerProps {
+  references?: ArticleReferences;
+  spacious?: boolean;
+  loadingSession?: boolean;
   status: AgentStatus | undefined;
   statusError: string | undefined;
   /** The agent is signed out (a turn said so, or the status reason reads like it). */
@@ -83,11 +92,12 @@ export interface AgentComposerProps {
   placeholder: string;
   armedTask: AgentTask;
   onArmedTaskChange: (task: AgentTask) => void;
-  onSend: (task: AgentTask, text: string, attachments?: AgentAttachment[]) => void;
+  /** A refused start can put the original draft back into this composer. */
+  onSend: (task: AgentTask, text: string, attachments?: AgentAttachment[]) => void | Promise<boolean>;
   onStop: () => void;
   onLogin: () => Promise<void>;
   onOpenSettings?: (() => void) | undefined;
-  composerRef: React.RefObject<HTMLDivElement | null>;
+  composerRef: React.RefObject<AgentComposerHandle | null>;
   /** Dynamically fetched Codex models (`model/list`). */
   models?: readonly AgentModelInfo[] | undefined;
   model?: string | undefined;
@@ -104,6 +114,7 @@ export interface AgentComposerProps {
  * toolbar for attachments, Codex-style unified model + effort picker, native sandbox permissions, and Send / Stop.
  */
 export function AgentComposer({
+  references, spacious = false, loadingSession = false,
   status, statusError, authRequired, running, placeholder, armedTask, onArmedTaskChange,
   onSend, onStop, onLogin, onOpenSettings, composerRef,
   models = [], model = "", onModelChange, effort = "", onEffortChange, sandboxMode = "readOnly", onSandboxModeChange,
@@ -118,11 +129,12 @@ export function AgentComposer({
   const draggingEffortRef = useRef(false);
   const sliderTrackRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const picker = useReferencePicker(references, draft, setDraft, textareaRef);
+  const hasReferences = !!references?.ids.length;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const available = status?.available === true;
-  const canSend = available && !running;
-  const readyToSend = canSend && (draft.trim().length > 0 || attachments.length > 0);
-  const disabled = !available || running;
+  const disabled = !available || running || loadingSession;
+  const readyToSend = !disabled && !picker.visible && !references?.missing && (draft.trim().length > 0 || attachments.length > 0 || hasReferences);
 
   const resize = useCallback(() => {
     const node = textareaRef.current;
@@ -179,16 +191,26 @@ export function AgentComposer({
     setAttachmentError(undefined);
   };
 
-  const submit = () => {
-    if (!readyToSend) return;
+  const submit: AgentComposerHandle["submit"] = (action) => {
+    if (disabled || references?.missing || picker.visible || (!action && !readyToSend)) return;
     const payload: AgentAttachment[] | undefined = attachments.length
       ? attachments.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 }))
       : undefined;
-    onSend(armedTask, draft, payload);
+    const question = action?.text ? [action.text, draft.trim()].filter(Boolean).join("\n\n") : draft;
+    const task = action?.task ?? armedTask;
+    const summary = hasReferences && !question.trim() && !payload && task === "ask";
+    const sent = onSend(summary ? "summary" : task, question, payload);
     setDraft("");
     setAttachments([]);
     setAttachmentError(undefined);
+    void sent?.then((accepted) => {
+      if (!accepted) {
+        setDraft(question);
+        setAttachments(attachments);
+      }
+    });
   };
+  useImperativeHandle(composerRef, () => ({ focus: () => textareaRef.current?.focus(), submit }));
 
   const login = async () => { setSigningIn(true); try { await onLogin(); } finally { setSigningIn(false); } };
   const signIn = <Button size="sm" variant="primary" isDisabled={signingIn} onPress={() => void login()}>{signingIn ? "Waiting for the browser…" : "Sign in to Codex"}</Button>;
@@ -266,7 +288,7 @@ export function AgentComposer({
   };
 
   return (
-    <div ref={composerRef} className="grid gap-2">
+    <div className="@container/composer grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
       {statusError ? <p role="alert" className="t-text-in text-[12.5px] text-red-text">{statusError}</p> : null}
       {status === undefined && !statusError ? <p className="text-[12px] text-label-3">Checking the agent…</p> : null}
       {status && !available ? (
@@ -313,14 +335,16 @@ export function AgentComposer({
           }
         }}
         className={[
-          "flex flex-col rounded-card bg-content-2 shadow-[0_0_0_1px_var(--separator)] transition-[background-color,box-shadow] duration-150",
+          "relative flex min-w-0 flex-col rounded-[17px] bg-content shadow-[0_0_0_1px_var(--separator),0_3px_14px_rgba(18,27,48,.06)] transition-[background-color,box-shadow] duration-150",
           disabled
             ? "opacity-75"
             : dragging
               ? "bg-accent-soft/40 shadow-[0_0_0_1.5px_var(--accent),0_0_0_4px_var(--accent-soft)]"
-              : "hover:shadow-[0_0_0_1px_var(--label-4)] focus-within:bg-content focus-within:shadow-[0_0_0_1px_color-mix(in_srgb,var(--accent)_55%,var(--separator)),0_0_0_3.5px_var(--accent-soft)]",
+              : "hover:shadow-[0_0_0_1px_var(--label-4),0_3px_14px_rgba(18,27,48,.08)] focus-within:shadow-[0_0_0_1px_color-mix(in_srgb,var(--accent)_55%,var(--separator)),0_0_0_3px_var(--accent-soft)]",
         ].join(" ")}
       >
+        {picker.menu}
+        {references ? <ReferenceChips references={references} onRemove={(id) => { references.remove(id); textareaRef.current?.focus(); }} /> : null}
         {armedTask !== "ask" ? (
           <div className="flex items-center px-3 pt-2.5">
             <button
@@ -366,12 +390,15 @@ export function AgentComposer({
         ) : null}
         <textarea
           ref={textareaRef}
-          rows={2}
+          rows={spacious ? 3 : 2}
           aria-label="Ask the agent"
-          placeholder={running ? "Still answering…" : placeholder}
+          {...picker.fieldProps}
+          placeholder={running ? "Still answering…" : hasReferences && armedTask === "ask" ? "Summarise your references, or ask a question…" : placeholder}
           value={draft}
           disabled={disabled}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => picker.change(event.currentTarget)}
+          onBlur={picker.dismiss}
+          onPointerDown={picker.dismiss}
           onPaste={(event) => {
             if (disabled) return;
             const files: File[] = [];
@@ -387,13 +414,16 @@ export function AgentComposer({
             }
           }}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); }
+            if (event.nativeEvent.isComposing || event.keyCode === 229 || picker.keyDown(event)) return;
+            if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); }
             if (event.key === "Escape" && armedTask !== "ask") { event.stopPropagation(); onArmedTaskChange("ask"); }
             if (event.key === "Backspace" && draft === "" && armedTask !== "ask") { event.preventDefault(); onArmedTaskChange("ask"); }
+            else if (event.key === "Backspace" && draft === "" && hasReferences && !event.repeat) { event.preventDefault(); references.remove(references.ids.at(-1)!); }
           }}
           className={[
-            "list-scroll block w-full min-h-[44px] resize-none overflow-y-hidden border-0 bg-transparent px-3.5 pb-1 text-[13.5px] leading-[20px] text-label outline-none placeholder:text-label-3 disabled:cursor-default",
-            armedTask !== "ask" || attachments.length > 0 ? "pt-1.5" : "pt-2.5",
+            "list-scroll block w-full resize-none overflow-y-hidden border-0 bg-transparent px-3.5 pb-1 text-label outline-none placeholder:text-label-3 disabled:cursor-default",
+            spacious ? "min-h-[76px] text-[15px] leading-[22px]" : "min-h-[54px] text-[14px] leading-[21px]",
+            armedTask !== "ask" || attachments.length > 0 || hasReferences ? "pt-2" : "pt-3",
           ].join(" ")}
           style={{ maxHeight: `${MAX_COMPOSER_HEIGHT}px` }}
         />
@@ -409,8 +439,17 @@ export function AgentComposer({
             event.target.value = "";
           }}
         />
-        <div className="flex items-center justify-between gap-1 px-2 pb-2 pt-1">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">
+        <div className="flex items-center justify-between gap-1 px-2.5 pb-2.5 pt-1">
+          <div className="flex min-w-0 flex-1 items-center gap-0.5">
+            {references ? (
+              <Button size="sm" variant="plain" aria-label="Reference a library article" aria-haspopup="listbox"
+                aria-expanded={picker.visible} isDisabled={disabled || references.full}
+                onPress={picker.open} className="h-7 shrink-0 gap-1 !rounded-[8px] !bg-accent-soft !px-2 data-[hovered]:!bg-accent/15 @max-[455px]/composer:!px-1.5">
+                <AtSign />
+                <span className="@max-[455px]/composer:hidden">Reference</span>
+                {references.ids.length >= 4 ? <span className="text-[11px] tabular-nums">{references.ids.length}/{MAX_REFERENCES}</span> : null}
+              </Button>
+            ) : null}
             <Button
               size="sm"
               variant="quiet"
@@ -428,10 +467,10 @@ export function AgentComposer({
                   variant="quiet"
                   isDisabled={disabled}
                   aria-label={`Model & thinking effort: ${modelDisplayLabel} ${effectiveEffortLabel}`}
-                  className="h-7 min-w-0 gap-1 px-1.5 text-[11.5px] text-label-2"
+                  className="ml-auto h-7 min-w-0 gap-1 px-1.5 text-[12px] text-label-2"
                 >
                   <span className="truncate text-label">{modelDisplayLabel}</span>
-                  <span className={`shrink-0 ${effortToneClass(effectiveEffort)}`}>{effectiveEffortLabel}</span>
+                  <span className={`shrink-0 @max-[309px]/composer:hidden ${effortToneClass(effectiveEffort)}`}>{effectiveEffortLabel}</span>
                   <Icon of={ChevronDown} size="sm" className="shrink-0 opacity-50" />
                 </Button>
                 <Popover placement="top start" offset={8} aria-label="Model and thinking effort" className="w-[264px] rounded-[16px] p-3">
@@ -599,7 +638,7 @@ export function AgentComposer({
                 icon={<Icon of={sandboxMode === "dangerFullAccess" ? ShieldAlert : Shield} size="sm" className="shrink-0 opacity-75" />}
                 isDisabled={disabled}
                 onChange={(next) => onSandboxModeChange(next as AgentSandboxMode)}
-                className={`h-7 px-1.5 text-[11.5px] ${sandboxMode === "dangerFullAccess" ? "text-orange-text" : "text-label-2"}`}
+                className={`h-7 shrink-0 px-1.5 text-[12px] @max-[409px]/composer:[&>span]:hidden @max-[409px]/composer:[&>svg:last-child]:hidden ${sandboxMode === "dangerFullAccess" ? "text-orange-text" : "text-label-2"}`}
               />
             ) : null}
           </div>
@@ -617,9 +656,9 @@ export function AgentComposer({
               size="sm"
               variant={readyToSend ? "primary" : "default"}
               aria-label="Send (↵)"
-              className="shrink-0"
+              className="size-8 shrink-0 rounded-full"
               isDisabled={!readyToSend}
-              onPress={submit}
+              onPress={() => submit()}
             >
               <ArrowUp />
             </Button>

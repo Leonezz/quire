@@ -991,6 +991,7 @@ function readerV2PhrasingText(nodes: readonly ReaderV2PhrasingNode[]): string {
           return node.label;
         case "break":
           return " ";
+        case "anchor":
         case "emphasis":
         case "strong":
         case "delete":
@@ -1107,6 +1108,12 @@ function ReaderV2NodeView({
   switch (node.type) {
     case "text":
       return <HostText value={node.value} />;
+    case "anchor":
+      return (
+        <span {...readerAnchorProps(footnoteIndex.namespace, node.anchor)}>
+          <ReaderV2Children children={node.children} />
+        </span>
+      );
     case "heading":
       return (
         <ReaderV2HeadingView
@@ -1254,7 +1261,7 @@ function ReaderV2NodeView({
     }
     case "list": {
       const children = node.children.map((item, index) => (
-        <li key={index}>
+        <li key={index} {...readerAnchorProps(footnoteIndex.namespace, item.anchor)}>
           <ReaderV2Children children={item.children} />
         </li>
       ));

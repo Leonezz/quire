@@ -36,6 +36,7 @@ export function savePrefs(prefs: ReadingPrefs) {
 
 const measures = { narrow: 560, normal: 680, wide: 820 } as const;
 const leadings = { tight: 1.5, comfortable: 1.65, loose: 1.8 } as const;
+const cjkLeadings = { tight: 1.6, comfortable: 1.78, loose: 1.95 } as const;
 const fonts = { sans: "var(--font)", serif: "var(--font-serif)", mono: "var(--mono)" } as const;
 
 /** CSS custom properties the reader body reads. */
@@ -43,6 +44,7 @@ export function prefsStyle(prefs: ReadingPrefs): Record<string, string> {
   return {
     "--measure": `${measures[prefs.measure]}px`,
     "--t-reading": `400 ${prefs.size}px/${leadings[prefs.lineHeight]} ${fonts[prefs.font]}`,
+    "--reading-cjk-leading": String(cjkLeadings[prefs.lineHeight]),
     "--reading-align": prefs.justify ? "justify" : "start",
     // Headings follow the body typeface; SF keeps its own display cut.
     ...(prefs.font === "sans" ? {} : { "--font-display": fonts[prefs.font] }),

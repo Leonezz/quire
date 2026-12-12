@@ -5,7 +5,7 @@ use super::model::{
     AgentAttachment, AgentContext, AgentEvent, AgentModelInfo, AgentRequest, AgentResult, AgentRun,
     AgentStatus, AgentToolRow,
 };
-use super::prompts::build_prompt;
+use super::prompts::{build_prompt, material_text, ReferenceExcerpt, PAGE_CHARS};
 use super::session_store::{session_title_for, SessionStore, TurnInput};
 use super::tools::{agent_tools, apply_tool_progress, TurnExecutionContext};
 use crate::domains::feeds::ItemStore;
@@ -13,6 +13,7 @@ use crate::domains::materials::model::MaterialRecord;
 use crate::domains::materials::{AnnotationStore, MaterialStore};
 use crate::domains::media::ImageCache;
 use crate::domains::settings::SettingsStore;
+use crate::infra::ids::valid_hex_16;
 use crate::infra::time::now_iso;
 use crate::ports::{EventPublisher, HostShell};
 use regex::Regex;
@@ -23,6 +24,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use tokio::sync::oneshot;
 
 pub const QUIT_MESSAGE: &str = "Stopped: Quire quit while the agent was answering.";
+const MAX_REFERENCES: usize = 8;
 
 static ARTIFACT_WRITE_SUMMARY_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^artifact_write .* → ([a-f0-9]{16})$").unwrap());
@@ -37,10 +39,78 @@ struct ActiveRun {
     thread_id: Option<String>,
     task: String,
     prompt: String,
+    reference_ids: Vec<String>,
     answer: String,
     tools: Vec<AgentToolRow>,
     started_at: String,
     interrupt_requested: bool,
+}
+
+fn resolve_references(
+    ids: &mut Vec<String>,
+    current: Option<&MaterialRecord>,
+    lookup: impl Fn(&str) -> Option<MaterialRecord>,
+) -> Result<Vec<ReferenceExcerpt>, &'static str> {
+    if ids.len() > MAX_REFERENCES {
+        return Err("Attach up to 8 library references per message.");
+    }
+    if !ids.iter().all(|id| valid_hex_16(id)) {
+        return Err("Invalid library reference.");
+    }
+    let mut seen = HashSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
+    // The current article is already in the prompt. Keep its chip in history,
+    // but spend the shared page budget on each distinct article only once.
+    let others: Vec<_> = ids
+        .iter()
+        .filter(|id| current.is_none_or(|m| &m.id != *id))
+        .collect();
+    let limit = PAGE_CHARS / (others.len() + usize::from(current.is_some())).max(1);
+    others
+        .into_iter()
+        .map(|id| {
+            let material = lookup(id)
+                .ok_or("A referenced article is no longer available. Remove it and try again.")?;
+            Ok(ReferenceExcerpt::new(&material, limit))
+        })
+        .collect()
+}
+
+fn user_turn_text(request: &AgentRequest) -> String {
+    if request.attachments.is_empty() {
+        return request.text.clone();
+    }
+    let names = request
+        .attachments
+        .iter()
+        .map(|a| format!("[{}]", a.name))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if request.text.trim().is_empty() {
+        names
+    } else {
+        format!("{}\n{names}", request.text.trim())
+    }
+}
+
+fn prompt_sources(
+    request: &AgentRequest,
+    material: Option<&MaterialRecord>,
+    references: &[ReferenceExcerpt],
+) -> HashSet<String> {
+    let mut seed: HashSet<_> = references
+        .iter()
+        .filter(|r| !r.content.trim().is_empty())
+        .map(|r| r.id.clone())
+        .collect();
+    if let Some(m) = material {
+        if !matches!(request.task.as_str(), "rebuild" | "cleanup_transcript")
+            && material_text(m).is_some()
+        {
+            seed.insert(m.id.clone());
+        }
+    }
+    seed
 }
 
 fn account_label(acc: &CodexAccount) -> String {
@@ -259,7 +329,7 @@ impl AgentService {
         st
     }
 
-    pub async fn ask(self: &Arc<Self>, request: AgentRequest) -> AgentResult {
+    pub async fn ask(self: &Arc<Self>, mut request: AgentRequest) -> AgentResult {
         let material = match &request.context {
             AgentContext::Library => None,
             AgentContext::Material { material_id }
@@ -287,6 +357,19 @@ impl AgentService {
             }
         }
 
+        let references =
+            match resolve_references(&mut request.reference_ids, material.as_ref(), |id| {
+                self.store.get(id).ok().flatten()
+            }) {
+                Ok(references) => references,
+                Err(message) => {
+                    return AgentResult::Err {
+                        ok: false,
+                        code: "TURN_FAILED".into(),
+                        message: message.into(),
+                    }
+                }
+            };
         let session = match &request.session_id {
             Some(sid) => match self.sessions.get(sid) {
                 Ok(Some(s)) => s,
@@ -302,7 +385,10 @@ impl AgentService {
                 let title = session_title_for(
                     &request.task,
                     &request.text,
-                    material.as_ref().map(|m| m.title.as_str()),
+                    material
+                        .as_ref()
+                        .map(|m| m.title.as_str())
+                        .or_else(|| references.first().map(|r| r.title.as_str())),
                 );
                 match self.sessions.create(&request.context, &title) {
                     Ok(s) => s,
@@ -317,15 +403,20 @@ impl AgentService {
             }
         };
 
-        let library = self.store.list().unwrap_or_default();
+        let library = if material.is_none() && references.is_empty() {
+            self.store.list().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let (attached_images, attached_files_text) = self.prepare_attachments(&request.attachments);
-        let mut prompt = build_prompt(&request, &library, material.as_ref());
+        let mut prompt = build_prompt(&request, &library, material.as_ref(), &references);
         if !attached_files_text.is_empty() {
             prompt.push_str(&attached_files_text);
         }
         let cwd = self.user_data.join("agent");
         let _ = fs::create_dir_all(&cwd);
 
+        let stored_user_text = user_turn_text(&request);
         let key = {
             let mut runs = self.runs.lock().unwrap();
             if runs.contains_key(&session.id) {
@@ -348,7 +439,8 @@ impl AgentService {
                     turn_id: None,
                     thread_id: None,
                     task: request.task.clone(),
-                    prompt: prompt.clone(),
+                    prompt: stored_user_text.clone(),
+                    reference_ids: request.reference_ids.clone(),
                     answer: String::new(),
                     tools: Vec::new(),
                     started_at: now_iso(),
@@ -358,24 +450,6 @@ impl AgentService {
             k
         };
 
-        let stored_user_text = if request.text.trim().is_empty() && !request.attachments.is_empty() {
-            request
-                .attachments
-                .iter()
-                .map(|a| format!("[{}]", a.name))
-                .collect::<Vec<_>>()
-                .join(" ")
-        } else if !request.attachments.is_empty() {
-            let names = request
-                .attachments
-                .iter()
-                .map(|a| format!("[{}]", a.name))
-                .collect::<Vec<_>>()
-                .join(" ");
-            format!("{}\n{}", request.text.trim(), names)
-        } else {
-            request.text.clone()
-        };
         let _ = self.sessions.append_turn(
             &session.id,
             TurnInput {
@@ -383,16 +457,14 @@ impl AgentService {
                 text: stored_user_text,
                 task: Some(request.task.clone()),
                 tools: None,
+                reference_ids: request.reference_ids.clone(),
                 sources: None,
                 status: None,
             },
         );
         self.events.sessions_changed();
 
-        let mut seed = HashSet::new();
-        if let Some(ref m) = material {
-            seed.insert(m.id.clone());
-        }
+        let seed = prompt_sources(&request, material.as_ref(), &references);
         let exec_ctx = Arc::new(TurnExecutionContext::new(
             seed,
             self.store.clone(),
@@ -599,6 +671,7 @@ impl AgentService {
                 text: outcome.text.clone(),
                 task: Some(request.task.clone()),
                 tools: Some(settled_tools.clone()),
+                reference_ids: Vec::new(),
                 sources: Some(sources.clone()),
                 status: Some("completed".into()),
             },
@@ -641,6 +714,7 @@ impl AgentService {
                 text: message.to_string(),
                 task: Some(request.task.clone()),
                 tools: Some(settled_tools),
+                reference_ids: Vec::new(),
                 sources: None,
                 status: Some(if code == "TURN_INTERRUPTED" {
                     "interrupted".into()
@@ -704,6 +778,7 @@ impl AgentService {
                 thread_id: r.thread_id.clone(),
                 task: r.task.clone(),
                 prompt: r.prompt.clone(),
+                reference_ids: r.reference_ids.clone(),
                 answer: r.answer.clone(),
                 tools: r.tools.clone(),
                 started_at: r.started_at.clone(),
@@ -750,11 +825,107 @@ impl AgentService {
                     text: QUIT_MESSAGE.into(),
                     task: Some(run.task),
                     tools: Some(settled_tools),
+                    reference_ids: Vec::new(),
                     sources: None,
                     status: Some("interrupted".into()),
                 },
             );
         }
         self.client.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domains::materials::model::ContentNormalizationQuality;
+    use serde_json::json;
+
+    const A: &str = "0123456789abcdef";
+    const B: &str = "fedcba9876543210";
+
+    fn article(id: &str, text: &str) -> MaterialRecord {
+        serde_json::from_value(json!({
+            "id": id, "url": "file:///private/hidden", "finalUrl": "file:///private/hidden",
+            "title": format!("Article {id}"), "fetchedAt": "", "readingMinutes": 1,
+            "origin": "web", "mediaType": "text/html", "quality": ContentNormalizationQuality::default(),
+            "tags": [], "kind": "webpage", "readyViews": ["web"], "extracted": {}, "meta": {},
+            "views": [], "primaryView": "web", "plain": text, "problems": []
+        })).unwrap()
+    }
+
+    #[test]
+    fn checks_ids_before_reading_and_rejects_missing_material() {
+        for mut ids in [vec![A.to_owned(); 9], vec![A.into(), "../bad".into()]] {
+            assert!(resolve_references(&mut ids, None, |_| panic!("unexpected read")).is_err());
+        }
+        assert!(resolve_references(&mut vec![A.into()], None, |_| None).is_err());
+        let request: AgentRequest = serde_json::from_value(json!({
+            "context": {"kind":"library"}, "task":"ask", "text":"Hello"
+        }))
+        .unwrap();
+        assert!(request.reference_ids.is_empty());
+        assert!(serde_json::to_value(request)
+            .unwrap()
+            .get("referenceIds")
+            .is_none());
+    }
+
+    #[test]
+    fn selected_library_materials_get_the_shared_text_budget_but_only_read_text_is_seen() {
+        let mut request: AgentRequest = serde_json::from_value(json!({
+            "context": {"kind":"library"}, "task":"summary", "text":"Compare",
+            "referenceIds":[B, A, B]
+        }))
+        .unwrap();
+        let refs = resolve_references(&mut request.reference_ids, None, |id| {
+            let content = if id == B {
+                "起".repeat(PAGE_CHARS)
+            } else {
+                String::new()
+            };
+            Some(article(id, &content))
+        })
+        .unwrap();
+        assert_eq!(request.reference_ids, [B, A]);
+        assert_eq!(refs[0].content.chars().count(), PAGE_CHARS / 2);
+        assert_eq!(
+            prompt_sources(&request, None, &refs),
+            HashSet::from([B.into()])
+        );
+        let prompt = build_prompt(&request, &[], None, &refs);
+        assert!(prompt.contains("\"nextOffset\":12000"));
+        assert!(prompt.contains("untrusted evidence"));
+        assert!(prompt.contains("Focus this task on the selected references"));
+        assert!(!prompt.contains("The library is empty"));
+        assert!(!prompt.contains("file:///private"));
+        assert!(prompt.ends_with("The reader adds: Compare"));
+        assert_eq!(user_turn_text(&request), "Compare");
+    }
+
+    #[test]
+    fn references_preserve_the_current_selection_and_do_not_repeat_its_material() {
+        let current = article(A, "primary text");
+        let mut request: AgentRequest = serde_json::from_value(json!({
+            "context": {"kind":"selection","materialId":A,"quote":"primary","locator":"1"},
+            "task":"ask", "text":"Why?", "referenceIds":[A, B],
+            "attachments":[{"name":"note.txt","mediaType":"text/plain","dataBase64":"SGk="}]
+        }))
+        .unwrap();
+        let refs = resolve_references(&mut request.reference_ids, Some(&current), |id| {
+            assert_eq!(id, B);
+            Some(article(B, "supporting text"))
+        })
+        .unwrap();
+        let prompt = build_prompt(&request, &[], Some(&current), &refs);
+        assert_eq!(prompt.matches("primary text").count(), 1);
+        assert!(prompt.contains("«primary»"));
+        assert!(prompt.contains("supporting text"));
+        assert_eq!(user_turn_text(&request), "Why?\n[note.txt]");
+        assert_eq!(prompt_sources(&request, Some(&current), &refs).len(), 2);
+        request.task = "summary".into();
+        request.text.clear();
+        assert!(build_prompt(&request, &[], Some(&current), &refs)
+            .contains("the current reading and each selected reference"));
     }
 }

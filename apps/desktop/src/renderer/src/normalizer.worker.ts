@@ -4,11 +4,10 @@ import {
   extractDescriptionChapters,
   formatShowNotesMarkdown,
   inspectCapturedHtml,
-  normalizeArticleCapture,
+  normalizeWebArticle,
   normalizeEmail,
   normalizeTranscript,
   parseTranscriptCues,
-  sha256Hex,
   testAgentExtractionSpec,
   validateRefinedTranscript,
   type AgentExtractionSpec,
@@ -96,17 +95,11 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
     const learnedRecipes = Array.isArray(payload.learnedRecipes)
       ? (payload.learnedRecipes as SerializableExtractionRecipe[])
       : undefined;
-    const contentIdentity = `sha256:${sha256Hex(bytes)}` as const;
-
-    const outcome = normalizeArticleCapture({
-      budget: NORMALIZE_BUDGET,
-      capture: { baseLocator: finalUrl, bytes, contentIdentity, mediaType },
-      ...(learnedRecipes?.length ? { learnedRecipes } : {}),
-    });
+    const outcome = normalizeWebArticle({ baseLocator: finalUrl, bytes, mediaType }, learnedRecipes);
 
     if (!outcome.ok) {
       const plain = outcome.fallbackText ?? "";
-      const title = new URL(finalUrl).hostname;
+      const title = titleFromHtml(bytes) || new URL(finalUrl).hostname;
       const page = extractPage({
         html: bytes,
         url: finalUrl,

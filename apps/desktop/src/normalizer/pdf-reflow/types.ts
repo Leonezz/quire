@@ -33,6 +33,8 @@ export interface PageSize { width: number; height: number }
 export interface PageLines extends PageSize {
   page: number;
   lines: Line[];
+  /** Large bitmap bounds in a slide's original layout, excluding banners and logos. */
+  images?: Rect[];
   /** The text layer was empty or unusable; nothing of this page reaches the view. */
   degraded: boolean;
 }
@@ -41,7 +43,7 @@ export interface PageLines extends PageSize {
 export interface FigureRegion {
   page: number;
   rect: Rect;
-  kind: "figure" | "table";
+  kind: "figure" | "table" | "equation" | "illustration";
   caption: Line[];
   /** The lines the region swallowed (table cells, axis labels); they leave the text flow. */
   consumed: Line[];

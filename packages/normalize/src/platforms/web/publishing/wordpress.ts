@@ -79,6 +79,7 @@ export const wordpressAdapter = compileDeclarativeRecipe({
   removeSelectors: [
     ".sharedaddy",
     ".jp-relatedposts",
+    ".jetpack_subscription_widget",
     "#jp-post-flair",
     ".yarpp-related",
     ".in-article-card",

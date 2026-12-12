@@ -175,12 +175,46 @@ function contextOf(page: PageLines, layout: PageLayout, bodySize: number): PageC
   return { page, layout, bodySize, placement, scanOf, taken: new Set() };
 }
 
+// A display equation can span several baselines, e.g. a numerator, a radical and
+// a denominator. Cropping the original keeps that geometry without guessing TeX.
+function equations(context: PageContext): FigureRegion[] {
+  const result: FigureRegion[] = [];
+  for (const line of context.scanOf("full")) {
+    if (context.taken.has(line) || !line.text.includes("=") || isProse(line.text)) continue;
+    const placement = context.placement.get(line) ?? "full";
+    const scan = context.scanOf(placement);
+    const parts = scan.filter((other) => !context.taken.has(other) && Math.abs(other.baseline - line.baseline) < line.fontSize);
+    // A right-aligned equation number or a stacked radical distinguishes display
+    // math from simple values, code and ordinary prose containing an equals sign.
+    const edge = context.layout.extents[placement === "full" ? context.layout.extents.length - 1 : placement]![1];
+    const numbered = parts.some((part) => /(?:^|\s)\(\d{1,3}[a-z]?\)\s*$/.test(part.text) && rectRight(part.rect) >= edge - 2 * line.fontSize);
+    if (!numbered && !(parts.length > 1 && /[√∑∫]/.test(line.text))) continue;
+    if (parts.some((part) => isProse(part.text))) continue;
+    const bounds = unionRect(parts.map((part) => part.rect));
+    const margin = line.fontSize * 0.45;
+    const x = Math.max(0, bounds.x - margin);
+    const y = Math.max(0, bounds.y - margin);
+    const rect = { x, y, w: Math.min(context.page.width, rectRight(bounds) + margin) - x, h: Math.min(context.page.height, rectBottom(bounds) + margin) - y };
+    if (rect.w <= 0 || rect.h <= 0) continue;
+    for (const part of parts) context.taken.add(part);
+    result.push({ page: line.page, kind: "equation", rect, caption: [], consumed: parts });
+  }
+  return result;
+}
+
 /** Every picture region of a page, padded a little beyond its bounds and kept inside the page. */
 export function figureRegionsOf(page: PageLines, layout: PageLayout, bodySize: number): FigureRegion[] {
   const context = contextOf(page, layout, bodySize);
   const captioned = context.scanOf("full").flatMap((line) => { const region = captionRegion(line, context); return region ? [region] : []; });
   const grids = layout.bands.flatMap((band) => band.columns.flatMap((column) => gridRegions(column, context)));
-  return [...captioned, ...grids].map((region) => ({ ...region, rect: padded(region.rect, page) }));
+  const regions = [...captioned, ...grids].map((region) => ({ ...region, rect: padded(region.rect, page) }));
+  const uncovered = page.images?.filter((image) => !regions.some(({ rect }) =>
+    image.x >= rect.x && image.y >= rect.y && rectRight(image) <= rectRight(rect) && rectBottom(image) <= rectBottom(rect),
+  ));
+  // A slide may use several tiles or photographs as one diagram. Preserve their
+  // relative positions and keep the surrounding text separately selectable.
+  if (uncovered?.length) regions.push({ page: page.page, kind: "illustration", rect: unionRect(uncovered), caption: [], consumed: [] });
+  return [...regions, ...equations(context)];
 }
 
 /** The rect grown by a little on every side, kept inside the page: what a crop of a region takes. */
