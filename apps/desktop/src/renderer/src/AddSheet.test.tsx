@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SourceRecord } from "../../shared/contracts";
-import { flush, mockRead } from "./testApi";
+import type { MaterialRecord, OpenUrlResult, SourceRecord } from "../../shared/contracts";
+import { deferred, flush, mockRead } from "./testApi";
 
 const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi").mockRead> }));
 vi.mock("./api", () => ({ get read() { return api.read; }, isPreview: true }));
 
 import { AddSheet } from "./AddSheet";
+import { useAddMaterial } from "./useAddMaterial";
 
 const source: SourceRecord = { id: "src-1", kind: "arxiv", locator: "cs.CL", title: "arXiv cs.CL", addedAt: "2026-09-18T00:00:00.000Z", intervalMinutes: 360, failureCount: 0, itemCount: 0, keptCount: 0, weeklyRate: 0 };
 
@@ -23,6 +24,61 @@ function setup() {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("AddSheet", () => {
+  it("shows an empty drop and a rejected import, then accepts the same file on retry", async () => {
+    const onAdded = vi.fn(async () => undefined);
+    const openFile = vi.fn<typeof api.read.openFile>()
+      .mockResolvedValueOnce({ ok: false, code: "IMPORT_FAILED", message: "Could not read the file." })
+      .mockResolvedValueOnce({ ok: true, material: { id: "doc" } as MaterialRecord, existing: true });
+    api.read = mockRead({ openFile });
+    function ImportSheet() {
+      const add = useAddMaterial(onAdded);
+      return <AddSheet open={add.open} busy={add.busy} error={add.error} onClose={add.close} onFile={add.file} onSubmit={add.url} onSubscribed={() => undefined} />;
+    }
+    render(<ImportSheet />);
+    await act(async () => {
+      fireEvent.drop(window, { dataTransfer: { files: [new File([], "empty.txt")] } });
+      await flush();
+    });
+    expect(screen.getByText("This file is empty. Choose another file.")).toBeTruthy();
+    expect(openFile).not.toHaveBeenCalled();
+    const file = new File(["abc"], "notes.md", { type: "text/markdown" });
+    Object.defineProperty(file, "arrayBuffer", { value: async () => new Uint8Array([97, 98, 99]).buffer });
+    const chooseFile = async () => act(async () => {
+      const input = screen.getByRole("dialog").querySelector<HTMLInputElement>('input[type="file"]')!;
+      fireEvent.change(input, { target: { files: [file] } });
+      await flush();
+    });
+    await chooseFile();
+    expect(screen.getByText("Could not read the file.")).toBeTruthy();
+    expect(onAdded).not.toHaveBeenCalled();
+    await chooseFile();
+    expect(openFile).toHaveBeenCalledTimes(2);
+    expect(openFile).toHaveBeenLastCalledWith({ name: "notes.md", mediaType: "text/markdown", bytes: new Uint8Array([97, 98, 99]) });
+    expect(onAdded).toHaveBeenCalledWith("doc", true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("ignores drops over other dialogs and blocks concurrent imports until an error is handled", async () => {
+    const pending = deferred<OpenUrlResult>();
+    const openFile = vi.fn(() => pending.promise);
+    api.read = mockRead({ openFile });
+    const onAdded = vi.fn(async () => undefined);
+    const { result } = renderHook(() => useAddMaterial(onAdded));
+    const file = new File(["A"], "notes.txt");
+    Object.defineProperty(file, "arrayBuffer", { value: async () => new Uint8Array([65]).buffer });
+    const drop = () => fireEvent.drop(window, { dataTransfer: { files: [file] } });
+    const other = render(<div role="dialog">Settings</div>);
+    await act(async () => { drop(); await flush(); });
+    expect(openFile).not.toHaveBeenCalled();
+    other.unmount();
+    await act(async () => { drop(); drop(); await flush(); });
+    expect(result.current.busy).toBe(true);
+    expect(openFile).toHaveBeenCalledTimes(1);
+    await act(async () => { pending.reject(new Error("Storage full.")); await flush(); });
+    expect(result.current).toMatchObject({ busy: false, open: true, error: "Storage full." });
+    expect(onAdded).not.toHaveBeenCalled();
+  });
+
   it("recognises an arXiv category locally and subscribes on submit", async () => {
     api.read = mockRead({ addSource: vi.fn(async () => ({ ok: true as const, source, added: 12 })) });
     const { input, form, onSubscribed } = setup();

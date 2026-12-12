@@ -67,8 +67,9 @@ describe("FeedbackSheet › the one step", () => {
     expect(within(sheet).getByRole("heading", { name: "Report a problem" })).toBeTruthy();
     expect(within(within(sheet).getByRole("toolbar", { name: /What went wrong/ })).getAllByRole("button")).toHaveLength(9);
     expect((within(sheet).getByRole("checkbox", { name: /Include the original page/ }) as HTMLInputElement).checked).toBe(true);
-    expect(within(sheet).getByText(/^What's included:/).parentElement!.textContent).toBe("What's included: snapshot · extraction · screenshots of the reader and the original page · versions");
+    expect(within(sheet).getByText(/^What's included:/).parentElement!.textContent).toBe("What's included: snapshot · extraction · reading context · versions");
     const details = sheet.querySelector('dl[aria-label="Included in the report"]')!;
+    expect(details.textContent).not.toMatch(/screenshot/i);
     expect(details.textContent).toContain("The saved page (47 KB · text/html, as page.html.gz)");
     expect(details.textContent).toContain("web extract · partial");
     expect(details.textContent).toContain("1 extractor note");
@@ -96,7 +97,7 @@ describe("FeedbackSheet › the one step", () => {
     fireEvent.change(within(dialog()).getByLabelText("Note (optional)"), { target: { value: "The second figure is gone." } });
     await press(within(dialog()).getByRole("checkbox", { name: /Include the original page/ }));
     expect(localStorage.getItem(INCLUDE_CAPTURE_KEY)).toBe("off");
-    expect(within(dialog()).getByText(/^What's included:/).parentElement!.textContent).toBe("What's included: extraction · screenshots of the reader · versions");
+    expect(within(dialog()).getByText(/^What's included:/).parentElement!.textContent).toBe("What's included: extraction · reading context · versions");
     await press(button("Report"));
     expect(api.read.feedbackSubmit).toHaveBeenCalledWith(expect.objectContaining({ kinds: ["missing_content", "images"], note: "The second figure is gone.", includeCapture: false }));
   });
@@ -145,16 +146,13 @@ describe("FeedbackSheet › an attached passage", () => {
 });
 
 describe("FeedbackSheet › while it runs", () => {
-  it("shows each progress step, is transparent while the reader is captured, cannot be closed, and says why", async () => {
+  it("stays visible while packaging, cannot be closed, and says why", async () => {
     const pending = deferred<RenderingFeedback>();
     const { onClose } = mount({ overrides: { feedbackSubmit: vi.fn(() => pending.promise) } });
     await press(button("Report"));
-    expect(within(dialog()).getByRole("status").textContent).toBe("Capturing the reader…");
+    expect(within(dialog()).getByRole("status").textContent).toBe("Packaging…");
     expect(within(dialog()).getByText(RUNNING_NOTE)).toBeTruthy();
     expect(button("Reporting…")).toBeTruthy();
-    expect(overlay().style.opacity).toBe("0");
-    act(() => { progress?.({ id: "fb1", step: "rendering-original", message: "" }); });
-    expect(within(dialog()).getByRole("status").textContent).toBe("Rendering the original page…");
     expect(overlay().style.opacity).toBe("");
     act(() => { progress?.({ id: "fb1", step: "packaging", message: "Packaging 6 files…" }); });
     expect(within(dialog()).getByRole("status").textContent).toBe("Packaging 6 files…");

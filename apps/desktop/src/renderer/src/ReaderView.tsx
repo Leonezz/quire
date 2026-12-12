@@ -39,7 +39,8 @@ import { ReaderArticle } from "./ReaderArticle";
 import { ArtifactVersionBar, useArtifactVersions } from "./ArtifactVersions";
 import { read } from "./api";
 import type { MaterialRecord, MaterialViewContent } from "../../shared/contracts";
-import { durationLabel, materialOriginBadge } from "./format";
+import { blocksBackgroundShortcut, durationLabel, isTypingTarget, materialOriginBadge } from "./format";
+import { useReadingIntent } from "./readingProgress";
 import { PIP_MAX_WIDTH, PIP_MIN_WIDTH, activeChapterOf, mediaStore, useMediaPlayback } from "./mediaStore";
 import { createLogger } from "./logger";
 import { VIDEO_DOCK_SLOT_ID } from "./YoutubeBridgeHost";
@@ -341,6 +342,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const identity = content.reader ? `${material.id}:${view}:${content.reader.schema}` : `${material.id}:${view}`;
 
   useDocumentReadingPosition(viewportRef, identity);
+  const readingIntent = useReadingIntent(viewportRef, identity);
 
   // The ::highlight() rules for notes are generated once per page.
   useEffect(() => {
@@ -473,21 +475,23 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
-    let idle: number | undefined;
+    let previousTop = viewport.scrollTop;
     const onScroll = () => {
       scrollByViewRef.current.set(prevViewRef.current.view, viewport.scrollTop);
       const max = viewport.scrollHeight - viewport.clientHeight;
-      const fraction = max > 0 ? Math.min(1, viewport.scrollTop / max) : 1;
+      const fraction = max > 0 && viewport.clientHeight > 0 ? Math.max(0, Math.min(1, viewport.scrollTop / max)) : 0;
       fractionRef.current = fraction;
       setProgress(Math.round(fraction * 100));
-      onProgressRef.current?.(fraction);
+      if (readingIntent.current && view !== "shownotes" && fraction > 0 && viewport.scrollTop !== previousTop) {
+        onProgressRef.current?.(fraction);
+      }
+      previousTop = viewport.scrollTop;
       setActiveHeading(currentHeading(viewport, bodyRef.current));
-      if (idle !== undefined) window.clearTimeout(idle);
     };
     viewport.addEventListener("scroll", onScroll, { passive: true });
     onScroll();
     return () => viewport.removeEventListener("scroll", onScroll);
-  }, [material.id]);
+  }, [identity, readingIntent, view]);
 
   // Manual wheel or touch scrolling during playback pauses auto-follow cleanly instead of fighting the scroll wheel.
   useEffect(() => {
@@ -522,22 +526,14 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   // On `document`, not `window`: the shell's own ⌘J listens on the window and yields when a reader already handled it.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      // A sheet (Settings, the feedback report) has its own keys; the reader's single letters stay out of it.
-      if (event.target instanceof Element && event.target.closest("[role=dialog]")) return;
+      if (blocksBackgroundShortcut(event)) return;
       // ⌥⌘R reports from anywhere in the reader, a note being typed included; a selected passage goes along.
       if (isReportShortcut(event)) { event.preventDefault(); report(takeLiveSelection(bodyRef.current, captureSelection)); return; }
-      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+      if (isTypingTarget(event.target)) return;
       if (event.key === "Escape") { event.preventDefault(); if (panel) setPanel(null); else onBack?.(); }
       if (event.key === "t" && !event.metaKey && !event.ctrlKey && !event.altKey) { event.preventDefault(); setTocPinned((pinned) => !pinned); }
       if (event.key === "n" && !event.metaKey && !event.ctrlKey && !event.altKey) { event.preventDefault(); setPanel((open) => (open === "notes" ? null : "notes")); }
       if (event.key === "i" && !event.metaKey && !event.ctrlKey && !event.altKey) { event.preventDefault(); setPanel((open) => (open === "info" ? null : "info")); }
-      if (event.key === "v" && !event.metaKey && !event.ctrlKey && !event.altKey && views.views.length > 1) {
-        event.preventDefault();
-        const idx = views.views.findIndex((entry) => entry.id === view);
-        const next = views.views[(idx + 1) % views.views.length];
-        if (next) views.select(next.id);
-        return;
-      }
       if (hasMedia && !event.metaKey && !event.ctrlKey && !event.altKey) {
         if (event.key === "k") { event.preventDefault(); void mediaStore.togglePlay(material); return; }
         if (event.key === "j") { event.preventDefault(); mediaStore.skip(material.media?.kind === "video" ? -10 : -15, material); return; }
@@ -555,7 +551,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [panel, onBack, report, captureSelection, hasMedia, material, view, views]);
+  }, [panel, onBack, report, captureSelection, hasMedia, material]);
 
   // A stable resolver: the surface keys its image cache by resolver identity, so a new function per render
   // would re-request every image on each scroll tick (flicker and layout jumps).

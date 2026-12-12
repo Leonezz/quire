@@ -29,7 +29,7 @@ export function ColumnSeparator({ label }: { label: string }) {
 /** Right-side overlay drawer used when the content pane is too narrow to split inline beside the reading column. */
 export function OverlayDrawer({ onClose, label = "Side panel", children }: { onClose?: (() => void) | undefined; label?: string | undefined; children: ReactNode }) {
   return (
-    <div className="absolute inset-0 z-30 flex justify-end" role="dialog" aria-modal="true" aria-label={label}>
+    <div className="absolute inset-0 z-30 flex justify-end" role="dialog" data-drawer="" aria-modal="true" aria-label={label}>
       <div className="drawer-backdrop-in absolute inset-0 bg-black/15" onClick={onClose} />
       <div className="drawer-right-in relative z-10 h-full w-[min(360px,100%)] border-l border-separator bg-content shadow-window">
         {children}

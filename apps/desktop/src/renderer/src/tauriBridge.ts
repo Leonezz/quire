@@ -128,6 +128,7 @@ if (isTauriRuntime() && !window.read) {
     },
     resolveImage: async (url) => (await call<string | null>("image_resolve", { url })) ?? undefined,
     listAnnotations: (materialId) => call("annotation_list", { materialId }),
+    queryAnnotations: (filter = {}) => call("annotation_query", { filter }),
     saveAnnotation: (annotation) => call("annotation_save", { annotation }),
     deleteAnnotation: (materialId, id) => call("annotation_delete", { materialId, id }),
     listMaterials: () => call("material_list"),

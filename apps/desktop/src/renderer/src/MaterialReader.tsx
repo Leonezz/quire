@@ -6,6 +6,7 @@ import { read } from "./api";
 import { FeedbackSheet } from "./FeedbackSheet";
 import { annotationView, isPdfContent, viewOf } from "./materialViews";
 import { mediaStore } from "./mediaStore";
+import { rememberReadingProgress, undoReadingFinish } from "./readingProgress";
 import { PdfReaderView } from "./PdfReaderView";
 import type { ReaderPanel } from "./ReaderInspector";
 import { ReaderView } from "./ReaderView";
@@ -16,8 +17,6 @@ import type { ReportRequest } from "./reportRequest";
 import type { SettingsSection } from "./SettingsSheet";
 
 const FINISHED_AT = 0.95;
-/** Materials whose "finished" event was recorded in this session: once per material, whatever pane shows it. */
-const finished = new Set<string>();
 
 export interface MaterialReaderProps {
   id: string;
@@ -32,7 +31,7 @@ export interface MaterialReaderProps {
 }
 
 /**
- * Loads a material by id and renders the reader for its chosen view inside a pane; records "finished" when reading passes 95%.
+ * Loads a material by id and renders the reader for its chosen view inside a pane.
  * A metadata save from the Info panel replaces the record here, so the header, body and inspector show the new values at once.
  */
 export function MaterialReader({ id, onOpenLink, onOpenMaterial, jumpToQuote, onBack, onOpenSettings, trailing }: MaterialReaderProps) {
@@ -58,16 +57,19 @@ export function MaterialReader({ id, onOpenLink, onOpenMaterial, jumpToQuote, on
   }, [id]);
 
   const onProgress = useCallback((fraction: number) => {
-    if (fraction < FINISHED_AT || finished.has(id)) return;
-    finished.add(id);
+    if (!material || material.id !== id) return;
+    const entry = rememberReadingProgress(id, "document", fraction, fraction >= FINISHED_AT);
+    // "finished" can remove downloaded media. Only the player may send that event for an episode or video.
+    if (!entry?.finished || material.media) return;
+    setEventError(undefined);
     read.recordReadingEvent("finished", id).catch((cause: unknown) => {
-      finished.delete(id);
+      undoReadingFinish(id, entry);
       setEventError(cause instanceof Error ? cause.message : "Could not record that you finished reading.");
     });
-  }, [id]);
+  }, [id, material]);
 
   if (error) return <div role="alert" className="grid flex-1 place-items-center p-10 text-center text-[13px] text-red-text">{error}</div>;
-  if (!material) return <div className="grid flex-1 place-items-center text-[13px] text-label-3">Opening…</div>;
+  if (!material || material.id !== id) return <div className="grid flex-1 place-items-center text-[13px] text-label-3">Opening…</div>;
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <LoadedMaterialReader material={material} onMaterialChanged={setMaterial} onBack={onBack} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} jumpToQuote={jumpToQuote} onProgress={onProgress} onOpenSettings={onOpenSettings} trailing={trailing} />

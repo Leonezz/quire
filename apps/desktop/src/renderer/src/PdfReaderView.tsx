@@ -8,7 +8,8 @@ import { ANNOTATION_COLORS, citationFor, useAnnotations } from "./annotations";
 import type { NoteDraft } from "./NotesPanel";
 import { ReaderInspector, type ReaderPanel } from "./ReaderInspector";
 import { hostLabel } from "./ArtifactLineage";
-import { materialOriginBadge } from "./format";
+import { blocksBackgroundShortcut, isTypingTarget, materialOriginBadge } from "./format";
+import { useReadingIntent } from "./readingProgress";
 import { headerParts } from "./materialMeta";
 import type { ReaderProps } from "./ReaderView";
 import { SelectionToolbar, type SelectionCapture } from "./SelectionToolbar";
@@ -54,6 +55,7 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
   const [tocPinned, setTocPinned] = useState(false);
   const viewerRef = useRef<PdfCanvasViewerHandle>(null);
   const identity = `${material.id}:${view}`;
+  const readingIntent = useReadingIntent(mainRef, identity);
   const { initialState, remember } = usePdfReaderStateMemory(identity, pdf?.pages ?? 0);
   const urlRef = useRef<string | undefined>(undefined);
 
@@ -118,10 +120,8 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
   // On `document`, not `window`: the shell's own ⌘J listens on the window and yields when a reader already handled it.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      const typing = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
-      // A sheet (Settings, the feedback report) has its own keys; the reader's single letters stay out of it.
-      if (target?.closest("[role=dialog]")) return;
+      if (blocksBackgroundShortcut(event)) return;
+      const typing = isTypingTarget(event.target);
       // ⌥⌘R reports from anywhere in the reader, a note being typed included; a selected passage goes along.
       if (isReportShortcut(event)) { event.preventDefault(); report(takeLiveSelection(mainRef.current, captureSelection)); return; }
       if (event.key === "Escape" && !typing) { event.preventDefault(); if (panel) setPanel(null); else onBack?.(); }
@@ -138,12 +138,15 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
   const activeEntry = useMemo(() => outline.filter((entry) => entry.page <= page).at(-1)?.id, [outline, page]);
   const tocEntries = useMemo(() => outline.map((entry) => ({ id: entry.id, label: entry.title, level: entry.level })), [outline]);
 
-  const onReaderStateChange = (state: PdfReaderState) => {
+  const onReaderStateChange = useCallback((state: PdfReaderState) => {
     remember(state);
     setPage(state.page);
     const fraction = pdfReadingProgress(state, pdf?.pages);
-    if (fraction !== undefined) { fractionRef.current = fraction; setProgress(Math.round(fraction * 100)); onProgress?.(fraction); }
-  };
+    if (fraction === undefined || fraction === fractionRef.current) return;
+    fractionRef.current = fraction;
+    setProgress(Math.round(fraction * 100));
+    if (readingIntent.current && fraction > 0) onProgress?.(fraction);
+  }, [onProgress, pdf?.pages, readingIntent, remember]);
 
   const regions = useMemo<PdfRegionOverlay[]>(() => viewAnnotations.map((annotation) => ({ id: annotation.id, locator: annotation.locator, color: annotation.color, kind: annotation.kind })), [viewAnnotations]);
   const jumpTo = (annotation: Annotation) => { viewerRef.current?.goToLocator(annotation.locator); setActiveAnnotation(annotation.id); };

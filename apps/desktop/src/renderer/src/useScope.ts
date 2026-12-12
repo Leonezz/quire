@@ -1,10 +1,12 @@
 import { useCallback, useState } from "react";
 
 /** The cuts of the Library the sidebar offers. */
-export type LibraryCut = "all" | "articles" | "papers" | "podcasts" | "videos" | "artifacts";
-export const LIBRARY_CUTS: readonly LibraryCut[] = ["all", "articles", "papers", "podcasts", "videos", "artifacts"];
+export type LibraryCut = "all" | "articles" | "papers" | "podcasts" | "videos" | "artifacts" | "continue" | "highlights";
+export const LIBRARY_CUTS: readonly LibraryCut[] = ["all", "highlights", "articles", "papers", "podcasts", "videos", "artifacts", "continue"];
 export const CUT_LABELS: Record<LibraryCut, string> = {
   all: "Library",
+  continue: "Continue Reading",
+  highlights: "Highlights & Notes",
   articles: "Articles",
   papers: "Papers",
   podcasts: "Podcasts",
@@ -13,7 +15,7 @@ export const CUT_LABELS: Record<LibraryCut, string> = {
 };
 
 /**
- * What the window shows: an action list (Inbox, Queue, Agent), a cut of the Library, one tag,
+ * What the window shows: an action list (Inbox, Read Later, Agent), a cut of the Library, one tag,
  * one source's undecided items, or source management. Chosen in the sidebar, remembered across launches.
  */
 export type Scope =

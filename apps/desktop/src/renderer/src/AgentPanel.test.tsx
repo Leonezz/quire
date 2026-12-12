@@ -32,6 +32,18 @@ async function mountPanel() {
 afterEach(() => { cleanup(); agentStore.stop(); clearQuoteJumpReport(); vi.restoreAllMocks(); });
 
 describe("AgentPanel", () => {
+  it("reviews annotations on the current material only after the reader asks", async () => {
+    setup(async () => ({ ok: true, sessionId: "notes", turnId: "t1" }));
+    await act(() => agentStore.start());
+    const context = { kind: "material", materialId: "526130b61f003c33" } as const;
+    render(<AgentPanel context={context} subject="CSS" onOpenMaterial={() => undefined} onOpenLink={() => undefined} />);
+    await act(flush);
+    expect(api.read.agentAsk).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Review highlights" })); await flush(); });
+    expect(api.read.agentAsk).toHaveBeenCalledWith(expect.objectContaining({
+      context, task: "ask", text: expect.stringContaining("highlights and notes"),
+    }));
+  });
   it("shows why a sign-in failed next to Sign in, while Codex itself runs", async () => {
     const timedOut = "The sign-in did not complete within three minutes. Finish it in the browser and try again.";
     setup(async () => ({ ok: true, sessionId: "s1", turnId: "t1" }));

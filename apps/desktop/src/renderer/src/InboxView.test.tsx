@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { useState } from "react";
 import { SplitGroup } from "@read/ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ItemRecord, MaterialRecord } from "../../shared/contracts";
+import type { ItemDecision, ItemRecord, MaterialRecord } from "../../shared/contracts";
 import { flush, mockRead } from "./testApi";
 
 const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi").mockRead> }));
@@ -20,7 +20,7 @@ const shell = { listToolbar: null, trailing: null, agentPanel: undefined };
 function Inbox({ initial, decided }: { initial: ItemRecord[]; decided: Set<string> }) {
   const [items, setItems] = useState(initial);
   const [selectedId, setSelectedId] = useState<string | undefined>(initial[0]?.id);
-  const refresh = async () => { setItems((current) => current.filter((entry) => !decided.has(entry.id))); };
+  const refresh = async () => { setItems(initial.filter((entry) => !decided.has(entry.id))); };
   return (
     <SplitGroup id="content" aria-label="Content">
       <InboxView items={items} selectedId={selectedId} onSelect={setSelectedId} refresh={refresh} onOpenLink={() => undefined} onOpenMaterial={() => undefined} shell={shell} empty="Nothing new." />
@@ -33,6 +33,60 @@ const selectedRow = () => screen.getAllByRole("row").find((row) => row.getAttrib
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("InboxView", () => {
+  it("leaves editing, composition, repeated keys and overlay shortcuts alone", async () => {
+    api.read = mockRead();
+    render(<>
+      <Inbox decided={new Set()} initial={[item("a", "Alpha"), item("b", "Bravo")]} />
+      <input aria-label="Query" />
+      <div contentEditable suppressContentEditableWarning><span>Editing</span></div>
+    </>);
+    const press = (target: HTMLElement) => {
+      for (const key of ["ArrowDown", "q", "e", "k", "Enter"]) fireEvent.keyDown(target, { key });
+    };
+    press(screen.getByRole("textbox", { name: "Query" }));
+    press(screen.getByText("Editing"));
+    fireEvent.keyDown(document.body, { key: "q", isComposing: true });
+    fireEvent.keyDown(document.body, { key: "e", repeat: true });
+    for (const role of ["dialog", "alertdialog", "menu"]) {
+      const overlay = render(<div role={role}>Overlay</div>);
+      press(screen.getByText("Overlay"));
+      press(document.body);
+      overlay.unmount();
+    }
+    await act(flush);
+    expect(selectedRow()?.textContent).toContain("Alpha");
+    expect(api.read.decideItem).not.toHaveBeenCalled();
+    expect(api.read.keepItem).not.toHaveBeenCalled();
+    expect(api.read.readItem).not.toHaveBeenCalled();
+  });
+
+  it("restores the last dismissed row and keeps Undo available if restoring fails", async () => {
+    const decided = new Set<string>();
+    const article = item("a", "Alpha");
+    let failOnce = true;
+    const decideItem = vi.fn(async (id: string, decision: ItemDecision) => {
+      if (decision === "dismiss") decided.add(id);
+      if (decision === "undismiss") {
+        if (failOnce) { failOnce = false; throw new Error("Could not restore Alpha."); }
+        decided.delete(id);
+      }
+      return article;
+    });
+    api.read = mockRead({ decideItem });
+    render(<Inbox decided={decided} initial={[article]} />);
+    await act(async () => { fireEvent.keyDown(document.body, { key: "e" }); await flush(); });
+    expect(decideItem).toHaveBeenLastCalledWith("a", "dismiss");
+    expect(screen.queryByRole("row")).toBeNull();
+    expect(screen.getByText("Dismissed · Alpha")).toBeTruthy();
+    const undo = async () => act(async () => { fireEvent.click(screen.getByRole("button", { name: "Undo" })); await flush(); });
+    await undo();
+    expect(screen.getByText("Could not restore Alpha.")).toBeTruthy();
+    await undo();
+    expect(decideItem).toHaveBeenLastCalledWith("a", "undismiss");
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(screen.getAllByRole("row").some((row) => row.textContent?.includes("Alpha"))).toBe(true);
+  });
+
   it("keeps the last source article selected while it is open and after refresh", async () => {
     const article = item("a", "React Status");
     const onSelect = vi.fn();

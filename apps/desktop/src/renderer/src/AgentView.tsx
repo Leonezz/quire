@@ -9,7 +9,7 @@ import { ContentToolbar } from "./AppToolbar";
 import { ContentColumn, ContentPane, EmptySentence, ListColumn, type ShellSlots } from "./ContentPane";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { InlineError } from "./ItemPreview";
-import { isTypingTarget, relativeTime } from "./format";
+import { blocksBackgroundShortcut, isTypingTarget, relativeTime } from "./format";
 import type { AgentSessions } from "./useAgentSessions";
 import { sessionContextLabel } from "./useAgentSessions";
 import { useLayout } from "./useLayoutMode";
@@ -76,7 +76,7 @@ export function AgentView({ sessions, requestedSession, onOpenMaterial, onOpenLi
   useEffect(() => {
     if (!current) return;
     const onKey = (event: KeyboardEvent) => {
-      if ((event.key !== "Backspace" && event.key !== "Delete") || isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
+      if ((event.key !== "Backspace" && event.key !== "Delete") || blocksBackgroundShortcut(event) || isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
       event.preventDefault();
       setDeleting(current);
     };

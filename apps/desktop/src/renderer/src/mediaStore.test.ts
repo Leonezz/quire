@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi"
 vi.mock("./api", () => ({ get read() { return api.read; }, isPreview: true }));
 
 import { activeChapterOf, createMediaStore } from "./mediaStore";
+import { forgetReadingProgress } from "./readingProgress";
 
 function episode(id = "0123456789abcdef"): MaterialRecord {
   const meta = { kind: "podcastEpisode" as const, title: "Scaling Laws", publication: "Dwarkesh Podcast" };
@@ -49,11 +50,34 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  forgetReadingProgress(["0123456789abcdef"]);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
 describe("mediaStore", () => {
+  it("ignores restored time, passive updates, a paused seek and a snippet near the end", async () => {
+    const mat = episode();
+    api.read = mockRead({
+      getMediaState: vi.fn(async () => ({ materialId: mat.id, positionSec: 94, durationSec: 100, playbackSpeed: 1, updatedAt: "2026-11-25T00:00:00Z" })),
+      saveMediaState: vi.fn(async () => undefined),
+      recordReadingEvent: vi.fn(async () => ({ id: "e1", kind: "finished" as const, ref: mat.id, at: "" })),
+    });
+    const store = createMediaStore();
+    await store.hydrateMaterial(mat);
+    store.reportExternalProgress(94, 100);
+    await store.seekTo(96, mat);
+    store.reportExternalProgress(97, 100);
+    store.reportExternalState(false, true);
+    await store.playSnippet(mat, 95, 96);
+    vi.advanceTimersByTime(1500);
+    expect(api.read.recordReadingEvent).not.toHaveBeenCalled();
+    store.reportExternalState(true);
+    store.reportExternalProgress(97, 100);
+    expect(api.read.recordReadingEvent).toHaveBeenCalledExactlyOnceWith("finished", mat.id);
+    store.stop();
+  });
+
   it("hydrates saved media state, scrubs, remembers per-show speed, and records finished at 90%", async () => {
     const saveMediaState = vi.fn(async () => undefined);
     const recordReadingEvent = vi.fn(async () => ({ id: "e1", kind: "finished" as const, ref: "0123456789abcdef", at: "" }));

@@ -9,10 +9,11 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { MaterialReader } from "./MaterialReader";
 import { hostLabel } from "./ArtifactLineage";
 import { InlineError } from "./ItemPreview";
-import { isTypingTarget, materialOriginBadge, timeOf } from "./format";
+import { blocksBackgroundShortcut, isTypingTarget, materialOriginBadge, timeOf } from "./format";
 import { KIND_LABELS, publicationOf } from "./materialMeta";
 import { viewLabel } from "./materialViews";
 import type { SettingsSection } from "./SettingsSheet";
+import { forgetReadingProgress, type ReadingProgress } from "./readingProgress";
 import type { Library } from "./useLibrary";
 import { useLayout } from "./useLayoutMode";
 import type { MaterialQuoteJump } from "./quoteJump";
@@ -38,6 +39,7 @@ export interface LibraryNotice { materialId: string; text: string }
 
 export interface LibraryViewProps {
   library: Library;
+  progress?: ReadonlyMap<string, ReadingProgress> | undefined;
   selected: Selection;
   onSelectionChange: (selection: Selection) => void;
   onOpenLink: (url: string) => void;
@@ -56,7 +58,7 @@ export interface LibraryViewProps {
  * after asking, an action bar at the bottom while something is selected), the reader of the one
  * selected material on the right.
  */
-export function LibraryView({ library, selected, onSelectionChange, onOpenLink, onOpenMaterial, jumpToQuote, onOpenSettings, shell, narrowed, notice }: LibraryViewProps) {
+export function LibraryView({ library, progress, selected, onSelectionChange, onOpenLink, onOpenMaterial, jumpToQuote, onOpenSettings, shell, narrowed, notice }: LibraryViewProps) {
   const { mode, showContent } = useLayout();
   const { materials, error, loading } = library;
   const [confirming, setConfirming] = useState(false);
@@ -75,7 +77,7 @@ export function LibraryView({ library, selected, onSelectionChange, onOpenLink, 
   useEffect(() => {
     if (ids.length === 0) return;
     const onKey = (event: KeyboardEvent) => {
-      if ((event.key !== "Backspace" && event.key !== "Delete") || isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
+      if ((event.key !== "Backspace" && event.key !== "Delete") || blocksBackgroundShortcut(event) || isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
       event.preventDefault();
       setDeleteError(undefined); setConfirming(true);
     };
@@ -95,6 +97,7 @@ export function LibraryView({ library, selected, onSelectionChange, onOpenLink, 
     setDeleting(true); setDeleteError(undefined);
     try {
       const result = await read.deleteMaterials(ids);
+      forgetReadingProgress(ids);
       setConfirming(false);
       onSelectionChange(new Set());
       setPicturesKept(result.picturesKept);
@@ -124,14 +127,14 @@ export function LibraryView({ library, selected, onSelectionChange, onOpenLink, 
   ) : picturesKept ? (
     <div className="border-t border-separator px-3 py-1.5 text-[12.5px]"><span role="alert" className="text-red-text">{picturesKept}</span></div>
   ) : undefined;
-  const empty = searching ? "Nothing matches your search." : narrowed ? "Nothing here yet." : "Nothing kept yet — press ⌘N and paste a page URL to read it here.";
+  const empty = searching ? "Nothing matches your search." : progress ? "Articles, PDFs, podcasts and videos you start will appear here." : narrowed ? "Nothing here yet." : "Nothing kept yet — press ⌘N and paste a page URL to read it here.";
 
   return (
     <>
       <ListColumn family="library" toolbar={shell.listToolbar} footer={actionBar}>
         {error ? <div className="p-3"><InlineError title="The library could not be loaded." message={error} /></div> : null}
         {materials.length ? (
-          <ItemList aria-label="Library" items={materials} selectionMode="multiple" selectionBehavior="replace" selectedKeys={selected}
+          <ItemList aria-label="Library" items={materials} dependencies={[progress]} selectionMode="multiple" selectionBehavior="replace" selectedKeys={selected}
             onSelectionChange={(next) => {
               onSelectionChange(next);
               if (mode === "compact" && next !== "all" && next.size === 1) showContent();
@@ -139,8 +142,10 @@ export function LibraryView({ library, selected, onSelectionChange, onOpenLink, 
             className="t-reveal flex-1">
             {(item) => {
               const badge = materialOriginBadge(item);
+              const entry = progress?.get(item.id);
+              const status = entry?.finished ? "Finished" : entry ? `${Math.max(1, Math.min(99, Math.round(entry.fraction * 100)))}% ${entry.kind === "media" ? "played" : "read"}` : "";
               return (
-                <ItemRow id={item.id} title={item.title} origin={badge.label} originTone={badge.tone} source={rowSource(item)} time={timeOf(item.fetchedAt)} minutes={item.readingMinutes} state="read" signals={item.mediaType === "application/pdf" ? ["pdf"] : []} chips={item.tags}
+                <ItemRow id={item.id} title={item.title} origin={badge.label} originTone={badge.tone} source={status ? `${status} · ${rowSource(item)}` : rowSource(item)} time={timeOf(entry ? new Date(entry.updatedAt).toISOString() : item.fetchedAt)} minutes={item.readingMinutes} state="read" signals={item.mediaType === "application/pdf" ? ["pdf"] : []} chips={item.tags}
                   {...rowTag(item)} {...(item.origin === "agent" && item.lineage?.length ? { detail: <span className="text-label-3">from {item.lineage.length} {item.lineage.length === 1 ? "material" : "materials"}</span> } : {})} />
               );
             }}

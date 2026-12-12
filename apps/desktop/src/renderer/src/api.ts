@@ -1,4 +1,4 @@
-import type { Annotation, MaterialRecord, MaterialSummary, MediaState, OpenUrlResult, ReadApi } from "../../shared/contracts";
+import type { Annotation, AnnotationPage, AnnotationQuery, MaterialRecord, MaterialSummary, MediaState, OpenUrlResult, ReadApi } from "../../shared/contracts";
 import sample from "./dev/sample-material.json";
 import samplePdf from "./dev/sample-pdf.json";
 import samplePlain from "./dev/sample-plaintext.json";
@@ -13,9 +13,8 @@ import { previewFigurePng, previewTextViewContent } from "./previewTextView";
 import { createPreviewUpdates } from "./previewUpdates";
 import { createPreviewViews } from "./previewViews";
 
-// In Electron the preload bridge provides window.read. In a plain browser (Vite dev
-// server, Storybook) there is no engine, so reading works against one sample material
-// and every write reports itself unavailable — an explicit preview mode, not a fallback.
+// tauriBridge provides window.read in the desktop app. Browser previews use
+// sample materials and keep their own state in localStorage.
 const sampleMaterial = sample as unknown as MaterialRecord;
 // The PDF sample's bytes are served from public/dev/sample.pdf (not committed; any PDF placed there works).
 const samplePdfMaterial = samplePdf as unknown as MaterialRecord;
@@ -53,6 +52,32 @@ function previewAnnotations(materialId: string): Annotation[] {
 }
 function writePreviewAnnotations(materialId: string, annotations: Annotation[]) {
   localStorage.setItem(`read:preview-annotations:${materialId}`, JSON.stringify(annotations));
+}
+
+function queryPreviewAnnotations({ query = "", titleMatches = [], before, limit = 100 }: AnnotationQuery = {}): AnnotationPage {
+  const prefix = "read:preview-annotations:";
+  const needle = query.trim().toLowerCase();
+  const titles = new Set(titleMatches);
+  const matches: Annotation[] = [];
+  let skippedFiles = 0;
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (!key?.startsWith(prefix)) continue;
+    const id = key.slice(prefix.length);
+    try {
+      const notes = previewAnnotations(id);
+      if (!Array.isArray(notes) || notes.some((a) => a.materialId !== id || typeof a.quote !== "string" || typeof a.updatedAt !== "string")) {
+        skippedFiles++;
+        continue;
+      }
+      matches.push(...notes.filter((a) => !needle || titles.has(id) || a.quote.toLowerCase().includes(needle) || a.note?.toLowerCase().includes(needle)));
+    } catch { skippedFiles++; }
+  }
+  const cursor = (a: Annotation) => [a.updatedAt, a.materialId, a.id].join("/");
+  matches.sort((a, b) => cursor(b).localeCompare(cursor(a)));
+  const remaining = before ? matches.filter((a) => cursor(a).localeCompare(before.join("/")) < 0) : matches;
+  const annotations = remaining.slice(0, Math.max(0, Math.min(limit, 200)));
+  return { annotations, total: matches.length, skippedFiles, hasMore: annotations.length < remaining.length };
 }
 
 const baseGetMaterial = async (id: string) => [...samples, ...previewArtifacts(), ...rebuiltArtifacts()].find((material) => material.id === id) ?? (await corpusMaterial(id));
@@ -98,6 +123,7 @@ const browserPreview: ReadApi = {
   getMaterial: previewGetMaterial,
   // Preview annotations live in localStorage so the reading flow can be exercised without the engine.
   listAnnotations: async (materialId) => previewAnnotations(materialId),
+  queryAnnotations: async (filter) => queryPreviewAnnotations(filter),
   saveAnnotation: async (annotation) => {
     const now = new Date().toISOString();
     const existing = previewAnnotations(annotation.materialId);

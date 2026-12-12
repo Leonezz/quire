@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ItemRecord, SourceRecord } from "../../shared/contracts";
 import { read } from "./api";
 
@@ -7,6 +7,7 @@ export interface Lists {
   sourceItems: ItemRecord[] | undefined;
   queue: ItemRecord[];
   sources: SourceRecord[];
+  loaded: boolean;
   /** The last load failure, if any: shown in the shell, never swallowed. */
   error: string | undefined;
   refresh: () => Promise<void>;
@@ -20,13 +21,18 @@ export function useLists(sourceId: string | undefined): Lists {
   const [sources, setSources] = useState<SourceRecord[]>([]);
   const [error, setError] = useState<string | undefined>(undefined);
 
+  const [loaded, setLoaded] = useState(false);
+  const generation = useRef(0);
   const refresh = useCallback(async () => {
-    try {
-      const [nextInbox, nextQueue, nextSources] = await Promise.all([read.listInbox(), read.listQueue(), read.listSources()]);
-      setInbox(nextInbox); setQueue(nextQueue); setSources(nextSources); setError(undefined);
-    } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : "Could not load the lists.");
-    }
+    const mine = ++generation.current;
+    const [nextInbox, nextQueue, nextSources] = await Promise.allSettled([read.listInbox(), read.listQueue(), read.listSources()]);
+    if (mine !== generation.current) return;
+    if (nextInbox.status === "fulfilled") setInbox(nextInbox.value);
+    if (nextQueue.status === "fulfilled") setQueue(nextQueue.value);
+    if (nextSources.status === "fulfilled") setSources(nextSources.value);
+    const failed = [nextInbox, nextQueue, nextSources].find((result) => result.status === "rejected");
+    setError(failed ? (failed.reason instanceof Error ? failed.reason.message : "Could not load all lists.") : undefined);
+    setLoaded(true);
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
@@ -46,5 +52,5 @@ export function useLists(sourceId: string | undefined): Lists {
   }, [sourceId, inbox]);
 
   const current = history?.id === sourceId ? history : undefined;
-  return { inbox, sourceItems: current?.items, queue, sources, error: error ?? current?.error, refresh };
+  return { inbox, sourceItems: current?.items, queue, sources, loaded, error: error ?? current?.error, refresh };
 }

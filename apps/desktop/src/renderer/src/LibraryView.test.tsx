@@ -30,6 +30,20 @@ function renderLibrary(selected: Selection, notice: LibraryNotice | undefined) {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("LibraryView notice", () => {
+  it("refreshes progress on an existing row when playback or reading advances", () => {
+    api.read = mockRead();
+    const view = (fraction: number) => (
+      <SplitGroup id="content" aria-label="Content">
+        <LibraryView library={library} selected={new Set()} onSelectionChange={() => undefined}
+          onOpenLink={() => undefined} onOpenMaterial={() => undefined} onOpenSettings={() => undefined} shell={shell} narrowed
+          progress={new Map([["aaaaaaaaaaaaaaaa", { fraction, updatedAt: Date.now(), finished: false, kind: "document" }]])} />
+      </SplitGroup>
+    );
+    const { rerender } = render(view(0.2));
+    expect(screen.getByText(/20% read/)).toBeTruthy();
+    rerender(view(0.6));
+    expect(screen.getByText(/60% read/)).toBeTruthy();
+  });
   it("says a material added again was in the library already while it is the one selected", () => {
     api.read = mockRead();
     renderLibrary(new Set(["aaaaaaaaaaaaaaaa"]), { materialId: "aaaaaaaaaaaaaaaa", text: "Already in your library" });

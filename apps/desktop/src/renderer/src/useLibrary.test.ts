@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MaterialSummary } from "../../shared/contracts";
-import { filterOf, inCut } from "./useLibrary";
+import { filterOf, inCut, inProgress } from "./useLibrary";
 
 const material = (over: Partial<MaterialSummary>): MaterialSummary => ({
   id: "m", url: "https://example.org", title: "T", fetchedAt: "2026-01-01T00:00:00Z", readingMinutes: 3, origin: "web", mediaType: "text/html",
@@ -8,6 +8,17 @@ const material = (over: Partial<MaterialSummary>): MaterialSummary => ({
 });
 
 describe("library cuts", () => {
+  it("continues the last active material first, without unmounting an open reader on completion", () => {
+    const list = ["read", "listening", "unread", "done"].map(id => material({ id }));
+    const progress = new Map([
+      ["read", { kind: "document", fraction: 0.9, updatedAt: 4, finished: false }],
+      ["listening", { kind: "media", fraction: 0.2, updatedAt: 5, finished: false }],
+      ["done", { kind: "document", fraction: 1, updatedAt: 6, finished: true }],
+    ] as const);
+    expect(inProgress(list, progress).map(m => m.id)).toEqual(["listening", "read"]);
+    expect(inProgress(list, progress, "done").map(m => m.id)).toEqual(["done", "listening", "read"]);
+    expect(inProgress(list, progress, "unread")).toHaveLength(2);
+  });
   it("puts web, blog, newsletter, news and markdown files under Articles", () => {
     expect(inCut(material({ kind: "blogPost" }), "articles")).toBe(true);
     expect(inCut(material({ kind: "document", mediaType: "text/markdown", origin: "file" }), "articles")).toBe(true);

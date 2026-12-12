@@ -6,18 +6,19 @@ import { read } from "./api";
 import { AgentComposer, taskLabel } from "./AgentComposer";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { SessionsMenu } from "./AgentSessions";
-import { truncate } from "./format";
+import { blocksBackgroundShortcut, truncate } from "./format";
 import { useAgent, type AgentTurnState, type AskFailure } from "./useAgent";
 import { useAgentSessions } from "./useAgentSessions";
 import { useMaterialTitles } from "./useMaterialTitles";
 import { clearQuoteJumpReport, useQuoteJumpReport } from "./quoteJump";
 
-interface QuickAction { label: string; task: AgentTask; /** Needs the user's words: arms the composer instead of sending. */ prompts?: boolean }
+interface QuickAction { label: string; task: AgentTask; text?: string; /** Needs the user's words: arms the composer instead of sending. */ prompts?: boolean }
 const materialActions: QuickAction[] = [
   { label: "Explain", task: "explain" },
   { label: "Verify", task: "verify" },
   { label: "Related", task: "related" },
   { label: "Summarise", task: "summary" },
+  { label: "Review highlights", task: "ask", text: "Read my highlights and notes on this material. Group them by theme, distinguish my notes from the author’s claims, and link each point to its original passage. If there are no annotations, say so." },
 ];
 const libraryActions: QuickAction[] = [
   { label: "Brief recent", task: "summary" },
@@ -144,7 +145,7 @@ export function AgentPanel({ context, subject: rawSubject, sessionId, onSessionC
   // ⌘. stops the running turn from anywhere in the window.
   useEffect(() => {
     if (!running) return;
-    const onKey = (event: KeyboardEvent) => { if ((event.metaKey || event.ctrlKey) && event.key === ".") { event.preventDefault(); void stop(); } };
+    const onKey = (event: KeyboardEvent) => { if ((event.metaKey || event.ctrlKey) && event.key === "." && !blocksBackgroundShortcut(event)) { event.preventDefault(); void stop(); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [running, stop]);
@@ -157,7 +158,7 @@ export function AgentPanel({ context, subject: rawSubject, sessionId, onSessionC
   const focusComposer = () => composerRef.current?.querySelector("textarea")?.focus();
   const quick = (action: QuickAction) => {
     if (action.prompts) { setArmedTask(action.task); focusComposer(); return; }
-    send(action.task, "");
+    send(action.task, action.text ?? "");
   };
   const placeholder = !available ? "The agent is not available" : armedTask !== "ask" ? `${taskLabel[armedTask]}…` : context.kind === "library" ? "Ask about your library…" : `Ask about ${context.kind === "selection" ? "this selection" : subject}…`;
   const emptyHint = context.kind === "library" ? "Ask across everything you kept, or pick an action above." : `Ask about ${context.kind === "selection" ? "the selected passage" : subject}, or pick an action above.`;

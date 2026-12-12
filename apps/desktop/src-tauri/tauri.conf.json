@@ -19,6 +19,7 @@
         "height": 880,
         "minWidth": 600,
         "minHeight": 540,
+        "dragDropEnabled": false,
         "decorations": true,
         "hiddenTitle": true,
         "transparent": true,

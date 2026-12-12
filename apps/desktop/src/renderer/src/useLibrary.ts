@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LibraryFilter, MaterialKind, MaterialSummary, TagCount } from "../../shared/contracts";
 import { read } from "./api";
+import type { ReadingProgress } from "./readingProgress";
 import type { LibraryCut } from "./useScope";
 
 export type LibrarySort = "newest" | "oldest" | "title";
@@ -31,7 +32,7 @@ function saveSort(sort: LibrarySort) {
 /** Whether a material belongs to a cut. Articles and Papers are finer than the engine's kinds, so they are cut here. */
 export function inCut(material: MaterialSummary, cut: LibraryCut): boolean {
   switch (cut) {
-    case "all": return true;
+    case "all": case "continue": case "highlights": return true;
     case "artifacts": return material.origin === "agent";
     case "podcasts": return material.kind === "podcastEpisode";
     case "videos": return material.kind === "videoRecording";
@@ -40,8 +41,17 @@ export function inCut(material: MaterialSummary, cut: LibraryCut): boolean {
   }
 }
 
+/** Keep a just-finished reader mounted until its selection changes. */
+export function inProgress(materials: MaterialSummary[], progress: ReadonlyMap<string, ReadingProgress>, openId?: string) {
+  return materials.filter(({ id }) => {
+    const entry = progress.get(id);
+    return entry && entry.fraction > 0 && (!entry.finished || id === openId);
+  }).sort((a, b) => progress.get(b.id)!.updatedAt - progress.get(a.id)!.updatedAt);
+}
+
 /** The engine's filter for a focus, sort and query; "oldest" is the engine's newest-first reversed here. */
 export function filterOf(focus: LibraryFocus, sort: LibrarySort, query: string): LibraryFilter {
+  if (focus.cut === "highlights" || focus.cut === "continue") return { kind: "all", sort: "fetched" };
   const words = query.trim();
   return { kind: focus.cut === "artifacts" ? "artifact" : "all", sort: sort === "title" ? "title" : "fetched", ...(focus.tag ? { tag: focus.tag } : {}), ...(words ? { query: words } : {}) };
 }
@@ -93,11 +103,17 @@ export function useLibrary(focus: LibraryFocus): Library {
   }, []);
 
   // The focus and the sort reload at once; the query waits for the typing to pause.
-  useEffect(() => { void refresh(); }, [focus.cut, focus.tag, sort, refresh]);
+  const lastFocus = useRef<string | undefined>(undefined);
   useEffect(() => {
+    const key = JSON.stringify([focus.cut, focus.tag, sort]);
+    if (key !== lastFocus.current) {
+      lastFocus.current = key;
+      void refresh();
+      return;
+    }
     const timer = window.setTimeout(() => { void refresh(); }, QUERY_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [query, refresh]);
+  }, [focus.cut, focus.tag, sort, query, refresh]);
   useEffect(() => read.onLibraryChanged(() => { void refresh(); }), [refresh]);
 
   return {

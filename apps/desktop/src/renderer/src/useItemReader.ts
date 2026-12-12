@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ItemDecision } from "../../shared/contracts";
 import { read } from "./api";
-import { isTypingTarget } from "./format";
+import { blocksBackgroundShortcut, isTypingTarget } from "./format";
 
 export interface ReaderTarget { itemId: string; materialId: string }
 export interface ReadFailure { itemId: string; message: string; action: "read" | "keep" }
@@ -43,6 +43,7 @@ export function useItemReader({ orderedIds, selectedId, onSelect, refresh, leave
   const [failure, setFailure] = useState<ReadFailure | undefined>(undefined);
   const [kept, setKept] = useState<KeptNotice | undefined>(undefined);
   const [decisionError, setDecisionError] = useState<DecisionError | undefined>(undefined);
+  const [dismissed, setDismissed] = useState<{ id: string; title: string; error?: string }>();
   const [busy, setBusy] = useState<ItemBusy | undefined>(undefined);
   const listRef = useRef<HTMLDivElement>(null);
   const focusPending = useRef(false);
@@ -81,7 +82,8 @@ export function useItemReader({ orderedIds, selectedId, onSelect, refresh, leave
   const decide = useCallback(async (id: string, decision: ItemDecision) => {
     setBusy(decision); setDecisionError(undefined);
     try {
-      await read.decideItem(id, decision);
+      const updated = await read.decideItem(id, decision);
+      if (decision === "dismiss" && updated) setDismissed({ id, title: updated.title });
       if (reading?.itemId === id) closeReader();
       onSelect(neighbourOf(orderedIds, id));
       await refresh();
@@ -89,6 +91,23 @@ export function useItemReader({ orderedIds, selectedId, onSelect, refresh, leave
       setDecisionError({ itemId: id, message: cause instanceof Error ? cause.message : `Could not ${decision} this item.` });
     } finally { setBusy(undefined); }
   }, [closeReader, onSelect, orderedIds, reading, refresh]);
+
+  useEffect(() => {
+    if (!dismissed || dismissed.error || busy) return;
+    const timeout = window.setTimeout(() => setDismissed(undefined), 8000);
+    return () => window.clearTimeout(timeout);
+  }, [dismissed, busy]);
+  const undoDismiss = async () => {
+    if (!dismissed || busy) return;
+    setBusy("undismiss");
+    try {
+      await read.decideItem(dismissed.id, "undismiss");
+      setDismissed(undefined);
+      await refresh();
+    } catch (cause) {
+      setDismissed({ ...dismissed, error: cause instanceof Error ? cause.message : "Could not restore this item." });
+    } finally { setBusy(undefined); }
+  };
 
   const move = useCallback((delta: 1 | -1) => {
     if (orderedIds.length === 0) return;
@@ -110,7 +129,7 @@ export function useItemReader({ orderedIds, selectedId, onSelect, refresh, leave
   useEffect(() => {
     if (!reading) return;
     const onEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || !(event.target instanceof Node) || !listRef.current?.contains(event.target)) return;
+      if (event.key !== "Escape" || blocksBackgroundShortcut(event) || document.querySelector("[data-drawer]") || !(event.target instanceof Node) || !listRef.current?.contains(event.target)) return;
       event.preventDefault(); event.stopPropagation(); closeReader();
     };
     window.addEventListener("keydown", onEscape, true);
@@ -119,14 +138,14 @@ export function useItemReader({ orderedIds, selectedId, onSelect, refresh, leave
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (reading || busy || isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (reading || busy || isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey || blocksBackgroundShortcut(event)) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
       const onControl = target?.closest("button, a, [role='button'], [role='option'], [role='tab'], [role='menuitem']") !== null;
       const inGrid = target?.closest("[role='grid']") !== null;
       // ↓ / ↑ move the selection from anywhere but a row (the grid moves its own focus) or a control.
       if (event.key === "ArrowDown" && !inGrid && !onControl) { event.preventDefault(); move(1); return; }
       if (event.key === "ArrowUp" && !inGrid && !onControl) { event.preventDefault(); move(-1); return; }
-      if (!selectedId) return;
+      if (!selectedId || event.repeat) return;
       // Enter on a focused row is the list's own action (onAction); on a control it is that control's.
       if (event.key === "Enter" && !inGrid && !onControl) { event.preventDefault(); void readNow(selectedId); return; }
       if (event.key === "k") { event.preventDefault(); void keep(selectedId); return; }
@@ -137,5 +156,5 @@ export function useItemReader({ orderedIds, selectedId, onSelect, refresh, leave
     return () => window.removeEventListener("keydown", onKey);
   }, [busy, decide, keep, move, readNow, reading, selectedId, shortcuts]);
 
-  return { reading, failure, decisionError, busy, kept, listRef, select, readNow, keep, decide, closeReader };
+  return { reading, failure, decisionError, busy, kept, dismissed, undoDismiss, listRef, select, readNow, keep, decide, closeReader };
 }

@@ -116,10 +116,17 @@ export function truncate(text: string, max = 40): string {
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
 }
 
-/** Everything that is neither a text field nor a control: where list shortcuts apply. */
+// Autocomplete forwards key events to its listbox while the input still has focus.
+// Scope shortcuts by the active overlay, including synthetic events from its controls.
+export function blocksBackgroundShortcut(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented || event.isComposing) return true;
+  if (document.querySelector('[role="menu"], [role="alertdialog"], [role="dialog"]:not([data-drawer])')) return true;
+  return event.key !== "Escape" && document.querySelector("[data-drawer]") !== null;
+}
+
 export function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  return target.closest("input, textarea, select, [contenteditable=''], [contenteditable='true']") !== null;
+  return target.closest("input, textarea, select, [role='textbox'], [contenteditable=''], [contenteditable='true'], [contenteditable='plaintext-only']") !== null;
 }
 
 const ARXIV_ARCHIVES = ["astro-ph", "cond-mat", "cs", "econ", "eess", "gr-qc", "hep-ex", "hep-lat", "hep-ph", "hep-th", "math", "math-ph", "nlin", "nucl-ex", "nucl-th", "physics", "q-bio", "q-fin", "quant-ph", "stat"];
