@@ -4,7 +4,7 @@ import { MEDIA_SCHEME, type MaterialRecord, type MediaCacheProgress, type Normal
 import { isPreview, read } from "./api";
 import { hostLabel } from "./ArtifactLineage";
 import { createLogger } from "./logger";
-import { rememberReadingProgress, undoReadingFinish } from "./readingProgress";
+import { FINISHED_MEDIA_THRESHOLD, rememberReadingProgress, undoReadingFinish } from "./readingProgress";
 
 const log = createLogger("media-store");
 
@@ -126,7 +126,6 @@ const INITIAL_STATE: MediaPlaybackSnapshot = {
 };
 
 const SAVE_THROTTLE_MS = 5000;
-const FINISHED_MEDIA_THRESHOLD = 0.9;
 
 /** Current chapter whose `startSec <= positionSec`. */
 export function activeChapterOf(
@@ -623,6 +622,14 @@ export function createMediaStore() {
     emit();
   };
 
+  // The engine has rewound the saved position. Don't let a still-mounted player
+  // restore its old playhead or write it back on stop. Leave other sessions alone.
+  const resetForReread = (materialId: string): void => {
+    if (state.materialId !== materialId) return;
+    setState({ positionSec: 0, playing: false });
+    stop();
+  };
+
   const setMountedReader = (materialId: string | undefined): void => {
     if (state.mountedReaderId === materialId) return;
     log.info("setMountedReader", {
@@ -683,6 +690,7 @@ export function createMediaStore() {
     reportExternalProgress,
     reportExternalState,
     playSnippet,
+    resetForReread,
     stop,
   };
 }

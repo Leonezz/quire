@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, renderHook } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { documentReadingPositionKey } from "@read/reader";
+import { SplitGroup } from "@read/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MaterialRecord } from "../../shared/contracts";
 import { flush, mockRead } from "./testApi";
@@ -8,6 +10,8 @@ const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi"
 vi.mock("./api", () => ({ get read() { return api.read; }, isPreview: true }));
 
 import { MaterialReader } from "./MaterialReader";
+import { createPreviewM1 } from "./previewM1";
+import { QueueView } from "./QueueView";
 import { forgetReadingProgress, rememberReadingProgress, useReadingProgress } from "./readingProgress";
 
 const id = "0123456789abcdef";
@@ -57,6 +61,40 @@ describe("MaterialReader progress", () => {
     scroll(980);
     expect(result.current?.finished).toBe(true);
     expect(api.read.recordReadingEvent).toHaveBeenCalledExactlyOnceWith("finished", id);
+  });
+
+  it("opens a finished Read Later article at the beginning and tracks the second pass", async () => {
+    const preview = createPreviewM1({ getMaterial: async (mid) => ({ ...article, id: mid }), listMaterials: async () => [] });
+    const item = (await preview.listInbox()).find((row) => row.materialId)!;
+    const mid = item.materialId!;
+    api.read = mockRead({ ...preview, getMaterial: async () => ({ ...article, id: mid }), listAnnotations: async () => [] });
+    await preview.decideItem(item.id, "queue");
+    await preview.readItem(item.id);
+    await preview.recordReadingEvent("finished", mid);
+    rememberReadingProgress(mid, "document", 1, true);
+    localStorage.setItem(documentReadingPositionKey(`${mid}:web`), JSON.stringify({ version: 1, top: 1000, scrollHeight: 1500, progress: 1 }));
+    const summary = renderHook(() => useReadingProgress().get(mid));
+    const shell = { listToolbar: null, trailing: null, agentPanel: undefined };
+    const queue = async () => (
+      <SplitGroup id="content" aria-label="Content">
+        <QueueView items={await preview.listQueue()} selectedId={item.id} onSelect={vi.fn()} refresh={async () => undefined} onOpenLink={vi.fn()} onOpenMaterial={vi.fn()} shell={shell} />
+      </SplitGroup>
+    );
+    const view = render(await queue());
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Read again/ })); await flush(); });
+    view.rerender(await queue());
+    expect(screen.getByRole("grid", { name: "Continue" })).toBeTruthy();
+    const viewport = view.container.querySelector<HTMLElement>(".reader-viewport")!;
+    expect(viewport.scrollTop).toBe(0);
+    Object.defineProperties(viewport, { clientHeight: { value: 500 }, scrollHeight: { value: 1500 } });
+    fireEvent.wheel(viewport);
+    viewport.scrollTop = 490;
+    fireEvent.scroll(viewport);
+    expect(summary.result.current).toMatchObject({ fraction: 0.49, finished: false });
+    expect((await preview.readingStats()).finishedThisWeek).toBe(1);
+    view.unmount();
+    summary.unmount();
+    forgetReadingProgress([mid]);
   });
 
   it("keeps playback ahead of transcript scrolling, including after a restart, until the item is deleted", async () => {

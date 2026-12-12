@@ -25,6 +25,16 @@ pub fn media_state_get(
 }
 
 #[tauri::command]
+pub async fn media_state_list_positions(
+    state: State<'_, AppState>,
+) -> EngineResult<Vec<MediaState>> {
+    let store = state.media_states.clone();
+    tokio::task::spawn_blocking(move || store.list_positions())
+        .await
+        .map_err(|_| EngineError::unavailable("Could not load playback positions."))?
+}
+
+#[tauri::command]
 pub fn media_state_save(state: State<'_, AppState>, media_state: MediaState) -> EngineResult<()> {
     if !valid_hex_16(&media_state.material_id) {
         return Err(EngineError::code("IPC_INVALID_ID"));

@@ -6,6 +6,7 @@ import { isArxivCategory } from "./format";
 // Anything that needs the network (subscribing, syncing) reports itself unavailable.
 
 const STORAGE_KEY = "read:preview-m1";
+export const PREVIEW_MEDIA_STATE_PREFIX = "read:preview-media-state:";
 /** Demo hook: `localStorage["read:preview-fail-decide"] = <item id>` makes deciding that one item fail, to exercise the error path. */
 const FAIL_DECIDE_KEY = "read:preview-fail-decide";
 const PREVIEW_CODE = "PREVIEW_MODE";
@@ -134,12 +135,26 @@ export function createPreviewM1(deps: { getMaterial: (id: string) => Promise<Mat
     listInbox: async () => load().items.filter(undecided).sort(byNewest),
     listQueue: async () => load().items.filter((item) => item.queuedAt && !item.dismissedAt).sort(byQueue),
     getItem: async (id) => load().items.find((item) => item.id === id),
-    readItem: async (id) => {
+    readItem: async (id, restart) => {
       const item = requireItem(load(), id);
       const material = item.materialId ? await deps.getMaterial(item.materialId) : undefined;
       if (!material) return { ok: false, code: PREVIEW_CODE, message: "Fetching the full text needs the engine. Run the desktop app to read this item; in the preview only the two items backed by sample materials open." };
       const now = new Date().toISOString();
-      update((current) => ({ ...current, items: current.items.map((candidate) => (candidate.id === id ? { ...candidate, openedAt: candidate.openedAt ?? now } : candidate)), events: [...current.events, { id: newId(), kind: "opened", ref: id, at: now }] }));
+      if (restart && material.media) {
+        const key = PREVIEW_MEDIA_STATE_PREFIX + material.id;
+        const saved = localStorage.getItem(key);
+        if (saved) localStorage.setItem(key, JSON.stringify({ ...JSON.parse(saved), positionSec: 0, updatedAt: now }));
+      }
+      update((current) => ({
+        ...current,
+        items: current.items.map((candidate) => {
+          const next = candidate.id === id ? { ...candidate, openedAt: candidate.openedAt ?? now } : candidate;
+          if (!restart || next.materialId !== material.id) return next;
+          const { finishedAt: _finished, ...unfinished } = next;
+          return unfinished;
+        }),
+        events: [...current.events, { id: newId(), kind: "opened", ref: id, at: now }],
+      }));
       notify();
       return { ok: true, material };
     },

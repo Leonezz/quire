@@ -38,7 +38,7 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
   const [panel, setPanel] = useState<ReaderPanel | null>(initialPanel ?? null);
   useEffect(() => { onPanelChange?.(panel); }, [onPanelChange, panel]);
   const sizes = useSplitSizes("reader");
-  const { annotations, error: annotationsError, add, update, remove } = useAnnotations(material.id);
+  const { annotations, error: annotationsError, add, updateNote, remove } = useAnnotations(material.id);
   // This view's notes are regions on these pages, and so are the text view's once its anchors are loaded; the Notes panel still lists every view's.
   const primaryView = material.primaryView;
   const textView = useTextViewContent(material);
@@ -164,7 +164,7 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
   const inspectorNode = panelOpen ? (
     <ReaderInspector material={material} views={views} panel={panel} onClose={() => setPanel(null)} subject={material.title} agentContext={agentContext} onClearSelection={() => setAsked(null)} onReport={reportFromChrome}
       annotations={annotations} annotationsError={annotationsError} mirroredViews={mirroredViews(view, textContent)} activeAnnotation={activeAnnotation} noteDraft={noteDraft} onNoteDraftChange={setNoteDraft}
-      onJump={(annotation) => { const shown = shownAnnotation(annotation); if (shown) jumpTo(shown); else onJumpAcross(annotation); }} onUpdateNote={(id, note) => void update(id, { note })} onDeleteAnnotation={(id) => void remove(id)} sectionFor={sectionFor}
+      onJump={(annotation) => { const shown = shownAnnotation(annotation); if (shown) jumpTo(shown); else onJumpAcross(annotation); }} onUpdateNote={updateNote} onDeleteAnnotation={(id) => void remove(id)} sectionFor={sectionFor}
       onMaterialSaved={onMaterialSaved} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onOpenSettings={onOpenSettings} />
   ) : null;
 

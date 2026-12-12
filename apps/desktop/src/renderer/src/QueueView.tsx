@@ -46,7 +46,7 @@ function QueueGroup({ title, items, selectedId, onSelect, onAction, onReorder }:
 export function QueueView({ items, selectedId, onSelect, refresh, onOpenLink, onOpenMaterial, shell, error }: ItemViewProps) {
   const { mode, showContent } = useLayout();
   const { continuing, upNext, finished, orderedIds, reorder, error: reorderError } = useQueueOrder(items, refresh);
-  const { reading, failure, decisionError, busy, kept, listRef, select, readNow, keep, decide, closeReader } = useItemReader({ orderedIds, selectedId, onSelect, refresh, leavesOnRead: false, leavesOnKeep: false, shortcuts });
+  const { reading, failure, decisionError, busy, kept, listRef, select, readNow, keep, decide, closeReader } = useItemReader({ orderedIds, selectedId, onSelect, refresh, leavesOnRead: false, leavesOnKeep: false, shortcuts, finished });
   const current = items.find((item) => item.id === selectedId);
   const keptLine = kept ? <KeptNoticeLine title={kept.title} onOpen={() => onOpenMaterial(kept.materialId)} /> : undefined;
   const onSelectItem = (id: string) => { select(id); if (mode === "compact") showContent(); };

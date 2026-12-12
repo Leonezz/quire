@@ -12,7 +12,7 @@ vi.mock("./api", () => ({ get read() { return api.read; }, isPreview: true }));
 // The reader of the selected material is not what these tests look at.
 vi.mock("./MaterialReader", () => ({ MaterialReader: ({ id }: { id: string }) => <div>Reader of {id}</div> }));
 
-import { LibraryView, type LibraryNotice } from "./LibraryView";
+import { LibraryView, rowSource, type LibraryNotice } from "./LibraryView";
 
 const summary = (id: string, title: string): MaterialSummary => ({ id, url: `https://example.test/${id}`, title, fetchedAt: "2026-09-18T00:00:00.000Z", readingMinutes: 3, origin: "web", mediaType: "text/html", quality: { completeness: "declared_full", conformance: "conformant", identityConfidence: "strong", safety: "safe", warnings: [] }, tags: [], kind: "webpage", readyViews: ["web"] });
 const materials = [summary("aaaaaaaaaaaaaaaa", "Cache keys"), summary("bbbbbbbbbbbbbbbb", "Momentum")];
@@ -30,6 +30,15 @@ function renderLibrary(selected: Selection, notice: LibraryNotice | undefined) {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("LibraryView notice", () => {
+  it("identifies local documents by format without relabelling web articles or papers", () => {
+    const web = summary("0123456789abcdef", "Notes");
+    const file = { ...web, origin: "file" as const, url: "file:///Notes.md", mediaType: "text/markdown" };
+    expect(rowSource(file)).toBe("Markdown · Local file");
+    expect(rowSource({ ...file, mediaType: "text/plain" })).toBe("Plain text · Local file");
+    expect(rowSource({ ...file, mediaType: "application/pdf", kind: "preprint" })).toBe("Preprint · Local file");
+    expect(rowSource(web)).toBe("Web page · example.test");
+  });
+
   it("refreshes progress on an existing row when playback or reading advances", () => {
     api.read = mockRead();
     const view = (fraction: number) => (

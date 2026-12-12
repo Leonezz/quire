@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LibraryFilter, MaterialKind, MaterialSummary, TagCount } from "../../shared/contracts";
 import { read } from "./api";
-import type { ReadingProgress } from "./readingProgress";
+import { importPlaybackPositions, type ReadingProgress } from "./readingProgress";
 import type { LibraryCut } from "./useScope";
 
 export type LibrarySort = "newest" | "oldest" | "title";
@@ -91,7 +91,10 @@ export function useLibrary(focus: LibraryFocus): Library {
     const current = inputs.current;
     setLoading(true);
     try {
-      const [list, tagList] = await Promise.all([read.queryLibrary(filterOf(current.focus, current.sort, current.query)), read.listTags()]);
+      const filter = filterOf(current.focus, current.sort, current.query);
+      const [list, tagList] = await Promise.all([read.queryLibrary(filter), read.listTags()]);
+      if (generation.current !== mine) return;
+      if (filter.kind === "all" && !filter.tag && !filter.query) await importPlaybackPositions(list, read);
       if (generation.current !== mine) return;
       const cut = list.filter((material) => inCut(material, current.focus.cut));
       setMaterials(current.sort === "oldest" ? [...cut].reverse() : cut);

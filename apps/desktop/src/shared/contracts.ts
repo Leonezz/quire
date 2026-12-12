@@ -101,6 +101,7 @@ export interface YoutubeStageTelemetry {
 
 export interface ReadApiMedia {
   getMediaState: (materialId: string) => Promise<MediaState | undefined>;
+  listPlaybackPositions: () => Promise<MediaState[]>;
   saveMediaState: (state: Omit<MediaState, "updatedAt"> & { updatedAt?: string }) => Promise<void>;
   downloadMediaCache: (materialId: string) => Promise<MaterialRecord>;
   removeMediaCache: (materialId: string) => Promise<MaterialRecord>;
@@ -488,8 +489,8 @@ export interface ReadApiM1 {
   /** Queued items in queue order. */
   listQueue: () => Promise<ItemRecord[]>;
   getItem: (id: string) => Promise<ItemRecord | undefined>;
-  /** Read now: materializes the link (arXiv: HTML first, then PDF), marks the item opened, returns the material. */
-  readItem: (id: string) => Promise<OpenUrlResult>;
+  /** Opens a material. Only an explicit Read again clears its completion and rewinds playback. */
+  readItem: (id: string, restart?: boolean) => Promise<OpenUrlResult>;
   decideItem: (id: string, decision: ItemDecision) => Promise<ItemRecord>;
   /** The complete new order of the queue, as item ids. */
   reorderQueue: (ids: string[]) => Promise<void>;

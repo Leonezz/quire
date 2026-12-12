@@ -1,4 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
+import type { MaterialSummary, ReadApiMedia } from "../../shared/contracts";
+import { createLogger } from "./logger";
 
 /** A material's Library summary. Exact per-view positions and playback state stay in their existing stores. */
 export interface ReadingProgress {
@@ -9,6 +11,8 @@ export interface ReadingProgress {
 }
 
 const STORAGE_KEY = "read:progress:v1";
+const PLAYBACK_IMPORT_KEY = "read:playback-import:v1";
+export const FINISHED_MEDIA_THRESHOLD = 0.9;
 
 function loadProgress(): Map<string, ReadingProgress> {
   const entries = new Map<string, ReadingProgress>();
@@ -27,6 +31,7 @@ function loadProgress(): Map<string, ReadingProgress> {
 }
 
 let progress = loadProgress();
+let pendingWrite = false;
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -44,10 +49,41 @@ function publish(next: Map<string, ReadingProgress>) {
   progress = next;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(next)));
+    pendingWrite = false;
   } catch {
     // The in-memory index still works in private mode or when storage is full.
+    pendingWrite = true;
   }
   for (const listener of listeners) listener();
+}
+
+// Only the first unfiltered Library load imports old player positions. Later seeks
+// and snippet previews must not create progress, even after restarting the app.
+let importing: Set<string> | undefined;
+
+export async function importPlaybackPositions(library: readonly MaterialSummary[], api: Pick<ReadApiMedia, "listPlaybackPositions">) {
+  if (importing) return;
+  try {
+    if (localStorage.getItem(PLAYBACK_IMPORT_KEY)) return;
+    const eligible = new Set(library.map(({ id }) => id));
+    importing = eligible;
+    const positions = await api.listPlaybackPositions();
+    const next = new Map(progress);
+    for (const { materialId, positionSec, durationSec, updatedAt } of positions) {
+      if (!eligible.has(materialId) || next.has(materialId) || !durationSec || durationSec <= 0) continue;
+      const fraction = positionSec / durationSec;
+      const timestamp = Date.parse(updatedAt);
+      if (!(fraction > 0 && fraction < FINISHED_MEDIA_THRESHOLD) || !Number.isFinite(timestamp)) continue;
+      next.set(materialId, { kind: "media", fraction, updatedAt: timestamp, finished: false });
+    }
+    // A failed write must not permanently mark an incomplete migration as done.
+    if (pendingWrite || next.size !== progress.size) publish(next);
+    if (!pendingWrite) localStorage.setItem(PLAYBACK_IMPORT_KEY, "1");
+  } catch {
+    createLogger("reading-progress").warn("Could not import playback positions. Will retry on the next Library load.");
+  } finally {
+    importing = undefined;
+  }
 }
 
 /** Returns a new entry only when progress changed. Completion survives reopening and scrolling back. */
@@ -72,6 +108,8 @@ export function undoReadingFinish(id: string, entry: ReadingProgress) {
 }
 
 export function forgetReadingProgress(ids: readonly string[]) {
+  // A delayed reply must not resurrect a deleted or explicitly restarted item.
+  for (const id of ids) importing?.delete(id);
   if (!ids.some((id) => progress.has(id))) return;
   const next = new Map(progress);
   for (const id of ids) next.delete(id);

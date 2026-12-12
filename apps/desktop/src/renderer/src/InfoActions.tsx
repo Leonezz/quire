@@ -29,7 +29,7 @@ export function InfoActions({ material, onSaved }: { material: MaterialRecord; o
     finally { setBusy(undefined); }
   };
   const copyCitation = () => run("citation", async () => {
-    await navigator.clipboard.writeText(citationMarkdown(material.meta, { title: material.title, url: material.finalUrl || material.url }));
+    await navigator.clipboard.writeText(citationMarkdown(material.meta, { title: material.title, url: material.origin === "file" ? "" : material.finalUrl || material.url }));
     return "Citation copied";
   });
   const copyBibtex = () => run("bibtex", async () => {

@@ -168,7 +168,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       vp.scrollTop = savedTop;
     }
   }, [material.id, view]);
-  const { annotations, error: annotationsError, add, update, remove } = useAnnotations(material.id);
+  const { annotations, error: annotationsError, add, updateNote, remove } = useAnnotations(material.id);
   // This view's notes are anchored in this body, and — when this is the text view — the PDF's notes carried over
   // through the anchors; the Notes panel still lists every view's.
   const primaryView = material.primaryView;
@@ -1134,7 +1134,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     <ReaderInspector material={material} views={views} panel={panel} onClose={() => setPanel(null)} subject={material.title} agentContext={agentContext} onClearSelection={() => setAsked(null)}
       agentSessionId={rebuildSession} onAgentSessionChange={setPanelSession} onReport={reportFromChrome} onRebuild={onRebuild} onRevertRebuild={onRevertRebuild} rebuild={rebuild} rebuildError={rebuildError}
       annotations={annotations} annotationsError={annotationsError} mirroredViews={mirroredViews(view, textContent)} activeAnnotation={activeAnnotation} noteDraft={noteDraft} onNoteDraftChange={setNoteDraft}
-      onJump={(annotation) => { const shown = shownAnnotation(annotation); if (shown) jumpTo(shown); else onJumpAcross(annotation); }} onUpdateNote={(id, note) => void update(id, { note })} onDeleteAnnotation={(id) => void remove(id)}
+      onJump={(annotation) => { const shown = shownAnnotation(annotation); if (shown) jumpTo(shown); else onJumpAcross(annotation); }} onUpdateNote={updateNote} onDeleteAnnotation={(id) => void remove(id)}
       sectionFor={(annotation) => sectionOf(placedRange(annotation))} placementOf={(annotation) => placements.get(annotation.id)?.status}
       onPlayTime={hasMedia ? seekAndPlay : undefined}
       onMaterialSaved={onMaterialSaved} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onOpenSettings={onOpenSettings ? () => onOpenSettings("agent") : undefined} />
@@ -1170,7 +1170,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
         ) : null}
         <ReaderArticle material={material} content={artifactVersions.content} prefs={prefs} resolveImage={resolveImage} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} viewportRef={viewportRef} bodyRef={bodyRef} onShowSources={() => setPanel("info")} onFixArtifact={material.origin === "agent" ? fixArtifact : undefined}
           activeParagraphIndex={activeParagraphIndex} onSeekTime={hasMedia ? seekAndPlay : undefined} onSelectKeyframeTime={isVideo ? openVideoAt : undefined}
-          bylineExtra={material.origin === "agent" ? null : <a href={material.finalUrl} onClick={(event) => { event.preventDefault(); onOpenLink(material.finalUrl); }}>Open original ↗</a>}
+          bylineExtra={material.origin === "agent" || material.origin === "file" ? null : <a href={material.finalUrl} onClick={(event) => { event.preventDefault(); onOpenLink(material.finalUrl); }}>Open original ↗</a>}
           hero={showInlineHero ? (
             <VideoInlineHero
               slotRef={inlineHeroRef}

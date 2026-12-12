@@ -157,10 +157,15 @@ pub fn item_get(state: State<'_, AppState>, id: String) -> EngineResult<Option<I
 }
 
 #[tauri::command]
-pub async fn item_read(state: State<'_, AppState>, id: String) -> EngineResult<OpenUrlResult> {
+pub async fn item_read(
+    state: State<'_, AppState>,
+    id: String,
+    restart: Option<bool>,
+) -> EngineResult<OpenUrlResult> {
     let iid = bounded_str(&id, 64, "IPC_INVALID_ID")?;
     let res = read_item(
         &iid,
+        restart.unwrap_or(false),
         &state.items,
         &state.events,
         &state.store,

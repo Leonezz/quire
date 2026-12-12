@@ -3,6 +3,7 @@ import { BookOpen } from "lucide-react";
 import { Button, ItemList, ItemListSkeleton, ItemRow, TextField, formatMediaClock } from "@read/ui";
 import type { Annotation, AnnotationPage, AnnotationQuery, MaterialSummary } from "../../shared/contracts";
 import { read } from "./api";
+import { annotationKey as rowId, useNoteEdits, waitForNoteWrites } from "./annotations";
 import { ContentToolbar } from "./AppToolbar";
 import { ContentColumn, ContentPane, EmptySentence, ListColumn, type ShellSlots } from "./ContentPane";
 import { relativeTime } from "./format";
@@ -10,7 +11,6 @@ import { rememberView, viewLabel } from "./materialViews";
 import { useLayout } from "./useLayoutMode";
 
 type Cursor = NonNullable<AnnotationQuery["before"]>;
-const rowId = (a: Annotation) => `${a.materialId}/${a.id}`;
 
 interface HighlightsViewProps {
   materials: readonly MaterialSummary[];
@@ -28,9 +28,11 @@ export function HighlightsView({ materials, shell, onOpenMaterial, onCountChange
   const [selected, setSelected] = useState<string>();
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
+  const edits = useNoteEdits();
   const query = input.trim().toLowerCase();
   const before = history.at(-1);
   const byId = useMemo(() => new Map(materials.map((m) => [m.id, m])), [materials]);
+  const unsaved = Array.from(edits.values()).find((edit) => !edit.saving && byId.has(edit.annotation.materialId))?.annotation;
   const titleMatches = useMemo(() => query ? materials.filter((m) => m.title.toLowerCase().includes(query)).map((m) => m.id) : undefined, [materials, query]);
 
   useEffect(() => {
@@ -39,6 +41,8 @@ export function HighlightsView({ materials, shell, onOpenMaterial, onCountChange
     setPage(undefined);
     const timer = window.setTimeout(async () => {
       try {
+        await waitForNoteWrites();
+        if (cancelled) return;
         const result = await read.queryAnnotations({ ...(query ? { query, titleMatches } : {}), ...(before ? { before } : {}) });
         if (cancelled) return;
         setPage(result);
@@ -75,6 +79,12 @@ export function HighlightsView({ materials, shell, onOpenMaterial, onCountChange
       <ListColumn family="library" toolbar={shell.listToolbar} footer={footer}>
         <TextField aria-label="Search highlights" type="search" maxLength={256} placeholder="Search quotes, notes, titles…" className="mx-3 mt-3 mb-1"
           value={input} onChange={(value) => { setInput(value); setHistory([]); setSelected(undefined); }} />
+        {unsaved ? (
+          <div role="alert" className="mx-3 mt-2 text-[12px] text-red-text">
+            Couldn’t save a note on {byId.get(unsaved.materialId)?.title}. Reopen Notes to retry before quitting.
+            <Button size="sm" variant="plain" onPress={() => open(unsaved)}>Open in reader</Button>
+          </div>
+        ) : null}
         {page?.skippedFiles ? (
           <p role="status" className="mx-3 mt-2 text-[12px] text-label-2">Couldn’t read highlights from {page.skippedFiles} {page.skippedFiles === 1 ? "material" : "materials"}.</p>
         ) : null}

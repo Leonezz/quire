@@ -238,7 +238,7 @@ async fn material_of_item(
 }
 
 enum ItemAction {
-    Read,
+    Read { restart: bool },
     Keep,
 }
 
@@ -265,7 +265,9 @@ async fn apply_item_action(
         Err((code, msg)) => return OpenUrlResult::failure(code, msg),
     };
     let (saved, kind, reference) = match action {
-        ItemAction::Read => (items.mark_opened(id, &material.id), "opened", id),
+        ItemAction::Read { restart } => {
+            (items.mark_opened(id, &material.id, restart), "opened", id)
+        }
         ItemAction::Keep => (
             items.mark_kept(id, &material.id),
             "kept",
@@ -289,12 +291,21 @@ async fn apply_item_action(
 
 pub async fn read_item(
     id: &str,
+    restart: bool,
     items: &ItemStore,
     events: &EventStore,
     store: &MaterialStore,
     publisher: &dyn EventPublisher,
 ) -> OpenUrlResult {
-    apply_item_action(ItemAction::Read, id, items, events, store, publisher).await
+    apply_item_action(
+        ItemAction::Read { restart },
+        id,
+        items,
+        events,
+        store,
+        publisher,
+    )
+    .await
 }
 
 pub async fn keep_item(

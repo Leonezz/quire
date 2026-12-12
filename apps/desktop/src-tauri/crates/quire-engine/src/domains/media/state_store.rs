@@ -1,6 +1,6 @@
 use super::model::MediaState;
 use crate::error::EngineResult;
-use crate::infra::db::schema::media_states;
+use crate::infra::db::schema::{items, media_states};
 use crate::infra::db::Db;
 use crate::infra::time::now_iso;
 use diesel::prelude::*;
@@ -50,6 +50,24 @@ impl MediaStateStore {
         })
     }
 
+    /// Saved positions from before the Library tracked progress. An explicitly
+    /// finished item must stay finished even if its player was later rewound.
+    pub fn list_positions(&self) -> EngineResult<Vec<MediaState>> {
+        self.db.with_conn(|conn| {
+            let finished = items::table
+                .filter(items::material_id.is_not_null())
+                .filter(items::finished_at.is_not_null())
+                .select(items::material_id);
+            let rows = media_states::table
+                .filter(media_states::position_sec.gt(0.0))
+                .filter(media_states::duration_sec.gt(0.0))
+                .filter(media_states::material_id.nullable().ne_all(finished))
+                .select(MediaStateRow::as_select())
+                .load(conn)?;
+            Ok(rows.into_iter().map(MediaState::from).collect())
+        })
+    }
+
     pub fn save(&self, mut state: MediaState) -> EngineResult<MediaState> {
         state.position_sec = state.position_sec.max(0.0);
         state.playback_speed = state.playback_speed.clamp(0.5, 3.0);
@@ -87,5 +105,29 @@ impl MediaStateStore {
             diesel::delete(media_states::table.find(material_id)).execute(conn)?;
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn positions_only_include_started_media_with_a_duration() -> EngineResult<()> {
+        let store = MediaStateStore::new(Arc::new(Db::open_in_memory()?));
+        let state = |id: &str, position_sec, duration_sec| MediaState {
+            material_id: id.into(),
+            position_sec,
+            duration_sec,
+            playback_speed: 1.25,
+            updated_at: String::new(),
+        };
+        store.save(state("unplayed", 0.0, Some(100.0)))?;
+        store.save(state("unknown", 6.0, None))?;
+        store.save(state("invalid", 8.0, Some(0.0)))?;
+        let playing = store.save(state("playing", 42.0, Some(120.0)))?;
+        assert_eq!(store.list_positions()?, vec![playing.clone()]);
+        assert_eq!(store.get("playing")?, Some(playing));
+        Ok(())
     }
 }

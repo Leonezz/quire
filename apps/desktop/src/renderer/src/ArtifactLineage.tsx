@@ -9,7 +9,11 @@ export function hostLabel(material: Pick<MaterialRecord, "origin" | "url" | "fin
     const count = material.lineage?.length ?? 0;
     return count ? `Written by the agent from ${count} ${count === 1 ? "material" : "materials"}` : "Written by the agent";
   }
-  if (material.origin === "file") return decodeURIComponent(material.url.replace("file:///", ""));
+  if (material.origin === "file") {
+    // Early imports used form encoding (+ for spaces, %2B for a literal plus).
+    const name = material.url.replace(/^file:\/\/\//, "").replaceAll("+", " ");
+    try { return decodeURIComponent(name); } catch { return name; }
+  }
   try { return new URL(material.finalUrl || material.url).hostname; } catch { return material.url; }
 }
 
