@@ -27,6 +27,8 @@ function groupByDay(items: ItemRecord[]): Group[] {
 /** Letter keys are reserved for decisions here, so the list turns typeahead off: it would take them first and jump to a row. */
 const shortcuts = { q: "queue", e: "dismiss" } as const;
 
+const queuedShortcuts = { q: "unqueue", e: "dismiss" } as const;
+
 export interface ItemViewProps {
   items: ItemRecord[];
   selectedId: string | undefined;
@@ -39,13 +41,13 @@ export interface ItemViewProps {
   error?: string | undefined;
 }
 
-/** The Inbox (or one source's undecided items): day groups on the left, the preview or the reader on the right. */
-export function InboxView({ items, selectedId, onSelect, refresh, onOpenLink, onOpenMaterial, shell, error, empty }: ItemViewProps & { empty: string }) {
+/** The Inbox (or one source's history): day groups on the left, the preview or the reader on the right. */
+export function InboxView({ items, selectedId, onSelect, refresh, onOpenLink, onOpenMaterial, shell, error, empty, sourceView = false }: ItemViewProps & { empty: string; sourceView?: boolean }) {
   const { mode, showContent } = useLayout();
   const groups = useMemo(() => groupByDay(items), [items]);
   const orderedIds = useMemo(() => groups.flatMap((group) => group.items.map((item) => item.id)), [groups]);
-  const { reading, failure, decisionError, busy, kept, listRef, select, readNow, keep, decide, closeReader } = useItemReader({ orderedIds, selectedId, onSelect, refresh, leavesOnRead: true, leavesOnKeep: true, shortcuts });
   const current = items.find((item) => item.id === selectedId);
+  const { reading, failure, decisionError, busy, kept, listRef, select, readNow, keep, decide, closeReader } = useItemReader({ orderedIds, selectedId, onSelect, refresh, leavesOnRead: !sourceView, leavesOnKeep: !sourceView, shortcuts: current?.queuedAt ? queuedShortcuts : shortcuts });
   const keptLine = kept ? <KeptNoticeLine title={kept.title} onOpen={() => onOpenMaterial(kept.materialId)} /> : undefined;
 
   return (
@@ -53,7 +55,7 @@ export function InboxView({ items, selectedId, onSelect, refresh, onOpenLink, on
       <ListColumn family="items" toolbar={shell.listToolbar} listRef={listRef}>
         {error ? <div className="p-3"><InlineError title="The lists could not be loaded." message={error} /></div> : null}
         {items.length ? (
-          <ItemList aria-label="Inbox" items={groups} disallowTypeAhead selectionMode="single" selectionBehavior="replace" disallowEmptySelection selectedKeys={selectedId ? new Set([selectedId]) : new Set()}
+          <ItemList aria-label={sourceView ? "Source articles" : "Inbox"} items={groups} disallowTypeAhead selectionMode="single" selectionBehavior="replace" disallowEmptySelection selectedKeys={selectedId ? new Set([selectedId]) : new Set()}
             onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; if (key !== undefined && String(key) !== selectedId) { select(String(key)); if (mode === "compact") showContent(); } }}
             onAction={(key) => { if (mode === "compact") showContent(); void readNow(String(key)); }} className="flex-1">
             {(group) => (
@@ -61,7 +63,7 @@ export function InboxView({ items, selectedId, onSelect, refresh, onOpenLink, on
                 {(item) => {
                   const badge = itemOriginBadge(item);
                   return (
-                    <ItemRow id={item.id} title={item.title} origin={badge.label} originTone={badge.tone} source={item.sourceTitle} time={timeOf(item.publishedAt)} gist={item.gist} minutes={item.readingMinutes} signals={signalsOf(item.signals)} state="unread"
+                    <ItemRow id={item.id} title={item.title} origin={badge.label} originTone={badge.tone} source={item.sourceTitle} time={timeOf(item.publishedAt)} gist={item.gist} minutes={item.readingMinutes} signals={signalsOf(item.signals)} state={item.queuedAt ? "queued" : item.openedAt ? "read" : "unread"} kept={Boolean(item.keptAt)}
                       {...(item.introducedBy ? { tag: "agent" as const } : item.summaryOnly ? { tag: "summary" as const } : {})} />
                   );
                 }}
@@ -82,7 +84,7 @@ export function InboxView({ items, selectedId, onSelect, refresh, onOpenLink, on
                 actions={[
                   { label: busy === "read" ? "Opening…" : "Read now", kbd: "↵", onPress: () => void readNow(current.id) },
                   { label: busy === "keep" ? "Keeping…" : "Keep", kbd: "k", icon: <Bookmark />, onPress: () => void keep(current.id) },
-                  { label: "Queue", kbd: "q", onPress: () => void decide(current.id, "queue") },
+                  { label: current.queuedAt ? "Unqueue" : "Queue", kbd: "q", onPress: () => void decide(current.id, current.queuedAt ? "unqueue" : "queue") },
                   { label: "Dismiss", kbd: "e", variant: "quiet", onPress: () => void decide(current.id, "dismiss") },
                 ]} />
             ) : (

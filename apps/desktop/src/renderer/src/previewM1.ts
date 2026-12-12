@@ -130,6 +130,7 @@ export function createPreviewM1(deps: { getMaterial: (id: string) => Promise<Mat
     },
     onSourcesChanged: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
 
+    listSourceItems: async (id) => load().items.filter((item) => item.sourceId === id && !item.dismissedAt).sort(byNewest),
     listInbox: async () => load().items.filter(undecided).sort(byNewest),
     listQueue: async () => load().items.filter((item) => item.queuedAt && !item.dismissedAt).sort(byQueue),
     getItem: async (id) => load().items.find((item) => item.id === id),

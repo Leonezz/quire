@@ -47,7 +47,7 @@ export interface AppSidebarProps {
   onOpenMaterial?: ((id: string) => void) | undefined;
 }
 
-/** Undecided items per source, from the Inbox: the sidebar's per-source counts. */
+/** The browser preview has the full Inbox and no engine counts. */
 export function undecidedBySource(inbox: readonly ItemRecord[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const item of inbox) counts.set(item.sourceId, (counts.get(item.sourceId) ?? 0) + 1);
@@ -96,7 +96,7 @@ export function AppSidebar({ slideWidth, scope, onScope, inbox, queueCount, conv
           <SidebarItem id={ALL_TAGS_KEY} ref={allTagsRef} label={tags.length ? "All tags…" : "No tags yet"} quiet isDisabled={tags.length === 0} />
         </SidebarSection>
         <SidebarSection title="Sources">
-          {sources.map((source) => <SidebarItem key={source.id} id={`source:${source.id}`} health={sourceHealth(source).tone as SidebarHealth} trailingIcon={sourceKindIcon(source.kind)} label={source.title} count={undecided.get(source.id) ?? 0} />)}
+          {sources.map((source) => <SidebarItem key={source.id} id={`source:${source.id}`} health={sourceHealth(source).tone as SidebarHealth} trailingIcon={sourceKindIcon(source.kind)} label={source.title} count={source.undecidedCount ?? undecided.get(source.id) ?? 0} />)}
           <SidebarItem id="sources" label="Manage sources…" quiet />
         </SidebarSection>
       </Sidebar>

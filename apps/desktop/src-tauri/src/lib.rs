@@ -192,6 +192,7 @@ fn run_normal(mut preopened: PreopenedCore, context: tauri::Context) {
             ipc::feeds::source_sync_all,
             ipc::feeds::source_pause,
             ipc::feeds::source_remove,
+            ipc::feeds::source_items,
             ipc::feeds::item_inbox,
             ipc::feeds::item_queue,
             ipc::feeds::item_get,

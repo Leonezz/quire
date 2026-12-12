@@ -141,6 +141,12 @@ pub fn item_inbox(state: State<'_, AppState>) -> EngineResult<Vec<ItemRecord>> {
 }
 
 #[tauri::command]
+pub fn source_items(state: State<'_, AppState>, id: String) -> EngineResult<Vec<ItemRecord>> {
+    let sid = bounded_str(&id, 64, "IPC_INVALID_ID")?;
+    state.items.for_source(&sid)
+}
+
+#[tauri::command]
 pub fn item_queue(state: State<'_, AppState>) -> EngineResult<Vec<ItemRecord>> {
     state.items.queue()
 }

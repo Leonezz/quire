@@ -54,11 +54,16 @@ struct NewSourceRow<'a> {
     config: &'a str,
 }
 
-fn health_of_conn(conn: &mut SqliteConnection, source_id: &str) -> EngineResult<(u32, u32, f64)> {
+fn health_of_conn(conn: &mut SqliteConnection, source_id: &str) -> EngineResult<(u32, u32, u32, f64)> {
     let since = (Utc::now() - Duration::days(28))
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let item_count: i64 = items::table
         .filter(items::source_id.eq(source_id))
+        .count()
+        .get_result(conn)?;
+    let undecided_count: i64 = items::table
+        .filter(items::source_id.eq(source_id))
+        .filter(items::state.eq("undecided"))
         .count()
         .get_result(conn)?;
     let kept_count: i64 = items::table
@@ -74,6 +79,7 @@ fn health_of_conn(conn: &mut SqliteConnection, source_id: &str) -> EngineResult<
     let weekly = (((recent as f64) / 4.0) * 10.0).round() / 10.0;
     Ok((
         item_count.max(0) as u32,
+        undecided_count.max(0) as u32,
         kept_count.max(0) as u32,
         weekly,
     ))
@@ -89,7 +95,7 @@ fn into_source_record(conn: &mut SqliteConnection, row: SourceRow) -> EngineResu
     } else {
         None
     };
-    let (item_count, kept_count, weekly_rate) = health_of_conn(conn, &row.id)?;
+    let (item_count, undecided_count, kept_count, weekly_rate) = health_of_conn(conn, &row.id)?;
     Ok(SourceRecord {
         id: row.id,
         kind: row.kind,
@@ -105,6 +111,7 @@ fn into_source_record(conn: &mut SqliteConnection, row: SourceRow) -> EngineResu
         failure_count: row.failure_count.max(0) as u32,
         paused_at: row.paused_at,
         item_count,
+        undecided_count,
         kept_count,
         weekly_rate,
     })
@@ -310,10 +317,21 @@ mod tests {
         assert_eq!(added, 1);
         let inbox = items.inbox().unwrap();
         assert_eq!(inbox.len(), 1);
+        assert_eq!(sources.list().unwrap()[0].undecided_count, 1);
 
         let queued = items.decide(&inbox[0].id, "queue").unwrap();
         assert!(queued.queued_at.is_some());
         assert_eq!(items.inbox().unwrap().len(), 0);
+        assert_eq!(items.for_source(&src.id).unwrap().len(), 1);
+        assert!(items.for_source("other").unwrap().is_empty());
         assert_eq!(items.queue().unwrap().len(), 1);
+
+        items.decide(&queued.id, "unqueue").unwrap();
+        items.mark_opened(&queued.id, "material").unwrap();
+        assert!(items.inbox().unwrap().is_empty());
+        assert_eq!(sources.list().unwrap()[0].undecided_count, 0);
+        assert!(items.for_source(&src.id).unwrap()[0].opened_at.is_some());
+        items.decide(&queued.id, "dismiss").unwrap();
+        assert!(items.for_source(&src.id).unwrap().is_empty());
     }
 }

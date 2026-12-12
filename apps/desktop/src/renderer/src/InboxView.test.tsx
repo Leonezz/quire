@@ -3,11 +3,13 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { useState } from "react";
 import { SplitGroup } from "@read/ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ItemRecord } from "../../shared/contracts";
+import type { ItemRecord, MaterialRecord } from "../../shared/contracts";
 import { flush, mockRead } from "./testApi";
 
 const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi").mockRead> }));
 vi.mock("./api", () => ({ get read() { return api.read; }, isPreview: true }));
+
+vi.mock("./MaterialReader", () => ({ MaterialReader: ({ id }: { id: string }) => <div>Reading {id}</div> }));
 
 import { InboxView } from "./InboxView";
 
@@ -31,6 +33,25 @@ const selectedRow = () => screen.getAllByRole("row").find((row) => row.getAttrib
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("InboxView", () => {
+  it("keeps the last source article selected while it is open and after refresh", async () => {
+    const article = item("a", "React Status");
+    const onSelect = vi.fn();
+    const refresh = vi.fn(async () => undefined);
+    api.read = mockRead({ readItem: async () => ({ ok: true, material: { id: "issue" } as MaterialRecord }) });
+    const view = (entry: ItemRecord) => (
+      <SplitGroup id="content" aria-label="Content">
+        <InboxView sourceView items={[entry]} selectedId={entry.id} onSelect={onSelect} refresh={refresh} onOpenLink={() => undefined} onOpenMaterial={() => undefined} shell={shell} empty="Empty" />
+      </SplitGroup>
+    );
+    const { rerender } = render(view(article));
+    await act(async () => { fireEvent.keyDown(document.body, { key: "Enter" }); await flush(); });
+    expect(refresh).toHaveBeenCalled();
+    rerender(view({ ...article, openedAt: "now" }));
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(selectedRow()?.textContent).toContain("React Status");
+    expect(screen.getByText("Reading issue")).toBeTruthy();
+  });
+
   it("queues the selected row on q even when another row starts with Q, twice in a row", async () => {
     const decided = new Set<string>();
     const decideItem = vi.fn(async (id: string) => { decided.add(id); return { ...item(id, id), queuedAt: "now" }; });
