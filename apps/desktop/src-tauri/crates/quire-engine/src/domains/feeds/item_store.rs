@@ -347,6 +347,18 @@ impl ItemStore {
         })
     }
 
+    pub fn for_source(&self, source_id: &str) -> EngineResult<Vec<ItemRecord>> {
+        self.db.with_conn(|conn| {
+            let rows: Vec<ItemRow> = items::table
+                .filter(items::source_id.eq(source_id))
+                .filter(items::dismissed_at.is_null())
+                .order((items::published_at.desc(), items::id.asc()))
+                .select(ItemRow::as_select())
+                .load(conn)?;
+            Ok(rows.into_iter().map(ItemRecord::from).collect())
+        })
+    }
+
     pub fn queue(&self) -> EngineResult<Vec<ItemRecord>> {
         self.db.with_conn(|conn| {
             let rows: Vec<ItemRow> = items::table

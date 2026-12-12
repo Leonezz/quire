@@ -346,6 +346,8 @@ export interface SourceRecord {
   failureCount: number;
   pausedAt?: string;
   itemCount: number;
+  /** Full count, independent of the Inbox window. */
+  undecidedCount?: number;
   keptCount: number;
   /** Items per week, averaged over the last four weeks of published dates. */
   weeklyRate: number;
@@ -463,6 +465,7 @@ export interface ReadApiM1 {
   onSourcesChanged: (listener: () => void) => () => void;
 
   /** Undecided items, newest first. */
+  listSourceItems: (id: string) => Promise<ItemRecord[]>;
   listInbox: () => Promise<ItemRecord[]>;
   /** Queued items in queue order. */
   listQueue: () => Promise<ItemRecord[]>;

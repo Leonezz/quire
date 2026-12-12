@@ -141,6 +141,7 @@ if (isTauriRuntime() && !window.read) {
     pauseSource: (id, paused) => call("source_pause", { id, paused }),
     removeSource: (id) => call("source_remove", { id }),
     onSourcesChanged: (listener) => subscribeVoid("sources:changed", listener),
+    listSourceItems: (id) => call("source_items", { id }),
     listInbox: () => call("item_inbox"),
     listQueue: () => call("item_queue"),
     getItem: async (id) => (await call<ItemRecord | null>("item_get", { id })) ?? undefined,

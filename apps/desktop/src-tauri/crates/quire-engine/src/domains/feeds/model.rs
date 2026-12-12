@@ -33,6 +33,8 @@ pub struct SourceRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paused_at: Option<String>,
     pub item_count: u32,
+    #[serde(default)]
+    pub undecided_count: u32,
     pub kept_count: u32,
     pub weekly_rate: f64,
 }

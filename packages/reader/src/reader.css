@@ -49,7 +49,10 @@
 .reader-body figure { margin: 6px 0 22px; }
 .reader-body figcaption { margin-top: 8px; font: 400 12.5px/17px var(--font); color: var(--label-2); }
 .reader-body h1, .reader-body h2, .reader-body h3, .reader-body h4, .reader-body h5, .reader-body h6 { scroll-margin-top: 24px; }
-.reader-body h2 a, .reader-body h3 a, .reader-body h4 a { color: inherit; text-decoration: none; }
+.reader-body :is(h1, h2, h3, h4, h5, h6) a {
+  font-weight: inherit;
+  text-decoration-color: currentColor;
+}
 .reader-body sup a { color: var(--accent-text); text-decoration: none; font: 600 11px/1 var(--mono); padding: 0 2px; }
 
 /* ---- rules carried over from the previous reader (re-scoped, re-tokened) */

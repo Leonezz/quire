@@ -56,7 +56,7 @@ function focusOf(scope: Scope): LibraryFocus {
 export function App() {
   const [scope, setScope] = useScope();
   const [askOpen, setAskOpen] = useState(false);
-  const lists = useLists();
+  const lists = useLists(scope.kind === "source" ? scope.id : undefined);
   const focus = useMemo(() => focusOf(scope), [scope]);
   const library = useLibrary(focus);
   const agentSessions = useAgentSessions();
@@ -181,8 +181,7 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [scope.kind]);
 
-  // A source scope is that source's Inbox.
-  const inboxItems = useMemo(() => (scope.kind === "source" ? lists.inbox.filter((item) => item.sourceId === scope.id) : lists.inbox), [lists.inbox, scope]);
+  const inboxItems = scope.kind === "source" ? lists.sourceItems ?? [] : lists.inbox;
   // The first row is selected once a list arrives (or the selection left the visible list), so Enter / k / q / e have something to act on.
   useEffect(() => { if (inboxSelected === undefined || !inboxItems.some((item) => item.id === inboxSelected)) setInboxSelected(inboxItems[0]?.id); }, [inboxItems, inboxSelected]);
   useEffect(() => { if (queueSelected === undefined && lists.queue[0]) setQueueSelected(lists.queue[0].id); }, [lists.queue, queueSelected]);
@@ -289,8 +288,8 @@ export function App() {
   const view = (() => {
     switch (scope.kind) {
       case "inbox": case "source":
-        return <InboxView items={inboxItems} selectedId={inboxSelected} onSelect={setInboxSelected} refresh={lists.refresh} onOpenLink={openLink} onOpenMaterial={showMaterial} shell={shell} error={shellError}
-          empty={scope.kind === "source" ? "Nothing undecided from this source." : "Inbox zero — sources bring new items here; ⌘N adds one."} />;
+        return <InboxView key={scope.kind === "source" ? `source:${scope.id}` : "inbox"} sourceView={scope.kind === "source"} items={inboxItems} selectedId={inboxSelected} onSelect={setInboxSelected} refresh={lists.refresh} onOpenLink={openLink} onOpenMaterial={showMaterial} shell={shell} error={shellError}
+          empty={scope.kind === "source" ? (lists.sourceItems ? "No articles from this source yet." : "Loading…") : "Inbox zero — sources bring new items here; ⌘N adds one."} />;
       case "queue":
         return <QueueView items={lists.queue} selectedId={queueSelected} onSelect={setQueueSelected} refresh={lists.refresh} onOpenLink={openLink} onOpenMaterial={showMaterial} shell={shell} error={shellError} />;
       case "library": case "tag":
