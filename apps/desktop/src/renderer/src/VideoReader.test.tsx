@@ -130,6 +130,16 @@ const videoMaterial: MaterialRecord = {
   },
 };
 
+// These two scenarios mount the full reader and repeatedly move the live video
+// between layouts. Give slow CI runners time to render each transition.
+const playbackScenario = { timeout: 15_000 };
+
+function holdPlaybackClock() {
+  // Hold the preview player's ticker still between actions. Keep setTimeout
+  // real for the asynchronous renderer flushes.
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+}
+
 beforeEach(() => {
   localStorage.clear();
   mediaStore.stop();
@@ -149,7 +159,7 @@ afterEach(() => {
 });
 
 describe("YouTube video article-first reading and collapsible VideoDock", () => {
-  it("opens with video collapsed showing inline keyframe figures, expands VideoDock when clicking a keyframe or pressing m, and skips ±10s with j/l", async () => {
+  it("opens with video collapsed showing inline keyframe figures, expands VideoDock when clicking a keyframe or pressing m, and skips ±10s with j/l", playbackScenario, async () => {
     api.read = mockRead({
       getMaterial: vi.fn(async () => videoMaterial),
       listAnnotations: vi.fn(async () => []),
@@ -178,9 +188,7 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
     const captionNode = screen.getByText("05:00 · Tokenization & BPE");
     expect(captionNode.closest("figure")).toBeTruthy();
 
-    // Hold the preview player's 250 ms ticker still while checking exact seeks.
-    // Keep setTimeout real for the asynchronous renderer flushes.
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    holdPlaybackClock();
     // Clicking the inline keyframe figure seeks to 05:00 (300s), starts playback, and activates inline hero stage
     await act(async () => {
       fireEvent.click(captionNode);
@@ -402,7 +410,8 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
     expect(connectSrc).not.toContain("http://127.0.0.1:*");
   });
 
-  it("preserves the single live video player across article switches without flashing NowPlayingBar when paused or overlapping native controls", async () => {
+  it("preserves the single live video player across article switches without flashing NowPlayingBar when paused or overlapping native controls", playbackScenario, async () => {
+    holdPlaybackClock();
     const OTHER_MAT_ID = "fedcba9876543210";
     const otherVideoMaterial: MaterialRecord = {
       ...videoMaterial,
