@@ -26,7 +26,7 @@ function filesUnder(dir: string, root = dir): string[] {
 /** Hash of the built renderer's index.html and its asset file names (Vite puts content hashes in them). */
 export function rendererBuildId(rendererDir: string): string {
   const index = join(rendererDir, "index.html");
-  if (!existsSync(index)) throw new Error(`No renderer build at ${index}. Run without --no-build, or \`pnpm --filter @read/desktop exec electron-vite build\`.`);
+  if (!existsSync(index)) throw new Error(`No renderer build at ${index}. Run without --no-build, or \`pnpm --filter @read/desktop build:web\`.`);
   const hash = createHash("sha256").update(readFileSync(index));
   for (const name of filesUnder(join(rendererDir, "assets"))) hash.update(`\0${name}`);
   return hash.digest("hex").slice(0, 16);

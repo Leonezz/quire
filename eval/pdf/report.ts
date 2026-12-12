@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { TextViewReport } from "../../apps/desktop/src/shared/contracts";
-import type { JudgeUsage } from "../../apps/desktop/src/main/engine/pdf-reflow/judge";
+import type { JudgeUsage } from "../../apps/desktop/src/normalizer/pdf-reflow/judge";
 
 export const PRICE_PER_MILLION_INPUT_USD = 0.042;
 

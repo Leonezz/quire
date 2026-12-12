@@ -20,18 +20,18 @@ import {
   type TranscriptKeyframe,
 } from "@read/normalize";
 import type { MaterialMeta, MaterialRecord } from "../../shared/contracts";
-import { compileReact } from "../../main/artifact-runtime";
-import { arxivItemsOf } from "../../main/engine/arxiv";
-import { captureTextOf } from "../../main/engine/capture-text";
-import { parseFeed } from "../../main/engine/feeds";
-import { NORMALIZE_BUDGET, degradedQuality, markdownParts, pickRepresentations, titleFromHtml } from "../../main/engine/material-content";
-import { canonicalLinkOf } from "../../main/engine/material-identity";
-import { extractPage } from "../../main/engine/metadata";
+import { compileReact } from "../../normalizer/artifact-compiler";
+import { arxivItemsOf } from "../../normalizer/arxiv";
+import { captureTextOf } from "../../normalizer/capture-text";
+import { parseFeed } from "../../normalizer/feeds";
+import { NORMALIZE_BUDGET, degradedQuality, markdownParts, pickRepresentations, titleFromHtml } from "../../normalizer/material-content";
+import { canonicalLinkOf } from "../../normalizer/material-identity";
+import { extractPage } from "../../normalizer/metadata";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { inspectPdf, setPdfWorkerSrc } from "../../main/engine/pdf";
-import { buildTextView } from "../../main/engine/pdf-reflow";
-import { JevJudge, RulesJudge } from "../../main/engine/pdf-reflow/judge";
-import { readingMinutes } from "../../main/engine/reading-time";
+import { inspectPdf, setPdfWorkerSrc } from "../../normalizer/pdf";
+import { buildTextView } from "../../normalizer/pdf-reflow";
+import { JevJudge, RulesJudge } from "../../normalizer/pdf-reflow/judge";
+import { readingMinutes } from "../../normalizer/reading-time";
 
 setPdfWorkerSrc(pdfWorkerUrl);
 

@@ -5,8 +5,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, it } from "vitest";
-import { buildTextView } from "../../apps/desktop/src/main/engine/pdf-reflow/index";
-import { JevJudge, RulesJudge, type BlockJudge, type JudgePage, type JudgeUsage } from "../../apps/desktop/src/main/engine/pdf-reflow/judge";
+import { buildTextView } from "../../apps/desktop/src/normalizer/pdf-reflow/index";
+import { JevJudge, RulesJudge, type BlockJudge, type JudgePage, type JudgeUsage } from "../../apps/desktop/src/normalizer/pdf-reflow/judge";
 import type { TextViewReport } from "../../apps/desktop/src/shared/contracts";
 import { writeReport, type PdfResult, type RunTotals } from "./report";
 

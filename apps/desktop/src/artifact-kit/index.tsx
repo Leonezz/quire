@@ -2,7 +2,7 @@ import { createElement, useId, useMemo, useState, type CSSProperties, type React
 
 // Quire's kit for React artifacts, imported as `import { Page, Lead, Stat, … } from "quire"`. It runs
 // inside the artifact sandbox (built into out/artifact-runtime/quire.js, sharing the artifact's React)
-// and draws with the `q-*` classes of the sandbox stylesheet (src/main/artifact-style.ts), so a
+// and draws with the `q-*` classes of the sandbox stylesheet (src-tauri/src/protocols/assets/artifact.css), so a
 // component the agent writes reads like the rest of Quire, follows the reader's light and dark theme,
 // and cites its sources the way the reader expects. Everything here is plain markup and state: no
 // network, no storage.

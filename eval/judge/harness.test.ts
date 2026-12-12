@@ -6,7 +6,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { captureTextOf } from "../../apps/desktop/src/main/engine/capture-text";
+import { captureTextOf } from "../../apps/desktop/src/normalizer/capture-text";
 import { corpusEntries, normalizeSnapshot, snapshots, type Snapshot } from "../src/corpus";
 import { claudeBackend } from "./backends/claude";
 import { codexBackend } from "./backends/codex";

@@ -25,7 +25,7 @@
   "include": [
     "../../packages/normalize/src/env.d.ts",
     "vite.config.ts",
-    "src/main",
+    "src/normalizer",
     "src/shared",
     "vitest.config.ts"
   ]

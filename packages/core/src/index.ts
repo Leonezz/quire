@@ -1,4 +1,4 @@
-// Domain model for the reading-first MVP. No UI, no Electron.
+// Shared reading model, independent of the UI and desktop runtime.
 // Keep this small: what a row, a reader and the agent need to know.
 
 export type MaterialClass = "paper" | "feed" | "web" | "note" | "code";

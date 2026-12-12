@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-// Publishes the signed artifacts in release/ as a GitHub prerelease, deterministically:
-// tag first, then the release with every asset and the update manifest. electron-builder's own
-// publisher posts the release before the tag exists and fails with 422 (see docs/release.md).
+// Create the tag before publishing the signed artifacts in release/ and the
+// update manifest together as a GitHub prerelease.
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -27,7 +26,7 @@ writeFileSync(join(dir, "latest-mac.yml"), manifest);
 const run = (cmd, args) => execFileSync(cmd, args, { stdio: "inherit" });
 try { execFileSync("git", ["rev-parse", "-q", "--verify", `refs/tags/${tag}`], { stdio: "ignore" }); } catch { run("git", ["tag", tag]); }
 run("git", ["push", "origin", tag]);
-const assets = [...ordered, ...ordered.map((f) => `${f}.blockmap`).filter((f) => present.includes(f)), "latest-mac.yml"].map((f) => join(dir, f));
+const assets = [...ordered, "latest-mac.yml"].map((f) => join(dir, f));
 const prerelease = /alpha|beta|rc/.test(version);
 run("gh", ["release", "create", tag, ...assets, "--title", `Quire ${version}`, "--notes-file", notes, ...(prerelease ? ["--prerelease"] : ["--latest"])]);
 console.log(`Published ${tag} with ${assets.length} assets`);
