@@ -22,6 +22,7 @@ export interface ParsedAgentCaptureContext {
   bytes: Uint8Array;
   rawHtml: string;
   document: Document;
+  isEmailCapture?: boolean;
   sourceUrl: string;
   safeBaseUrl: string;
   fallbackTitle?: string;

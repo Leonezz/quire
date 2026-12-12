@@ -1,8 +1,9 @@
-import { parseHTML } from "linkedom";
-
 import { isDataTable } from "../layout-tables";
 import { squeeze } from "../platforms/recipe-compiler";
-import { decodeCaptureBytesToHtml } from "./inspect";
+import {
+  decodeCaptureBytesToHtml,
+  prepareCapturedHtmlDocument,
+} from "./inspect";
 import { executeBlocksMode } from "./modes/blocks-mode";
 import { executeMarkdownMode } from "./modes/markdown-mode";
 import { executeRecipeMode } from "./modes/recipe-mode";
@@ -38,7 +39,10 @@ function applySingleCapture(
 ): AgentExtractionApplyOutcome {
   const safeBaseUrl = resolveSafeBaseUrl(input.url);
   const rawHtml = decodeCaptureBytesToHtml(input.bytes);
-  const { document } = parseHTML(rawHtml);
+  const { document, isEmailCapture } = prepareCapturedHtmlDocument(
+    rawHtml,
+    input.url,
+  );
   const rawPreCount = document.querySelectorAll("pre").length;
   const rawDataTableCount = Array.from(document.querySelectorAll("table")).filter((t) =>
     isDataTable(t, "email"),
@@ -52,6 +56,7 @@ function applySingleCapture(
     bytes: input.bytes,
     rawHtml,
     document,
+    isEmailCapture,
     sourceUrl: input.url,
     safeBaseUrl,
     ...(input.fallbackTitle ? { fallbackTitle: input.fallbackTitle } : {}),

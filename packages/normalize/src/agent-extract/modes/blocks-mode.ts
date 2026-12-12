@@ -1,6 +1,7 @@
 import { parseHTML } from "linkedom";
 
 import { preextractArticleDocument } from "../../article-preextract";
+import { unwrapLayoutTables } from "../../layout-tables";
 import { squeeze } from "../../platforms/recipe-compiler";
 import { createRepresentations } from "../../representations";
 import { enumerateCandidateBlocks } from "../inspect";
@@ -111,6 +112,15 @@ export function executeBlocksMode(
   }
 
   const preRules = preextractArticleDocument(outDoc, ctx.safeBaseUrl);
+  if (
+    unwrapLayoutTables(outDoc, articleEl, ctx.isEmailCapture ? "email" : "web-safe") > 0
+  ) {
+    preRules.push(
+      ctx.isEmailCapture
+        ? "email.unwrap-layout-tables@1"
+        : "article.preextract.layout-tables@1",
+    );
+  }
   const title =
     spec.metadata?.title?.trim() ||
     fallbackTitleOf(ctx.document, ctx.sourceUrl, {

@@ -1,3 +1,7 @@
+import {
+  mergeMaxDisplayWidthAttr,
+  resolveAncestorMaxDisplayWidth,
+} from "../../image-geometry";
 import { unwrapLayoutTables } from "../../layout-tables";
 import { squeeze } from "../recipe-compiler";
 
@@ -106,11 +110,15 @@ export function transformCooperpressIssueDom(
     }
   }
 
-  // Strip top "Together with <Sponsor Logo>" banner blocks placed above the first editorial item.
-  const firstItem = root.querySelector("table.el-item");
+  // Strip top "Together with <Sponsor Logo>" and publication-name masthead blocks placed above the first editorial item.
+  const publicationNames = new Set(
+    Object.values(COOPERPRESS_PUBLICATION_BY_DOMAIN).map((n) => n.toLowerCase()),
+  );
+  const firstItem = root.querySelector("table.el-item, table.el-heading");
   for (const candidate of Array.from(
     root.querySelectorAll("table.el-together, table.together, table, div, p"),
   )) {
+    if (!candidate.parentNode) continue;
     if (
       candidate.classList.contains("el-together") ||
       candidate.classList.contains("together")
@@ -126,7 +134,24 @@ export function transformCooperpressIssueDom(
     }
     if (candidate.querySelector("table.el-item, table.el-heading")) continue;
     const text = squeeze(candidate.textContent);
-    if (/^together\s+with\b/iu.test(text) && text.length <= 120) {
+    if (
+      (/^together\s+with\b/iu.test(text) && text.length <= 120) ||
+      publicationNames.has(text.toLowerCase()) ||
+      /^#\d+\s*[—–-]\s*[A-Za-z]+\s+\d{1,2},\s*\d{4}$/u.test(text)
+    ) {
+      // If "Together with" sits in its own text line right above a standalone sponsor logo block, drop that adjacent logo block too.
+      if (/^together\s+with$/iu.test(text)) {
+        const next = candidate.nextElementSibling;
+        if (
+          next &&
+          (!firstItem || Boolean(next.compareDocumentPosition(firstItem) & 4)) &&
+          !next.querySelector("table.el-item, table.el-heading") &&
+          squeeze(next.textContent).length <= 40 &&
+          next.querySelectorAll("img").length === 1
+        ) {
+          next.remove();
+        }
+      }
       candidate.remove();
     }
   }
@@ -181,6 +206,14 @@ export function transformCooperpressIssueDom(
             "",
           );
         }
+      }
+    }
+
+    // Stamp any ancestor cell/table width caps onto images inside `itemTable` before extracting `<p>`/`<figure>` blocks out of the table layout.
+    for (const img of Array.from(itemTable.querySelectorAll("img"))) {
+      const cap = resolveAncestorMaxDisplayWidth(img, itemTable);
+      if (cap !== undefined) {
+        mergeMaxDisplayWidthAttr(img, cap);
       }
     }
 

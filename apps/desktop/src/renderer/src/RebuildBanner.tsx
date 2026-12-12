@@ -33,7 +33,7 @@ export function RebuildAction({ material, onRebuild, onRevertRebuild, rebuild, r
       </span>
     );
   }
-  if (material.extraction?.hasPrevious && onRevertRebuild) {
+  if (onRevertRebuild) {
     return (
       <span className="inline-flex flex-wrap items-center gap-1.5">
         <span>Extracted in place</span>

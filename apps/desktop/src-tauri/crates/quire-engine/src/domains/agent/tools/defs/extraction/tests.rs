@@ -441,7 +441,7 @@ async fn closed_loop_agent_extraction_updates_in_place_learns_domain_rule_and_re
     assert_eq!(third.extraction.as_ref().unwrap().origin, "learned_recipe");
     assert!(!third.extraction.as_ref().unwrap().provisional);
 
-    let reverted = store.revert_material_extraction(id1).unwrap();
+    let reverted = store.revert_material_extraction(id1).await.unwrap();
     assert_eq!(reverted.title, "Initial Title");
     assert_eq!(
         reverted.extraction.as_ref().unwrap().origin,

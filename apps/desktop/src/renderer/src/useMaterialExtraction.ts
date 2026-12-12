@@ -133,6 +133,7 @@ export function useMaterialExtraction({
 
   const revertRebuild = useCallback(async () => {
     try {
+      autoExtractedMaterials.add(material.id);
       const reverted = await read.revertMaterialExtraction(material.id);
       onMaterialSaved(reverted);
     } catch (cause: unknown) {
@@ -143,8 +144,15 @@ export function useMaterialExtraction({
     }
   }, [material.id, onMaterialSaved]);
 
+  const canResetExtraction = Boolean(
+    material.extraction?.hasPrevious ||
+      (material.capture !== undefined &&
+        material.extraction?.origin &&
+        (material.extraction.origin.startsWith("agent_") ||
+          material.extraction.origin === "learned_recipe")),
+  );
   const onRebuild = canRebuild(material) ? () => void startRebuild({ background: false }) : undefined;
-  const onRevertRebuild = material.extraction?.hasPrevious ? () => void revertRebuild() : undefined;
+  const onRevertRebuild = canResetExtraction ? () => void revertRebuild() : undefined;
   const rebuildError = rebuildPhase.kind === "failed" ? rebuildPhase.error : undefined;
 
   return {

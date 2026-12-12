@@ -14,7 +14,7 @@ const web: MaterialView = { id: "web", label: "Web", url: "https://example.org/a
 const pdf: MaterialView = { id: "pdf", label: "PDF", url: "https://example.org/a.pdf", mediaType: "application/pdf", status: "available" };
 const failed: MaterialView = { id: "markdown", label: "Markdown", url: "https://example.org/a.md", mediaType: "text/markdown", status: "failed", error: "HTTP 503" };
 
-function renderToolbar(views: ReaderToolbarProps["views"], extra: Partial<Pick<ReaderToolbarProps, "badge" | "onReport" | "onRebuild">> = {}) {
+function renderToolbar(views: ReaderToolbarProps["views"], extra: Partial<Pick<ReaderToolbarProps, "badge" | "onReport" | "onRebuild" | "onRevertRebuild">> = {}) {
   api.read = mockRead();
   render(<ReaderToolbar title="A page" subtitle="example.org · 0% · 3 min" badge={{ text: "web extract", low: false }} onReport={() => undefined} tocPinned={false} onTocChange={() => undefined} panel={null} onPanelChange={() => undefined} prefs={DEFAULT_PREFS} onPrefsChange={() => undefined} views={views} {...extra} />);
 }
@@ -97,5 +97,14 @@ describe("ReaderToolbar quality pill", () => {
     const rebuild = await screen.findByRole("menuitem", { name: "Rebuild with the agent" });
     await act(async () => { fireEvent.click(rebuild); await flush(); });
     expect(onRebuild).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers Reset to default extraction on agent/site-rule badges and fires it", async () => {
+    const onRevertRebuild = vi.fn();
+    renderToolbar(single, { badge: { text: "extracted by agent", low: false }, onRevertRebuild });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Quality: extracted by agent" })); await flush(); });
+    const reset = await screen.findByRole("menuitem", { name: "Reset to default extraction" });
+    await act(async () => { fireEvent.click(reset); await flush(); });
+    expect(onRevertRebuild).toHaveBeenCalledTimes(1);
   });
 });

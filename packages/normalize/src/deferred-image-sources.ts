@@ -102,12 +102,26 @@ function srcsetCandidates(value: string): SrcsetCandidate[] {
 }
 
 /** The biggest displayable candidate: by width when the srcset gives widths, else by pixel density. */
-function largestSrcsetUrl(value: string | undefined) {
+function largestSrcsetCandidate(value: string | undefined): SrcsetCandidate | undefined {
   const candidates = srcsetCandidates(value ?? "").filter((candidate) => displayableUrl(candidate.url));
   const sized = candidates.filter((candidate) => candidate.width !== undefined);
   const pool = sized.length ? sized : candidates;
   const size = (candidate: SrcsetCandidate) => candidate.width ?? candidate.density;
-  return pool.reduce<SrcsetCandidate | undefined>((best, candidate) => (!best || size(candidate) > size(best) ? candidate : best), undefined)?.url;
+  return pool.reduce<SrcsetCandidate | undefined>((best, candidate) => (!best || size(candidate) > size(best) ? candidate : best), undefined);
+}
+
+function matchingSrcsetDensity(element: Element, targetUrl: string): number | undefined {
+  const targetStem = targetUrl.split(/[?#]/u, 1)[0];
+  for (const name of SRCSET_ATTRIBUTES) {
+    const raw = attribute(element, name);
+    if (!raw) continue;
+    const candidates = srcsetCandidates(raw).filter((c) => displayableUrl(c.url));
+    const exact = candidates.find(
+      (c) => c.url === targetUrl || (targetStem && c.url.split(/[?#]/u, 1)[0] === targetStem),
+    );
+    if (exact && exact.density > 1 && exact.density <= 8) return exact.density;
+  }
+  return undefined;
 }
 
 function substackDataAttrsSource(image: Element): string | undefined {
@@ -128,12 +142,16 @@ function lazySource(image: Element) {
   return LAZY_SOURCE_ATTRIBUTES.map((name) => attribute(image, name)).find(displayableUrl) ?? substackDataAttrsSource(image);
 }
 
-function srcsetSource(element: Element) {
-  return SRCSET_ATTRIBUTES.map((name) => largestSrcsetUrl(attribute(element, name))).find(Boolean);
+function srcsetCandidate(element: Element): SrcsetCandidate | undefined {
+  for (const name of SRCSET_ATTRIBUTES) {
+    const found = largestSrcsetCandidate(attribute(element, name));
+    if (found) return found;
+  }
+  return undefined;
 }
 
 /** The <picture> source a browser without JPEG XL would pick at the default viewport: the first displayable one without a media query. */
-function pictureSource(image: Element) {
+function pictureCandidate(image: Element): SrcsetCandidate | undefined {
   const picture = image.parentElement;
   if (picture?.tagName.toLowerCase() !== "picture") return undefined;
   const siblings = Array.from(picture.children);
@@ -141,10 +159,10 @@ function pictureSource(image: Element) {
     if (source.tagName.toLowerCase() !== "source") return [];
     const type = attribute(source, "type")?.split(";")[0]?.trim().toLowerCase();
     if (type !== undefined && !DISPLAYABLE_SOURCE_TYPE.test(type)) return [];
-    const url = srcsetSource(source);
-    return url ? [{ media: attribute(source, "media"), url }] : [];
+    const candidate = srcsetCandidate(source);
+    return candidate ? [{ candidate, media: attribute(source, "media") }] : [];
   });
-  return (usable.find((source) => source.media === undefined) ?? usable[0])?.url;
+  return (usable.find((source) => source.media === undefined) ?? usable[0])?.candidate;
 }
 
 /** The node after this one, past whitespace and comments. */
@@ -164,9 +182,16 @@ function hasNoscriptFallback(image: Element) {
   return next?.nodeName.toLowerCase() === "noscript" && (next as Element).querySelector("img") !== null;
 }
 
-function deferredImageSource(image: Element) {
+function deferredImageCandidate(image: Element): { url: string; density?: number } | undefined {
   if (displayableUrl(attribute(image, "src")) || hasNoscriptFallback(image)) return undefined;
-  return lazySource(image) ?? srcsetSource(image) ?? pictureSource(image);
+  const lazy = lazySource(image);
+  if (lazy) return { url: lazy };
+  const chosen = srcsetCandidate(image) ?? pictureCandidate(image);
+  if (!chosen) return undefined;
+  return {
+    url: chosen.url,
+    ...(chosen.density > 1 && chosen.density <= 8 ? { density: chosen.density } : {}),
+  };
 }
 
 function setSrcAttribute(image: Element, value: string) {
@@ -221,14 +246,24 @@ export function resolveDeferredImageSources(html: string, baseUri?: string) {
   }
 
   for (const image of Array.from(document.body.querySelectorAll("img"))) {
-    const deferred = deferredImageSource(image);
+    const deferred = deferredImageCandidate(image);
     if (deferred) {
-      setSrcAttribute(image, unwrapOptimizerUrl(deferred, baseUri));
+      setSrcAttribute(image, unwrapOptimizerUrl(deferred.url, baseUri));
+      if (deferred.density && !attribute(image, "data-dpr")) {
+        image.setAttribute("data-dpr", String(deferred.density));
+      }
       replacements += 1;
       continue;
     }
     const currentSrc = attribute(image, "src");
     if (currentSrc && displayableUrl(currentSrc)) {
+      if (!attribute(image, "data-dpr")) {
+        const density = matchingSrcsetDensity(image, currentSrc);
+        if (density !== undefined) {
+          image.setAttribute("data-dpr", String(density));
+          domRewritten = true;
+        }
+      }
       const unwrapped = unwrapOptimizerUrl(currentSrc, baseUri);
       if (unwrapped !== currentSrc) {
         setSrcAttribute(image, unwrapped);
