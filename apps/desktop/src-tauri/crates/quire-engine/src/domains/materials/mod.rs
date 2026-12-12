@@ -4,6 +4,7 @@ pub mod bibtex;
 pub mod extraction;
 pub mod figures;
 pub mod identity;
+mod index;
 pub mod ingest_podcast;
 pub mod ingest_web;
 pub mod ingest_youtube;
@@ -29,17 +30,17 @@ pub use ingest_podcast::{podcast_episode_matches, PodcastEpisodeInput};
 pub use ingest_web::FeedMaterialInput;
 pub use library::{delete_materials, query_library, search_hits, storage_usage};
 pub use meta_store::{normalize_tags, validate_and_merge_meta, MetaStore, VALID_MATERIAL_KINDS};
-pub use recipe_store::{LearnedRecipeRecord, RecipeStore};
 pub use model::{
     is_material_view_id, view_label, ARTIFACT_TYPES, MATERIAL_VIEW_IDS, MAX_ARTIFACT_SOURCE,
     SHOWNOTES_VIEW_MEDIA_TYPE, TEXT_VIEW_MEDIA_TYPE, TRANSCRIPT_VIEW_MEDIA_TYPE,
 };
+pub use recipe_store::{LearnedRecipeRecord, RecipeStore};
 pub use store::MaterialStore;
 pub use stored::{
     apply_overrides, artifact_info_of, artifact_media_type, artifact_source_of, byline_of,
     effective_of, extracted_of, fallback_extracted_for, image_urls_of_record,
     is_artifact_media_type, is_html_media, is_pdf, looks_like_pdf, media_type_for_name,
     merge_views, primary_content_of, primary_view_of, published_at_of, reader_image_urls,
-    search_fields_of, summary_of, upsert_view, view_id_for_media_type, views_of,
-    with_primary_view, ArtifactRevision, StoredRecord,
+    search_fields_of, summary_of, upsert_view, view_id_for_media_type, views_of, with_primary_view,
+    ArtifactRevision, StoredRecord,
 };

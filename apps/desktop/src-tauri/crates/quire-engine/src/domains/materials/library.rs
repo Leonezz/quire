@@ -9,6 +9,7 @@ use crate::domains::media::{ImageCache, MediaStateStore};
 use crate::error::EngineResult;
 use crate::infra::db::DATABASE_FILE;
 use crate::ports::EventPublisher;
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use url::Url;
@@ -97,29 +98,28 @@ pub async fn delete_materials(
     media_states: Option<&MediaStateStore>,
     events: Option<&dyn EventPublisher>,
 ) -> EngineResult<(usize, usize, DeleteMaterialsResult)> {
-    let pictures = store.image_references(Some(ids)).await;
-    let deleted = store.delete(ids);
-    if let Some(ms) = media_states {
-        for id in ids {
-            let _ = ms.remove(id);
-        }
+    if ids.iter().any(|id| !crate::infra::ids::valid_hex_16(id)) {
+        return Err(crate::error::EngineError::validation("Invalid material id"));
     }
+    let pictures = store.image_references(Some(ids)).await;
+    let mut deleted = 0;
+    let mut unlinked = 0;
+    let result = ids.iter().try_for_each(|id| -> EngineResult<()> {
+        deleted += store.delete(std::slice::from_ref(id))?;
+        if let Some(ms) = media_states {
+            ms.remove(id)?;
+        }
+        annotations.delete_all(id)?;
+        unlinked += items.unlink_material(id)?;
+        Ok(())
+    });
     if let Some(pub_ev) = events {
         pub_ev.library_changed();
-    }
-    let deleted = deleted?;
-    for id in ids {
-        let _ = annotations.delete_all(id);
-    }
-    let mut unlinked = 0usize;
-    for id in ids {
-        unlinked += items.unlink_material(id).unwrap_or(0);
-    }
-    if unlinked > 0 {
-        if let Some(pub_ev) = events {
+        if unlinked > 0 {
             pub_ev.sources_changed();
         }
     }
+    result?;
     let pictures_kept = match pictures {
         Ok(urls) if !urls.is_empty() => match store.image_references(None).await {
             Ok(kept) => {
@@ -157,7 +157,10 @@ pub fn search_hits(
     let host_of = |raw: &str| {
         Url::parse(raw)
             .ok()
-            .and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string()))
+            .and_then(|u| {
+                u.host_str()
+                    .map(|h| h.trim_start_matches("www.").to_string())
+            })
             .unwrap_or_else(|| raw.to_string())
     };
     let join_sub = |a: String, b: String| match (a.is_empty(), b.is_empty()) {
@@ -180,12 +183,22 @@ pub fn search_hits(
         })
         .collect();
 
-    out.extend(items.iter().map(|i| SearchHit {
-        kind: "item".into(),
-        id: i.id.clone(),
-        title: i.title.clone(),
-        subtitle: join_sub(i.source_title.clone(), date_of(&i.published_at)),
-    }));
+    let matched: HashSet<_> = materials.iter().map(|m| m.id.as_str()).collect();
+    out.extend(
+        items
+            .iter()
+            .filter(|i| {
+                !i.material_id
+                    .as_deref()
+                    .is_some_and(|id| matched.contains(id))
+            })
+            .map(|i| SearchHit {
+                kind: "item".into(),
+                id: i.id.clone(),
+                title: i.title.clone(),
+                subtitle: join_sub(i.source_title.clone(), date_of(&i.published_at)),
+            }),
+    );
     out.truncate(50);
     out
 }
@@ -216,7 +229,11 @@ pub fn storage_usage(data_dir: &Path) -> StorageUsage {
     ];
     let database = db_files
         .iter()
-        .map(|name| fs::metadata(data_dir.join(name)).map(|m| m.len()).unwrap_or(0))
+        .map(|name| {
+            fs::metadata(data_dir.join(name))
+                .map(|m| m.len())
+                .unwrap_or(0)
+        })
         .sum();
     let media = dir_bytes(&data_dir.join("media"));
     let models = dir_bytes(&data_dir.join("models"));

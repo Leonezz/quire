@@ -18,10 +18,8 @@ use std::sync::LazyLock;
 
 static LEADING_H1_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*#\s+(.+?)\s*\n").unwrap());
-static LEADING_BLANK_LINE_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*\n").unwrap());
-static HTML_COMMENTS_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?s)<!--.*?-->").unwrap());
+static LEADING_BLANK_LINE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\n").unwrap());
+static HTML_COMMENTS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<!--.*?-->").unwrap());
 static HTML_SCRIPTS_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)<(?:script|style|template)\b.*?</(?:script|style|template)\s*>").unwrap()
 });
@@ -36,8 +34,7 @@ static SINGLE_QUOTE_STR_RE: LazyLock<Regex> =
 static BACKTICK_STR_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"`((?:[^\\`\n]|\\.){3,})`"#).unwrap());
 static SVG_TAG_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<svg[\s>]").unwrap());
-static ANY_HTML_TAG_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?is)<[a-z].*>").unwrap());
+static ANY_HTML_TAG_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<[a-z].*>").unwrap());
 static BACKTICK_RUN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`+").unwrap());
 
 pub struct SaveArtifactInput {
@@ -103,7 +100,9 @@ fn text_of_component(source: &str) -> String {
             if let Some(m) = cap.get(1) {
                 let txt = m.as_str();
                 let has_letters = txt.chars().filter(|c| c.is_alphabetic()).count() >= 2;
-                let all_tokens_code = txt.split_whitespace().all(|tok| CLASS_TOKEN_RE.is_match(tok));
+                let all_tokens_code = txt
+                    .split_whitespace()
+                    .all(|tok| CLASS_TOKEN_RE.is_match(tok));
                 if has_letters && !all_tokens_code {
                     words.push(txt.to_string());
                 }
@@ -335,8 +334,9 @@ impl MaterialStore {
                 record.title
             ))
         })?;
-        let current = artifact_source_of(&record)
-            .ok_or_else(|| EngineError::validation(format!("Artifact {id} has no source to edit.")))?;
+        let current = artifact_source_of(&record).ok_or_else(|| {
+            EngineError::validation(format!("Artifact {id} has no source to edit."))
+        })?;
         let source = if let Some((old_text, new_text)) = change.edit {
             apply_artifact_edit(&current, &old_text, &new_text)?
         } else {
@@ -371,9 +371,9 @@ impl MaterialStore {
             source: current,
         };
         fs::create_dir_all(self.dir())?;
-        fs::write(
-            self.revision_path(id, info.version),
-            serde_json::to_string(&revision)?,
+        super::store::atomic_write(
+            &self.revision_path(id, info.version),
+            &serde_json::to_vec(&revision)?,
         )?;
 
         let updated_at = now_iso();

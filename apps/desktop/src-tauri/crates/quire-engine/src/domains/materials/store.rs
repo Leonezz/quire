@@ -5,13 +5,11 @@ use super::identity::{
 };
 use super::meta_store::MetaStore;
 use super::model::{
-    MaterialMeta, MaterialRecord, MaterialSummary, MaterialViewContent, OpenUrlResult,
-    MATERIAL_VIEW_IDS,
+    MaterialMeta, MaterialRecord, MaterialViewContent, OpenUrlResult, MATERIAL_VIEW_IDS,
 };
 use super::stored::{
     apply_overrides, artifact_info_of, effective_of, fallback_extracted_for, is_html_media,
-    primary_view_of, reader_image_urls, search_fields_of, summary_of, with_primary_view,
-    StoredRecord,
+    primary_view_of, reader_image_urls, with_primary_view, StoredRecord,
 };
 use crate::domains::feedback::FeedbackMaterialReader;
 use crate::domains::media::{cached_media_info, remove_cached_media_files};
@@ -24,9 +22,26 @@ use crate::ports::{EventPublisher, NoopYoutubeCookies, YoutubeCookieProvider};
 use base64::Engine;
 use std::collections::HashSet;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use url::Url;
+
+/// Keep the prior record intact if serialization, writing or flushing fails.
+pub(super) fn atomic_write(path: &Path, bytes: &[u8]) -> EngineResult<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| EngineError::validation("Missing parent directory"))?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+
+pub(super) fn record_id(name: &str) -> Option<&str> {
+    name.strip_suffix(".json").filter(|id| valid_hex_16(id))
+}
 
 pub struct MaterialStore {
     pub(super) root: PathBuf,
@@ -37,6 +52,8 @@ pub struct MaterialStore {
     pub(super) youtube_cookies: Arc<dyn YoutubeCookieProvider>,
     pub(super) figures: FigureStore,
     pub(super) identities: Mutex<IdentityIndex>,
+    pub(super) index_lock: Mutex<()>,
+    pub(super) index_worker: Mutex<()>,
 }
 
 impl MaterialStore {
@@ -58,6 +75,8 @@ impl MaterialStore {
             youtube_cookies: Arc::new(NoopYoutubeCookies),
             figures,
             identities: Mutex::new(IdentityIndex::default()),
+            index_lock: Mutex::new(()),
+            index_worker: Mutex::new(()),
         }
     }
 
@@ -117,7 +136,13 @@ impl MaterialStore {
         let Some(bytes) = self.read_optional(&self.dir().join(format!("{id}.json")))? else {
             return Ok(None);
         };
-        Ok(Some(serde_json::from_slice(&bytes)?))
+        let record: StoredRecord = serde_json::from_slice(&bytes)?;
+        if record.id != id {
+            return Err(EngineError::validation(format!(
+                "Mismatched material id in {id}.json"
+            )));
+        }
+        Ok(Some(record))
     }
 
     pub(super) fn require_stored(&self, id: &str) -> EngineResult<StoredRecord> {
@@ -129,7 +154,10 @@ impl MaterialStore {
         let stored = with_primary_view(record);
         fs::create_dir_all(self.dir())?;
         let json = serde_json::to_string(&stored)?;
-        fs::write(self.dir().join(format!("{}.json", stored.id)), json)?;
+        atomic_write(
+            &self.dir().join(format!("{}.json", stored.id)),
+            json.as_bytes(),
+        )?;
         if let Ok(mut idx) = self.identities.lock() {
             idx.add(&stored);
         }
@@ -168,9 +196,10 @@ impl MaterialStore {
                 || trimmed.starts_with("YouTube video ")
                 || (has_yt_cookies
                     && rec.media.as_ref().is_some_and(|m| m.duration_sec.is_none())))
-                && rec.media.as_ref().is_some_and(|m| {
-                    m.provider == "youtube" && m.transcript_origin == "absent"
-                });
+                && rec
+                    .media
+                    .as_ref()
+                    .is_some_and(|m| m.provider == "youtube" && m.transcript_origin == "absent");
             if is_placeholder_yt {
                 let vid = rec
                     .media
@@ -204,10 +233,12 @@ impl MaterialStore {
         for entry in entries {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.len() == 21 && name.ends_with(".json") && valid_hex_16(&name[..16]) {
-                let bytes = fs::read(entry.path())?;
-                let record: StoredRecord = serde_json::from_slice(&bytes)?;
-                idx.add(&record);
+            if let Some(id) = record_id(&name) {
+                match self.read_stored(id) {
+                    Ok(Some(record)) => idx.add(&record),
+                    Ok(None) => continue,
+                    Err(error) => tracing::warn!(%id, %error, "Skipping unreadable material"),
+                }
             }
         }
         idx.indexed = true;
@@ -263,8 +294,7 @@ impl MaterialStore {
         urls: &[String],
     ) -> EngineResult<OpenUrlResult> {
         let mut named = with_aliases(record.clone(), urls);
-        let mut changed =
-            serde_json::to_string(&named).ok() != serde_json::to_string(&record).ok();
+        let mut changed = serde_json::to_string(&named).ok() != serde_json::to_string(&record).ok();
         if let Some(item_meta) = item {
             let mut merged_item = named.item_meta.clone().unwrap_or_default();
             merged_item = apply_overrides(&merged_item, Some(item_meta));
@@ -349,12 +379,19 @@ impl MaterialStore {
         if let Some(bad) = ids.iter().find(|id| !valid_hex_16(id)) {
             return Err(EngineError::validation(format!("Not a material id: {bad}")));
         }
+        let _guard = self
+            .index_lock
+            .lock()
+            .map_err(|_| EngineError::LockPoisoned("Library index"))?;
         let mut deleted = 0;
         for id in ids {
             let record = self.read_stored(id)?;
-            if record.is_some() {
-                deleted += 1;
+            match fs::remove_file(self.dir().join(format!("{id}.json"))) {
+                Ok(()) => deleted += 1,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(e.into()),
             }
+            self.forget_indexed(id);
             let max_rev = record
                 .as_ref()
                 .and_then(|r| r.artifact.as_ref().map(|a| a.version))
@@ -362,7 +399,7 @@ impl MaterialStore {
                 .saturating_sub(1);
             let _ = fs::remove_file(self.pdf_path(id));
             let _ = fs::remove_file(self.html_path(id));
-            let _ = fs::remove_file(self.dir().join(format!("{id}.json")));
+            let _ = fs::remove_file(self.prev_snapshot_path(id));
             let _ = fs::remove_file(self.dir().join(format!("{id}.transcript.raw.json")));
             for v in MATERIAL_VIEW_IDS {
                 let _ = fs::remove_file(self.view_content_path(id, v));
@@ -402,8 +439,7 @@ impl MaterialStore {
                 .collect(),
             None => names
                 .iter()
-                .filter(|n| n.len() == 21 && n.ends_with(".json") && valid_hex_16(&n[..16]))
-                .map(|n| n[..16].to_string())
+                .filter_map(|name| record_id(name).map(str::to_owned))
                 .collect(),
         };
 
@@ -457,62 +493,6 @@ impl MaterialStore {
             }
         }
         Ok(urls)
-    }
-
-    pub fn list(&self) -> EngineResult<Vec<MaterialSummary>> {
-        fs::create_dir_all(self.dir())?;
-        let metas = self.meta.all()?;
-        let mut summaries = Vec::new();
-        for entry in fs::read_dir(self.dir())? {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.len() == 21 && name.ends_with(".json") && valid_hex_16(&name[..16]) {
-                let bytes = fs::read(entry.path())?;
-                let stored: StoredRecord = serde_json::from_slice(&bytes)?;
-                let ov = metas.get(&stored.id).cloned();
-                summaries.push(summary_of(&effective_of(&stored, ov)));
-            }
-        }
-        summaries.sort_by(|a, b| b.fetched_at.cmp(&a.fetched_at));
-        Ok(summaries)
-    }
-
-    pub fn search(&self, query: &str) -> EngineResult<Vec<MaterialSummary>> {
-        let words: Vec<String> = query
-            .to_lowercase()
-            .split_whitespace()
-            .filter(|w| !w.is_empty())
-            .take(8)
-            .map(String::from)
-            .collect();
-        if words.is_empty() {
-            return Ok(Vec::new());
-        }
-        fs::create_dir_all(self.dir())?;
-        let metas = self.meta.all()?;
-        let mut hits = Vec::new();
-        for entry in fs::read_dir(self.dir())? {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.len() == 21 && name.ends_with(".json") && valid_hex_16(&name[..16]) {
-                let bytes = fs::read(entry.path())?;
-                let stored: StoredRecord = serde_json::from_slice(&bytes)?;
-                let ov = metas.get(&stored.id).cloned();
-                let record = effective_of(&stored, ov);
-                let body = record
-                    .plain
-                    .as_deref()
-                    .or(record.markdown.as_deref())
-                    .unwrap_or("");
-                let body_prefix: String = body.chars().take(200_000).collect();
-                let haystack = format!("{}\n{body_prefix}", search_fields_of(&record)).to_lowercase();
-                if words.iter().all(|w| haystack.contains(w)) {
-                    hits.push(summary_of(&record));
-                }
-            }
-        }
-        hits.sort_by(|a, b| b.fetched_at.cmp(&a.fetched_at));
-        Ok(hits)
     }
 
     pub fn export_bibtex(&self, ids: &[String]) -> EngineResult<String> {

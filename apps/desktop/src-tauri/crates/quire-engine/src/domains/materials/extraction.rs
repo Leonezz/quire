@@ -3,7 +3,6 @@ use super::recipe_store::RecipeStore;
 use super::store::MaterialStore;
 use super::stored::StoredRecord;
 use crate::error::{EngineError, EngineResult};
-use crate::infra::ids::valid_hex_16;
 use crate::infra::time::now_iso;
 use crate::normalizer::{NormalizeEmailInput, SiblingCaptureInput};
 use base64::Engine;
@@ -67,10 +66,9 @@ impl MaterialStore {
         let mut candidates: Vec<(String, StoredRecord)> = Vec::new();
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.len() != 21 || !name.ends_with(".json") || !valid_hex_16(&name[..16]) {
+            let Some(id) = super::store::record_id(&name) else {
                 continue;
-            }
-            let id = &name[..16];
+            };
             if id == exclude_id || !self.html_path(id).is_file() {
                 continue;
             }
@@ -137,7 +135,10 @@ impl MaterialStore {
         if let Some(obj) = inspected.as_object_mut() {
             obj.insert("id".into(), serde_json::json!(stored.id));
             obj.insert("currentTitle".into(), serde_json::json!(stored.title));
-            obj.insert("siblingSampleCount".into(), serde_json::json!(siblings.len()));
+            obj.insert(
+                "siblingSampleCount".into(),
+                serde_json::json!(siblings.len()),
+            );
             if !siblings.is_empty() {
                 let sib_meta: Vec<serde_json::Value> = siblings
                     .iter()
@@ -256,18 +257,16 @@ impl MaterialStore {
             )
             .await?;
         if !applied.ok {
-            return Err(EngineError::validation(
-                applied
-                    .error
-                    .unwrap_or_else(|| "Agent extraction spec failed validation.".into()),
-            ));
+            return Err(EngineError::validation(applied.error.unwrap_or_else(
+                || "Agent extraction spec failed validation.".into(),
+            )));
         }
 
         // Preserve the original pre-agent snapshot once so repeated agent refinements still revert to the baseline.
         let prev_path = self.prev_snapshot_path(id);
         if !prev_path.is_file() {
             fs::create_dir_all(self.dir())?;
-            fs::write(&prev_path, serde_json::to_string(&stored)?)?;
+            super::store::atomic_write(&prev_path, &serde_json::to_vec(&stored)?)?;
         }
 
         let (passed_siblings, failed_siblings) = applied

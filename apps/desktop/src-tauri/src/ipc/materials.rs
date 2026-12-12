@@ -4,6 +4,7 @@ use base64::Engine;
 use quire_engine::infra::ids::valid_hex_16;
 use quire_engine::infra::net::MAX_BYTES;
 use quire_engine::mail::{heal_email_item, EMAIL_KIND};
+use quire_engine::materials::annotations::{AnnotationPage, AnnotationQuery};
 use quire_engine::materials::model::{
     Annotation, CorpusImportResult, DeleteMaterialsResult, LibraryFilter, MaterialRecord,
     MaterialSummary, MaterialViewContent, OpenUrlResult, TagCount,
@@ -47,7 +48,10 @@ pub async fn material_open_file(
     if bytes.is_empty() || bytes.len() > MAX_BYTES {
         return Err(EngineError::code("IPC_INVALID_FILE_BYTES"));
     }
-    let res = state.store.open_file(&clean_name, &clean_type, &bytes).await;
+    let res = state
+        .store
+        .open_file(&clean_name, &clean_type, &bytes)
+        .await;
     spawn_prefetch(&state.images, &res);
     Ok(res)
 }
@@ -118,7 +122,10 @@ pub fn material_bytes(
             return Err(EngineError::code("IPC_INVALID_VIEW"));
         }
     }
-    let bytes = state.store.bytes(&cid, view.as_deref())?.unwrap_or_default();
+    let bytes = state
+        .store
+        .bytes(&cid, view.as_deref())?
+        .unwrap_or_default();
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -141,11 +148,28 @@ pub fn annotation_list(
 }
 
 #[tauri::command]
+pub async fn annotation_query(
+    state: State<'_, AppState>,
+    filter: AnnotationQuery,
+) -> EngineResult<AnnotationPage> {
+    if filter.query.chars().count() > 256 {
+        return Err(EngineError::code("IPC_INVALID_QUERY"));
+    }
+    let store = state.annotations.clone();
+    tokio::task::spawn_blocking(move || store.query(filter))
+        .await
+        .map_err(|_| EngineError::unavailable("Could not load highlights."))?
+}
+
+#[tauri::command]
 pub fn annotation_save(
     state: State<'_, AppState>,
     annotation: Annotation,
 ) -> EngineResult<Annotation> {
-    if !matches!(annotation.kind.as_str(), "highlight" | "underline" | "comment") {
+    if !matches!(
+        annotation.kind.as_str(),
+        "highlight" | "underline" | "comment"
+    ) {
         return Err(EngineError::code("IPC_INVALID_ANNOTATION"));
     }
     if !matches!(
@@ -169,17 +193,32 @@ pub fn annotation_delete(
 }
 
 #[tauri::command]
-pub fn material_list(state: State<'_, AppState>) -> EngineResult<Vec<MaterialSummary>> {
-    state.store.list()
+pub async fn material_list(state: State<'_, AppState>) -> EngineResult<Vec<MaterialSummary>> {
+    library_query(state, None).await
 }
 
 #[tauri::command]
-pub fn library_query(
+pub async fn library_query(
     state: State<'_, AppState>,
     filter: Option<LibraryFilter>,
 ) -> EngineResult<Vec<MaterialSummary>> {
-    let list = state.store.list()?;
-    Ok(query_library(list, &filter.unwrap_or_default()))
+    let store = state.store.clone();
+    let list = tokio::task::spawn_blocking(move || {
+        let list = store.list()?;
+        Ok::<_, EngineError>(match filter {
+            Some(filter) => query_library(list, &filter),
+            None => list,
+        })
+    })
+    .await
+    .map_err(|_| EngineError::unavailable("Could not load the library."))??;
+    let store = state.store.clone();
+    tokio::task::spawn_blocking(move || {
+        if let Err(error) = store.warm_search_index() {
+            tracing::warn!(%error, "Could not warm library search index");
+        }
+    });
+    Ok(list)
 }
 
 #[tauri::command]

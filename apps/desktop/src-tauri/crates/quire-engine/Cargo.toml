@@ -7,6 +7,7 @@ edition = "2021"
 rust-version = "1.85"
 
 [dependencies]
+tempfile = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
@@ -38,6 +39,3 @@ whisper-rs = { version = "0.16", features = ["metal"] }
 [target.'cfg(all(target_os = "macos", not(target_arch = "aarch64")))'.dependencies]
 security-framework = "3"
 whisper-rs = { version = "0.16" }
-
-[dev-dependencies]
-tempfile = { workspace = true }
