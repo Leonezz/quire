@@ -52,10 +52,7 @@ pub fn source_list(state: State<'_, AppState>) -> EngineResult<Vec<SourceRecord>
 }
 
 #[tauri::command]
-pub async fn source_sync(
-    state: State<'_, AppState>,
-    id: String,
-) -> EngineResult<SyncSourceResult> {
+pub async fn source_sync(state: State<'_, AppState>, id: String) -> EngineResult<SyncSourceResult> {
     let sid = bounded_str(&id, 64, "IPC_INVALID_ID")?;
     let src = state
         .sources
@@ -107,7 +104,9 @@ pub async fn source_sync_all(state: State<'_, AppState>) -> EngineResult<()> {
                 Ok(r) if r.fetched > 0 => {
                     pub_ev.sources_changed();
                 }
-                Err(e) => tracing::warn!(target: "quire::mail", error = %e.message, "mail pull failed"),
+                Err(e) => {
+                    tracing::warn!(target: "quire::mail", error = %e.message, "mail pull failed")
+                }
                 _ => {}
             }
         })
@@ -201,7 +200,9 @@ pub fn item_decide(
         } else {
             "dismissed"
         };
-        let _ = state.events.record(kind, &item.id);
+        if let Err(error) = state.events.record(kind, &item.id) {
+            tracing::warn!(%error, kind, "Could not record item decision");
+        }
     }
     state.publisher.sources_changed();
     Ok(item)
@@ -240,9 +241,18 @@ pub fn event_stats(state: State<'_, AppState>) -> EngineResult<ReadingStats> {
 }
 
 #[tauri::command]
-pub fn search_query(state: State<'_, AppState>, query: String) -> EngineResult<Vec<SearchHit>> {
+pub async fn search_query(
+    state: State<'_, AppState>,
+    query: String,
+) -> EngineResult<Vec<SearchHit>> {
     let q = bounded_str(&query, 200, "IPC_INVALID_QUERY")?;
-    let mats = state.store.search(&q)?;
-    let its = state.items.search(&q)?;
-    Ok(search_hits(&q, &mats, &its))
+    let store = state.store.clone();
+    let items = state.items.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mats = store.search(&q)?;
+        let its = items.search(&q)?;
+        Ok(search_hits(&q, &mats, &its))
+    })
+    .await
+    .map_err(|err| EngineError::msg(format!("Search task failed: {err}")))?
 }

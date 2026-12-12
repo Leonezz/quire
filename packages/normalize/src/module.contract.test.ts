@@ -1436,6 +1436,11 @@ describe("ContentNormalizationModule", () => {
       mediaType: "text/html",
       rule: "article.decode.meta.windows-1252",
     },
+    {
+      head: "",
+      mediaType: "text/html",
+      rule: "article.decode.fallback.windows-1252",
+    },
   ])(
     "decodes Windows-1252 HTML from $rule evidence",
     ({ head, mediaType, rule }) => {

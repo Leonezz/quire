@@ -1,5 +1,6 @@
 import { parseHTML } from "linkedom";
 
+import { decodeHtmlBytes } from "../article/decode";
 import {
   bakeStylesheetImageWidthCaps,
   collectRawStyleBlocks,
@@ -483,7 +484,7 @@ export function decodeCaptureBytesToHtml(bytes: Uint8Array | string): string {
     /charset=([A-Za-z0-9._-]+)/iu.exec(headAscii);
   const label = charsetMatch?.[1]?.toLowerCase() ?? "utf-8";
   try {
-    return new TextDecoder(label).decode(bytes);
+    return decodeHtmlBytes(bytes, new TextDecoder(label));
   } catch {
     return new TextDecoder("utf-8").decode(bytes);
   }

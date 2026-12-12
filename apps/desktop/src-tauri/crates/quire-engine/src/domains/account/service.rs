@@ -3,7 +3,7 @@
 
 use super::model::{parse_server_error, AccountError, AccountStatus, RedirectMode, UserProfile};
 use super::oauth::{pkce_challenge, query_param, random_token, serve_loopback, PendingSignIn};
-use super::store::AccountStore;
+use super::store::{AccountStore, MailProgress};
 use crate::domains::settings::SecretEncryptor;
 use crate::ports::{EventPublisher, HostShell};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
@@ -91,8 +91,27 @@ impl AccountService {
         self.store.mail_cursor()
     }
 
-    pub fn set_mail_cursor(&self, seq: u64) -> Result<(), String> {
-        self.store.advance_mail_cursor(seq)
+    pub(crate) fn mail_progress(&self) -> Option<(String, MailProgress)> {
+        let f = self.store.snapshot();
+        f.refresh_sealed.as_ref()?;
+        let progress = f.mail_retries.unwrap_or(MailProgress {
+            scanned: f.mail_cursor,
+            pending: Default::default(),
+        });
+        Some((f.user?.id, progress))
+    }
+
+    pub(crate) fn save_mail_progress(
+        &self,
+        owner: &str,
+        progress: &MailProgress,
+    ) -> Result<(), AccountError> {
+        self.store.save_mail_progress(owner, progress).map_err(|e| {
+            AccountError::new(
+                "MAIL_PROGRESS_FAILED",
+                format!("Could not save mail progress. {e}"),
+            )
+        })
     }
 
     fn set_error(&self, message: Option<String>) {
@@ -239,7 +258,10 @@ impl AccountService {
     async fn store_session(&self, v: &Value) -> Result<(), AccountError> {
         let user: UserProfile =
             serde_json::from_value(v.get("user").cloned().unwrap_or(Value::Null)).map_err(|e| {
-                AccountError::new("SIGN_IN_FAILED", format!("Unexpected sign-in response: {e}"))
+                AccountError::new(
+                    "SIGN_IN_FAILED",
+                    format!("Unexpected sign-in response: {e}"),
+                )
             })?;
         let refresh = v
             .get("refreshToken")
@@ -384,7 +406,10 @@ impl AccountService {
                         "This Mac was signed out. Sign in again to keep receiving mail.",
                     ))
                     .await;
-                    return Err(AccountError::new("NOT_SIGNED_IN", "This Mac was signed out."));
+                    return Err(AccountError::new(
+                        "NOT_SIGNED_IN",
+                        "This Mac was signed out.",
+                    ));
                 }
                 _ => return Err(err),
             }
@@ -413,15 +438,15 @@ impl AccountService {
     }
 
     pub async fn delete_account(&self) -> Result<Value, AccountError> {
-        let v = self.request(reqwest::Method::DELETE, "/v1/me", None).await?;
+        let v = self
+            .request(reqwest::Method::DELETE, "/v1/me", None)
+            .await?;
         self.clear_local(None).await;
         Ok(v)
     }
 
     pub fn open_in_browser(&self, url: &str) -> Result<(), String> {
-        self.shell
-            .open_external_url(url)
-            .map_err(|e| e.to_string())
+        self.shell.open_external_url(url).map_err(|e| e.to_string())
     }
 }
 
@@ -537,8 +562,10 @@ mod tests {
             .unwrap();
         stream
             .write_all(
-                format!("GET /callback?error=access_denied&state={state} HTTP/1.1\r\nHost: x\r\n\r\n")
-                    .as_bytes(),
+                format!(
+                    "GET /callback?error=access_denied&state={state} HTTP/1.1\r\nHost: x\r\n\r\n"
+                )
+                .as_bytes(),
             )
             .await
             .unwrap();
@@ -568,18 +595,38 @@ mod tests {
             })
         };
         svc.store_session(&session("u1")).await.unwrap();
-        svc.set_mail_cursor(42).unwrap();
-        svc.set_mail_cursor(7).unwrap();
+        let checkpoint = |scanned| MailProgress {
+            scanned,
+            pending: Default::default(),
+        };
+        svc.save_mail_progress("u1", &checkpoint(42)).unwrap();
+        assert!(svc.save_mail_progress("u1", &checkpoint(7)).is_err());
         assert_eq!(svc.mail_cursor(), 42, "cursor only moves forward");
         let raw = fs::read_to_string(tmp.path().join("account.json")).unwrap();
         assert!(raw.contains("enc:r-secret") && !raw.contains("\"r-secret\""));
+        assert!(
+            !raw.contains("mailRetries"),
+            "keep legacy format without retries"
+        );
         assert!(svc.is_signed_in());
 
         let again = service(tmp.path(), Arc::new(Mutex::new(Vec::new())));
         assert_eq!(again.status().user.unwrap().id, "u1");
         assert_eq!(again.mail_cursor(), 42);
+        assert_eq!(again.mail_progress().unwrap().1, checkpoint(42));
+
+        let pending = MailProgress {
+            scanned: 80,
+            pending: [43, 67].into(),
+        };
+        again.save_mail_progress("u1", &pending).unwrap();
+        let again = service(tmp.path(), Arc::new(Mutex::new(Vec::new())));
+        assert_eq!(again.mail_progress().unwrap().1, pending);
+        assert_eq!(again.mail_cursor(), 42);
 
         again.store_session(&session("u2")).await.unwrap();
+        assert!(again.save_mail_progress("u1", &pending).is_err());
+        assert_eq!(again.mail_progress().unwrap().1, checkpoint(0));
         assert_eq!(again.mail_cursor(), 0);
         again.clear_local(None).await;
         assert!(!again.is_signed_in());

@@ -54,7 +54,13 @@ export function SourcesView({ sources, selectedId, onSelect, refresh, onOpenLink
     try {
       if (source.kind === "email") {
         const r = await read.mailSyncNow();
-        setOutcome({ id: source.id, text: r.fetched === 0 ? "No new mail" : `+${r.added} new`, isError: false });
+        if (r.skipped) {
+          setOutcome({ id: source.id, text: "Sign in to Quire to check mail.", isError: true });
+        } else if (r.failed > 0) {
+          setOutcome({ id: source.id, text: `${r.added} new · ${r.failed} could not be filed. Check mail again to retry messages still on the server.`, isError: true });
+        } else {
+          setOutcome({ id: source.id, text: r.added === 0 ? "No new mail" : `+${r.added} new`, isError: false });
+        }
       } else {
         const result = await read.syncSource(source.id);
         setOutcome(result.ok ? { id: source.id, text: `+${result.added} new`, isError: false } : { id: source.id, text: result.message, isError: true });

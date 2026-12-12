@@ -110,6 +110,9 @@ describe("AccountSection", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Check mail now" })); await flush(); });
     expect(mailSyncNow).toHaveBeenCalledTimes(1);
     expect(screen.getByText("2 new in the Inbox.")).toBeTruthy();
+    mailSyncNow.mockResolvedValueOnce({ skipped: false, fetched: 0, added: 0, failed: 1 });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Check mail now" })); await flush(); });
+    expect(screen.getByText("0 new in the Inbox · 1 could not be filed.")).toBeTruthy();
   });
 });
 

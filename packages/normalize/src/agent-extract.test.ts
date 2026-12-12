@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   applyAgentExtractionSpec,
+  decodeCaptureBytesToHtml,
   inspectCapturedHtml,
   isSpecificDomainRecipe,
   testAgentExtractionSpec,
@@ -22,6 +23,12 @@ function encode(html: string): Uint8Array {
 }
 
 describe("Agent Extraction Layer (@read/normalize)", () => {
+  it("decodes smart punctuation and the euro sign under a Windows-1252 alias", () => {
+    const head = '<meta charset="iso-8859-1">';
+    const bytes = Uint8Array.of(...encode(head), 0x93, 0x80, 0x94, 0x97, 0xe9);
+    expect(decodeCaptureBytesToHtml(bytes)).toBe(`${head}“€”—é`);
+  });
+
   it("builds a compact DOM skeleton, block index, and hydration script summary", () => {
     const nextData = JSON.stringify({
       props: {

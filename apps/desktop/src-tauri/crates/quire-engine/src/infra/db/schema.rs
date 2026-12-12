@@ -152,3 +152,8 @@ diesel::define_sql_function! {
     /// SQLite built-in `LOWER(text)` scalar function for case-insensitive typed filtering.
     fn lower(value: diesel::sql_types::Text) -> diesel::sql_types::Text;
 }
+
+diesel::define_sql_function! {
+    /// Literal substring search. The caller lowercases the query once, before binding it.
+    fn quire_contains(value: diesel::sql_types::Text, needle: diesel::sql_types::Text) -> diesel::sql_types::Bool;
+}
