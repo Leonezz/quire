@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
+import { documentReadingPositionKey } from "@read/reader";
+import { readerStateKey } from "@read/reader-pdf";
 import { Copy, Trash2 } from "lucide-react";
 import { Button, ConfirmSheet, ItemList, ItemListSkeleton, ItemRow, Kbd, type Selection } from "@read/ui";
 import type { MaterialSummary } from "../../shared/contracts";
@@ -11,12 +14,30 @@ import { hostLabel } from "./ArtifactLineage";
 import { InlineError } from "./ItemPreview";
 import { blocksBackgroundShortcut, fileFormat, isTypingTarget, materialOriginBadge, timeOf } from "./format";
 import { KIND_LABELS, publicationOf } from "./materialMeta";
-import { viewLabel } from "./materialViews";
+import { forgetView, viewLabel } from "./materialViews";
 import type { SettingsSection } from "./SettingsSheet";
 import { forgetReadingProgress, type ReadingProgress } from "./readingProgress";
 import type { Library } from "./useLibrary";
 import { useLayout } from "./useLayoutMode";
 import type { MaterialQuoteJump } from "./quoteJump";
+
+/** Reimporting a deleted file can produce the same material ID. */
+function forgetDeletedMaterials(ids: readonly string[]) {
+  forgetReadingProgress(ids);
+  for (const id of ids) forgetView(id);
+  const deleted = new Set(ids);
+  const prefixes = [documentReadingPositionKey(""), readerStateKey("")];
+  try {
+    for (const key of Object.keys(localStorage)) {
+      const prefix = prefixes.find((candidate) => key.startsWith(candidate));
+      if (!prefix) continue;
+      const end = key.indexOf(":", prefix.length);
+      if (end > prefix.length && deleted.has(key.slice(prefix.length, end))) localStorage.removeItem(key);
+    }
+  } catch {
+    // Unavailable browser storage must not turn a successful deletion into an error.
+  }
+}
 
 /** "Preprint · arxiv.org · Web + PDF": the bibliographic kind, then the publication when there is one, else where it came from, then the stored views when there are several. */
 export function rowSource(item: MaterialSummary): string {
@@ -98,9 +119,9 @@ export function LibraryView({ library, progress, selected, onSelectionChange, on
     setDeleting(true); setDeleteError(undefined);
     try {
       const result = await read.deleteMaterials(ids);
-      forgetReadingProgress(ids);
-      setConfirming(false);
-      onSelectionChange(new Set());
+      // Both readers flush their last position on unmount. Clear it afterwards.
+      flushSync(() => { setConfirming(false); onSelectionChange(new Set()); });
+      forgetDeletedMaterials(ids);
       setPicturesKept(result.picturesKept);
       await library.refresh();
     } catch (cause: unknown) {
@@ -144,7 +165,7 @@ export function LibraryView({ library, progress, selected, onSelectionChange, on
             {(item) => {
               const badge = materialOriginBadge(item);
               const entry = progress?.get(item.id);
-              const status = entry?.finished ? "Finished" : entry ? `${Math.max(1, Math.min(99, Math.round(entry.fraction * 100)))}% ${entry.kind === "media" ? "played" : "read"}` : "";
+              const status = entry?.finished ? "Finished" : entry?.fraction === 0 ? "At start" : entry ? `${Math.max(1, Math.min(99, Math.round(entry.fraction * 100)))}% ${entry.kind === "media" ? "played" : "read"}` : "";
               return (
                 <ItemRow id={item.id} title={item.title} origin={badge.label} originTone={badge.tone} source={status ? `${status} · ${rowSource(item)}` : rowSource(item)} time={timeOf(entry ? new Date(entry.updatedAt).toISOString() : item.fetchedAt)} minutes={item.readingMinutes} state="read" signals={item.mediaType === "application/pdf" ? ["pdf"] : []} chips={item.tags}
                   {...rowTag(item)} {...(item.origin === "agent" && item.lineage?.length ? { detail: <span className="text-label-3">from {item.lineage.length} {item.lineage.length === 1 ? "material" : "materials"}</span> } : {})} />

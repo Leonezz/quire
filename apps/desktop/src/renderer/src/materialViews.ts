@@ -79,6 +79,10 @@ export function rememberView(materialId: string, view: MaterialViewId): void {
   try { localStorage.setItem(`${VIEW_KEY_PREFIX}${materialId}`, view); } catch { /* same as above */ }
 }
 
+export function forgetView(materialId: string): void {
+  try { localStorage.removeItem(`${VIEW_KEY_PREFIX}${materialId}`); } catch { /* same as above */ }
+}
+
 /** The view to open first: the remembered one while the material still has it ready, else the primary. */
 export function initialViewOf(material: Pick<MaterialRecord, "id" | "views" | "primaryView">): MaterialViewId {
   const remembered = rememberedView(material.id);

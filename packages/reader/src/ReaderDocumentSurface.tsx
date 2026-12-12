@@ -846,6 +846,12 @@ function readerAnchorId(namespace: string, anchor: string) {
   return `${namespace}-anchor-u${utf8DomIdentifier(anchor)}`;
 }
 
+function readerAnchorProps(namespace: string, anchor?: string | null) {
+  return anchor
+    ? { "data-reader-anchor": anchor, id: readerAnchorId(namespace, anchor) }
+    : {};
+}
+
 function footnoteIndexFor(
   document: ReaderDocumentV2,
   namespace: string,
@@ -935,12 +941,7 @@ function ReaderV2HeadingView({
 }) {
   const index = useContext(FootnoteIndexContext);
   const content = <ReaderV2Children children={children} />;
-  const anchorProps = anchor
-    ? {
-        "data-reader-anchor": anchor,
-        id: readerAnchorId(index.namespace, anchor),
-      }
-    : {};
+  const anchorProps = readerAnchorProps(index.namespace, anchor);
   if (depth === 1) return <h1 {...anchorProps}>{content}</h1>;
   if (depth === 2) return <h2 {...anchorProps}>{content}</h2>;
   if (depth === 3) return <h3 {...anchorProps}>{content}</h3>;
@@ -1122,15 +1123,7 @@ function ReaderV2NodeView({
       );
     case "section":
       return (
-        <section
-          data-reader-anchor={node.anchor ?? undefined}
-          data-reader-section=""
-          id={
-            node.anchor
-              ? readerAnchorId(footnoteIndex.namespace, node.anchor)
-              : undefined
-          }
-        >
+        <section data-reader-section="" {...readerAnchorProps(footnoteIndex.namespace, node.anchor)}>
           <ReaderV2Children children={node.children} />
         </section>
       );
@@ -1356,21 +1349,30 @@ function ReaderV2Footnotes() {
   );
 }
 
-function StructuredReaderV2({ document }: { document: ReaderDocumentV2 }) {
+function StructuredReaderV2({ document, omitLeadingTitle }: {
+  document: ReaderDocumentV2;
+  omitLeadingTitle?: string;
+}) {
   const surfaceId = useId();
   const namespace = `reader-${utf8DomIdentifier(surfaceId)}`;
   const footnoteIndex = useMemo(
     () => footnoteIndexFor(document, namespace),
     [document, namespace],
   );
+  const first = document.children[0];
+  // Keep local links to an omitted title pointing at the start of this document.
+  const repeatedTitle = omitLeadingTitle && first?.type === "heading" && first.depth === 1 &&
+    first.children.every((node) => node.type === "text") &&
+    readerV2PhrasingText(first.children).trim() === omitLeadingTitle ? first : undefined;
   return (
     <FootnoteIndexContext.Provider value={footnoteIndex}>
       <div
         className="reader-document reader-document-v2"
         data-reader-loss-count={document.losses.length}
         data-reader-schema="reader.document.v2"
+        {...readerAnchorProps(namespace, repeatedTitle?.anchor)}
       >
-        <ReaderV2Children children={document.children} />
+        <ReaderV2Children children={repeatedTitle ? document.children.slice(1) : document.children} />
         <ReaderV2Footnotes />
       </div>
     </FootnoteIndexContext.Provider>
@@ -1436,14 +1438,9 @@ export function ReaderDocumentSurface({
   ]);
 
   if (resolution.status === "ready") {
-    const { document } = resolution;
-    const first = document.children[0];
-    const duplicate = omitLeadingTitle && first?.type === "heading" && first.depth === 1 &&
-      !first.anchor && first.children.every((node) => node.type === "text") &&
-      readerV2PhrasingText(first.children).trim() === omitLeadingTitle;
     return (
       <ReaderHostPolicyContext.Provider value={hostPolicy}>
-        <StructuredReaderV2 document={duplicate ? { ...document, children: document.children.slice(1) } : document} />
+        <StructuredReaderV2 document={resolution.document} omitLeadingTitle={omitLeadingTitle} />
       </ReaderHostPolicyContext.Provider>
     );
   }

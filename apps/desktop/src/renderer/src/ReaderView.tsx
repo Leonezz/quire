@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
+import { CornerUpLeft } from "lucide-react";
 import { extractDescriptionChapters } from "@read/normalize/contract";
 import {
   Button,
@@ -40,7 +41,7 @@ import { ArtifactVersionBar, useArtifactVersions } from "./ArtifactVersions";
 import { read } from "./api";
 import type { MaterialRecord, MaterialViewContent } from "../../shared/contracts";
 import { blocksBackgroundShortcut, durationLabel, isTypingTarget, materialOriginBadge } from "./format";
-import { useReadingIntent } from "./readingProgress";
+import { unfinishedDocumentProgress } from "./readingProgress";
 import { PIP_MAX_WIDTH, PIP_MIN_WIDTH, activeChapterOf, mediaStore, useMediaPlayback } from "./mediaStore";
 import { createLogger } from "./logger";
 import { VIDEO_DOCK_SLOT_ID } from "./YoutubeBridgeHost";
@@ -112,6 +113,7 @@ export interface ReaderProps {
   onJumpAcross: (annotation: Annotation) => void;
   /** A passage a citation quoted: revealed and flashed once the body is up, and reported through quoteJump.ts. */
   jumpToQuote?: MaterialQuoteJump | undefined;
+  handledQuoteJump: RefObject<number | undefined>;
   /** The panel that was open before a view switch, and where the reader reports its own. */
   initialPanel?: ReaderPanel | null | undefined;
   onPanelChange?: ((panel: ReaderPanel | null) => void) | undefined;
@@ -133,7 +135,7 @@ export interface ReaderProps {
   trailing?: ReactNode;
 }
 
-export function ReaderView({ material, content, views, pendingJump, onJumpDone, onJumpAcross, jumpToQuote, initialPanel, onPanelChange, onBack, onOpenLink, onOpenMaterial, onProgress, onMaterialSaved, onOpenSettings, onReport, trailing }: ReaderProps) {
+export function ReaderView({ material, content, views, pendingJump, onJumpDone, onJumpAcross, jumpToQuote, handledQuoteJump, initialPanel, onPanelChange, onBack, onOpenLink, onOpenMaterial, onProgress, onMaterialSaved, onOpenSettings, onReport, trailing }: ReaderProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const onProgressRef = useRef(onProgress);
   onProgressRef.current = onProgress;
@@ -341,8 +343,17 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const quality = qualityLabel(material, content);
   const identity = content.reader ? `${material.id}:${view}:${content.reader.schema}` : `${material.id}:${view}`;
 
-  useDocumentReadingPosition(viewportRef, identity);
-  const readingIntent = useReadingIntent(viewportRef, identity);
+  // A material-wide summary can only repair a lost position when the view is unambiguous.
+  const [initialProgress] = useState(() => unfinishedDocumentProgress(material.id));
+  const { rememberCurrent, returnToPrevious, previousProgress, previewing, readingIntent, clear: leavePreview } =
+    useDocumentReadingPosition(viewportRef, identity, {
+      resumeProgress: !hasMedia && material.readyViews.length === 1 && view === material.primaryView ? initialProgress : undefined,
+    });
+  const previewPassage = useCallback((root: HTMLElement, range: Range) => {
+    rememberCurrent();
+    readingIntent.current = false;
+    scrollQuoteIntoView(root, range);
+  }, [readingIntent, rememberCurrent]);
 
   // The ::highlight() rules for notes are generated once per page.
   useEffect(() => {
@@ -387,7 +398,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     // Approximately too: a stale note jumps to where it is drawn; an unplaced one has no jump in the Notes panel.
     const range = resolveTextQuoteAnchor(root, annotation.locator, annotation.quote)?.range;
     if (!range) return;
-    (range.startContainer.parentElement ?? root).scrollIntoView({ block: "center", behavior: "smooth" });
+    previewPassage(root, range);
     setActiveAnnotation(annotation.id);
   };
   const captureSelection = useCallback((selection: Selection) => {
@@ -462,27 +473,26 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   }, [pendingJump, bodyGeneration, onJumpDone, shownAnnotation]);
 
   // A citation's quote: found in the rendered body, it is scrolled to the middle and marked for a moment; each request runs once.
-  const handledQuoteJump = useRef<number | undefined>(undefined);
   useEffect(() => {
     const root = bodyRef.current;
     if (!jumpToQuote || bodyGeneration === 0 || !root || jumpToQuote.materialId !== material.id || handledQuoteJump.current === jumpToQuote.nonce) return;
     handledQuoteJump.current = jumpToQuote.nonce;
     const range = resolveQuoteRange(root, jumpToQuote.quote);
-    if (range) { scrollQuoteIntoView(root, range); flashQuoteRange(root, range); }
+    if (range) { previewPassage(root, range); flashQuoteRange(root, range); }
     reportQuoteJump({ materialId: material.id, quote: jumpToQuote.quote, found: range !== undefined });
-  }, [jumpToQuote, bodyGeneration, material.id]);
+  }, [jumpToQuote, handledQuoteJump, bodyGeneration, material.id, previewPassage]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
     let previousTop = viewport.scrollTop;
     const onScroll = () => {
-      scrollByViewRef.current.set(prevViewRef.current.view, viewport.scrollTop);
+      if (!previewing.current) scrollByViewRef.current.set(prevViewRef.current.view, viewport.scrollTop);
       const max = viewport.scrollHeight - viewport.clientHeight;
       const fraction = max > 0 && viewport.clientHeight > 0 ? Math.max(0, Math.min(1, viewport.scrollTop / max)) : 0;
       fractionRef.current = fraction;
       setProgress(Math.round(fraction * 100));
-      if (readingIntent.current && view !== "shownotes" && fraction > 0 && viewport.scrollTop !== previousTop) {
+      if (readingIntent.current && !previewing.current && view !== "shownotes" && max > 0 && viewport.clientHeight > 0 && viewport.scrollTop !== previousTop) {
         onProgressRef.current?.(fraction);
       }
       previousTop = viewport.scrollTop;
@@ -491,7 +501,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     viewport.addEventListener("scroll", onScroll, { passive: true });
     onScroll();
     return () => viewport.removeEventListener("scroll", onScroll);
-  }, [identity, readingIntent, view]);
+  }, [identity, previewing, readingIntent, view]);
 
   // Manual wheel or touch scrolling during playback pauses auto-follow cleanly instead of fighting the scroll wheel.
   useEffect(() => {
@@ -1165,7 +1175,13 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
         <SelectionToolbar root={bodyRef.current} viewport={viewportRef.current} capture={captureSelection} onHighlight={onHighlight} onNote={(capture) => void onNote(capture)} onCopy={onCopyCapture} onAsk={(capture) => { setAsked(capture); setPanel("agent"); }} onReport={(capture, rect) => report(reportSelectionOf(capture, rect))} onListen={onListenCapture} />
         {outline.length > 1 ? (
           <div className="pointer-events-none absolute inset-y-6 right-1.5 z-20 flex items-center">
-            <TocRail aria-label="Contents" entries={outline.map((entry) => ({ id: entry.id, label: entry.label, level: entry.level - 1, summary: entry.summary }))} activeId={activeHeading} pinned={tocPinned} resting="hidden" onSelect={(id) => document.getElementById(id)?.scrollIntoView({ block: "start", behavior: "smooth" })} />
+            <TocRail aria-label="Contents" entries={outline.map((entry) => ({ id: entry.id, label: entry.label, level: entry.level - 1, summary: entry.summary }))} activeId={activeHeading} pinned={tocPinned} resting="hidden" onSelect={(id) => {
+              const heading = document.getElementById(id);
+              if (!heading) return;
+              leavePreview();
+              readingIntent.current = true;
+              heading.scrollIntoView({ block: "start", behavior: "smooth" });
+            }} />
           </div>
         ) : null}
         <ReaderArticle material={material} content={artifactVersions.content} prefs={prefs} resolveImage={resolveImage} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} viewportRef={viewportRef} bodyRef={bodyRef} onShowSources={() => setPanel("info")} onFixArtifact={material.origin === "agent" ? fixArtifact : undefined}
@@ -1267,6 +1283,12 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
                 ) : null}
                 <QualityBanner material={material} low={quality.low} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onReport={reportFromChrome} onRebuild={onRebuild} onRevertRebuild={onRevertRebuild} rebuild={rebuild} rebuildError={rebuildError} />
               </>} />
+        {previousProgress !== undefined && Math.round(previousProgress * 100) !== progress ? (
+          <Button size="sm" className={`absolute left-1/2 z-20 -translate-x-1/2 rounded-pill bg-content px-3 shadow-float ${hasMedia ? "bottom-28" : "bottom-4"}`}
+            onPress={() => { readingIntent.current = false; returnToPrevious(); }}>
+            <CornerUpLeft />Back to reading · {Math.round(previousProgress * 100)}%
+          </Button>
+        ) : null}
         {hasMedia ? (
           <div className="pointer-events-none absolute inset-x-4 bottom-3 z-25 flex justify-center">
             <CompanionPlayer

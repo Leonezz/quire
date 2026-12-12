@@ -144,6 +144,7 @@ beforeEach(() => {
 afterEach(() => {
   mediaStore.stop();
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -177,6 +178,9 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
     const captionNode = screen.getByText("05:00 · Tokenization & BPE");
     expect(captionNode.closest("figure")).toBeTruthy();
 
+    // Hold the preview player's 250 ms ticker still while checking exact seeks.
+    // Keep setTimeout real for the asynchronous renderer flushes.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     // Clicking the inline keyframe figure seeks to 05:00 (300s), starts playback, and activates inline hero stage
     await act(async () => {
       fireEvent.click(captionNode);
@@ -277,8 +281,12 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
       fireEvent.keyDown(document.body, { key: "l" });
       await flush();
     });
-    expect(mediaStore.getState().positionSec).toBeGreaterThanOrEqual(310);
-    expect(mediaStore.getState().positionSec).toBeLessThan(312);
+    expect(mediaStore.getState().positionSec).toBe(310);
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: "j" });
+      await flush();
+    });
+    expect(mediaStore.getState().positionSec).toBe(300);
 
     // Pressing `m` in split view exits split back to inline hero, and pressing `m` again collapses live video back to the inline `Show video` cover (never losing the entry point)
     await act(async () => {

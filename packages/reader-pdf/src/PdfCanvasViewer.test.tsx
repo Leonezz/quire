@@ -448,7 +448,8 @@ describe("PdfCanvasViewer", () => {
   });
 
   it("pinch-zooms with ctrl+wheel on the page region and leaves plain scrolling alone", async () => {
-    const view = renderViewer({ pageCount: 3 });
+    const onReadingIntent = vi.fn();
+    const view = renderViewer({ pageCount: 3, onReadingIntent });
     await act(async () => view.render());
     await flushViewer();
 
@@ -476,6 +477,7 @@ describe("PdfCanvasViewer", () => {
     await act(async () => region.dispatchEvent(plain));
     await flushAnimationFrame();
     expect(plain.defaultPrevented).toBe(false);
+    expect(onReadingIntent).toHaveBeenCalledTimes(1);
     expect(zoomLevel()).toBe(100);
     expect(fitWidthPressed()).toBe("true");
 
@@ -504,6 +506,7 @@ describe("PdfCanvasViewer", () => {
       vi.advanceTimersByTime(16);
     });
     expect(pinches.every((pinch) => pinch.defaultPrevented)).toBe(true);
+    expect(onReadingIntent).toHaveBeenCalledTimes(1);
     // While the fingers are down only a CSS transform and the provisional
     // label move; the real zoom (and pdf.js render width) stays untouched.
     expect(zoomLevel()).toBeGreaterThan(100);
@@ -688,7 +691,8 @@ describe("PdfCanvasViewer", () => {
 
   it("reports the trailing page when the scroll range cannot align it to the top", async () => {
     const onPageChange = vi.fn();
-    const view = renderViewer({ onPageChange, pageCount: 3 });
+    const onReadingIntent = vi.fn();
+    const view = renderViewer({ onPageChange, onReadingIntent, pageCount: 3 });
     await act(async () => view.render());
     await flushViewer();
 
@@ -737,6 +741,10 @@ describe("PdfCanvasViewer", () => {
     }
 
     await act(async () => root.dispatchEvent(new Event("scroll")));
+    expect(onReadingIntent).not.toHaveBeenCalled();
+    await act(async () => keydown(root, "PageDown"));
+    await act(async () => root.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+    expect(onReadingIntent).toHaveBeenCalledTimes(2);
     expect(onPageChange).toHaveBeenLastCalledWith(2);
     expect(
       view.container.querySelector<HTMLInputElement>(
@@ -936,6 +944,54 @@ describe("PdfCanvasViewer", () => {
         ?.getAttribute("data-render-width"),
     ).toBe("1216");
 
+    await act(async () => view.root.unmount());
+  });
+
+  it("keeps the saved page and offset when the PDF first measures its width and then resizes", async () => {
+    vi.stubGlobal("ResizeObserver", undefined);
+    let width = 1440;
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function (this: Element) {
+      return this.classList.contains("pdf-canvas-viewer__page-scroll") ? width + 64 : width;
+    });
+    // Model the vertical stack as the page shells grow or shrink with the measured width.
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const page = Number(this.dataset.pdfPageNumber);
+      if (!page) return new DOMRect(0, 0, width, 700);
+      const root = this.closest<HTMLElement>(".pdf-canvas-viewer__page-scroll")!;
+      const pageWidth = parseFloat(this.style.width);
+      const height = pageWidth * 1.4;
+      return new DOMRect(0, 24 + (page - 1) * (height + 22) - root.scrollTop, pageWidth, height);
+    });
+    Object.defineProperty(HTMLElement.prototype, "scrollTo", {
+      configurable: true,
+      value(this: HTMLElement, options: ScrollToOptions) { this.scrollTop = options.top ?? 0; },
+    });
+    const onReaderStateChange = vi.fn();
+    const view = renderViewer({
+      initialState: { page: 12, pageOffset: 0.25, sidebarOpen: false },
+      onReaderStateChange,
+      pageCount: 12,
+      url: "research-resource://deferred-large.pdf",
+    });
+    await act(async () => view.render());
+    await flushViewer();
+    const assertPosition = () => {
+      const page = view.container.querySelector<HTMLElement>('[data-pdf-page-number="12"]')!.getBoundingClientRect();
+      expect(page.top + page.height * 0.25).toBeCloseTo(24);
+      expect(onReaderStateChange).toHaveBeenLastCalledWith(expect.objectContaining({ page: 12, pageOffset: 0.25 }));
+    };
+    assertPosition();
+    const scroller = view.container.querySelector<HTMLElement>(".pdf-canvas-viewer__page-scroll")!;
+    await act(async () => {
+      width = 920;
+      window.dispatchEvent(new Event("resize"));
+      // Intermediate layout can clamp the scroll offset before the next width commits.
+      scroller.scrollTop /= 2;
+      scroller.dispatchEvent(new Event("scroll"));
+      width = 680;
+      window.dispatchEvent(new Event("resize"));
+    });
+    assertPosition();
     await act(async () => view.root.unmount());
   });
 

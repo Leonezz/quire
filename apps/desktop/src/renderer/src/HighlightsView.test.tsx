@@ -4,7 +4,7 @@ import { SplitGroup } from "@read/ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Annotation, AnnotationPage, MaterialSummary } from "../../shared/contracts";
 import { read } from "./api";
-import { useAnnotations } from "./annotations";
+import { annotationKey, retryNoteSave, useAnnotations, useNoteEdits } from "./annotations";
 import { HighlightsView } from "./HighlightsView";
 import { rememberedView } from "./materialViews";
 import { deferred, flush } from "./testApi";
@@ -59,6 +59,83 @@ describe("HighlightsView", () => {
     await act(async () => { save.resolve(revised); await flush(); });
     expect(query).toHaveBeenCalledTimes(1);
     expect(within(screen.getByRole("article")).getByText(revised.note)).toBeTruthy();
+  });
+
+  it("keeps the draft through another failure and retries directly into the active search", async () => {
+    localStorage.setItem(`read:preview-annotations:${first.materialId}`, JSON.stringify([first]));
+    const retry = deferred<Annotation>();
+    const save = vi.spyOn(read, "saveAnnotation").mockRejectedValueOnce(new Error("disk full")).mockReturnValueOnce(retry.promise);
+    const reader = renderHook(() => useAnnotations(first.materialId));
+    await act(flush);
+    const draft = "Check the original proof";
+    act(() => reader.result.current.updateNote(first.id, draft));
+    reader.unmount();
+    const { onOpenMaterial } = show();
+    const article = await screen.findByRole("article");
+    expect(within(article).getByText(draft)).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("Cache keys");
+    const search = screen.getByLabelText("Search highlights");
+    fireEvent.change(search, { target: { value: "proof" } });
+    await screen.findByText("No matching highlights.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry save" }));
+    const busy = screen.getByRole("button", { name: "Saving…" });
+    expect(busy.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(busy);
+    await act(flush);
+    expect(save).toHaveBeenCalledTimes(2);
+    await act(async () => { retry.reject(new Error("still full")); await flush(); });
+    expect(screen.getByRole("alert").textContent).toContain(draft);
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry save" }));
+    expect((await screen.findByRole("row")).textContent).toContain(draft);
+    expect(screen.getByDisplayValue("proof")).toBe(search);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(save).toHaveBeenCalledTimes(3);
+    expect(save).toHaveBeenLastCalledWith({ ...first, note: draft });
+    expect(onOpenMaterial).not.toHaveBeenCalled();
+  });
+
+  it("rejects duplicate or stale retries while a newer edit waits for the first retry", async () => {
+    const retry = deferred<Annotation>();
+    vi.spyOn(read, "listAnnotations").mockResolvedValue([first]);
+    const save = vi.spyOn(read, "saveAnnotation").mockRejectedValueOnce(new Error("disk full")).mockReturnValueOnce(retry.promise);
+    const reader = renderHook(() => ({ notes: useAnnotations(first.materialId), edits: useNoteEdits() }));
+    await act(flush);
+    await act(async () => { reader.result.current.notes.updateNote(first.id, "Draft"); await flush(); });
+    const draft = reader.result.current.edits.get(annotationKey(first))!.annotation;
+    await act(async () => {
+      void retryNoteSave(draft);
+      expect(retryNoteSave(draft)).toBeUndefined();
+      reader.result.current.notes.updateNote(first.id, "Newer");
+      expect(retryNoteSave(draft)).toBeUndefined();
+      await flush();
+    });
+    expect(save).toHaveBeenCalledTimes(2);
+    await act(async () => { retry.reject(new Error("still full")); await flush(); });
+    expect(save).toHaveBeenCalledTimes(3);
+    expect(save).toHaveBeenLastCalledWith({ ...first, note: "Newer" });
+    expect(reader.result.current.notes.annotations[0]?.note).toBe("Newer");
+    expect(reader.result.current.edits.size).toBe(0);
+    expect(retryNoteSave(draft)).toBeUndefined();
+  });
+
+  it("will not recreate a highlight whose reader started deleting it before navigation", async () => {
+    const deletion = deferred<void>();
+    vi.spyOn(read, "listAnnotations").mockResolvedValue([first]);
+    const save = vi.spyOn(read, "saveAnnotation").mockRejectedValueOnce(new Error("disk full"));
+    vi.spyOn(read, "deleteAnnotation").mockReturnValueOnce(deletion.promise);
+    const reader = renderHook(() => ({ notes: useAnnotations(first.materialId), edits: useNoteEdits() }));
+    await act(flush);
+    await act(async () => { reader.result.current.notes.updateNote(first.id, "Draft"); await flush(); });
+    const draft = reader.result.current.edits.get(annotationKey(first))!.annotation;
+    const removing = reader.result.current.notes.remove(first.id);
+    reader.unmount();
+    expect(retryNoteSave(draft)).toBeUndefined();
+    deletion.resolve();
+    await removing;
+    expect(retryNoteSave(draft)).toBeUndefined();
+    expect(save).toHaveBeenCalledTimes(1);
   });
 
   it("reads one page across materials and opens the original quote in the saved view", async () => {

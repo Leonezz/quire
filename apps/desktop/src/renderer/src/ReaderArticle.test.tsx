@@ -41,6 +41,33 @@ describe("ReaderArticle", () => {
     expect(Array.from(container.querySelectorAll("h1"), (el) => el.textContent)).toEqual(["Edited", "Reading in Quire", "Another chapter"]);
   });
 
+  it("keeps a local link to a repeated Markdown title without rendering the heading twice", () => {
+    const file: MaterialRecord = { ...material, origin: "file", url: "file:///C%2B%2B+%E7%AC%94%E8%AE%B0.md", title: "C++ 笔记.md" };
+    const heading = { type: "heading", depth: 1, anchor: "begin", children: [{ type: "text", value: file.title }] };
+    const link = { type: "link", title: null, url: "https://file.local/notes.md#begin", targetAnchor: "begin", children: [{ type: "text", value: "Back to top" }] };
+    const body: MaterialViewContent = {
+      ...content, view: "markdown", mediaType: "text/markdown",
+      reader: { schema: "reader.document.v2", payload: JSON.stringify({ type: "root", losses: [], children: [heading, { type: "paragraph", children: [link] }] }) },
+    };
+    const { container, rerender } = render(<ReaderArticle material={file} content={body} prefs={DEFAULT_PREFS} resolveImage={vi.fn()} onOpenLink={vi.fn()} />);
+    expect(container.querySelectorAll("h1")).toHaveLength(1);
+    expect(container.querySelector("h1")?.textContent).toBe(file.title);
+    const anchorId = container.querySelector('[data-reader-anchor="begin"]')?.id;
+    expect(anchorId).toBeTruthy();
+    expect(container.querySelector("a")?.getAttribute("href")).toBe(`#${anchorId}`);
+    rerender(<ReaderArticle material={{ ...file, title: "Edited" }} content={body} prefs={DEFAULT_PREFS} resolveImage={vi.fn()} onOpenLink={vi.fn()} />);
+    expect(container.querySelectorAll('[data-reader-anchor="begin"]')).toHaveLength(1);
+    expect(container.querySelector("h1[data-reader-anchor]")?.id).toBe(anchorId);
+  });
+
+  it("preserves a leading Markdown heading that links to the original article", () => {
+    const file: MaterialRecord = { ...material, origin: "file", url: "file:///Charts.md" };
+    const markdown = "# [Charts](https://example.org/charts)";
+    const body: MaterialViewContent = { ...content, view: "markdown", mediaType: "text/markdown", markdown, reader: markdownParts(markdown, file.url).reader };
+    const { container } = render(<ReaderArticle material={file} content={body} prefs={DEFAULT_PREFS} resolveImage={vi.fn()} onOpenLink={vi.fn()} />);
+    expect(container.querySelector("h1 a")?.getAttribute("href")).toBe("https://example.org/charts");
+  });
+
   it("shows the images main serves on quire-image, and never a remote URL a resolver hands back", async () => {
     const answers: Record<string, string> = {
       "https://example.org/chart.png": `quire-image://cache/${KEY}`,

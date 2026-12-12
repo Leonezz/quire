@@ -324,7 +324,7 @@ export function App() {
         return <QueueView key={searchNavigation} items={lists.queue} selectedId={queueSelected} onSelect={setQueueSelected} refresh={lists.refresh} onOpenLink={openLink} onOpenMaterial={showMaterial} shell={shell} error={shellError} />;
       case "library": case "tag":
         if (focus.cut === "highlights") return <HighlightsView materials={library.materials} shell={shell} onOpenMaterial={showMaterial} onCountChange={setHighlightCount} />;
-        return <LibraryView library={library} progress={continuing ? progress : undefined} selected={librarySelected} onSelectionChange={(selection) => { setLibrarySelected(selection); setAddNotice(undefined); }} onOpenLink={openLink} onOpenMaterial={showMaterial} jumpToQuote={quoteJump} onOpenSettings={(section) => openSettings(section ?? "agent")} shell={shell} narrowed={scope.kind === "tag" || scope.id !== "all"} notice={addNotice} />;
+        return <LibraryView library={library} progress={continuing ? progress : undefined} selected={librarySelected} onSelectionChange={(selection) => { setLibrarySelected(selection); setQuoteJump(undefined); setAddNotice(undefined); }} onOpenLink={openLink} onOpenMaterial={showMaterial} jumpToQuote={quoteJump} onOpenSettings={(section) => openSettings(section ?? "agent")} shell={shell} narrowed={scope.kind === "tag" || scope.id !== "all"} notice={addNotice} />;
       case "agent":
         return <AgentView sessions={agentSessions} requestedSession={requestedSession} onOpenMaterial={showMaterial} onOpenLink={openLink} onOpenSettings={() => openSettings("agent")} shell={shell} />;
       case "sources":

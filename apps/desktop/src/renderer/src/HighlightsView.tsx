@@ -3,7 +3,7 @@ import { BookOpen } from "lucide-react";
 import { Button, ItemList, ItemListSkeleton, ItemRow, TextField, formatMediaClock } from "@read/ui";
 import type { Annotation, AnnotationPage, AnnotationQuery, MaterialSummary } from "../../shared/contracts";
 import { read } from "./api";
-import { annotationKey as rowId, useNoteEdits, waitForNoteWrites } from "./annotations";
+import { annotationKey as rowId, retryNoteSave, useNoteEdits, waitForNoteWrites } from "./annotations";
 import { ContentToolbar } from "./AppToolbar";
 import { ContentColumn, ContentPane, EmptySentence, ListColumn, type ShellSlots } from "./ContentPane";
 import { relativeTime } from "./format";
@@ -28,11 +28,12 @@ export function HighlightsView({ materials, shell, onOpenMaterial, onCountChange
   const [selected, setSelected] = useState<string>();
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [retrying, setRetrying] = useState<Annotation>();
   const edits = useNoteEdits();
   const query = input.trim().toLowerCase();
   const before = history.at(-1);
   const byId = useMemo(() => new Map(materials.map((m) => [m.id, m])), [materials]);
-  const unsaved = Array.from(edits.values()).find((edit) => !edit.saving && byId.has(edit.annotation.materialId))?.annotation;
+  const unsaved = retrying ?? Array.from(edits.values()).find((edit) => !edit.saving && byId.has(edit.annotation.materialId))?.annotation;
   const titleMatches = useMemo(() => query ? materials.filter((m) => m.title.toLowerCase().includes(query)).map((m) => m.id) : undefined, [materials, query]);
 
   useEffect(() => {
@@ -54,10 +55,22 @@ export function HighlightsView({ materials, shell, onOpenMaterial, onCountChange
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [query, titleMatches, before, retry, onCountChange]);
 
-  const notes = page?.annotations ?? [];
+  const notes = useMemo(() => page?.annotations.map((a) => edits.get(rowId(a))?.annotation ?? a) ?? [], [page, edits]);
   const current = notes.find((a) => rowId(a) === selected) ?? notes[0];
   const source = current && byId.get(current.materialId);
-  const last = notes.at(-1);
+  const last = page?.annotations.at(-1);
+  const retrySave = async (draft: Annotation) => {
+    const saving = retryNoteSave(draft);
+    if (!saving) return;
+    setRetrying(draft);
+    const saved = await saving;
+    setRetrying(undefined);
+    if (saved) {
+      // Saving changes both the sort order and which notes match the current search.
+      setHistory([]);
+      setRetry((value) => value + 1);
+    }
+  };
   const open = (a: Annotation) => {
     if (a.view) rememberView(a.materialId, a.view);
     onOpenMaterial(a.materialId, a.quote || undefined);
@@ -80,9 +93,15 @@ export function HighlightsView({ materials, shell, onOpenMaterial, onCountChange
         <TextField aria-label="Search highlights" type="search" maxLength={256} placeholder="Search quotes, notes, titles…" className="mx-3 mt-3 mb-1"
           value={input} onChange={(value) => { setInput(value); setHistory([]); setSelected(undefined); }} />
         {unsaved ? (
-          <div role="alert" className="mx-3 mt-2 text-[12px] text-red-text">
-            Couldn’t save a note on {byId.get(unsaved.materialId)?.title}. Reopen Notes to retry before quitting.
-            <Button size="sm" variant="plain" onPress={() => open(unsaved)}>Open in reader</Button>
+          <div role={retrying ? "status" : "alert"} className="mx-3 mt-2 text-[12px] [overflow-wrap:anywhere]">
+            <p className={retrying ? "text-label-2" : "text-red-text"}>
+              {retrying ? "Saving note" : "Unsaved note"} on {byId.get(unsaved.materialId)?.title}. {!retrying && "Retry before quitting Quire."}
+            </p>
+            <p className="mt-1 line-clamp-2 select-text text-label-2">{unsaved.note || "Remove note text"}</p>
+            <div className="mt-1 flex flex-wrap gap-1">
+              <Button size="sm" isDisabled={!!retrying} onPress={() => void retrySave(unsaved)}>{retrying ? "Saving…" : "Retry save"}</Button>
+              <Button size="sm" variant="plain" onPress={() => open(unsaved)}>Open in reader</Button>
+            </div>
           </div>
         ) : null}
         {page?.skippedFiles ? (

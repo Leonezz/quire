@@ -87,6 +87,8 @@ interface LoadedProps extends Omit<MaterialReaderProps, "id"> {
 /** The chosen view of a loaded material: the PDF reader or the document reader for its content, remounted per view so position and progress are the view's own. */
 function LoadedMaterialReader({ material, onMaterialChanged, onBack, onOpenLink, onOpenMaterial, jumpToQuote, onProgress, onOpenSettings, trailing }: LoadedProps) {
   const views = useMaterialView(material, onMaterialChanged);
+  // A citation belongs to this opening of the material, even when changing views remounts the reader.
+  const handledQuoteJump = useRef<number | undefined>(undefined);
   // A note on another view: the reader switches first, then the next reader jumps to it once its body is up.
   const [pendingJump, setPendingJump] = useState<Annotation | undefined>(undefined);
   const onJumpDone = useCallback(() => setPendingJump(undefined), []);
@@ -131,7 +133,7 @@ function LoadedMaterialReader({ material, onMaterialChanged, onBack, onOpenLink,
   const failedView = fetchError ? viewOf(material.views, fetchError.view) : undefined;
   return (
     <>
-      <Reader key={`${material.id}:${pdfMode ? "pdf" : "doc"}`} material={material} content={activeContent} views={views} onBack={onBack} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onProgress={onProgress}
+      <Reader key={`${material.id}:${pdfMode ? "pdf" : "doc"}`} material={material} content={activeContent} views={views} onBack={onBack} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onProgress={onProgress} handledQuoteJump={handledQuoteJump}
         onMaterialSaved={onMaterialChanged} onOpenSettings={onOpenSettings} onReport={onReport} trailing={trailing} pendingJump={pendingJump} onJumpDone={onJumpDone} onJumpAcross={jumpAcross} jumpToQuote={jumpToQuote} initialPanel={panelRef.current} onPanelChange={onPanelChange} />
       {reporting ? <FeedbackSheet isOpen={reporting.open} material={material} view={views.view} request={reporting.request} nonce={reporting.nonce} onClose={closeReport} /> : null}
       {fetchError ? (

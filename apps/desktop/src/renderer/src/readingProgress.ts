@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
+import { useSyncExternalStore } from "react";
 import type { MaterialSummary, ReadApiMedia } from "../../shared/contracts";
 import { createLogger } from "./logger";
 
@@ -21,7 +21,8 @@ function loadProgress(): Map<string, ReadingProgress> {
     if (!raw) return entries;
     for (const [id, entry] of Object.entries(JSON.parse(raw) as Record<string, ReadingProgress>)) {
       if (id && entry && (entry.kind === "document" || entry.kind === "media")
-        && Number.isFinite(entry.fraction) && entry.fraction > 0 && entry.fraction <= 1
+        && Number.isFinite(entry.fraction) && entry.fraction <= 1
+        && (entry.fraction > 0 || (entry.kind === "document" && entry.fraction === 0 && !entry.finished))
         && Number.isFinite(entry.updatedAt) && typeof entry.finished === "boolean") entries.set(id, entry);
     }
   } catch {
@@ -43,6 +44,12 @@ const idle = () => () => {};
 
 export function useReadingProgress(enabled = true): ReadonlyMap<string, ReadingProgress> {
   return useSyncExternalStore(enabled ? subscribe : idle, () => enabled ? progress : empty);
+}
+
+/** Snapshot on open only. A live subscription here would restore the viewport during scrolling. */
+export function unfinishedDocumentProgress(id: string): number | undefined {
+  const entry = progress.get(id);
+  return entry?.kind === "document" && !entry.finished ? entry.fraction : undefined;
 }
 
 function publish(next: Map<string, ReadingProgress>) {
@@ -88,14 +95,16 @@ export async function importPlaybackPositions(library: readonly MaterialSummary[
 
 /** Returns a new entry only when progress changed. Completion survives reopening and scrolling back. */
 export function rememberReadingProgress(id: string, kind: ReadingProgress["kind"], fraction: number, finished: boolean): ReadingProgress | undefined {
-  if (!id || !Number.isFinite(fraction) || fraction <= 0) return;
+  if (!id || !Number.isFinite(fraction) || fraction < 0) return;
   const current = progress.get(id);
+  // Only an existing read can return to the start. Its summary must agree with the saved position.
+  if (fraction === 0 && (kind !== "document" || !current || current.fraction === 0 || finished)) return;
   if (current?.kind === "media" && kind === "document") return;
   const updatedAt = Date.now();
   if (current?.kind === kind) {
     if (current.finished) return;
     // Avoid rewriting the index for every pixel or playback tick.
-    if (!finished && Math.abs(current.fraction - fraction) < 0.01 && updatedAt - current.updatedAt < 5000) return;
+    if (!finished && fraction > 0 && current.fraction > 0 && Math.abs(current.fraction - fraction) < 0.01 && updatedAt - current.updatedAt < 5000) return;
   }
   const entry = { fraction: Math.min(1, fraction), kind, updatedAt, finished };
   publish(new Map(progress).set(id, entry));
@@ -114,21 +123,4 @@ export function forgetReadingProgress(ids: readonly string[]) {
   const next = new Map(progress);
   for (const id of ids) next.delete(id);
   publish(next);
-}
-
-/** Restoring a saved position, loading an image or jumping to a quote can all scroll without a reader gesture. */
-export function useReadingIntent(root: RefObject<HTMLElement | null>, identity: string) {
-  const intent = useRef(false);
-  useEffect(() => {
-    intent.current = false;
-    const element = root.current;
-    if (!element) return;
-    const mark = () => { intent.current = true; };
-    const events = ["wheel", "touchmove", "pointerdown", "keydown"];
-    for (const name of events) element.addEventListener(name, mark, { passive: true, capture: true });
-    return () => {
-      for (const name of events) element.removeEventListener(name, mark, true);
-    };
-  }, [root, identity]);
-  return intent;
 }
