@@ -35,7 +35,7 @@ function setup(overrides: Partial<ReturnType<typeof mockRead>> = {}, sessions: A
   return { emit, store, change };
 }
 
-const mount = (options: { sessionId?: string | undefined } = {}) => renderHook(() => useAgent(context, { labelOf, ...options }));
+const mount = (options: { sessionId?: string | undefined; startFresh?: boolean } = {}) => renderHook(() => useAgent(context, { labelOf, ...options }));
 const user = (id: string, text: string, at: string): AgentTurnRecord => ({ id, role: "user", text, task: "ask", at });
 const agent = (id: string, text: string, at: string): AgentTurnRecord => ({ id, role: "agent", text, task: "ask", status: "completed", at });
 const session = (id: string, turns: AgentTurnRecord[], threadId?: string): AgentSession => ({ id, title: id, context, createdAt: "1", updatedAt: "2", turnCount: turns.length, turns, ...(threadId ? { threadId } : {}) });
@@ -139,18 +139,24 @@ describe("useAgent", () => {
     await act(() => agentStore.start());
     const { result } = mount();
     await act(flush);
-    await act(async () => { await result.current.ask("ask", "q"); });
+    const referenceIds = ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"];
+    await act(async () => { await result.current.ask("ask", "q", undefined, referenceIds); });
+    expect(api.read.agentAsk).toHaveBeenCalledWith({ context, task: "ask", text: "q", referenceIds });
     const startedAt = agentStore.getState().runs.get("s1")!.startedAt;
-    store(session("s1", [user("u1", "q", startedAt)]));
+    const question = { ...user("u1", "q", startedAt), referenceIds };
+    store(session("s1", [question]));
     await change();
     expect(result.current.turns).toHaveLength(1);
+    expect(result.current.turns[0]?.referenceIds).toEqual(referenceIds);
     emit({ type: "completed", sessionId: "s1", turnId: "t1", text: "Final.", sources: [] });
-    expect(result.current.turns).toEqual([expect.objectContaining({ status: "done", answer: "Final." })]);
+    expect(result.current.turns).toEqual([expect.objectContaining({ status: "done", answer: "Final.", referenceIds, sources: [] })]);
     const later = new Date(new Date(startedAt).getTime() + 1000).toISOString();
-    store(session("s1", [user("u1", "q", startedAt), { ...agent("a1", "Final.", later), sources: ["526130b61f003c33"] }]));
+    store(session("s1", [question, { ...agent("a1", "Final.", later), sources: ["526130b61f003c33"] }]));
     await change();
-    expect(result.current.turns).toEqual([expect.objectContaining({ id: "u1", status: "done", answer: "Final.", sources: ["526130b61f003c33"] })]);
+    expect(result.current.turns).toEqual([expect.objectContaining({ id: "u1", status: "done", answer: "Final.", referenceIds, sources: ["526130b61f003c33"] })]);
     expect(result.current.running).toBe(false);
+    await act(async () => { await result.current.ask("ask", "next", undefined, []); });
+    expect(api.read.agentAsk).toHaveBeenLastCalledWith({ context, task: "ask", text: "next", sessionId: "s1" });
   });
 
   it("runs sessions in parallel: only this session's run holds the composer, Stop interrupts by session", async () => {
@@ -182,7 +188,7 @@ describe("useAgent", () => {
     await act(() => agentStore.start());
     const { result } = mount();
     await act(flush);
-    let asking: Promise<void> = Promise.resolve();
+    let asking: Promise<unknown> = Promise.resolve();
     act(() => { asking = result.current.ask("explain", ""); });
     // Before the promise resolves: the turn is there, running, and the panel has no session yet.
     expect(result.current.sessionId).toBeUndefined();
@@ -203,7 +209,7 @@ describe("useAgent", () => {
     await act(() => agentStore.start());
     const { result } = mount();
     await act(flush);
-    let asking: Promise<void> = Promise.resolve();
+    let asking: Promise<unknown> = Promise.resolve();
     act(() => { asking = result.current.ask("ask", "q"); });
     expect(result.current.turns).toHaveLength(1);
     expect(result.current.running).toBe(true);
@@ -224,6 +230,62 @@ describe("useAgent", () => {
     expect(result.current.running).toBe(false);
     await act(async () => { await result.current.retry({ task: "ask", prompt: "q" }); });
     expect(api.read.agentAsk).toHaveBeenCalledTimes(2);
+  });
+
+  it("retains selected materials for retry and clears the refusal when another session opens", async () => {
+    const referenceIds = ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"];
+    const failed = session("first", [{ ...user("u", "compare", "1"), referenceIds }, { ...agent("a", "timeout", "2"), status: "failed" }]);
+    setup({ agentAsk: vi.fn(async () => ({ ok: false as const, code: "TURN_RUNNING" as const, message: "busy" })) }, [failed, session("other", [])]);
+    await act(() => agentStore.start());
+    const { result } = mount({ sessionId: "first" });
+    await act(flush);
+    await act(async () => { await result.current.retry(result.current.turns[0]!); });
+    expect(api.read.agentAsk).toHaveBeenCalledWith({ context, sessionId: "first", task: "ask", text: "compare", referenceIds });
+    expect(result.current.askFailure?.referenceIds).toEqual(referenceIds);
+    await act(async () => { await result.current.loadSession("other"); });
+    expect(result.current.askFailure).toBeUndefined();
+  });
+
+  it("does not surface a late failure and its references after switching conversations", async () => {
+    const asked = deferred<AgentResult>();
+    setup({ agentAsk: vi.fn(() => asked.promise) }, [session("first", []), session("other", [])]);
+    await act(() => agentStore.start());
+    const { result } = mount({ sessionId: "first" });
+    await act(flush);
+    act(() => { void result.current.ask("ask", "compare", undefined, ["aaaaaaaaaaaaaaaa"]); });
+    await act(async () => { await result.current.loadSession("other"); });
+    await act(async () => { asked.reject(new Error("unavailable")); await flush(); });
+    expect(result.current.sessionId).toBe("other");
+    expect(result.current.askFailure).toBeUndefined();
+  });
+
+  it("does not let background session changes override a pending History selection", async () => {
+    const other = deferred<AgentSession>();
+    const { change } = setup({ getAgentSession: vi.fn((id) => id === "other" ? other.promise : Promise.resolve(session("first", []))) });
+    await act(() => agentStore.start());
+    const { result } = mount({ sessionId: "first" });
+    await act(flush);
+    act(() => { void result.current.loadSession("other"); });
+    await change();
+    expect(result.current.loadingSession).toBe(true);
+    await act(async () => { other.resolve(session("other", [])); await flush(); });
+    expect(result.current.sessionId).toBe("other");
+    await act(async () => { await result.current.ask("ask", "compare", undefined, ["aaaaaaaaaaaaaaaa"]); });
+    expect(api.read.agentAsk).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "other", referenceIds: ["aaaaaaaaaaaaaaaa"] }));
+  });
+
+  it("starts fresh even with existing history and keeps its newly assigned session", async () => {
+    setup({}, [session("old", [user("u1", "earlier", "1")], "old-thread")]);
+    await act(() => agentStore.start());
+    const { result, rerender } = mount({ startFresh: true });
+    await act(flush);
+    expect(result.current.loadingSession).toBe(false);
+    expect(result.current.turns).toEqual([]);
+    await act(async () => { await result.current.ask("ask", "new"); });
+    expect(api.read.agentAsk).toHaveBeenCalledWith({ context, task: "ask", text: "new" });
+    rerender();
+    expect(result.current.sessionId).toBe("s1");
+    expect(result.current.turns[0]?.prompt).toBe("new");
   });
 
   it("opens the context's most recent stored session, continues its thread, and follows a named session", async () => {

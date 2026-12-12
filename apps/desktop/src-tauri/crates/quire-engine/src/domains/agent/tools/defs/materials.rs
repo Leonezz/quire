@@ -1,3 +1,4 @@
+use crate::domains::agent::prompts::material_text;
 use crate::domains::agent::tools::context::{
     bib_fields, page_slice, quote_of, JsonMap, TurnExecutionContext,
 };
@@ -38,17 +39,12 @@ impl AgentTool for MaterialReadTool {
                     "Material {id} is not in the library. Find ids with library_search or library_recent."
                 ))
             })?;
-            let content = mat
-                .artifact_source
-                .as_deref()
-                .or(mat.markdown.as_deref())
-                .or(mat.plain.as_deref())
-                .ok_or_else(|| {
-                    ToolExecError::runtime(format!(
-                        "Material {id} ({}) has no text to read; it is probably a scanned PDF.",
-                        mat.title
-                    ))
-                })?;
+            let content = material_text(&mat).ok_or_else(|| {
+                ToolExecError::runtime(format!(
+                    "Material {id} ({}) has no text to read; it is probably a scanned PDF.",
+                    mat.title
+                ))
+            })?;
             ctx.mark_seen(id);
             let paged = page_slice(content, offset)?;
             let mut out = JsonMap::new();

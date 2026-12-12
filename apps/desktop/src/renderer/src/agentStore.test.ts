@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentEvent, AgentResult, AgentRun, AgentStatus } from "../../shared/contracts";
 import { FINISHED_TTL_MS, SWAP_GRACE_MS, createAgentStore, runningCount, type AgentStoreApi } from "./agentStore";
+import { createPreviewM2, PREVIEW_AGENT_SWITCH, previewArtifacts } from "./previewM2";
+import { getSession, SESSIONS_KEY } from "./previewSessions";
 
 function harness(overrides: Partial<AgentStoreApi> = {}, runs: AgentRun[] = []) {
   const events = new Set<(event: AgentEvent) => void>();
@@ -26,6 +28,39 @@ function harness(overrides: Partial<AgentStoreApi> = {}, runs: AgentRun[] = []) 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
+describe("preview article references", () => {
+  afterEach(() => { localStorage.removeItem(PREVIEW_AGENT_SWITCH); localStorage.removeItem(SESSIONS_KEY); });
+
+  it("reads articles in order and stores references on the question only", async () => {
+    localStorage.setItem(PREVIEW_AGENT_SWITCH, "demo");
+    const original = previewArtifacts()[0]!;
+    const second = { ...original, id: "bbbbbbbbbbbbbbbb", title: "Second", plain: "A different passage" };
+    const scan = { ...original, id: "dddddddddddddddd", title: "Scan", plain: " ", markdown: "", artifactSource: "" };
+    const articles = [original, second, scan];
+    const preview = createPreviewM2({
+      listMaterials: async () => articles,
+      getMaterial: async (id) => articles.find((item) => item.id === id),
+      markRebuilt: vi.fn(),
+    });
+    const question = { context: { kind: "library" as const }, task: "ask" as const, text: "Compare" };
+    const referenceIds = [second.id, scan.id, original.id];
+    const result = await preview.agentAsk({ ...question, referenceIds });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect((await preview.listAgentRuns())[0]?.referenceIds).toEqual(referenceIds);
+    await vi.runAllTimersAsync();
+    const turns = getSession(result.sessionId)!.turns;
+    expect(turns[0]).toMatchObject({ role: "user", text: "Compare", referenceIds });
+    expect(turns[1]).toMatchObject({ role: "agent", sources: [second.id, original.id] });
+    expect(turns[1]?.text).toContain("Scan — No readable text");
+    expect(turns[1]?.text).not.toContain(scan.id);
+    expect(turns[1]?.referenceIds).toBeUndefined();
+    expect(turns[1]?.text).toContain("A different passage");
+    const missing = await preview.agentAsk({ ...question, referenceIds: ["cccccccccccccccc"] });
+    expect(missing).toMatchObject({ ok: false, code: "TURN_FAILED" });
+  });
+});
+
 describe("agentStore", () => {
   it("reads the status again when the bridge says the agent's availability changed", async () => {
     const statusListeners = new Set<() => void>();
@@ -43,12 +78,12 @@ describe("agentStore", () => {
   });
 
   it("seeds from listAgentRuns and reads the status", async () => {
-    const seeded: AgentRun = { sessionId: "s0", turnId: "t0", task: "explain", prompt: "", answer: "So far", tools: [{ name: "library_search", status: "done", summary: "2 hits" }], startedAt: "2026-09-19T10:00:00.000Z" };
+    const seeded: AgentRun = { sessionId: "s0", turnId: "t0", task: "explain", prompt: "", referenceIds: ["aaaaaaaaaaaaaaaa"], answer: "So far", tools: [{ name: "library_search", status: "done", summary: "2 hits" }], startedAt: "2026-09-19T10:00:00.000Z" };
     const { store, api } = harness({}, [seeded]);
     await store.start();
     await vi.advanceTimersByTimeAsync(0);
     const run = store.getState().runs.get("s0");
-    expect(run).toEqual(expect.objectContaining({ task: "explain", answer: "So far", turnId: "t0" }));
+    expect(run).toEqual(expect.objectContaining({ task: "explain", answer: "So far", turnId: "t0", referenceIds: seeded.referenceIds }));
     expect(run?.tools[0]).toEqual(expect.objectContaining({ name: "library_search", status: "done" }));
     expect(store.getState().status).toEqual({ available: true, running: 0 });
     expect(runningCount(store.getState().runs)).toBe(1);
@@ -56,6 +91,19 @@ describe("agentStore", () => {
     // Starting twice subscribes once.
     await store.start();
     expect(api.listAgentRuns).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps rehydrated references and live deltas when agent status arrives late", async () => {
+    let resolveStatus!: (status: AgentStatus) => void;
+    const agentStatus = () => new Promise<AgentStatus>((resolve) => { resolveStatus = resolve; });
+    const seeded: AgentRun = { sessionId: "s1", turnId: "t1", task: "ask", prompt: "Read", referenceIds: ["aaaaaaaaaaaaaaaa"], answer: "", tools: [], startedAt: "2026-09-19T10:00:00.000Z" };
+    const { store, emit } = harness({ agentStatus }, [seeded]);
+    const started = store.start();
+    emit({ type: "delta", sessionId: "s1", turnId: "t1", delta: "Answer" });
+    await started;
+    resolveStatus({ available: true, running: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().runs.get("s1")).toMatchObject({ prompt: "Read", referenceIds: seeded.referenceIds, answer: "Answer" });
   });
 
   it("folds repeated identical tool events into one row with a count, keeping the row's key", async () => {
@@ -190,9 +238,11 @@ describe("agentStore: the turn shows before the bridge answers", () => {
     let resolveAsk: (value: AgentResult) => void = () => undefined;
     const { store, emit } = harness({ agentAsk: vi.fn(() => new Promise<AgentResult>((resolve) => { resolveAsk = resolve; })) });
     await store.start();
-    const asking = store.ask(library, "pending:p1");
+    const referenceIds = ["bbbbbbbbbbbbbbbb"];
+    const asking = store.ask({ ...library, referenceIds }, "pending:p1");
     const shown = store.getState().runs.get("pending:p1");
     expect(shown).toEqual(expect.objectContaining({ sessionId: "pending:p1", task: "explain", prompt: "", answer: "", tools: [], pending: true }));
+    expect(shown?.referenceIds).toEqual(referenceIds);
     expect(runningCount(store.getState().runs)).toBe(1);
     // Events for the real session can land before the result does; they are taken in at the move.
     emit({ type: "started", sessionId: "s1", threadId: "th1", turnId: "t1" });
@@ -202,6 +252,7 @@ describe("agentStore: the turn shows before the bridge answers", () => {
     expect(store.getState().runs.has("pending:p1")).toBe(false);
     const run = store.getState().runs.get("s1");
     expect(run).toEqual(expect.objectContaining({ sessionId: "s1", turnId: "t1", threadId: "th1", task: "explain", prompt: "", answer: "Early", startedAt: shown!.startedAt }));
+    expect(run?.referenceIds).toEqual(referenceIds);
     expect(run?.pending).toBeFalsy();
     expect(store.getState().adopted.get("pending:p1")).toBe("s1");
     expect(runningCount(store.getState().runs)).toBe(1);

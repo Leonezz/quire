@@ -47,6 +47,8 @@ pub struct AgentRequest {
     pub task: String,
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reference_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AgentAttachment>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<String>,
@@ -91,6 +93,8 @@ pub struct AgentRun {
     pub thread_id: Option<String>,
     pub task: String,
     pub prompt: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reference_ids: Vec<String>,
     pub answer: String,
     pub tools: Vec<AgentToolRow>,
     pub started_at: String,
@@ -165,6 +169,8 @@ pub struct AgentTurnRecord {
     pub task: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<AgentToolRow>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reference_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sources: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]

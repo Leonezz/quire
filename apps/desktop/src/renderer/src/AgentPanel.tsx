@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, Plus, X } from "lucide-react";
-import { AgentToolLine, AgentTurn, Button, InspectorSection, ShimmerText } from "@read/ui";
+import { ArrowUpRight, BookOpen, BookOpenText, ChevronRight, Files, Highlighter, Library, ListFilter, MessageCircleQuestion, Plus, Search, ShieldCheck, Sparkles, TextQuote, X } from "lucide-react";
+import { AgentToolLine, AgentTurn, Button, DialogTrigger, Popover, ShimmerText } from "@read/ui";
 import type { AgentAttachment, AgentContext, AgentModelInfo, AgentSandboxMode, AgentTask, Settings } from "../../shared/contracts";
 import { read } from "./api";
-import { AgentComposer, taskLabel } from "./AgentComposer";
+import { AgentComposer, taskLabel, type AgentComposerHandle } from "./AgentComposer";
 import { AgentMarkdown } from "./AgentMarkdown";
+import { RecentReferences, useArticleReferences } from "./AgentReferences";
 import { SessionsMenu } from "./AgentSessions";
 import { blocksBackgroundShortcut, truncate } from "./format";
 import { useAgent, type AgentTurnState, type AskFailure } from "./useAgent";
-import { useAgentSessions } from "./useAgentSessions";
+import { contextKeyOf, useAgentSessions } from "./useAgentSessions";
 import { useMaterialTitles } from "./useMaterialTitles";
 import { clearQuoteJumpReport, useQuoteJumpReport } from "./quoteJump";
 
@@ -26,6 +27,17 @@ const libraryActions: QuickAction[] = [
   { label: "Synthesise", task: "synthesis" },
 ];
 
+function actionIcon(task: AgentTask) {
+  switch (task) {
+    case "explain": return MessageCircleQuestion;
+    case "verify": return ShieldCheck;
+    case "related": return Search;
+    case "summary": return BookOpenText;
+    case "synthesis": return Files;
+    default: return Highlighter;
+  }
+}
+
 function contextLabel(context: AgentContext, subject: string): string {
   if (context.kind === "library") return "Library";
   if (context.kind === "material") return subject;
@@ -33,8 +45,11 @@ function contextLabel(context: AgentContext, subject: string): string {
 }
 
 /** What the user bubble says: the words as typed, or the canned task and its subject. */
-export function promptLabel(task: AgentTask, text: string, context: AgentContext, subject: string): string {
+export function promptLabel(task: AgentTask, text: string, context: AgentContext, subject: string, referenceCount = 0): string {
   if (text.trim()) return task === "ask" ? text.trim() : `${taskLabel[task]}: ${text.trim()}`;
+  if (context.kind === "library" && referenceCount) {
+    return `${taskLabel[task]} ${referenceCount === 1 ? "the referenced article" : "the referenced articles"}`;
+  }
   const about = context.kind === "library" ? "the library" : context.kind === "selection" ? "this selection" : subject;
   return `${taskLabel[task]} ${about}`;
 }
@@ -46,6 +61,7 @@ export interface AgentPanelProps {
   subject?: string | undefined;
   /** Open this stored conversation instead of the context's most recent one; a new value opens that one (a reader's rebuild names its session). */
   sessionId?: string | undefined;
+  startFresh?: boolean;
   onSessionChange?: ((sessionId: string | undefined) => void) | undefined;
   /** Offers "Open material" in the context row (the Agent view, where the material is not on screen). */
   openMaterialButton?: boolean | undefined;
@@ -60,14 +76,23 @@ export interface AgentPanelProps {
 }
 
 /** The Agent panel: context row (pill, canned actions, new conversation, history), the transcript, the composer. */
-export function AgentPanel({ context, subject: rawSubject, sessionId, onSessionChange, openMaterialButton = false, wide = false, onOpenMaterial, onOpenLink, onClearSelection, onOpenSettings }: AgentPanelProps) {
-  const { titles, error: titlesError, titleOf } = useMaterialTitles();
+export function AgentPanel({ context, subject: rawSubject, sessionId, startFresh, onSessionChange, openMaterialButton = false, wide = false, onOpenMaterial, onOpenLink, onClearSelection, onOpenSettings }: AgentPanelProps) {
+  const { titles, summaries, error: titlesError, titleOf } = useMaterialTitles();
   const subject = truncate(rawSubject ?? (context.kind === "library" ? "the library" : (titles?.get(context.materialId) ?? "this material")), 40);
-  const labelOf = useCallback((task: AgentTask, text: string) => promptLabel(task, text, context, subject), [context, subject]);
-  const agent = useAgent(context, { sessionId, labelOf, onSessionChange });
+  const labelOf = useCallback((task: AgentTask, text: string, count?: number) => promptLabel(task, text, context, subject, count), [context, subject]);
+  const agent = useAgent(context, { sessionId, startFresh, labelOf, onSessionChange });
   const { status, statusError, turns, running, sessionError, loadingSession, askFailure, stopError, authRequired, ask, retry, stop, login, loadSession, newConversation } = agent;
   const sessions = useAgentSessions();
   const [armedTask, setArmedTask] = useState<AgentTask>("ask");
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const references = useArticleReferences(summaries, context.kind === "library" ? undefined : context.materialId);
+  const composerKey = `${contextKeyOf(context)}/${agent.sessionId ?? "new"}`;
+  // A panel may switch conversations in place through History.
+  useEffect(() => {
+    references.clear();
+    setArmedTask("ask");
+    setActionsOpen(false);
+  }, [composerKey]);
   const [models, setModels] = useState<AgentModelInfo[]>([]);
   const [composerSettings, setComposerSettings] = useState<{ model: string; effort: Settings["agentReasoningEffort"]; sandboxMode: AgentSandboxMode }>({
     model: "",
@@ -75,10 +100,11 @@ export function AgentPanel({ context, subject: rawSubject, sessionId, onSessionC
     sandboxMode: "readOnly",
   });
   const transcriptRef = useRef<HTMLDivElement>(null);
-  const composerRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<AgentComposerHandle>(null);
+  const [restoredFailure, setRestoredFailure] = useState<AskFailure>();
   const actions = context.kind === "library" ? libraryActions : materialActions;
   const available = status?.available === true;
-  const canSend = available && !running;
+  const canSend = available && !running && !references.missing && !loadingSession;
 
   const loadComposerConfig = useCallback(() => {
     read.getSettings?.()
@@ -150,56 +176,116 @@ export function AgentPanel({ context, subject: rawSubject, sessionId, onSessionC
     return () => window.removeEventListener("keydown", onKey);
   }, [running, stop]);
 
-  const send = useCallback((task: AgentTask, text: string, attachments?: AgentAttachment[]) => {
-    void ask(task, text.trim(), attachments);
+  const send = async (task: AgentTask, text: string, attachments?: AgentAttachment[]) => {
+    const response = ask(task, text.trim(), attachments, references.ids);
+    references.clear();
     setArmedTask("ask");
-  }, [ask]);
-
-  const focusComposer = () => composerRef.current?.querySelector("textarea")?.focus();
-  const quick = (action: QuickAction) => {
-    if (action.prompts) { setArmedTask(action.task); focusComposer(); return; }
-    send(action.task, action.text ?? "");
+    setRestoredFailure(undefined);
+    const failure = await response;
+    // A refused turn never entered history. Keep its files and references editable.
+    if (failure && (references.ids.length || attachments?.length)) {
+      references.ids.forEach(references.add);
+      setArmedTask(task);
+      setRestoredFailure(failure);
+      return false;
+    }
+    return true;
   };
-  const placeholder = !available ? "The agent is not available" : armedTask !== "ask" ? `${taskLabel[armedTask]}…` : context.kind === "library" ? "Ask about your library…" : `Ask about ${context.kind === "selection" ? "this selection" : subject}…`;
-  const emptyHint = context.kind === "library" ? "Ask across everything you kept, or pick an action above." : `Ask about ${context.kind === "selection" ? "the selected passage" : subject}, or pick an action above.`;
-  const iconButton = "shrink-0";
+
+  const focusComposer = () => composerRef.current?.focus();
+  const quick = (action: QuickAction) => {
+    setActionsOpen(false);
+    if (action.prompts) { setArmedTask(action.task); requestAnimationFrame(focusComposer); return; }
+    composerRef.current?.submit(action);
+  };
+  const empty = !loadingSession && !turns.length && !askFailure && !sessionError;
+  const welcome = empty && wide && context.kind === "library";
+  const placeholder = !available ? "The agent is not available" : armedTask !== "ask" ? `${taskLabel[armedTask]}…`
+    : welcome ? "Ask a question, or type @ to reference an article…"
+    : context.kind === "library" ? "Ask your library or type @…" : `Ask about ${context.kind === "selection" ? "this selection" : subject}…`;
+  const ContextIcon = context.kind === "library" ? Library : context.kind === "selection" ? TextQuote : BookOpen;
+  const actionButtons = (menu: boolean) => actions.map((action) => {
+    const Glyph = actionIcon(action.task);
+    return (
+      <Button key={action.label} size="sm" variant="quiet" isDisabled={!canSend} onPress={() => quick(action)}
+        className={menu ? "w-full justify-start rounded-control px-2 text-label" : "h-8 gap-1.5 border border-separator bg-content px-3 text-label-2 shadow-[inset_0_0_0_1px_var(--separator)]"}>
+        <Glyph className="text-label-2" />{references.ids.length && action.label === "Brief recent" ? "Summarise" : action.label}
+      </Button>
+    );
+  });
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <InspectorSection title="Context">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="inline-flex h-[26px] min-w-0 items-center rounded-pill bg-content px-2.5 text-[12.5px] font-medium shadow-[0_0_0_1px_var(--separator)]"><span className="truncate">{contextLabel(context, subject)}</span></span>
-          {context.kind === "selection" && onClearSelection ? <Button variant="quiet" size="sm" aria-label="Drop the selection" className={iconButton} onPress={onClearSelection}><X /></Button> : null}
-          {openMaterialButton && context.kind !== "library" ? <Button variant="quiet" size="sm" className="h-7 gap-1 px-2 text-[12px]" onPress={() => onOpenMaterial(context.materialId)}>Open material<ArrowUpRight /></Button> : null}
-          <span className="ml-auto flex shrink-0 items-center gap-0.5">
-            <Button variant="quiet" size="sm" aria-label="New conversation" className={iconButton} isDisabled={running || turns.length === 0} onPress={newConversation}><Plus /></Button>
-            <SessionsMenu sessions={contextSessions} currentId={agent.sessionId} onOpen={(id) => void loadSession(id)} onDelete={async (id) => { await sessions.remove(id); if (id === agent.sessionId) newConversation(); }} />
-          </span>
+    <div data-agent-panel="" className={`@container/agent flex min-h-0 min-w-0 flex-1 flex-col gap-3 ${welcome ? "list-scroll overflow-y-auto px-1" : ""}`}>
+      {!welcome ? (
+        <div className="flex min-w-0 shrink-0 items-center gap-1.5">
+          <ContextIcon className="size-4 shrink-0 text-label-2" />
+          <span className="min-w-0 truncate text-[13px] font-medium text-label" title={context.kind === "selection" ? context.quote : rawSubject}>{contextLabel(context, subject)}</span>
+          {context.kind === "selection" && onClearSelection ? <Button variant="quiet" size="sm" aria-label="Drop the selection" onPress={onClearSelection}><X /></Button> : null}
+          {openMaterialButton && context.kind !== "library" ? <Button variant="quiet" size="sm" aria-label="Open material" onPress={() => onOpenMaterial(context.materialId)}><ArrowUpRight /></Button> : null}
+          <div className="ml-auto flex shrink-0 items-center gap-0.5">
+            {turns.length ? (
+              <DialogTrigger isOpen={actionsOpen} onOpenChange={setActionsOpen}>
+                <Button variant="quiet" size="sm" aria-label="Quick actions" className="gap-1.5 px-1.5"><ListFilter /><span className="@max-[379px]/agent:hidden">Actions</span></Button>
+                <Popover aria-label="Quick actions" placement="bottom end" className="grid min-w-44 gap-px p-1.5">{actionButtons(true)}</Popover>
+              </DialogTrigger>
+            ) : null}
+            {!wide ? (
+              <>
+                <Button variant="quiet" size="sm" aria-label="New conversation" isDisabled={running || (!turns.length && !askFailure)} onPress={newConversation}><Plus /></Button>
+                <SessionsMenu sessions={contextSessions} currentId={agent.sessionId} onOpen={(id) => void loadSession(id)} onDelete={async (id) => { await sessions.remove(id); if (id === agent.sessionId) newConversation(); }} />
+              </>
+            ) : null}
+          </div>
         </div>
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
-          {actions.map((action) => <Button key={action.label} size="sm" isDisabled={!canSend} onPress={() => quick(action)}>{action.label}</Button>)}
-        </div>
-      </InspectorSection>
-
-      <div ref={transcriptRef} className="list-scroll -mx-1 flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden px-1 pb-1">
-        <div className={`flex flex-col gap-3 ${wide ? "mx-auto w-full max-w-[760px]" : ""}`}>
-          {loadingSession ? <p className="text-[12px] text-label-3">Opening the conversation…</p> : turns.length === 0 ? <p className="text-[13px] text-label-2">{emptyHint}</p> : null}
+      ) : null}
+      <div ref={transcriptRef} className={welcome ? "mx-auto mt-auto w-full max-w-[650px] shrink-0 pt-4" : "list-scroll -mx-1 flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden px-1 pb-1"}>
+        <div className={`flex min-w-0 flex-col gap-5 ${wide ? "mx-auto w-full max-w-[720px]" : ""} ${empty && !welcome ? "my-auto" : ""}`}>
+          {loadingSession ? <p className="text-[12px] text-label-3">Opening the conversation…</p> : null}
+          {empty ? (
+            <div className={`flex flex-col items-center text-center ${welcome ? "mb-3" : "py-4"}`}>
+              <div aria-hidden="true" className="relative mb-4 text-accent-text">
+                <BookOpen className={welcome ? "size-10" : "size-8"} strokeWidth={1.45} />
+                <Sparkles strokeWidth={1.8} className="absolute -right-2 -top-2.5 size-5 bg-content" />
+              </div>
+              <h2 className={`m-0 font-serif font-medium tracking-[-.025em] text-label ${welcome ? "text-[34px] leading-[1.15]" : "text-[23px] leading-7"}`}>
+                {context.kind === "library" ? "Ask your library" : context.kind === "selection" ? "Explore this passage" : "Ask about this article"}
+              </h2>
+              {!welcome ? (
+                <>
+                  <p className="mt-2 max-w-[28ch] text-[13px] leading-5 text-label-2">Type @ to bring other articles into the conversation.</p>
+                  <div className="mt-5 flex flex-wrap justify-center gap-2">{actionButtons(false)}</div>
+                </>
+              ) : null}
+            </div>
+          ) : null}
           {sessions.error ? <p role="alert" className="t-text-in text-[12.5px] text-red-text">{sessions.error}</p> : null}
           {sessionError ? <p role="alert" className="t-text-in text-[12.5px] text-red-text">{sessionError}</p> : null}
           {titlesError ? <p role="alert" className="t-text-in text-[12.5px] text-red-text">{titlesError}</p> : null}
           {turns.map((turn) => <TurnView key={turn.id} turn={turn} titleOf={titleOf} onOpenLink={onOpenLink} onOpenMaterial={openCitation} onRetry={canSend ? () => void retry(turn) : undefined} />)}
           {jumpReport && !jumpReport.found ? <p role="status" className="t-text-in text-[12px] text-label-3">Opened; the quoted passage was not found</p> : null}
-          {askFailure ? <AskFailureLine failure={askFailure} onRetry={canSend ? () => void retry({ task: askFailure.task, prompt: askFailure.text }) : undefined} /> : null}
+          {askFailure ? <AskFailureLine failure={askFailure} onRetry={canSend ? () => {
+            if (askFailure === restoredFailure) composerRef.current?.submit();
+            else void retry({ task: askFailure.task, prompt: askFailure.text, referenceIds: askFailure.referenceIds });
+          } : undefined} /> : null}
           {stopError ? <p role="alert" className="t-text-in text-[12.5px] text-red-text">{stopError}</p> : null}
         </div>
       </div>
 
-      <div className={wide ? "mx-auto w-full max-w-[760px]" : ""}>
-        <AgentComposer status={status} statusError={statusError} authRequired={authRequired} running={running} placeholder={placeholder}
+      <div className={welcome ? "mx-auto mb-auto w-full max-w-[650px] shrink-0 pb-8" : wide ? "mx-auto w-full max-w-[720px]" : "min-w-0"}>
+        <AgentComposer key={composerKey} references={references} spacious={welcome} loadingSession={loadingSession} status={status} statusError={statusError} authRequired={authRequired} running={running} placeholder={placeholder}
           armedTask={armedTask} onArmedTaskChange={setArmedTask} onSend={send} onStop={() => void stop()} onLogin={login} onOpenSettings={onOpenSettings} composerRef={composerRef}
           models={models} model={composerSettings.model} onModelChange={(next) => void updateComposerSetting({ agentModel: next })}
           effort={composerSettings.effort} onEffortChange={(next) => void updateComposerSetting({ agentReasoningEffort: next })}
           sandboxMode={composerSettings.sandboxMode} onSandboxModeChange={(next) => void updateComposerSetting({ agentSandboxMode: next })} />
+        {welcome ? (
+          <>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">{actionButtons(false)}</div>
+            {available ? <RecentReferences references={references} onPick={(id) => {
+              if (references.ids.includes(id)) references.remove(id); else references.add(id);
+              focusComposer();
+            }} /> : null}
+          </>
+        ) : null}
       </div>
     </div>
   );
@@ -219,16 +305,50 @@ function AskFailureLine({ failure, onRetry }: { failure: AskFailure; onRetry: ((
   );
 }
 
+/** Leave live activity and errors visible, tuck successful calls behind a disclosure. */
+function TurnActivity({ turn }: { turn: AgentTurnState }) {
+  if (!turn.tools.length) return null;
+  const rows = <div className="grid gap-1">{turn.tools.map((tool) => <AgentToolLine key={tool.key} name={tool.name} status={tool.status} summary={tool.summary} count={tool.count} />)}</div>;
+  if (turn.status !== "done" || turn.tools.some((tool) => tool.status !== "done")) return rows;
+  const count = turn.tools.reduce((sum, tool) => sum + (tool.count ?? 1), 0);
+  return (
+    <details className="group min-w-0 text-[12px] text-label-2">
+      <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-control outline-none hover:text-label focus-visible:ring-2 focus-visible:ring-accent-ring group-open:mb-2 [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="size-3.5 group-open:rotate-90" />{count} {count === 1 ? "step" : "steps"}
+      </summary>
+      {rows}
+    </details>
+  );
+}
+
 /** One exchange: the user bubble, the tool lines, the answer (streaming or final), and how it ended. */
 function TurnView({ turn, titleOf, onOpenLink, onOpenMaterial, onRetry }: { turn: AgentTurnState; titleOf: (id: string) => string | undefined; onOpenLink: (url: string) => void; onOpenMaterial: (id: string, quote?: string) => void; onRetry: (() => void) | undefined }) {
   const timedOut = turn.status === "failed" && turn.code === "TURN_TIMEOUT";
   return (
-    <div className="grid gap-2">
-      <AgentTurn role="user">{turn.label}</AgentTurn>
-      {turn.tools.length ? <div className="grid gap-1">{turn.tools.map((tool) => <AgentToolLine key={tool.key} name={tool.name} status={tool.status} summary={tool.summary} count={tool.count} />)}</div> : null}
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
+      <div className="grid min-w-0 gap-1.5">
+        {turn.referenceIds?.length ? (
+          <div className="flex min-w-0 flex-wrap justify-end gap-1.5" role="group" aria-label="Referenced articles">
+            {turn.referenceIds.map((id) => {
+              const title = titleOf(id);
+              return (
+                <button key={id} type="button" title={title} disabled={!title} aria-label={title ? `Open reference: ${title}` : "Article unavailable"}
+                  className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-[8px] bg-accent-soft px-2 text-[12px] font-medium text-accent-text outline-none hover:underline focus-visible:ring-2 focus-visible:ring-accent-ring disabled:bg-fill disabled:text-label-3"
+                  onClick={() => onOpenMaterial(id)}>
+                  <BookOpen className="size-3.5 shrink-0" />
+                  <span className="max-w-[30ch] truncate">{title ?? "Article unavailable"}</span>
+                  {title ? <ArrowUpRight className="size-3 shrink-0" /> : null}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+        <AgentTurn role="user" className="[&>p]:min-w-0 [&>p]:rounded-[15px] [&>p]:text-[14px] [&>p]:leading-[21px]">{turn.label}</AgentTurn>
+      </div>
+      <TurnActivity turn={turn} />
       {turn.answer || turn.status === "running" ? (
         <AgentTurn role="agent">
-          {turn.answer ? <AgentMarkdown text={turn.answer} className={turn.status === "running" ? "t-stream" : ""} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} titleOf={titleOf} sources={turn.sources} /> : null}
+          {turn.answer ? <AgentMarkdown text={turn.answer} className={`!text-[14px] !leading-[1.6] @min-[520px]/agent:!text-[15px] ${turn.status === "running" ? "t-stream" : ""}`} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} titleOf={titleOf} sources={turn.sources} /> : null}
           {turn.status === "running" ? (
             // The caret alone while the answer streams; with "Thinking…" while the bridge has not started the turn yet.
             <span role="status" aria-label={turn.pending ? "Thinking" : "Answering"} className="mt-1 inline-flex items-center gap-1.5 align-text-bottom text-[12.5px] text-label-3">

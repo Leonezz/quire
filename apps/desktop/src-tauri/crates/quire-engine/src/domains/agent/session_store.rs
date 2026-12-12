@@ -16,6 +16,7 @@ pub struct TurnInput {
     pub text: String,
     pub task: Option<String>,
     pub tools: Option<Vec<AgentToolRow>>,
+    pub reference_ids: Vec<String>,
     pub sources: Option<Vec<String>>,
     pub status: Option<String>,
 }
@@ -71,6 +72,30 @@ struct TurnRow {
     sources: Option<String>,
     status: Option<String>,
     at: String,
+}
+
+// The same nullable JSON column stores the user's requested IDs or the
+// agent's retrieved sources. Keep these meanings separate on the wire.
+impl From<TurnRow> for AgentTurnRecord {
+    fn from(row: TurnRow) -> Self {
+        let mut sources = row.sources.and_then(|s| serde_json::from_str(&s).ok());
+        let reference_ids = if row.role == "user" {
+            sources.take().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        Self {
+            id: row.id,
+            role: row.role,
+            text: row.text,
+            task: row.task,
+            tools: row.tools.and_then(|s| serde_json::from_str(&s).ok()),
+            reference_ids,
+            sources,
+            status: row.status,
+            at: row.at,
+        }
+    }
 }
 
 #[derive(Insertable)]
@@ -178,19 +203,8 @@ impl SessionStore {
                 .select(TurnRow::as_select())
                 .load(conn)?;
 
-            let turns: Vec<AgentTurnRecord> = turn_rows
-                .into_iter()
-                .map(|t| AgentTurnRecord {
-                    id: t.id,
-                    role: t.role,
-                    text: t.text,
-                    task: t.task,
-                    tools: t.tools.and_then(|s| serde_json::from_str(&s).ok()),
-                    sources: t.sources.and_then(|s| serde_json::from_str(&s).ok()),
-                    status: t.status,
-                    at: t.at,
-                })
-                .collect();
+            let turns: Vec<AgentTurnRecord> =
+                turn_rows.into_iter().map(AgentTurnRecord::from).collect();
 
             let turn_count = turns.len() as u32;
             Ok(Some(AgentSession {
@@ -215,6 +229,7 @@ impl SessionStore {
             text: turn.text,
             task: turn.task,
             tools: turn.tools,
+            reference_ids: turn.reference_ids,
             sources: turn.sources,
             status: turn.status,
             at: at.clone(),
@@ -233,10 +248,12 @@ impl SessionStore {
                 .tools
                 .as_ref()
                 .and_then(|t| serde_json::to_string(t).ok());
-            let sources_json = record
-                .sources
-                .as_ref()
-                .and_then(|s| serde_json::to_string(s).ok());
+            let ids = if record.role == "user" {
+                (!record.reference_ids.is_empty()).then_some(&record.reference_ids)
+            } else {
+                record.sources.as_ref()
+            };
+            let sources_json = ids.map(serde_json::to_string).transpose()?;
             let new_turn = NewTurnRow {
                 id: &record.id,
                 session_id,
@@ -277,5 +294,51 @@ impl SessionStore {
             diesel::delete(agent_sessions::table.find(id)).execute(conn)?;
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_keeps_requested_references_separate_from_retrieved_sources() {
+        let store = SessionStore::new(Arc::new(Db::open_in_memory().unwrap()));
+        let session = store.create(&AgentContext::Library, "Test").unwrap();
+        for (role, reference_ids, sources) in [
+            ("user", vec!["0000000000000001".into()], None),
+            ("agent", vec![], Some(vec!["0000000000000002".into()])),
+            ("user", vec![], None),
+        ] {
+            let turn = store
+                .append_turn(
+                    &session.id,
+                    TurnInput {
+                        role: role.into(),
+                        text: "Only the displayed message".into(),
+                        task: Some("ask".into()),
+                        tools: None,
+                        sources,
+                        reference_ids,
+                        status: None,
+                    },
+                )
+                .unwrap();
+            let reloaded = store
+                .get(&session.id)
+                .unwrap()
+                .unwrap()
+                .turns
+                .into_iter()
+                .find(|record| record.id == turn.id)
+                .unwrap();
+            assert_eq!(turn, reloaded);
+            let wire = serde_json::to_value(&reloaded).unwrap();
+            assert_eq!(
+                wire.get("referenceIds").is_some(),
+                !turn.reference_ids.is_empty()
+            );
+            assert_eq!(wire.get("sources").is_some(), role == "agent");
+        }
     }
 }

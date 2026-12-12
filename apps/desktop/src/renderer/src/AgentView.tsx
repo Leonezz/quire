@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { MessageSquareText, SquarePen, Trash2 } from "lucide-react";
 import { Button, ItemList, ItemRow, Kbd, ShimmerText } from "@read/ui";
 import type { AgentContext, AgentSessionSummary } from "../../shared/contracts";
 import { AgentPanel } from "./AgentPanel";
@@ -86,7 +86,7 @@ export function AgentView({ sessions, requestedSession, onOpenMaterial, onOpenLi
 
   const remove = async (id: string) => {
     await sessions.remove(id);
-    if (shown.sessionId === id) fresh();
+    if (selected === id) fresh();
   };
 
   const footer = current ? (
@@ -95,7 +95,9 @@ export function AgentView({ sessions, requestedSession, onOpenMaterial, onOpenLi
       <Button size="sm" variant="quiet" className="ml-auto shrink-0 whitespace-nowrap text-red-text" onPress={() => setDeleting(current)}><Trash2 />Delete <Kbd className="@max-[299px]/list:hidden">⌫</Kbd></Button>
     </div>
   ) : undefined;
-  const toolbar = <ContentToolbar actions={<Button size="sm" variant={shown.sessionId === undefined ? "plain" : "quiet"} className="gap-1" onPress={fresh}><Plus />New conversation</Button>} trailing={shell.trailing} />;
+  const start = () => { fresh(); if (mode === "compact") showContent(); };
+  const compose = <Button size="sm" variant="plain" className="gap-1.5" onPress={start}><SquarePen />New conversation</Button>;
+  const toolbar = <ContentToolbar actions={compose} trailing={shell.trailing} />;
 
   return (
     <>
@@ -111,7 +113,12 @@ export function AgentView({ sessions, requestedSession, onOpenMaterial, onOpenLi
             )}
           </ItemList>
         ) : sessions.loaded && !sessions.error ? (
-          <EmptySentence>No conversations yet — press ⌘J anywhere to ask the agent; every conversation is kept here.</EmptySentence>
+          <div className="m-auto flex max-w-[254px] flex-col items-center gap-1.5 px-5 text-center">
+            <MessageSquareText className="mb-2 size-7 text-label-3" strokeWidth={1.5} />
+            <h3 className="text-[14px] font-medium text-label">No conversations yet</h3>
+            <p className="text-[13px] leading-5 text-label-2">Press ⌘J while reading to ask about an article or a selected passage.</p>
+            {mode === "compact" ? compose : null}
+          </div>
         ) : null}
       </ListColumn>
       <ContentColumn>
@@ -120,7 +127,7 @@ export function AgentView({ sessions, requestedSession, onOpenMaterial, onOpenLi
             {/* The panel labels stored turns with the material's title, so it mounts once the titles are known. */}
             {titles === undefined ? <EmptySentence>Opening…</EmptySentence> : (
               <ErrorBoundary key={shown.key} label="The agent panel">
-                <AgentPanel key={shown.key} context={shown.context} subject={subject} sessionId={shown.sessionId} onSessionChange={(id) => { if (id) setSelected(id); }} openMaterialButton wide
+                <AgentPanel key={shown.key} context={shown.context} subject={subject} sessionId={shown.sessionId} startFresh={shown.sessionId === undefined} onSessionChange={(id) => { if (id) setSelected(id); }} openMaterialButton wide
                   onOpenMaterial={onOpenMaterial} onOpenLink={onOpenLink} onOpenSettings={onOpenSettings} />
               </ErrorBoundary>
             )}

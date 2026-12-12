@@ -16,7 +16,7 @@ function renderComposer(overrides: Partial<AgentComposerProps> = {}) {
     onSend: vi.fn(),
     onStop: vi.fn(),
     onLogin: vi.fn(async () => undefined),
-    composerRef: createRef<HTMLDivElement>(),
+    composerRef: createRef(),
     models: [
       {
         id: "gpt-6.1-sol",
