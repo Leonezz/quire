@@ -1,11 +1,121 @@
 import { parseHTML } from "linkedom";
 
+import {
+  bakeStylesheetImageWidthCaps,
+  collectRawStyleBlocks,
+} from "../image-geometry";
+import { stripOutlookClassPrefixes } from "../platforms/email/outlook";
 import type {
   CaptureBlockEntry,
   CaptureHeadSummary,
   CaptureInspectionResult,
   CaptureScriptPayloadSummary,
 } from "./types";
+
+const HIDDEN_CAPTURE_STYLE_RE =
+  /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:\s*all|opacity\s*:\s*0(?:\s|;|$|!)|(?:max-)?height\s*:\s*0(?:px)?(?:\s|;|$|!)|(?:font-size|line-height)\s*:\s*0(?:px)?(?:\s|;|$|!))/iu;
+const WEB_VERSION_LINK_LABEL_RE =
+  /^(?:view\s+(?:this\s+(?:email|post)\s+)?(?:it\s+)?(?:in|on)\s+(?:your\s+|a\s+)?(?:web\s+)?browser|read\s+(?:it\s+|this\s+)?on\s+(?:the\s+)?web|view\s+online|read\s+(?:it\s+)?online|view\s+on\s+(?:the\s+)?web|web\s+version|open\s+in\s+browser|在浏览器中?(?:查看|打开|阅读)|网页版|在线阅读)$/iu;
+const TRACKING_IMAGE_SRC_RE =
+  /(?:\/open\/\d+\/|\/track\/open\b|list-manage\.com\/track\/open|sendgrid\.net\/wf\/open|mailchimp\.com\/track|convertkit-mail\d*\.com\/o\/|substack\.com\/open\b|[?&](?:upn|mi_u)=)/iu;
+
+function parseInlinePxDim(
+  attr: string | null,
+  style: string,
+  prop: "width" | "height",
+): number | undefined {
+  if (attr) {
+    const trimmed = attr.trim();
+    if (/^\d+(?:px)?$/iu.test(trimmed)) return Number.parseInt(trimmed, 10);
+  }
+  const match = new RegExp(
+    `(?:^|;)\\s*${prop}\\s*:\\s*(\\d+(?:\\.\\d+)?)px\\b`,
+    "iu",
+  ).exec(style);
+  return match ? Number.parseFloat(match[1]!) : undefined;
+}
+
+export function prepareCapturedHtmlDocument(
+  rawHtml: string,
+  sourceUrl: string,
+): { document: Document; isEmailCapture: boolean } {
+  const uncommented = rawHtml.replace(/<!--[\s\S]*?-->/gu, "");
+  const styleBlocks = collectRawStyleBlocks(uncommented);
+  const isEmailByScheme = sourceUrl.trim().toLowerCase().startsWith("quire-mail://");
+  const hasEmailMarkup =
+    isEmailByScheme ||
+    /\bmso-hide\s*:\s*all\b/iu.test(uncommented) ||
+    /\bclass\s*=\s*["'][^"']*\b(?:x_)?(?:preheader|mcnPreviewText|el-splitbar|el-masthead)\b/iu.test(
+      uncommented,
+    );
+
+  const { document } = parseHTML(rawHtml);
+  const body = document.body ?? document.documentElement;
+  if (!body) {
+    return { document, isEmailCapture: hasEmailMarkup };
+  }
+
+  if (styleBlocks.length > 0) {
+    bakeStylesheetImageWidthCaps(body, styleBlocks);
+  }
+  if (stripOutlookClassPrefixes(body) && styleBlocks.length > 0) {
+    bakeStylesheetImageWidthCaps(body, styleBlocks);
+  }
+
+  for (const el of Array.from(body.querySelectorAll("*"))) {
+    if (!el.parentNode) continue;
+    const id = (el.getAttribute("id") ?? "").toLowerCase().replace(/^x_/u, "");
+    const cls = (el.getAttribute("class") ?? "").toLowerCase();
+    const style = el.getAttribute("style") ?? "";
+    const isHiddenEmailBlock =
+      id === "preview" ||
+      id === "signature" ||
+      id === "appendonsend" ||
+      id === "divrplyfwdmsg" ||
+      /(?:^|\s)(?:x_)?(?:preheader|mcnpreviewtext)\b/u.test(cls);
+    const isHiddenByAttrOrStyle =
+      (el.hasAttribute("hidden") || HIDDEN_CAPTURE_STYLE_RE.test(style)) &&
+      !el.querySelector("pre, code");
+    if (isHiddenEmailBlock || isHiddenByAttrOrStyle) {
+      if (id === "divrplyfwdmsg" && el.previousElementSibling?.tagName === "HR") {
+        el.previousElementSibling.remove();
+      }
+      el.remove();
+    }
+  }
+
+  for (const img of Array.from(body.querySelectorAll("img"))) {
+    const src = (img.getAttribute("src") ?? "").trim();
+    const style = img.getAttribute("style") ?? "";
+    const w = parseInlinePxDim(img.getAttribute("width"), style, "width");
+    const h = parseInlinePxDim(img.getAttribute("height"), style, "height");
+    if (
+      TRACKING_IMAGE_SRC_RE.test(src) ||
+      (w !== undefined && w <= 2 && h !== undefined && h <= 2)
+    ) {
+      img.remove();
+    }
+  }
+
+  if (hasEmailMarkup) {
+    for (const a of Array.from(body.querySelectorAll("a[href]"))) {
+      const label = squeeze(a.textContent);
+      if (WEB_VERSION_LINK_LABEL_RE.test(label)) {
+        const parent = a.parentElement;
+        a.remove();
+        if (
+          parent &&
+          (parent.textContent ?? "").replace(/[\s|·•—–-]+/gu, "") === "" &&
+          !parent.querySelector("img")
+        ) {
+          parent.remove();
+        }
+      }
+    }
+  }
+
+  return { document, isEmailCapture: hasEmailMarkup };
+}
 
 const DROP_FROM_SKELETON = new Set(["script", "style", "noscript", "svg", "template", "head", "meta", "link"]);
 const LEAF_BLOCK_TAGS = new Set([
@@ -384,7 +494,7 @@ export function inspectCapturedHtml(input: {
   url: string;
 }): CaptureInspectionResult {
   const html = decodeCaptureBytesToHtml(input.bytes);
-  const { document } = parseHTML(html);
+  const { document } = prepareCapturedHtmlDocument(html, input.url);
   const head = extractHeadSummary(document);
   const candidateElements = enumerateCandidateBlocks(document);
   const blockMap = new Map<Element, number>();

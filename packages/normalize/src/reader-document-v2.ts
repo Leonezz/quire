@@ -30,6 +30,13 @@ import {
   type ReaderV2TableRow,
   type ReaderV2TableSection,
 } from "./reader-document-v2-contract";
+import {
+  inferImageDprFromUrl,
+  minDefinedCap,
+  parseHtmlPixelAttr,
+  parseStyleMaxPixelWidth,
+  parseUtilityClassMaxPixelWidth,
+} from "./image-geometry";
 import { trackingPixelRule } from "./image-policy";
 import { htmlStructureWithinBudget, utf8ByteLength, Utf8Budget } from "./output-budget";
 
@@ -161,7 +168,15 @@ const sanitizerSchema: SanitizeOptions = {
     blockquote: appendAttributes("blockquote", ["dataCallout"]),
     code: appendAttributes("code", ["className"]),
     div: appendAttributes("div", ["className", "role"]),
-    img: appendAttributes("img", ["alt", "dataMaxDisplayWidth", "height", "src", "title", "width"]),
+    img: appendAttributes("img", [
+      "alt",
+      "dataDpr",
+      "dataMaxDisplayWidth",
+      "height",
+      "src",
+      "title",
+      "width",
+    ]),
     math: ["display", "id", "mathVariant", "title"],
     section: appendAttributes("section", ["className", "role"]),
     span: appendAttributes("span", ["className", "role"]),
@@ -1096,9 +1111,10 @@ function imageFromElement(
     });
     return undefined;
   }
-  const geometry = declaredImageGeometry(element);
+  const geometry = declaredImageGeometry(element, url);
   return {
     alt: bounded(context, propertyString(element, "alt") ?? ""),
+    ...(geometry.dpr !== undefined ? { dpr: geometry.dpr } : {}),
     ...(geometry.intrinsic ? { height: geometry.intrinsic.height } : {}),
     ...(geometry.maxDisplayWidth !== undefined ? { maxDisplayWidth: geometry.maxDisplayWidth } : {}),
     title: boundedNullable(context, propertyString(element, "title")),
@@ -1108,60 +1124,84 @@ function imageFromElement(
   };
 }
 
-function parsePositivePixelAttr(raw: string | undefined): number | undefined {
-  const trimmed = raw?.trim();
-  if (!trimmed || !/^\d+(?:\.\d+)?(?:px)?$/iu.test(trimmed)) return undefined;
-  const value = Math.round(Number.parseFloat(trimmed));
-  return value >= 1 && value <= 20_000 ? value : undefined;
+const HAST_ALWAYS_SIZING_WRAPPER_TAGS = new Set(["figure", "picture", "a", "span"]);
+const HAST_CONDITIONAL_SIZING_CONTAINER_TAGS = new Set([
+  "td",
+  "th",
+  "div",
+  "p",
+  "table",
+  "center",
+]);
+const HAST_PROSE_STRUCTURAL_TAGS = new Set([
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "pre",
+  "blockquote",
+  "ul",
+  "ol",
+]);
+
+function hastTextContentLength(node: Nodes): number {
+  let raw = "";
+  const collect = (n: Nodes) => {
+    if (n.type === "text") {
+      raw += n.value;
+      return;
+    }
+    if ("children" in n && Array.isArray(n.children)) {
+      for (const c of n.children) collect(c);
+    }
+  };
+  collect(node);
+  return raw.replace(/\s+/gu, " ").trim().length;
 }
 
-function parseStyleMaxPixelWidth(style: string | undefined): number | undefined {
-  if (!style) return undefined;
-  let cap: number | undefined;
-  for (const decl of style.split(";")) {
-    const colon = decl.indexOf(":");
-    if (colon <= 0) continue;
-    const prop = decl.slice(0, colon).trim().toLowerCase();
-    if (prop !== "width" && prop !== "max-width") continue;
-    const val = decl
-      .slice(colon + 1)
-      .replace(/!important/giu, "")
-      .trim();
-    const m = /^(\d+(?:\.\d+)?)px$/iu.exec(val);
-    if (!m) continue;
-    const px = Math.round(Number.parseFloat(m[1]!));
-    if (px >= 1 && px <= 20_000) {
-      cap = cap !== undefined ? Math.min(cap, px) : px;
-    }
+function isHastSingleImageSizingContainer(node: Element): boolean {
+  if (HAST_ALWAYS_SIZING_WRAPPER_TAGS.has(node.tagName)) {
+    return descendants(node, (c) => c.tagName === "img").length === 1;
+  }
+  if (!HAST_CONDITIONAL_SIZING_CONTAINER_TAGS.has(node.tagName)) return false;
+  if (descendants(node, (c) => c.tagName === "img").length !== 1) return false;
+  if (descendants(node, (c) => HAST_PROSE_STRUCTURAL_TAGS.has(c.tagName)).length > 0) {
+    return false;
+  }
+  return hastTextContentLength(node) <= 120;
+}
+
+function hastOwnMaxDisplayWidth(node: Element): number | undefined {
+  let cap = parseHtmlPixelAttr(propertyString(node, "dataMaxDisplayWidth"));
+  cap = minDefinedCap(cap, parseStyleMaxPixelWidth(propertyString(node, "style")));
+  cap = minDefinedCap(cap, parseUtilityClassMaxPixelWidth(classNames(node).join(" ")));
+  if (node.tagName === "td" || node.tagName === "th" || node.tagName === "table") {
+    cap = minDefinedCap(cap, parseHtmlPixelAttr(propertyString(node, "width")));
   }
   return cap;
 }
 
 /**
- * Before `rehype-sanitize` strips `style` attributes, extract any explicit pixel `width` / `max-width`
- * declared on `<img>` (or its immediate single-image `<figure>` / `<a>` wrapper) into `data-max-display-width`.
+ * Before `rehype-sanitize` strips `style` attributes and non-whitelisted classes, propagate
+ * any explicit display-width cap declared on `<img>` or its single-image sizing ancestors
+ * (`<figure>`, `<picture>`, `<a>`, `<span>`, `<td>`, `<th>`, `<div>`, `<p>`, `<table>`) into `data-max-display-width`.
  */
 function preserveAuthoredImageDisplayWidths(root: Root) {
   const walk = (node: Nodes, parentCap?: number) => {
     if (!isElement(node)) return;
-    const ownStyleCap = parseStyleMaxPixelWidth(propertyString(node, "style"));
+    const ownCap = hastOwnMaxDisplayWidth(node);
     if (node.tagName === "img") {
-      const effectiveStyleCap =
-        ownStyleCap !== undefined && parentCap !== undefined
-          ? Math.min(ownStyleCap, parentCap)
-          : (ownStyleCap ?? parentCap);
-      if (effectiveStyleCap !== undefined) {
-        node.properties.dataMaxDisplayWidth = String(effectiveStyleCap);
+      const effectiveCap = minDefinedCap(ownCap, parentCap);
+      if (effectiveCap !== undefined) {
+        node.properties.dataMaxDisplayWidth = String(effectiveCap);
       }
       return;
     }
-    const propagateCap =
-      (node.tagName === "figure" || node.tagName === "a" || node.tagName === "span") &&
-      descendants(node, (c) => c.tagName === "img").length === 1
-        ? ownStyleCap !== undefined && parentCap !== undefined
-          ? Math.min(ownStyleCap, parentCap)
-          : (ownStyleCap ?? parentCap)
-        : undefined;
+    const propagateCap = isHastSingleImageSizingContainer(node)
+      ? minDefinedCap(ownCap, parentCap)
+      : undefined;
     for (const child of node.children) {
       walk(child, propagateCap);
     }
@@ -1173,15 +1213,26 @@ function preserveAuthoredImageDisplayWidths(root: Root) {
 
 /**
  * Separates intrinsic aspect-ratio dimensions (`width` + `height` pair) from authored display-width caps
- * (`style="width/max-width: Npx"` or single-sided HTML `width="N"` on Retina icons/logos).
+ * (`style="width/max-width: ..."`, ancestor cell/wrapper caps, utility classes, or single-sided HTML `width="N"`)
+ * and pixel density descriptors (`dpr > 1`).
  */
-function declaredImageGeometry(element: Element): {
+function declaredImageGeometry(
+  element: Element,
+  url: string,
+): {
+  dpr?: number;
   intrinsic?: { width: number; height: number };
   maxDisplayWidth?: number;
 } {
-  const width = parsePositivePixelAttr(propertyString(element, "width"));
-  const height = parsePositivePixelAttr(propertyString(element, "height"));
-  const styleCap = parsePositivePixelAttr(propertyString(element, "dataMaxDisplayWidth"));
+  const width = parseHtmlPixelAttr(propertyString(element, "width"));
+  const height = parseHtmlPixelAttr(propertyString(element, "height"));
+  const styleCap = parseHtmlPixelAttr(propertyString(element, "dataMaxDisplayWidth"));
+  const rawDpr = Number.parseFloat(propertyString(element, "dataDpr") ?? "");
+  const dprCandidate =
+    Number.isFinite(rawDpr) && rawDpr > 1 && rawDpr <= 8
+      ? rawDpr
+      : inferImageDprFromUrl(url);
+
   const intrinsic = width !== undefined && height !== undefined ? { width, height } : undefined;
   let maxDisplayWidth: number | undefined;
   if (styleCap !== undefined) {
@@ -1190,6 +1241,7 @@ function declaredImageGeometry(element: Element): {
     maxDisplayWidth = width;
   }
   return {
+    ...(dprCandidate !== undefined ? { dpr: dprCandidate } : {}),
     ...(intrinsic ? { intrinsic } : {}),
     ...(maxDisplayWidth !== undefined ? { maxDisplayWidth } : {}),
   };

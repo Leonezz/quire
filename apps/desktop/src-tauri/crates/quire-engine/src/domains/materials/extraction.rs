@@ -5,7 +5,7 @@ use super::stored::StoredRecord;
 use crate::error::{EngineError, EngineResult};
 use crate::infra::ids::valid_hex_16;
 use crate::infra::time::now_iso;
-use crate::normalizer::SiblingCaptureInput;
+use crate::normalizer::{NormalizeEmailInput, SiblingCaptureInput};
 use base64::Engine;
 use std::fs;
 use url::Url;
@@ -362,10 +362,132 @@ impl MaterialStore {
         Ok((decorated, saved_rule_scope, report))
     }
 
-    /// Restores a material's pre-agent extraction from `<id>.prev.json`.
-    pub fn revert_material_extraction(&self, id: &str) -> EngineResult<MaterialRecord> {
-        let _ = self.require_stored(id)?;
+    /// Resets a material to the current built-in deterministic extractor by re-normalizing its stored
+    /// raw HTML capture (falling back to `<id>.prev.json` only when no raw capture is stored on disk).
+    pub async fn revert_material_extraction(&self, id: &str) -> EngineResult<MaterialRecord> {
+        let mut stored = self.require_stored(id)?;
         let prev_path = self.prev_snapshot_path(id);
+
+        if let Some(bytes) = self.capture_bytes(id)? {
+            let is_mail = scope_kind_for(&stored) == "email_sender";
+            if is_mail {
+                let clean_title = if is_degraded_title(&stored.title, &stored.final_url) {
+                    stored
+                        .item_meta
+                        .as_ref()
+                        .and_then(|m| m.title.clone())
+                        .filter(|t| !t.trim().is_empty())
+                        .unwrap_or_else(|| stored.title.clone())
+                } else {
+                    stored.title.clone()
+                };
+                if let Ok(normalized) = self
+                    .normalizer
+                    .normalize_email(NormalizeEmailInput {
+                        html: Some(String::from_utf8_lossy(&bytes).into_owned()),
+                        text: None,
+                        title: clean_title.clone(),
+                        base_url: Some(stored.final_url.clone()),
+                        learned_recipes: None,
+                    })
+                    .await
+                {
+                    if normalized.reader.is_some()
+                        || normalized
+                            .markdown
+                            .as_deref()
+                            .is_some_and(|m| !m.trim().is_empty())
+                    {
+                        if normalized
+                            .extraction
+                            .as_ref()
+                            .is_some_and(|e| e.origin == "platform_adapter")
+                        {
+                            if let Some(domain) = normalized_domain_of(&stored.final_url) {
+                                let _ = self.meta.recipes().delete_for_domain(&domain);
+                            }
+                        }
+                        stored.title = clean_title;
+                        if let Some(ref mut ext_meta) = stored.extracted {
+                            ext_meta.title = Some(stored.title.clone());
+                        }
+                        stored.reader = normalized.reader;
+                        stored.markdown = normalized.markdown;
+                        stored.plain = normalized.plain;
+                        stored.reading_minutes = normalized.reading_minutes.max(1);
+                        if let Some(lang) = normalized.lang {
+                            stored.lang = Some(lang);
+                        }
+                        stored.quality = normalized.quality;
+                        stored.problems = normalized.problems;
+                        stored.extraction = normalized.extraction.map(|mut ext| {
+                            ext.has_previous = false;
+                            ext.provisional = false;
+                            ext
+                        });
+                        let saved = self.save_stored(stored)?;
+                        let _ = fs::remove_file(&prev_path);
+                        return self.decorate(&saved);
+                    }
+                }
+            } else {
+                let media_type = stored
+                    .capture
+                    .as_ref()
+                    .map(|c| c.media_type.clone())
+                    .unwrap_or_else(|| "text/html".into());
+                if let Ok(normalized) = self
+                    .normalizer
+                    .normalize_html(
+                        &bytes,
+                        &media_type,
+                        &stored.final_url,
+                        &stored.origin,
+                        &stored.fetched_at,
+                        stored.item_meta.as_ref(),
+                    )
+                    .await
+                {
+                    if normalized
+                        .extraction
+                        .as_ref()
+                        .is_some_and(|e| e.origin == "platform_adapter")
+                    {
+                        if let Some(domain) = normalized_domain_of(&stored.final_url) {
+                            let _ = self.meta.recipes().delete_for_domain(&domain);
+                        }
+                    }
+                    if !normalized.title.trim().is_empty()
+                        && (!is_degraded_title(&normalized.title, &stored.final_url)
+                            || is_degraded_title(&stored.title, &stored.final_url))
+                    {
+                        stored.title = normalized.title;
+                        if let Some(ref mut ext_meta) = stored.extracted {
+                            ext_meta.title = Some(stored.title.clone());
+                        }
+                    }
+                    stored.byline = normalized.byline;
+                    stored.published_at = normalized.published_at;
+                    stored.lang = normalized.lang;
+                    stored.dir = normalized.dir;
+                    stored.reader = normalized.reader;
+                    stored.markdown = normalized.markdown;
+                    stored.plain = normalized.plain;
+                    stored.reading_minutes = normalized.reading_minutes.max(1);
+                    stored.quality = normalized.quality;
+                    stored.problems = normalized.problems;
+                    stored.extraction = normalized.extraction.map(|mut ext| {
+                        ext.has_previous = false;
+                        ext.provisional = false;
+                        ext
+                    });
+                    let saved = self.save_stored(stored)?;
+                    let _ = fs::remove_file(&prev_path);
+                    return self.decorate(&saved);
+                }
+            }
+        }
+
         let Some(bytes) = self.read_optional(&prev_path)? else {
             return Err(EngineError::validation(format!(
                 "Material {id} has no previous extraction snapshot to revert to."

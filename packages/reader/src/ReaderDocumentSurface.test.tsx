@@ -2354,4 +2354,111 @@ describe("ReaderDocumentSurface", () => {
     expect(images[1]?.hasAttribute("width")).toBe(false);
     expect(images[1]?.getAttribute("style")).toContain("max-width:min(100%, 24px)");
   });
+
+  it("bounds unmeasured viewBox-only vector wordmarks/icons without clamping labelled SVG diagrams, and scales Retina DPR images on load", async () => {
+    const wordmarkSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 280"><path d="M0 0h1000v280H0z"/></svg>`;
+    const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>`;
+    const diagramSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 460"><rect width="840" height="460"/><text x="40" y="60">Architecture Flow</text></svg>`;
+    const toDataSvg = (svg: string) =>
+      `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`;
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <ReaderDocumentSurface
+          fallback={{ content: "Fallback", format: "plain" }}
+          hostImageSchemes={HOST_IMAGE_SCHEMES}
+          imageSourceFor={(url) => {
+            if (url.endsWith("svix.svg")) return toDataSvg(wordmarkSvg);
+            if (url.endsWith("icon.svg")) return toDataSvg(iconSvg);
+            if (url.endsWith("diagram.svg")) return toDataSvg(diagramSvg);
+            return `quire-image:${encodeURIComponent(url)}`;
+          }}
+          payload={{
+            type: "root",
+            losses: [],
+            children: [
+              {
+                type: "figure",
+                caption: [],
+                credit: [],
+                media: [
+                  {
+                    type: "image",
+                    url: "https://cdn.example.com/svix.svg",
+                    alt: "SVIX Wordmark",
+                    title: null,
+                  },
+                ],
+              },
+              {
+                type: "paragraph",
+                children: [
+                  {
+                    type: "image",
+                    url: "https://cdn.example.com/icon.svg",
+                    alt: "Small Icon",
+                    title: null,
+                  },
+                ],
+              },
+              {
+                type: "figure",
+                caption: [],
+                credit: [],
+                media: [
+                  {
+                    type: "image",
+                    url: "https://cdn.example.com/diagram.svg",
+                    alt: "Architecture Diagram",
+                    title: null,
+                  },
+                ],
+              },
+              {
+                type: "figure",
+                caption: [],
+                credit: [],
+                media: [
+                  {
+                    type: "image",
+                    url: "https://cdn.example.com/banner@2x.png",
+                    alt: "Retina Banner",
+                    title: null,
+                    dpr: 2,
+                  },
+                ],
+              },
+            ],
+          }}
+          schema="reader.document.v2"
+        />,
+      );
+    });
+
+    const imgs = [...container.querySelectorAll("img[data-reader-image='resolved']")];
+    expect(imgs).toHaveLength(4);
+    // 1000x280 textless wordmark scaled at 64px height => 229px (instead of CSS 2.1's 536x150px!)
+    expect(imgs[0]?.getAttribute("style")).toContain("max-width: min(100%, 229px)");
+    // 24x24 textless icon bounded to 24px
+    expect(imgs[1]?.getAttribute("style")).toContain("max-width: min(100%, 24px)");
+    // 840x460 labelled architecture diagram remains full-width unconstrained
+    expect(imgs[2]?.getAttribute("style")).toBeNull();
+
+    // Simulate naturalWidth=600 load on the 2x Retina image -> capped to 300px
+    const retinaImg = imgs[3] as HTMLImageElement;
+    Object.defineProperty(retinaImg, "naturalWidth", { configurable: true, value: 600 });
+    await act(async () => {
+      retinaImg.dispatchEvent(new Event("load"));
+    });
+    expect(retinaImg.getAttribute("style")).toContain("max-width: min(100%, 300px)");
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
 });

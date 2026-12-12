@@ -33,6 +33,8 @@ export type ReaderV2Link = {
 
 export type ReaderV2Image = {
   alt: string;
+  /** Authored pixel density descriptor (> 1, e.g. 2 or 3 from `srcset="... 2x"` or `@2x` URLs) used to scale natural pixels to 1x logical CSS pixels when no explicit width/maxDisplayWidth was declared. */
+  dpr?: number;
   /** Intrinsic pixel size when the source declared both dimensions; reserves aspect ratio before load. */
   height?: number;
   /** Authored CSS/HTML pixel width cap (`style="width/max-width: Npx"` or single-sided `width="N"`). */
@@ -222,6 +224,7 @@ const readerV2NodeSchema: z.ZodType<unknown> = z.lazy(() =>
     z.object({ type: z.literal("inlineCode"), value: z.string() }).strict(),
     z.object({
       alt: z.string(),
+      dpr: z.number().gt(1).max(8).optional(),
       height: z.number().int().min(1).max(20_000).optional(),
       maxDisplayWidth: z.number().int().min(1).max(20_000).optional(),
       title: titleSchema,

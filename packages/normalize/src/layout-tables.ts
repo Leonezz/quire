@@ -1,3 +1,9 @@
+import {
+  elementOwnMaxDisplayWidth,
+  isSingleImageSizingContainer,
+  mergeMaxDisplayWidthAttr,
+} from "./image-geometry";
+
 export type LayoutTableUnwrapMode = "email" | "web-safe";
 
 const SYNTAX_HIGHLIGHT_TABLE_CLASSES = new Set([
@@ -85,6 +91,16 @@ export function isDataTable(
 
 function replaceWithTag(doc: Document, el: Element, tagName: string): Element {
   const replacement = doc.createElement(tagName);
+  if (isSingleImageSizingContainer(el)) {
+    const cap = elementOwnMaxDisplayWidth(el);
+    if (cap !== undefined) {
+      replacement.setAttribute("data-max-display-width", String(cap));
+      const innerImg = el.querySelector("img");
+      if (innerImg) {
+        mergeMaxDisplayWidthAttr(innerImg, cap);
+      }
+    }
+  }
   while (el.firstChild) replacement.appendChild(el.firstChild);
   el.replaceWith(replacement);
   return replacement;

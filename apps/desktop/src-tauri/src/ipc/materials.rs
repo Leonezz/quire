@@ -333,14 +333,14 @@ pub fn material_set_primary_view(
 }
 
 #[tauri::command]
-pub fn material_revert_extraction(
+pub async fn material_revert_extraction(
     state: State<'_, AppState>,
     id: String,
 ) -> EngineResult<MaterialRecord> {
     if !valid_hex_16(&id) {
         return Err(EngineError::code("IPC_INVALID_ID"));
     }
-    let updated = state.store.revert_material_extraction(&id)?;
+    let updated = state.store.revert_material_extraction(&id).await?;
     state.publisher.library_changed();
     Ok(updated)
 }

@@ -427,8 +427,58 @@ function HostLink({
   );
 }
 
+function inferUnmeasuredDataSvgMaxWidth(
+  resolvedSource: string | undefined,
+): number | undefined {
+  if (
+    !resolvedSource ||
+    !resolvedSource.toLowerCase().startsWith("data:image/svg+xml;base64,")
+  ) {
+    return undefined;
+  }
+  const comma = resolvedSource.indexOf(",");
+  if (comma < 0) return undefined;
+  let svgText: string;
+  try {
+    const cleanB64 = resolvedSource.slice(comma + 1).replace(/\s+/gu, "");
+    if (cleanB64.length > 256 * 1024) return undefined;
+    svgText = atob(cleanB64);
+  } catch {
+    return undefined;
+  }
+  const openTagMatch = /<svg\b([^>]*)>/iu.exec(svgText);
+  if (!openTagMatch) return undefined;
+  const attrs = openTagMatch[1] ?? "";
+  // If <svg> itself declares a fixed non-percentage width, the browser already has an intrinsic width.
+  if (
+    /\bwidth\s*=\s*["']\s*\d+(?:\.\d+)?(?:px|pt|rem|em|ex|ch)?\s*["']/iu.test(
+      attrs,
+    )
+  ) {
+    return undefined;
+  }
+  const vbMatch =
+    /\bviewBox\s*=\s*["']\s*-?\d+(?:\.\d+)?(?:[\s,]+)-?\d+(?:\.\d+)?(?:[\s,]+)(\d+(?:\.\d+)?)(?:[\s,]+)(\d+(?:\.\d+)?)\s*["']/iu.exec(
+      attrs,
+    );
+  if (!vbMatch) return undefined;
+  const vbW = Number.parseFloat(vbMatch[1]!);
+  const vbH = Number.parseFloat(vbMatch[2]!);
+  if (!(vbW > 0 && vbH > 0)) return undefined;
+
+  const hasDiagramText = /<(?:text|foreignObject)\b/iu.test(svgText);
+  if (hasDiagramText) {
+    // Labelled diagrams keep full column width unless their own viewBox is already small (<= 320px).
+    return vbW <= 320 ? Math.max(1, Math.round(vbW)) : undefined;
+  }
+  // Unmeasured, textless `viewBox`-only vector glyphs/logos otherwise hit CSS 2.1's 150px fallback height.
+  const scaledAt64Height = Math.round(64 * (vbW / vbH));
+  return Math.max(1, Math.min(Math.round(vbW), 240, scaledAt64Height));
+}
+
 function HostImage({
   alt,
+  dpr,
   sourceUrl,
   title,
   width,
@@ -436,6 +486,7 @@ function HostImage({
   maxDisplayWidth,
 }: {
   alt: string;
+  dpr?: number;
   sourceUrl: string;
   title?: string;
   width?: number;
@@ -497,6 +548,10 @@ function HostImage({
     sourceUrl,
     status: activeResolver ? "loading" : "unresolved",
   }));
+  const [naturalDprCap, setNaturalDprCap] = useState<{
+    cap: number;
+    src: string;
+  } | null>(null);
   const asynchronousSource =
     resolution.resolver === activeResolver && resolution.sourceUrl === sourceUrl
       ? resolution.source
@@ -609,7 +664,20 @@ function HostImage({
     );
   }
 
-  const effectiveMaxWidth = maxDisplayWidth ?? width;
+  const activeDpr =
+    dpr !== undefined && Number.isFinite(dpr) && dpr > 1 && dpr <= 8
+      ? dpr
+      : undefined;
+  const resolvedDprCap =
+    resolvedSource && naturalDprCap?.src === resolvedSource
+      ? naturalDprCap.cap
+      : undefined;
+  const svgFallbackCap =
+    maxDisplayWidth === undefined && width === undefined
+      ? inferUnmeasuredDataSvgMaxWidth(resolvedSource)
+      : undefined;
+  const effectiveMaxWidth =
+    maxDisplayWidth ?? width ?? svgFallbackCap ?? resolvedDprCap;
 
   return (
     <img
@@ -618,6 +686,21 @@ function HostImage({
       decoding="async"
       {...(width !== undefined && height !== undefined ? { width, height } : {})}
       loading="lazy"
+      onLoad={
+        maxDisplayWidth === undefined &&
+        width === undefined &&
+        activeDpr !== undefined
+          ? (event) => {
+              const nw = event.currentTarget.naturalWidth;
+              if (nw > 0 && resolvedSource) {
+                setNaturalDprCap({
+                  cap: Math.max(1, Math.round(nw / activeDpr)),
+                  src: resolvedSource,
+                });
+              }
+            }
+          : undefined
+      }
       referrerPolicy="no-referrer"
       src={resolvedSource}
       style={
@@ -1129,6 +1212,7 @@ function ReaderV2NodeView({
       return (
         <HostImage
           alt={node.alt}
+          dpr={node.dpr}
           height={node.height}
           maxDisplayWidth={node.maxDisplayWidth}
           sourceUrl={node.url}
@@ -1194,6 +1278,7 @@ function ReaderV2NodeView({
             {node.media.map((image, index) => (
               <HostImage
                 alt={image.alt}
+                dpr={image.dpr}
                 height={image.height}
                 key={index}
                 maxDisplayWidth={image.maxDisplayWidth}

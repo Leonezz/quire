@@ -2,6 +2,10 @@ import { parseHTML } from "linkedom";
 
 import { compileSerializableRecipe } from "./agent-extract/recipe";
 import type { SerializableExtractionRecipe } from "./agent-extract/types";
+import {
+  bakeStylesheetImageWidthCaps,
+  collectRawStyleBlocks,
+} from "./image-geometry";
 import { unwrapLayoutTables } from "./layout-tables";
 import type { ContentMaterialization, ContentRepresentation, NormalizationProblem } from "./model";
 import { applyEmailPlatformAdapter } from "./platforms/registry";
@@ -99,8 +103,9 @@ export function preprocessEmailHtml(
   const rawLang = (langMatch?.[1] ?? langMatch?.[2] ?? langMatch?.[3] ?? "").trim();
   const lang = rawLang ? rawLang.slice(0, 32) : undefined;
 
-  // Strip comments, <head>, <style>, <script>, and MSO <xml> blocks before linkedom
-  // parses the markup (linkedom@0.18 mishandles empty <style></style> and XHTML/VML heads).
+  // Capture `<style>` blocks before stripping `<head>` / `<style>` (linkedom@0.18 mishandles
+  // empty `<style></style>` and XHTML/VML heads, so we bake image width caps onto the parsed DOM).
+  const styleBlocks = collectRawStyleBlocks(rawHtml.replace(HTML_COMMENTS_RE, ""));
   const stripped = rawHtml
     .replace(HTML_COMMENTS_RE, "")
     .replace(/<head\b[^>]*>[\s\S]*?<\/head>/giu, "")
@@ -120,6 +125,9 @@ export function preprocessEmailHtml(
 
   for (const el of [...body.querySelectorAll("script, style, head, meta, link, title, noscript, svg, form, input, button")]) {
     el.remove();
+  }
+  if (styleBlocks.length > 0) {
+    bakeStylesheetImageWidthCaps(body, styleBlocks);
   }
 
   // Hidden preheaders, email client signatures / forward headers (Outlook #Signature / #divRplyFwdMsg), and invisible blocks.
@@ -188,6 +196,10 @@ export function preprocessEmailHtml(
     rawHtml,
     ...(baseUrl ? { baseUrl } : {}),
   });
+  if (styleBlocks.length > 0) {
+    // Re-apply after `stripOutlookClassPrefixes` so unprefixed `.logo` selectors also resolve on forwarded mail.
+    bakeStylesheetImageWidthCaps(body, styleBlocks);
+  }
   if (platformResult) {
     rulesApplied.push(...platformResult.rulesApplied);
     if (!webUrl && platformResult.webUrl) {

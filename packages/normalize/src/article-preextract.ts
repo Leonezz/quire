@@ -1,4 +1,9 @@
 import { placeInteractivePlaceholders, replaceImageObjects } from "./embedded-media";
+import {
+  bakeStylesheetImageWidthCaps,
+  mergeMaxDisplayWidthAttr,
+  parseCssPixelLength,
+} from "./image-geometry";
 import type { ReaderV2CalloutKind } from "./reader-document-v2-contract";
 
 /**
@@ -281,7 +286,52 @@ function footnoteReferences(document: Document) {
   return changed;
 }
 
+const NON_PX_LENGTH_RE = /^(\d+(?:\.\d+)?)(rem|em|pt|ex|ch)(\s*!important)?$/iu;
+
+function normalizeNonPxImageInlineStyles(root: ParentNode): boolean {
+  let changed = false;
+  for (const el of Array.from(root.querySelectorAll("img[style], figure[style], div[style], td[style]"))) {
+    const style = el.getAttribute("style");
+    if (!style) continue;
+    let rewritten = false;
+    const parts = style.split(";").map((decl) => {
+      const colon = decl.indexOf(":");
+      if (colon <= 0) return decl;
+      const prop = decl.slice(0, colon).trim().toLowerCase();
+      if (prop !== "width" && prop !== "max-width" && prop !== "height" && prop !== "max-height") {
+        return decl;
+      }
+      const rawVal = decl.slice(colon + 1).trim();
+      if (!NON_PX_LENGTH_RE.test(rawVal)) return decl;
+      const px = parseCssPixelLength(rawVal);
+      if (px === undefined) return decl;
+      if ((prop === "width" || prop === "max-width") && el.tagName.toLowerCase() === "img") {
+        mergeMaxDisplayWidthAttr(el, px);
+      }
+      rewritten = true;
+      return `${decl.slice(0, colon)}: ${px}px`;
+    });
+    if (rewritten) {
+      el.setAttribute("style", parts.join(";"));
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function stylesheetImageWidths(document: Document) {
+  const root = document.body ?? document.documentElement;
+  if (!root) return false;
+  const normalizedUnits = normalizeNonPxImageInlineStyles(root);
+  const styles = Array.from(document.querySelectorAll("style"))
+    .map((el) => el.textContent ?? "")
+    .filter((css) => css.trim().length > 0);
+  const bakedStyles = styles.length > 0 && bakeStylesheetImageWidthCaps(root, styles) > 0;
+  return normalizedUnits || bakedStyles;
+}
+
 const PREEXTRACTION_PASSES: readonly PreextractionPass[] = [
+  { rule: "article.preextract.stylesheet-image-widths@1", apply: stylesheetImageWidths },
   { rule: "article.preextract.icon-cells@1", apply: iconLigatureCells },
   { rule: "article.preextract.pseudo-element-classes@1", apply: pseudoElementHiddenClasses },
   { rule: "article.preextract.interactive-placeholders@1", apply: interactivePlaceholders },

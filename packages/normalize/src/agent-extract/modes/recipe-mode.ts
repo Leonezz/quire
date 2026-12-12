@@ -1,5 +1,8 @@
+import { parseHTML } from "linkedom";
+
 import { withArticleHead } from "../../article-head";
 import { pruneArticleChrome } from "../../article-prune";
+import { unwrapLayoutTables } from "../../layout-tables";
 import { createRepresentations } from "../../representations";
 import {
   compileSerializableRecipe,
@@ -41,7 +44,16 @@ export function executeRecipeMode(
     });
   const byline = applied.byline ?? fallbackBylineOf(ctx.document);
   const publishedAt = normalizedIsoDate(applied.publishedAt) ?? fallbackPublishedOf(ctx.document);
-  const pruned = pruneArticleChrome(applied.content, {
+  let extractedContent = applied.content;
+  const extraRules: string[] = [];
+  if (ctx.isEmailCapture && /<table\b/iu.test(extractedContent)) {
+    const emailSandbox = parseHTML(`<!doctype html><html><body>${extractedContent}</body></html>`).document;
+    if (unwrapLayoutTables(emailSandbox, emailSandbox.body, "email") > 0) {
+      extractedContent = emailSandbox.body.innerHTML;
+      extraRules.push("email.unwrap-layout-tables@1");
+    }
+  }
+  const pruned = pruneArticleChrome(extractedContent, {
     title,
     siteNames: new Set(),
     ...(byline ? { byline } : {}),
@@ -87,6 +99,7 @@ export function executeRecipeMode(
   const rules = [
     "article.agent.recipe@1",
     ...(applied.preextractionRules ?? []),
+    ...extraRules,
     ...pruned.rulesApplied,
     ...head.rulesApplied,
     ...repResult.rulesApplied,

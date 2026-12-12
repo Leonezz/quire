@@ -290,6 +290,22 @@ impl RecipeStore {
             Ok(())
         })
     }
+
+    /// Removes learned recipes for `raw_scope_key` across channels when superseded by a built-in Tier-1 adapter.
+    pub fn delete_for_domain(&self, raw_scope_key: &str) -> EngineResult<()> {
+        let scope_key = Self::normalize_scope_key(raw_scope_key);
+        if scope_key.is_empty() {
+            return Ok(());
+        }
+        self.db.with_conn(|conn| {
+            diesel::delete(
+                learned_extraction_recipes::table
+                    .filter(learned_extraction_recipes::scope_key.eq(&scope_key)),
+            )
+            .execute(conn)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]
