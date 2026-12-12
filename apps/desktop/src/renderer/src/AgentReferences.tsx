@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { AtSign, BookOpen, Check, CornerDownLeft, FileText, Globe, Plus, X } from "lucide-react";
+import { Icon } from "@read/ui";
 import type { MaterialSummary } from "../../shared/contracts";
 import { hostLabel } from "./ArtifactLineage";
 import { KIND_LABELS } from "./materialMeta";
@@ -50,8 +51,7 @@ export function useArticleReferences(library: ReadonlyMap<string, MaterialSummar
 export type ArticleReferences = ReturnType<typeof useArticleReferences>;
 
 function ArticleIcon({ kind }: { kind: string }) {
-  const Icon = kind === "PDF" ? FileText : kind === "Web page" ? Globe : BookOpen;
-  return <Icon aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.6} />;
+  return <Icon of={kind === "PDF" ? FileText : kind === "Web page" ? Globe : BookOpen} />;
 }
 
 export function RecentReferences({ references, onPick }: { references: ArticleReferences; onPick: (id: string) => void }) {
@@ -70,7 +70,7 @@ export function RecentReferences({ references, onPick }: { references: ArticleRe
             <ArticleIcon kind={article.kind} />
             <span className="min-w-0 flex-1 truncate text-[13px] text-label">{article.title}</span>
             <span className="max-w-[28%] truncate text-[12px] text-label-3 @max-[449px]/agent:hidden">{article.source || article.kind}</span>
-            {selected ? <Check className="size-4 shrink-0 text-accent-text" /> : <Plus className="size-4 shrink-0 text-label-3 group-hover:text-accent-text" />}
+            <Icon of={selected ? Check : Plus} className={selected ? "text-accent-text" : "text-label-3 group-hover:text-accent-text"} />
           </button>
         );
       })}
@@ -94,11 +94,11 @@ export function ReferenceChips({ references, onRemove }: { references: ArticleRe
           const title = references.library?.get(id)?.title;
           return (
             <span key={id} title={title} className={`inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-[8px] pl-2 text-[12px] font-medium ${title ? "bg-accent-soft text-accent-text" : "bg-orange-soft text-orange-text"}`}>
-              <BookOpen className="size-3.5 shrink-0" />
+              <Icon of={BookOpen} size="sm" />
               <span className="max-w-[25ch] truncate">{title ?? "Article unavailable"}</span>
               <button type="button" onClick={() => onRemove(id)} aria-label={`Remove reference: ${title ?? id}`}
                 className="grid size-6 shrink-0 place-items-center rounded-control outline-none hover:bg-fill focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ring">
-                <X className="size-3.5" />
+                <Icon of={X} size="sm" />
               </button>
             </span>
           );
@@ -240,7 +240,7 @@ function ReferenceMenu({ listId, articles, active, onActive, onPick, query, load
     <div ref={menu} className="absolute left-0 z-30 flex w-full flex-col overflow-hidden rounded-[14px] border border-separator bg-content p-1.5 shadow-[0_6px_32px_rgba(15,22,44,.14)]"
       onMouseDown={(event) => event.preventDefault()}>
       <div className="flex shrink-0 items-center gap-1.5 px-2 py-1.5 text-[12px] font-medium text-label-2">
-        <AtSign className="size-3.5 text-accent-text" />
+        <Icon of={AtSign} size="sm" className="text-accent-text" />
         {query ? "Library matches" : "Recently added"}
         <span className="ml-auto text-[11px] font-normal text-label-3">↑ ↓ &nbsp; ↵ &nbsp; Esc</span>
       </div>
@@ -254,7 +254,7 @@ function ReferenceMenu({ listId, articles, active, onActive, onPick, query, load
               <div className="truncate text-[13px] font-medium leading-[18px] text-label">{item.title}</div>
               <div className="truncate text-[11.5px] leading-[16px] text-label-2">{[item.kind, item.detail].filter(Boolean).join(" · ")}</div>
             </div>
-            {index === active ? <CornerDownLeft className="size-3.5 shrink-0" /> : null}
+            {index === active ? <Icon of={CornerDownLeft} size="sm" /> : null}
           </div>
         ))}
       </div>

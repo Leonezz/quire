@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, BookOpen, BookOpenText, ChevronRight, Files, Highlighter, Library, ListFilter, MessageCircleQuestion, Plus, Search, ShieldCheck, Sparkles, TextQuote, X } from "lucide-react";
-import { AgentToolLine, AgentTurn, Button, DialogTrigger, Popover, ShimmerText } from "@read/ui";
+import { AgentToolLine, AgentTurn, Button, DialogTrigger, Icon, Popover, ShimmerText } from "@read/ui";
 import type { AgentAttachment, AgentContext, AgentModelInfo, AgentSandboxMode, AgentTask, Settings } from "../../shared/contracts";
 import { read } from "./api";
 import { AgentComposer, taskLabel, type AgentComposerHandle } from "./AgentComposer";
@@ -218,7 +218,7 @@ export function AgentPanel({ context, subject: rawSubject, sessionId, startFresh
     <div data-agent-panel="" className={`@container/agent flex min-h-0 min-w-0 flex-1 flex-col gap-3 ${welcome ? "list-scroll overflow-y-auto px-1" : ""}`}>
       {!welcome ? (
         <div className="flex min-w-0 shrink-0 items-center gap-1.5">
-          <ContextIcon className="size-4 shrink-0 text-label-2" />
+          <Icon of={ContextIcon} className="text-label-2" />
           <span className="min-w-0 truncate text-[13px] font-medium text-label" title={context.kind === "selection" ? context.quote : rawSubject}>{contextLabel(context, subject)}</span>
           {context.kind === "selection" && onClearSelection ? <Button variant="quiet" size="sm" aria-label="Drop the selection" onPress={onClearSelection}><X /></Button> : null}
           {openMaterialButton && context.kind !== "library" ? <Button variant="quiet" size="sm" aria-label="Open material" onPress={() => onOpenMaterial(context.materialId)}><ArrowUpRight /></Button> : null}
@@ -243,9 +243,9 @@ export function AgentPanel({ context, subject: rawSubject, sessionId, startFresh
           {loadingSession ? <p className="text-[12px] text-label-3">Opening the conversation…</p> : null}
           {empty ? (
             <div className={`flex flex-col items-center text-center ${welcome ? "mb-3" : "py-4"}`}>
-              <div aria-hidden="true" className="relative mb-4 text-accent-text">
-                <BookOpen className={welcome ? "size-10" : "size-8"} strokeWidth={1.45} />
-                <Sparkles strokeWidth={1.8} className="absolute -right-2 -top-2.5 size-5 bg-content" />
+              <div aria-hidden="true" className="relative mb-4 grid size-11 place-items-center rounded-[14px] bg-accent-soft text-accent-text">
+                <Icon of={BookOpen} size="lg" />
+                <Icon of={Sparkles} size="sm" className="absolute right-1 top-1 bg-accent-soft" />
               </div>
               <h2 className={`m-0 font-serif font-medium tracking-[-.025em] text-label ${welcome ? "text-[34px] leading-[1.15]" : "text-[23px] leading-7"}`}>
                 {context.kind === "library" ? "Ask your library" : context.kind === "selection" ? "Explore this passage" : "Ask about this article"}
@@ -314,7 +314,7 @@ function TurnActivity({ turn }: { turn: AgentTurnState }) {
   return (
     <details className="group min-w-0 text-[12px] text-label-2">
       <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-control outline-none hover:text-label focus-visible:ring-2 focus-visible:ring-accent-ring group-open:mb-2 [&::-webkit-details-marker]:hidden">
-        <ChevronRight className="size-3.5 group-open:rotate-90" />{count} {count === 1 ? "step" : "steps"}
+        <Icon of={ChevronRight} size="sm" className="group-open:rotate-90" />{count} {count === 1 ? "step" : "steps"}
       </summary>
       {rows}
     </details>
@@ -335,9 +335,9 @@ function TurnView({ turn, titleOf, onOpenLink, onOpenMaterial, onRetry }: { turn
                 <button key={id} type="button" title={title} disabled={!title} aria-label={title ? `Open reference: ${title}` : "Article unavailable"}
                   className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-[8px] bg-accent-soft px-2 text-[12px] font-medium text-accent-text outline-none hover:underline focus-visible:ring-2 focus-visible:ring-accent-ring disabled:bg-fill disabled:text-label-3"
                   onClick={() => onOpenMaterial(id)}>
-                  <BookOpen className="size-3.5 shrink-0" />
+                  <Icon of={BookOpen} size="sm" />
                   <span className="max-w-[30ch] truncate">{title ?? "Article unavailable"}</span>
-                  {title ? <ArrowUpRight className="size-3 shrink-0" /> : null}
+                  {title ? <Icon of={ArrowUpRight} size="sm" /> : null}
                 </button>
               );
             })}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { MessageSquareText, SquarePen, Trash2 } from "lucide-react";
-import { Button, ItemList, ItemRow, Kbd, ShimmerText } from "@read/ui";
+import { Button, Icon, ItemList, ItemRow, Kbd, ShimmerText } from "@read/ui";
 import type { AgentContext, AgentSessionSummary } from "../../shared/contracts";
 import { AgentPanel } from "./AgentPanel";
 import { DeleteSessionSheet, sessionMeta } from "./AgentSessions";
@@ -114,7 +114,7 @@ export function AgentView({ sessions, requestedSession, onOpenMaterial, onOpenLi
           </ItemList>
         ) : sessions.loaded && !sessions.error ? (
           <div className="m-auto flex max-w-[254px] flex-col items-center gap-1.5 px-5 text-center">
-            <MessageSquareText className="mb-2 size-7 text-label-3" strokeWidth={1.5} />
+            <Icon of={MessageSquareText} size="lg" className="mb-2 text-label-3" />
             <h3 className="text-[14px] font-medium text-label">No conversations yet</h3>
             <p className="text-[13px] leading-5 text-label-2">Press ⌘J while reading to ask about an article or a selected passage.</p>
             {mode === "compact" ? compose : null}
