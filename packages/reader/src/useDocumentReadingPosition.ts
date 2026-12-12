@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   type RefObject,
 } from "react";
@@ -101,14 +102,25 @@ function restoredTop(
 export function useDocumentReadingPosition(
   viewportRef: RefObject<HTMLDivElement | null>,
   identity: string | undefined,
-  resourceRevisionId?: string,
-  representationIdentity?: string,
-): void {
+  options: {
+    resourceRevisionId?: string | undefined;
+    representationIdentity?: string | undefined;
+    /** Earlier readers could replace the saved location with the top of a quoted passage. */
+    resumeProgress?: number | undefined;
+  } = {},
+): DocumentReadingReturn & { readingIntent: RefObject<boolean> } {
+  const { resourceRevisionId, representationIdentity, resumeProgress } = options;
+  const readingReturn = useDocumentReadingReturn(viewportRef, identity);
+  const { previewing, clear } = readingReturn;
+  const readingIntent = useRef(false);
   useEffect(() => {
+    readingIntent.current = false;
     const viewport = viewportRef.current;
     if (!viewport || !identity) return;
 
     const stored = readDocumentReadingPosition(identity);
+    const recover = stored?.top === 0 && stored.progress === 0 &&
+      resumeProgress !== undefined && resumeProgress > 0 && resumeProgress < 1;
     let initialized = false;
     let userMoved = false;
     let restoring = false;
@@ -118,16 +130,18 @@ export function useDocumentReadingPosition(
     let secondRestoreFrame: number | undefined;
 
     const restore = () => {
-      if (userMoved) return;
+      if (userMoved || previewing.current) return;
       restoring = true;
-      viewport.scrollTop = stored ? restoredTop(stored, viewport) : 0;
+      viewport.scrollTop = recover
+        ? Math.max(0, viewport.scrollHeight - viewport.clientHeight) * resumeProgress
+        : stored ? restoredTop(stored, viewport) : 0;
       latestPosition = positionFor(viewport);
       initialized = true;
       if (stored && resourceRevisionId && representationIdentity)
         rememberRevisionReadingProgress(
           resourceRevisionId,
           representationIdentity,
-          stored.progress,
+          recover ? resumeProgress : stored.progress,
         );
       if (restoreGuardFrame !== undefined)
         window.cancelAnimationFrame(restoreGuardFrame);
@@ -150,12 +164,19 @@ export function useDocumentReadingPosition(
           );
       }
     };
-    const markUserIntent = () => {
+    const markUserIntent = (event: Event) => {
+      // Text selection, copying and pinch zoom don't mean the reader moved on.
+      if (event.type === "pointerdown" && (event.target !== viewport || (event as PointerEvent).pointerType === "touch")) return;
+      if (event instanceof KeyboardEvent && !["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) return;
+      if (event instanceof WheelEvent && (event.ctrlKey || event.metaKey)) return;
+      if (event.type === "touchmove" && (event as TouchEvent).touches?.length > 1) return;
+      if (previewing.current) clear();
+      readingIntent.current = true;
       userMoved = true;
       restoring = false;
     };
     const handleScroll = () => {
-      if (!initialized || restoring) return;
+      if (!initialized || restoring || previewing.current) return;
       userMoved = true;
       latestPosition = positionFor(viewport);
       if (saveTimer !== undefined) window.clearTimeout(saveTimer);
@@ -166,6 +187,7 @@ export function useDocumentReadingPosition(
     viewport.addEventListener("keydown", markUserIntent);
     viewport.addEventListener("pointerdown", markUserIntent, { passive: true });
     viewport.addEventListener("wheel", markUserIntent, { passive: true });
+    viewport.addEventListener("touchmove", markUserIntent, { passive: true });
 
     return () => {
       viewport.removeEventListener("scroll", handleScroll);
@@ -173,6 +195,7 @@ export function useDocumentReadingPosition(
       viewport.removeEventListener("keydown", markUserIntent);
       viewport.removeEventListener("pointerdown", markUserIntent);
       viewport.removeEventListener("wheel", markUserIntent);
+      viewport.removeEventListener("touchmove", markUserIntent);
       if (restoreGuardFrame !== undefined)
         window.cancelAnimationFrame(restoreGuardFrame);
       if (secondRestoreFrame !== undefined)
@@ -180,11 +203,14 @@ export function useDocumentReadingPosition(
       if (saveTimer !== undefined) window.clearTimeout(saveTimer);
       if (userMoved) save();
     };
-  }, [identity, representationIdentity, resourceRevisionId, viewportRef]);
+  }, [identity, representationIdentity, resourceRevisionId, viewportRef, resumeProgress, previewing, clear]);
+  return { ...readingReturn, readingIntent };
 }
 
 export type DocumentReadingReturn = Readonly<{
   canReturn: boolean;
+  previewing: RefObject<boolean>;
+  previousProgress: number | undefined;
   clear: () => void;
   rememberCurrent: (horizontalPositions?: readonly HorizontalReadingPosition[]) => void;
   returnToPrevious: () => boolean;
@@ -202,39 +228,44 @@ export function useDocumentReadingReturn(
   const [previousPosition, setPreviousPosition] = useState<{
     identity: string;
     viewport: HTMLDivElement;
-    top: number;
+    position: StoredDocumentReadingPosition;
     horizontal: readonly HorizontalReadingPosition[];
   }>();
 
-  useEffect(() => {
+  // Scroll events can fire before React commits the new state, including during smooth jumps.
+  const previewing = useRef(false);
+  const clear = useCallback(() => {
+    previewing.current = false;
     setPreviousPosition(undefined);
-  }, [identity]);
-
-  const clear = useCallback(() => setPreviousPosition(undefined), []);
+  }, []);
+  useEffect(clear, [identity, clear]);
 
   const rememberCurrent = useCallback((horizontal: readonly HorizontalReadingPosition[] = []) => {
     const viewport = viewportRef.current;
-    if (!identity || !viewport) return;
-    setPreviousPosition({ identity, viewport, top: Math.max(0, viewport.scrollTop), horizontal });
+    if (!identity || !viewport || previewing.current) return;
+    previewing.current = true;
+    setPreviousPosition({ identity, viewport, position: positionFor(viewport), horizontal });
   }, [identity, viewportRef]);
 
   const returnToPrevious = useCallback(() => {
     const viewport = viewportRef.current;
     if (!viewport || previousPosition?.identity !== identity || previousPosition?.viewport !== viewport) {
-      setPreviousPosition(undefined);
+      clear();
       return false;
     }
     for (const { element, left } of previousPosition.horizontal) {
       if (element.isConnected && viewport.contains(element))
         element.scrollTo({ left, behavior: "instant" });
     }
-    viewport.scrollTop = previousPosition.top;
-    setPreviousPosition(undefined);
+    viewport.scrollTop = restoredTop(previousPosition.position, viewport);
+    clear();
     return true;
-  }, [identity, previousPosition, viewportRef]);
+  }, [identity, previousPosition, viewportRef, clear]);
 
   return {
     canReturn: previousPosition !== undefined && previousPosition.identity === identity,
+    previousProgress: previousPosition?.identity === identity ? previousPosition?.position.progress : undefined,
+    previewing,
     clear,
     rememberCurrent,
     returnToPrevious,

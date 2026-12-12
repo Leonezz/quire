@@ -19,8 +19,9 @@ function newId() {
 
 // A reader may go away while its last edit is being saved. Keep just in-flight edits and failed
 // drafts in memory so switching views can neither overwrite a newer edit nor lose a failed one.
-interface NoteEdit { annotation: Annotation; saving?: Promise<void> }
+interface NoteEdit { annotation: Annotation; saving?: Promise<boolean> }
 let edits = new Map<string, NoteEdit>();
+const pendingDeletes = new Set<string>();
 const listeners = new Set<() => void>();
 export const annotationKey = (a: Annotation) => `${a.materialId}/${a.id}`;
 const subscribe = (listener: () => void) => {
@@ -42,6 +43,34 @@ export function useNoteEdits(): ReadonlyMap<string, NoteEdit> {
 export async function waitForNoteWrites(materialId?: string) {
   const pending = Array.from(edits.values()).filter((edit) => !materialId || edit.annotation.materialId === materialId);
   await Promise.all(pending.map((edit) => edit.saving));
+}
+
+// All editors and retries share one queue per highlight, even after the reader unmounts.
+function saveNote(annotation: Annotation, onSaved?: (saved: Annotation) => void) {
+  const key = annotationKey(annotation);
+  const previous = edits.get(key);
+  const save = async () => {
+    try {
+      const saved = await read.saveAnnotation(annotation);
+      onSaved?.(saved);
+      if (edits.get(key)?.annotation === annotation) publish(key);
+      return true;
+    } catch {
+      if (edits.get(key)?.annotation === annotation) publish(key, { annotation });
+      return false;
+    }
+  };
+  const saving = (previous?.saving ?? Promise.resolve()).then(save);
+  publish(key, { annotation, saving });
+  return saving;
+}
+
+/** A stale retry button must never enqueue a draft over a newer edit. */
+export function retryNoteSave(annotation: Annotation) {
+  const key = annotationKey(annotation);
+  const edit = edits.get(key);
+  if (edit?.annotation !== annotation || edit.saving || pendingDeletes.has(key)) return;
+  return saveNote(annotation);
 }
 
 /** The material's annotations, loaded once and kept in sync with every save and delete. */
@@ -82,26 +111,17 @@ export function useAnnotations(materialId: string) {
     const current = annotations.find((item) => item.id === id);
     // A delete can itself unmount a focused editor. Don't recreate the deleted highlight.
     if (!current || deleting.current.has(id)) return;
-    const key = annotationKey(current);
-    const previous = edits.get(key);
-    const annotation = { ...current, note };
-    const save = async () => {
-      try {
-        const saved = await read.saveAnnotation(annotation);
-        setAnnotations((list) => list.map((item) => (item.id === id ? saved : item)));
-        if (edits.get(key)?.annotation === annotation) publish(key);
-      } catch {
-        if (edits.get(key)?.annotation === annotation) publish(key, { annotation });
-      }
-    };
-    // A slower first save must never land after a second edit of the same note.
-    publish(key, { annotation, saving: (previous?.saving ?? Promise.resolve()).then(save) });
+    void saveNote({ ...current, note }, (saved) => {
+      setAnnotations((list) => list.map((item) => (item.id === id ? saved : item)));
+    });
   }, [annotations]);
 
   const remove = useCallback(async (id: string) => {
-    if (deleting.current.has(id)) return;
-    deleting.current.add(id);
     const key = `${materialId}/${id}`;
+    if (deleting.current.has(id) || pendingDeletes.has(key)) return;
+    // The reader can unmount during deletion and expose its draft in Highlights.
+    deleting.current.add(id);
+    pendingDeletes.add(key);
     try {
       await edits.get(key)?.saving;
       await read.deleteAnnotation(materialId, id);
@@ -111,6 +131,8 @@ export function useAnnotations(materialId: string) {
     } catch {
       deleting.current.delete(id);
       setError("Couldn’t delete the highlight. Try again.");
+    } finally {
+      pendingDeletes.delete(key);
     }
   }, [materialId]);
 

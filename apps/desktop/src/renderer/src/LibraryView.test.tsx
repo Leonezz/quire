@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
+import { documentReadingPositionKey } from "@read/reader";
+import { readerStateKey } from "@read/reader-pdf";
 import { SplitGroup, type Selection } from "@read/ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MaterialSummary } from "../../shared/contracts";
@@ -27,7 +29,7 @@ function renderLibrary(selected: Selection, notice: LibraryNotice | undefined) {
   );
 }
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
 
 describe("LibraryView notice", () => {
   it("identifies local documents by format without relabelling web articles or papers", () => {
@@ -100,6 +102,22 @@ describe("LibraryView delete", () => {
       </SplitGroup>
     );
   }
+
+  it("only clears the deleted material's view and positions after deletion succeeds", async () => {
+    const id = "aaaaaaaaaaaaaaaa";
+    const keys = (mid: string) => [documentReadingPositionKey(`${mid}:web:reader.document.v2`), readerStateKey(`${mid}:pdf`), `read:view:${mid}`];
+    for (const key of [...keys(id), ...keys(id + "b")]) localStorage.setItem(key, "saved");
+    api.read = mockRead({ deleteMaterials: vi.fn(async () => ({})).mockRejectedValueOnce(new Error("Busy")) });
+    render(<SelectingLibrary initial={new Set([id])} />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^Delete 1/ })); await flush(); });
+    const sheet = screen.getByRole("dialog", { name: "Delete 1 material?" });
+    const confirm = () => act(async () => { fireEvent.click(within(sheet).getByRole("button", { name: "Delete 1" })); await flush(); });
+    await confirm();
+    for (const key of keys(id)) expect(localStorage.getItem(key)).toBe("saved");
+    await confirm();
+    for (const key of keys(id)) expect(localStorage.getItem(key)).toBeNull();
+    for (const key of keys(id + "b")) expect(localStorage.getItem(key)).toBe("saved");
+  });
 
   it("closes the sheet on a delete that kept the pictures, and says why they were kept", async () => {
     const picturesKept = "The materials were deleted, but their cached pictures were kept: EACCES";

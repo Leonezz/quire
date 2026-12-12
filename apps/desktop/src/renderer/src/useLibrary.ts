@@ -45,7 +45,7 @@ export function inCut(material: MaterialSummary, cut: LibraryCut): boolean {
 export function inProgress(materials: MaterialSummary[], progress: ReadonlyMap<string, ReadingProgress>, openId?: string) {
   return materials.filter(({ id }) => {
     const entry = progress.get(id);
-    return entry && entry.fraction > 0 && (!entry.finished || id === openId);
+    return entry && (!entry.finished || id === openId);
   }).sort((a, b) => progress.get(b.id)!.updatedAt - progress.get(a.id)!.updatedAt);
 }
 

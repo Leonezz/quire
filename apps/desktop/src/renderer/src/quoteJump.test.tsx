@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, renderHook } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { readDocumentReadingPosition } from "@read/reader";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MaterialRecord, MaterialViewContent } from "../../shared/contracts";
 import { mockRead } from "./testApi";
@@ -12,7 +13,7 @@ import { textLayerQuoteRange } from "./pdfQuoteSearch";
 import { ReaderView } from "./ReaderView";
 import type { MaterialViewController } from "./useMaterialView";
 
-afterEach(() => { cleanup(); clearQuoteJumpReport(); vi.restoreAllMocks(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); localStorage.clear(); clearQuoteJumpReport(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 function body(html: string): HTMLElement {
   const root = document.createElement("article");
@@ -94,12 +95,59 @@ const content: MaterialViewContent = { view: "web", quality, readingMinutes: 3, 
 const views: MaterialViewController = { view: "web", views: material.views, primaryView: "web", content: { status: "ready", content }, fetching: undefined, fetchError: undefined, select: () => undefined, fetch: async () => undefined, makePrimary: async () => undefined, dismissFetchError: () => undefined };
 
 describe("ReaderView with a quote to jump to", () => {
+  const readerProps = () => ({ material, content, views, handledQuoteJump: { current: undefined }, onJumpDone: () => undefined, onJumpAcross: () => undefined, onOpenLink: () => undefined, onOpenMaterial: () => undefined, onMaterialSaved: () => undefined, onReport: () => undefined });
+
+  it("preserves the last reading position through quote jumps until the reader scrolls deliberately", async () => {
+    const props = readerProps();
+    api.read = mockRead({ listAnnotations: vi.fn(async () => []) });
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => { cb(0); return 1; });
+    const identity = ID + ":web";
+    const onProgress = vi.fn();
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(500);
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(1500);
+    const show = (nonce?: number) => <ReaderView {...props} onProgress={onProgress} jumpToQuote={nonce ? { materialId: ID, quote: "styling arbitrary text ranges", nonce } : undefined} />;
+    const scroll = (viewport: HTMLElement, top: number) => { viewport.scrollTop = top; fireEvent.scroll(viewport); };
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      scroll(this.closest<HTMLElement>(".reader-viewport")!, 0);
+    });
+    const open = async (nonce?: number) => {
+      const view = render(show(nonce));
+      const viewport = view.container.querySelector<HTMLElement>(".reader-viewport")!;
+      await act(async () => {});
+      return { ...view, viewport };
+    };
+    const first = await open();
+    fireEvent.wheel(first.viewport);
+    scroll(first.viewport, 740);
+    first.rerender(show(1));
+    fireEvent.keyDown(first.viewport, { key: "c", metaKey: true });
+    fireEvent.wheel(first.viewport, { ctrlKey: true });
+    fireEvent.pointerDown(first.viewport.querySelector("p")!);
+    scroll(first.viewport, 970);
+    expect(onProgress.mock.calls).toEqual([[0.74]]);
+    first.unmount();
+    expect(readDocumentReadingPosition(identity)?.top).toBe(740);
+
+    const second = await open(2);
+    expect(second.viewport.scrollTop).toBe(0);
+    second.rerender(show(3));
+    fireEvent.click(screen.getByRole("button", { name: /Back to reading/ }));
+    expect(second.viewport.scrollTop).toBe(740);
+    second.rerender(show(4));
+    fireEvent.wheel(second.viewport);
+    scroll(second.viewport, 420);
+    expect(screen.queryByRole("button", { name: /Back to reading/ })).toBeNull();
+    expect(onProgress).toHaveBeenLastCalledWith(0.42);
+    second.unmount();
+    expect(readDocumentReadingPosition(identity)?.top).toBe(420);
+  });
+
   it("scrolls the passage into view once the body is up and reports it found; a missing one is reported too", async () => {
+    const props = readerProps();
     api.read = mockRead({ listAnnotations: vi.fn(async () => []), resolveImage: vi.fn(async (url: string) => url) });
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { callback(0); return 1; });
     const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
     const { result } = renderHook(() => useQuoteJumpReport());
-    const props = { material, content, views, onJumpDone: () => undefined, onJumpAcross: () => undefined, onOpenLink: () => undefined, onOpenMaterial: () => undefined, onMaterialSaved: () => undefined, onReport: () => undefined };
     const view = render(<ReaderView {...props} jumpToQuote={{ materialId: ID, quote: "styling arbitrary text ranges on a document", nonce: 1 }} />);
     await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0); }); });
     expect(view.container.textContent).toContain("styling arbitrary text ranges");

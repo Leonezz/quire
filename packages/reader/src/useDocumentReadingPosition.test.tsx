@@ -28,18 +28,19 @@ function Harness({
   identity,
   representationIdentity,
   resourceRevisionId,
+  resumeProgress,
 }: {
   identity: string;
   representationIdentity?: string;
   resourceRevisionId?: string;
+  resumeProgress?: number;
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
-  useDocumentReadingPosition(
-    viewportRef,
-    identity,
+  useDocumentReadingPosition(viewportRef, identity, {
     resourceRevisionId,
     representationIdentity,
-  );
+    resumeProgress,
+  });
   return <div data-testid="viewport" ref={viewportRef} />;
 }
 
@@ -64,6 +65,21 @@ afterEach(() => {
 });
 
 describe("useDocumentReadingPosition", () => {
+  it.each([[0, 1184], [230, 230]])("recovers a lost position at %i without overwriting a nonzero place", async (top, expected) => {
+    const identity = "article:markdown";
+    window.localStorage.setItem(documentReadingPositionKey(identity),
+      JSON.stringify({ progress: top / 1600, scrollHeight: 2000, top, version: 1 }));
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<Harness identity={identity} resumeProgress={0.74} />));
+    const viewport = container.querySelector<HTMLDivElement>('[data-testid="viewport"]')!;
+    defineViewportMetrics(viewport);
+    viewport.dispatchEvent(new Event("load"));
+    expect(viewport.scrollTop).toBe(expected);
+    await act(async () => root.unmount());
+  });
+
   it("restores and flushes a revision-bound document position", async () => {
     const identity = "resource-1@r3:sha256:content-a";
     window.localStorage.setItem(

@@ -155,6 +155,8 @@ export type PdfCanvasViewerProps = Readonly<{
   onPageChange?: (page: number) => void;
   /** Emits the full resumable reader state. */
   onReaderStateChange?: (state: PdfReaderState) => void;
+  /** The reader scrolls or selects a page, excluding zoom and imperative jumps. */
+  onReadingIntent?: () => void;
   /** Called with the overlay id when one of its boxes is clicked. */
   onRegionActivate?: (id: string) => void;
   /** A hint used before PDF.js has read the document metadata. */
@@ -319,6 +321,7 @@ export const PdfCanvasViewer = forwardRef<
     onOutlineChange,
     onPageChange,
     onReaderStateChange,
+    onReadingIntent,
     onRegionActivate,
     pageCount: pageCountHint = 0,
     regions = NO_REGION_OVERLAYS,
@@ -603,12 +606,17 @@ export const PdfCanvasViewer = forwardRef<
     ],
   );
 
+  const selectPage = useCallback((page: number) => {
+    onReadingIntent?.();
+    goToPage(page);
+  }, [goToPage, onReadingIntent]);
+
   const commitPageNumber = () => {
     if (pageNumberDraft === undefined) return;
     const requestedPage = Number(pageNumberDraft);
     setPageNumberDraft(undefined);
     if (Number.isSafeInteger(requestedPage) && requestedPage > 0)
-      goToPage(requestedPage);
+      selectPage(requestedPage);
   };
 
   const goToLocator = useCallback(
@@ -848,7 +856,7 @@ export const PdfCanvasViewer = forwardRef<
     return () => window.removeEventListener("resize", measure);
   }, [compactViewport, focusToggleBeforeSidebarModeChange, renderedPageCount]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = scrollRef.current;
     if (!node) return;
     const measure = () => {
@@ -860,6 +868,11 @@ export const PdfCanvasViewer = forwardRef<
           ? paddingLeft + paddingRight
           : 64;
       const nextWidth = Math.max(1, node.clientWidth - horizontalPadding);
+      if (nextWidth !== containerWidthRef.current && !pendingScrollRef.current) {
+        // Capture before changing the width. A sidebar animation can produce
+        // several measurements before React commits the final layout.
+        pendingNavigationRef.current ??= readerPositionRef.current;
+      }
       containerWidthRef.current = nextWidth;
       setContainerWidth(nextWidth);
     };
@@ -873,8 +886,10 @@ export const PdfCanvasViewer = forwardRef<
     return () => window.removeEventListener("resize", measure);
   }, [renderedPageCount, visibleSidebarOpen]);
 
-  useEffect(() => {
-    if (!renderedPageCount) return;
+  useLayoutEffect(() => {
+    // The page shells initially use a fallback width. Wait for the measured width
+    // to reach the DOM so the first scroll lands on the saved page.
+    if (!renderedPageCount || !containerWidth || containerWidth !== containerWidthRef.current) return;
     performPendingNavigation();
   }, [
     currentPage,
@@ -1376,7 +1391,9 @@ export const PdfCanvasViewer = forwardRef<
 
   const handleDocumentLoadSuccess = useCallback(
     (loadedPdf: PdfDocumentLike) => {
-      const restored = sourceInitialStateRef.current;
+      // The host may already have requested a passage while PDF.js was loading.
+      const pending = pendingNavigationRef.current;
+      const restored = pending ?? sourceInitialStateRef.current;
       const targetPage = clampPage(restored.page, loadedPdf.numPages);
       setPdf(loadedPdf);
       setLoadedPageCount(loadedPdf.numPages);
@@ -1389,6 +1406,7 @@ export const PdfCanvasViewer = forwardRef<
         pageOffset: restored.pageOffset,
       };
       pendingNavigationRef.current = {
+        ...pending,
         page: targetPage,
         pageOffset: restored.pageOffset,
       };
@@ -1675,7 +1693,7 @@ export const PdfCanvasViewer = forwardRef<
             No PDF source was provided.
           </div>
         }
-        onItemClick={({ pageNumber }) => goToPage(pageNumber)}
+        onItemClick={({ pageNumber }) => selectPage(pageNumber)}
         onLoadError={handleDocumentError}
         onLoadProgress={({ loaded, total }) => {
           if (total > 0 && mountedRef.current)
@@ -1731,7 +1749,7 @@ export const PdfCanvasViewer = forwardRef<
                     <PdfNavigationThumbnail
                       current={currentPage === page}
                       key={page}
-                      onActivate={goToPage}
+                      onActivate={selectPage}
                       onElement={(element) => assignThumbnailRef(page, element)}
                       page={page}
                       visible={visibleThumbnailPages.has(page)}
@@ -1773,6 +1791,21 @@ export const PdfCanvasViewer = forwardRef<
           <div
             aria-label="PDF pages"
             className="pdf-canvas-viewer__page-scroll"
+            onKeyDown={(event) => {
+              if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key))
+                onReadingIntent?.();
+            }}
+            onPointerDown={(event) => {
+              // Native scrollbar drags target the scroll box itself.
+              if (event.target === event.currentTarget && event.pointerType !== "touch")
+                onReadingIntent?.();
+            }}
+            onTouchMove={(event) => {
+              if (event.touches.length === 1) onReadingIntent?.();
+            }}
+            onWheel={(event) => {
+              if (!event.ctrlKey && !event.metaKey) onReadingIntent?.();
+            }}
             ref={scrollRef}
             role="region"
             tabIndex={0}
@@ -1818,7 +1851,8 @@ export const PdfCanvasViewer = forwardRef<
                       key={page}
                       ref={(element) => assignPageRef(page, element)}
                       style={{
-                        minHeight: Math.round(pageWidth * pageAspectRatio),
+                        // Keep the old canvas from stretching a page during a width transition.
+                        height: Math.round(pageWidth * pageAspectRatio),
                         width: pageWidth,
                       }}
                     >

@@ -42,6 +42,28 @@ afterEach(() => {
 });
 
 describe("MaterialReader progress", () => {
+  it("respects a deliberate return to the top when reopening an unfinished article", async () => {
+    expect(rememberReadingProgress(id, "document", 0, false)).toBeUndefined();
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(500);
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(1500);
+    const open = async () => {
+      const view = render(<MaterialReader id={id} onOpenLink={vi.fn()} onOpenMaterial={vi.fn()} />);
+      await act(flush);
+      return { ...view, viewport: view.container.querySelector<HTMLElement>(".reader-viewport")! };
+    };
+    const first = await open();
+    fireEvent.wheel(first.viewport);
+    for (const top of [740, 4, 0]) {
+      first.viewport.scrollTop = top;
+      fireEvent.scroll(first.viewport);
+    }
+    first.unmount();
+    const { result } = renderHook(() => useReadingProgress().get(id));
+    expect(result.current).toMatchObject({ fraction: 0, finished: false });
+    expect((await open()).viewport.scrollTop).toBe(0);
+    expect(api.read.recordReadingEvent).not.toHaveBeenCalled();
+  });
+
   it("ignores mounting a short article and restoring a position, then records genuine scrolling and finishes once", async () => {
     const { result } = renderHook(() => useReadingProgress().get(id));
     const { container } = render(<MaterialReader id={id} onOpenLink={vi.fn()} onOpenMaterial={vi.fn()} />);

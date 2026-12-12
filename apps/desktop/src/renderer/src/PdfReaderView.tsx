@@ -9,7 +9,6 @@ import type { NoteDraft } from "./NotesPanel";
 import { ReaderInspector, type ReaderPanel } from "./ReaderInspector";
 import { hostLabel } from "./ArtifactLineage";
 import { blocksBackgroundShortcut, isTypingTarget, materialOriginBadge } from "./format";
-import { useReadingIntent } from "./readingProgress";
 import { headerParts } from "./materialMeta";
 import type { ReaderProps } from "./ReaderView";
 import { SelectionToolbar, type SelectionCapture } from "./SelectionToolbar";
@@ -27,7 +26,7 @@ import { reportSelectionOf, takeLiveSelection, viewportOf, type ReportSelection 
 type Loaded = { status: "loading" } | { status: "ready"; url: string } | { status: "error"; message: string };
 
 /** PDF reading: the same toolbar contract as the article reader, the pages rendered by pdf.js. */
-export function PdfReaderView({ material, content, views, pendingJump, onJumpDone, onJumpAcross, jumpToQuote, initialPanel, onPanelChange, onBack, onOpenLink, onOpenMaterial, onProgress, onMaterialSaved, onOpenSettings, onReport, trailing }: ReaderProps) {
+export function PdfReaderView({ material, content, views, pendingJump, onJumpDone, onJumpAcross, jumpToQuote, handledQuoteJump, initialPanel, onPanelChange, onBack, onOpenLink, onOpenMaterial, onProgress, onMaterialSaved, onOpenSettings, onReport, trailing }: ReaderProps) {
   const pdf = content.pdf;
   const view = content.view;
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
@@ -55,8 +54,11 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
   const [tocPinned, setTocPinned] = useState(false);
   const viewerRef = useRef<PdfCanvasViewerHandle>(null);
   const identity = `${material.id}:${view}`;
-  const readingIntent = useReadingIntent(mainRef, identity);
   const { initialState, remember } = usePdfReaderStateMemory(identity, pdf?.pages ?? 0);
+  // Looking up a passage can move the viewport while the reading position stays put.
+  const resumePosition = useRef(initialState);
+  const readingIntent = useRef(false);
+  const resumeReading = useCallback(() => { readingIntent.current = true; }, []);
   const urlRef = useRef<string | undefined>(undefined);
 
   // The bytes cross the bridge once and become a blob: URL that pdf.js reads with range requests.
@@ -78,28 +80,35 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
     };
   }, [material.id, view]);
 
+  const jumpTo = useCallback((annotation: Annotation) => {
+    readingIntent.current = false;
+    viewerRef.current?.goToLocator(annotation.locator);
+    setActiveAnnotation(annotation.id);
+  }, []);
+
   // The jump handed over from another view: the viewer keeps the navigation pending until the page is laid out.
   useEffect(() => {
     if (!pendingJump || loaded.status !== "ready") return;
-    viewerRef.current?.goToLocator((shownAnnotation(pendingJump) ?? pendingJump).locator);
-    setActiveAnnotation(pendingJump.id);
+    jumpTo(shownAnnotation(pendingJump) ?? pendingJump);
     setPanel("notes");
     onJumpDone();
-  }, [pendingJump, loaded.status, onJumpDone, shownAnnotation]);
+  }, [pendingJump, loaded.status, onJumpDone, shownAnnotation, jumpTo]);
 
   // A citation's quote: the pages are searched for it, the viewer goes to its page and the match is marked for a moment; each request runs once.
-  const handledQuoteJump = useRef<number | undefined>(undefined);
   const [jumpError, setJumpError] = useState<string | undefined>(undefined);
   useEffect(() => {
     if (!jumpToQuote || loaded.status !== "ready" || jumpToQuote.materialId !== material.id || handledQuoteJump.current === jumpToQuote.nonce) return;
     handledQuoteJump.current = jumpToQuote.nonce;
     const { quote } = jumpToQuote;
     let cancelled = false;
-    revealPdfQuote({ url: loaded.url, quote, pageRoot: () => mainRef.current, goToPage: (page) => viewerRef.current?.goToPage(page), isCancelled: () => cancelled })
+    revealPdfQuote({ url: loaded.url, quote, pageRoot: () => mainRef.current, goToPage: (page) => {
+      readingIntent.current = false;
+      viewerRef.current?.goToPage(page);
+    }, isCancelled: () => cancelled })
       .then((found) => { if (!cancelled) reportQuoteJump({ materialId: material.id, quote, found }); })
       .catch((cause: unknown) => { if (!cancelled) setJumpError(cause instanceof Error ? cause.message : "Could not search the PDF for the quoted passage."); });
     return () => { cancelled = true; };
-  }, [jumpToQuote, loaded, material.id]);
+  }, [jumpToQuote, handledQuoteJump, loaded, material.id]);
 
   const captureSelection = useCallback((selection: Selection): SelectionCapture | undefined => {
     if (selection.isCollapsed) return undefined;
@@ -139,17 +148,18 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
   const tocEntries = useMemo(() => outline.map((entry) => ({ id: entry.id, label: entry.title, level: entry.level })), [outline]);
 
   const onReaderStateChange = useCallback((state: PdfReaderState) => {
-    remember(state);
+    if (readingIntent.current) resumePosition.current = state;
+    const { page, pageOffset } = resumePosition.current;
+    remember({ ...state, page, pageOffset });
     setPage(state.page);
     const fraction = pdfReadingProgress(state, pdf?.pages);
     if (fraction === undefined || fraction === fractionRef.current) return;
     fractionRef.current = fraction;
     setProgress(Math.round(fraction * 100));
-    if (readingIntent.current && fraction > 0) onProgress?.(fraction);
-  }, [onProgress, pdf?.pages, readingIntent, remember]);
+    if (readingIntent.current) onProgress?.(fraction);
+  }, [onProgress, pdf?.pages, remember]);
 
   const regions = useMemo<PdfRegionOverlay[]>(() => viewAnnotations.map((annotation) => ({ id: annotation.id, locator: annotation.locator, color: annotation.color, kind: annotation.kind })), [viewAnnotations]);
-  const jumpTo = (annotation: Annotation) => { viewerRef.current?.goToLocator(annotation.locator); setActiveAnnotation(annotation.id); };
   const sectionFor = (annotation: Annotation) => { const shown = shownAnnotation(annotation); const page = shown ? parsePdfRegionsLocator(shown.locator)[0]?.page : undefined; return page ? `p. ${page}` : undefined; };
   const onNote = async (capture: SelectionCapture) => {
     const saved = await add({ ...capture, kind: "comment", color: ANNOTATION_COLORS[0]!.color, view });
@@ -185,7 +195,7 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
         <SelectionToolbar root={mainRef.current} viewport={mainRef.current} capture={captureSelection} onHighlight={(capture, color) => void add({ ...capture, kind: "highlight", color, view })} onNote={(capture) => void onNote(capture)} onCopy={(capture) => void navigator.clipboard.writeText(citationFor(material, { quote: capture.quote }))} onAsk={(capture) => { setAsked(capture); setPanel("agent"); }} onReport={(capture, rect) => report(reportSelectionOf(capture, rect))} />
         {outline.length > 1 ? (
           <div className="pointer-events-none absolute inset-y-6 right-1.5 z-10 flex items-center">
-            <TocRail aria-label="Contents" entries={tocEntries} activeId={activeEntry} pinned={tocPinned} resting="hidden" onSelect={(id) => { const entry = outline.find((item) => item.id === id); if (entry) viewerRef.current?.goToPage(entry.page); }} />
+            <TocRail aria-label="Contents" entries={tocEntries} activeId={activeEntry} pinned={tocPinned} resting="hidden" onSelect={(id) => { const entry = outline.find((item) => item.id === id); if (entry) { resumeReading(); viewerRef.current?.goToPage(entry.page); } }} />
           </div>
         ) : null}
         {loaded.status === "ready" && pdf ? (
@@ -196,6 +206,7 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
             pageCount={pdf.pages}
             textLayer={pdf.textLayer}
             initialState={initialState}
+            onReadingIntent={resumeReading}
             onReaderStateChange={onReaderStateChange}
             onOutlineChange={setOutline}
             regions={regions}
