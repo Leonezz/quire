@@ -1,26 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Panel, SplitGroup, SplitPanel, SplitSeparator, useSplitPanelRef, useSplitSizes, type Selection } from "@read/ui";
-import type { AgentContext } from "../../shared/contracts";
+import { Button, Panel, SplitGroup, SplitPanel, SplitSeparator, useSplitPanelRef, useSplitSizes, type Selection } from "@read/ui";
+import type { AgentContext, ItemRecord } from "../../shared/contracts";
 import { AddSheet } from "./AddSheet";
 import { AgentPanel } from "./AgentPanel";
 import { AgentView } from "./AgentView";
-import { AppSidebar } from "./AppSidebar";
+import { AppSidebar, inboxTotal } from "./AppSidebar";
 import { ListToolbar, ShellActions } from "./AppToolbar";
 import type { ShellSlots } from "./ContentPane";
+import { HighlightsView } from "./HighlightsView";
+import { useReadingProgress } from "./readingProgress";
 import { InboxView } from "./InboxView";
 import { LibraryView, type LibraryNotice } from "./LibraryView";
 import { QueueView } from "./QueueView";
-import { SearchPalette } from "./SearchPalette";
+import { HistoryPreview, SearchPalette } from "./SearchPalette";
 import { SettingsSheet, type SettingsSection } from "./SettingsSheet";
 import { SourcesView } from "./SourcesView";
 import { YoutubeBridgeHost } from "./YoutubeBridgeHost";
 import { agentStore, onAgentOpenSession, useAgentRunning } from "./agentStore";
 import { updateStore } from "./updateStore";
-import { read } from "./api";
-import { isTypingTarget } from "./format";
+import { useAddMaterial } from "./useAddMaterial";
+import { isPreview, read } from "./api";
+import { blocksBackgroundShortcut, isTypingTarget } from "./format";
 import { applyTheme, loadPrefs } from "./readingPrefs";
 import { useAgentSessions } from "./useAgentSessions";
-import { useLibrary, type LibraryFocus } from "./useLibrary";
+import { inProgress, useLibrary, type LibraryFocus } from "./useLibrary";
 import { useLists } from "./useLists";
 import type { MaterialQuoteJump } from "./quoteJump";
 import { LayoutContext, useWindowLayoutMode, type CompactPane } from "./useLayoutMode";
@@ -31,6 +34,23 @@ const SIDEBAR_MIN = 180;
 const SIDEBAR_DEFAULT = 220;
 const LIBRARY_CONTEXT: AgentContext = { kind: "library" };
 const ALREADY_IN_LIBRARY = "Already in your library";
+
+const SAMPLE = `# Reading in Quire
+
+Start with a question you want this piece to answer. As you read, mark one passage that changes your mind.
+
+## Leave a trail
+
+Select a sentence to highlight it or add a note. Try writing down why it matters. Press **n** to return to your notes, or export them as Markdown.
+
+## Make room for the text
+
+Open the typography menu to adjust the font, line spacing and column width. Press **t** to explore the outline.
+
+## Come back later
+
+Your place is saved as you scroll. Use **Continue Reading** for work in progress and **Read Later** for pieces you plan to start.
+`;
 
 function loadSidebarCollapsed(): boolean {
   try { return localStorage.getItem(SIDEBAR_KEY) === "1"; } catch { return false; }
@@ -58,7 +78,9 @@ export function App() {
   const [askOpen, setAskOpen] = useState(false);
   const lists = useLists(scope.kind === "source" ? scope.id : undefined);
   const focus = useMemo(() => focusOf(scope), [scope]);
-  const library = useLibrary(focus);
+  const fullLibrary = useLibrary(focus);
+  const progress = useReadingProgress(focus.cut === "continue");
+  const [highlightCount, setHighlightCount] = useState(0);
   const agentSessions = useAgentSessions();
   const agentRunning = useAgentRunning();
   const [agentStartError, setAgentStartError] = useState<string | undefined>(undefined);
@@ -68,9 +90,13 @@ export function App() {
   const [queueSelected, setQueueSelected] = useState<string | undefined>(undefined);
   const [sourceSelected, setSourceSelected] = useState<string | undefined>(undefined);
   const [librarySelected, setLibrarySelected] = useState<Selection>(new Set());
-  const [addOpen, setAddOpen] = useState(false);
-  const [addBusy, setAddBusy] = useState(false);
-  const [addError, setAddError] = useState<string | undefined>();
+  const continuing = focus.cut === "continue";
+  const openId = librarySelected !== "all" && librarySelected.size === 1 ? String([...librarySelected][0]) : undefined;
+  const materials = useMemo(() => continuing ? inProgress(fullLibrary.materials, progress, openId) : fullLibrary.materials,
+    [continuing, fullLibrary.materials, progress, openId]);
+  const library = { ...fullLibrary, materials };
+  const [historyItem, setHistoryItem] = useState<ItemRecord>();
+  const [searchNavigation, setSearchNavigation] = useState(0);
   // Adding a page or file that is in the library already opens the stored one and says so.
   const [addNotice, setAddNotice] = useState<LibraryNotice | undefined>(undefined);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -149,8 +175,23 @@ export function App() {
   }, [layoutMode, sidebarRef]);
   const openSettings = useCallback((section?: SettingsSection) => setSettings({ open: true, section }), []);
 
+  const showMaterial = useCallback((id: string, quote?: string) => {
+    library.setQuery(""); setScope({ kind: "library", id: "all" }); setLibrarySelected(new Set([id])); setAddNotice(undefined);
+    setCompactPane("content");
+    setHistoryItem(undefined);
+    jumpNonce.current += 1;
+    setQuoteJump(quote ? { materialId: id, quote, nonce: jumpNonce.current } : undefined);
+  }, [library.setQuery, setScope]);
+  const onAdded = useCallback(async (id: string, existing: boolean) => {
+    await library.refresh();
+    showMaterial(id);
+    if (existing) setAddNotice({ materialId: id, text: ALREADY_IN_LIBRARY });
+  }, [library.refresh, showMaterial]);
+  const add = useAddMaterial(onAdded);
+  const { open: addOpen, setOpen: setAddOpen } = add;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (blocksBackgroundShortcut(event)) return;
       // Esc closes the sidebar drawer first, then the shell's Agent panel, then returns to list in compact mode.
       if (event.key === "Escape" && !event.defaultPrevented && !isTypingTarget(event.target)) {
         if (sidebarDrawerOpen) { setSidebarDrawerOpen(false); return; }
@@ -172,7 +213,7 @@ export function App() {
   // first) takes it for its material instead. In the Agent scope the conversation is the whole pane: ⌘J focuses its composer.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.key !== "j" || event.shiftKey || event.defaultPrevented) return;
+      if (!(event.metaKey || event.ctrlKey) || event.key !== "j" || event.shiftKey || blocksBackgroundShortcut(event)) return;
       event.preventDefault();
       if (scope.kind === "agent") { document.querySelector<HTMLTextAreaElement>('section[aria-label="Conversation"] textarea')?.focus(); return; }
       setAskOpen((open) => !open);
@@ -187,37 +228,9 @@ export function App() {
   useEffect(() => { if (queueSelected === undefined && lists.queue[0]) setQueueSelected(lists.queue[0].id); }, [lists.queue, queueSelected]);
   useEffect(() => { if (sourceSelected === undefined && lists.sources[0]) setSourceSelected(lists.sources[0].id); }, [lists.sources, sourceSelected]);
 
-  // Opening a material from elsewhere (search, a citation, "Open in Library") must show it, whatever the Library was narrowed to.
-  // A quote rides along as a jump request; the same material stays mounted, so the jump happens in place.
-  const showMaterial = useCallback((id: string, quote?: string) => {
-    library.setQuery(""); setScope({ kind: "library", id: "all" }); setLibrarySelected(new Set([id])); setAddNotice(undefined);
-    setCompactPane("content");
-    jumpNonce.current += 1;
-    setQuoteJump(quote ? { materialId: id, quote, nonce: jumpNonce.current } : undefined);
-  }, [library, setScope]);
-  const submitUrl = async (url: string) => {
-    setAddBusy(true); setAddError(undefined);
-    const result = await read.openUrl(url);
-    setAddBusy(false);
-    if (!result.ok) { setAddError(result.message); return; }
-    setAddOpen(false);
-    await library.refresh();
-    showMaterial(result.material.id);
-    if (result.existing) setAddNotice({ materialId: result.material.id, text: ALREADY_IN_LIBRARY });
-  };
-  const submitFile = async (file: File) => {
-    setAddBusy(true); setAddError(undefined);
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const result = await read.openFile({ name: file.name, mediaType: file.type, bytes });
-    setAddBusy(false);
-    if (!result.ok) { setAddOpen(true); setAddError(result.message); return; }
-    setAddOpen(false);
-    await library.refresh();
-    showMaterial(result.material.id);
-    if (result.existing) setAddNotice({ materialId: result.material.id, text: ALREADY_IN_LIBRARY });
-  };
   const subscribed = async ({ source, added }: { source: { id: string }; added: number }) => {
-    setAddOpen(false);
+    add.close();
+    setCompactPane("list");
     await lists.refresh();
     if (added > 0) { setScope({ kind: "source", id: source.id }); return; }
     setSourceSelected(source.id); setScope({ kind: "sources" });
@@ -226,42 +239,44 @@ export function App() {
     setRouteError(undefined);
     try {
       const item = await read.getItem(id);
-      if (!item) { setRouteError("That item is no longer in the inbox."); return; }
-      if (item.queuedAt) { setQueueSelected(id); setScope({ kind: "queue" }); setCompactPane("content"); return; }
-      setInboxSelected(id); setScope({ kind: "inbox" }); setCompactPane("content");
+      if (!item) { setRouteError("This item is no longer available."); return; }
+      if (item.materialId && (item.keptAt || item.openedAt)) { showMaterial(item.materialId); return; }
+      if (lists.queue.some((row) => row.id === id)) {
+        setQueueSelected(id); setScope({ kind: "queue" });
+      } else if (lists.inbox.some((row) => row.id === id)) {
+        setInboxSelected(id); setScope({ kind: "inbox" });
+      } else {
+        setHistoryItem(item);
+        return;
+      }
+      setSearchNavigation((n) => n + 1);
+      setCompactPane("content");
     } catch (cause: unknown) { setRouteError(cause instanceof Error ? cause.message : "Could not open that item."); }
   };
-  useEffect(() => {
-    const over = (event: DragEvent) => { event.preventDefault(); };
-    const drop = (event: DragEvent) => {
-      event.preventDefault();
-      const file = event.dataTransfer?.files?.[0];
-      if (file) void submitFile(file);
-    };
-    window.addEventListener("dragover", over);
-    window.addEventListener("drop", drop);
-    return () => { window.removeEventListener("dragover", over); window.removeEventListener("drop", drop); };
-  });
   const openLink = (url: string) => { window.open(url, "_blank", "noopener"); };
 
   const libraryScope = scope.kind === "library" || scope.kind === "tag";
   const source = scope.kind === "source" ? lists.sources.find((entry) => entry.id === scope.id) : undefined;
   const heading = (() => {
     switch (scope.kind) {
-      case "inbox": return { title: "Inbox", count: inboxItems.length };
-      case "queue": return { title: "Queue", count: lists.queue.length };
+      case "inbox": {
+        const total = inboxTotal(lists.sources, inboxItems.length);
+        return { title: "Inbox", count: total > inboxItems.length ? `${inboxItems.length} of ${total}` : total };
+      }
+      case "queue": return { title: "Read Later", count: lists.queue.length };
       case "agent": return { title: "Agent", count: agentSessions.sessions.length };
       case "sources": return { title: "Sources", count: lists.sources.length };
       case "source": return { title: source?.title ?? "Source", count: inboxItems.length };
-      case "library": return { title: CUT_LABELS[scope.id], count: library.materials.length };
+      case "library": return { title: CUT_LABELS[scope.id], count: scope.id === "highlights" ? highlightCount : library.materials.length };
       case "tag": return { title: scope.id, count: library.materials.length };
     }
   })();
-  const shellError = lists.error ?? routeError ?? agentStartError;
+  const shellError = lists.error ?? agentStartError;
+  const actions = <ShellActions addOpen={addOpen} onAdd={setAddOpen} searchOpen={searchOpen} onSearch={setSearchOpen} />;
   const shell: ShellSlots = {
     listToolbar: <ListToolbar title={heading.title} count={heading.count} inset={inlineSidebarCollapsed} onShowSidebar={toggleSidebar}
-      sort={libraryScope ? { value: library.sort, onChange: library.setSort } : undefined} />,
-    trailing: <ShellActions addOpen={addOpen} onAdd={setAddOpen} searchOpen={searchOpen} onSearch={setSearchOpen} />,
+      actions={layoutMode === "compact" ? actions : null} sort={libraryScope && !continuing && focus.cut !== "highlights" ? { value: library.sort, onChange: library.setSort } : undefined} />,
+    trailing: actions,
     // The shell's Agent (the Library context) stands wherever no reader with its own panel is open; the Agent scope is the conversation itself.
     agentPanel: askOpen ? (
       <Panel title="Agent" onClose={() => setAskOpen(false)} className="h-full">
@@ -281,19 +296,35 @@ export function App() {
     toggleSidebar,
   }), [compactPane, heading.title, layoutMode, showContent, showList, toggleSidebar]);
   const chooseScope = useCallback((next: Scope) => {
+    setLibrarySelected(new Set());
+    setAddNotice(undefined);
+    setQuoteJump(undefined);
+    library.setQuery("");
     setScope(next);
     setCompactPane("list");
     setSidebarDrawerOpen(false);
-  }, [setScope]);
+  }, [setScope, library.setQuery]);
+  const welcome = scope.kind === "inbox" && lists.loaded && !lists.error && !lists.sources.length && !inboxItems.length ? (
+    <div className="m-auto flex max-w-[410px] flex-col items-start gap-3 px-6 py-8">
+      <h1 className="text-[23px] font-semibold tracking-tight">Start reading in Quire</h1>
+      <p className="mb-2 text-[14px] leading-6 text-label-2">Add a page or a file to your library. Subscribe to a feed to get new articles here.</p>
+      <Button variant="primary" onPress={() => setAddOpen(true)}>Add a link, file or feed</Button>
+      <Button variant="plain" isDisabled={add.busy} onPress={() => {
+        if (isPreview) { showMaterial("526130b61f003c33"); return; }
+        void add.file(new File([SAMPLE], "Reading in Quire.md", { type: "text/markdown" }));
+      }}>Read a sample article</Button>
+    </div>
+  ) : undefined;
   const view = (() => {
     switch (scope.kind) {
       case "inbox": case "source":
-        return <InboxView key={scope.kind === "source" ? `source:${scope.id}` : "inbox"} sourceView={scope.kind === "source"} items={inboxItems} selectedId={inboxSelected} onSelect={setInboxSelected} refresh={lists.refresh} onOpenLink={openLink} onOpenMaterial={showMaterial} shell={shell} error={shellError}
-          empty={scope.kind === "source" ? (lists.sourceItems ? "No articles from this source yet." : "Loading…") : "Inbox zero — sources bring new items here; ⌘N adds one."} />;
+        return <InboxView key={scope.kind === "source" ? `source:${scope.id}` : `inbox:${searchNavigation}`} welcome={welcome} sourceView={scope.kind === "source"} items={inboxItems} selectedId={inboxSelected} onSelect={setInboxSelected} refresh={lists.refresh} onOpenLink={openLink} onOpenMaterial={showMaterial} shell={shell} error={shellError}
+          empty={scope.kind === "source" ? (lists.sourceItems ? "No articles from this source yet." : "Loading…") : !lists.loaded ? "Loading…" : !lists.sources.length ? "New articles will appear here when you subscribe." : "You’re all caught up."} />;
       case "queue":
-        return <QueueView items={lists.queue} selectedId={queueSelected} onSelect={setQueueSelected} refresh={lists.refresh} onOpenLink={openLink} onOpenMaterial={showMaterial} shell={shell} error={shellError} />;
+        return <QueueView key={searchNavigation} items={lists.queue} selectedId={queueSelected} onSelect={setQueueSelected} refresh={lists.refresh} onOpenLink={openLink} onOpenMaterial={showMaterial} shell={shell} error={shellError} />;
       case "library": case "tag":
-        return <LibraryView library={library} selected={librarySelected} onSelectionChange={(selection) => { setLibrarySelected(selection); setAddNotice(undefined); }} onOpenLink={openLink} onOpenMaterial={showMaterial} jumpToQuote={quoteJump} onOpenSettings={(section) => openSettings(section ?? "agent")} shell={shell} narrowed={scope.kind === "tag" || scope.id !== "all"} notice={addNotice} />;
+        if (focus.cut === "highlights") return <HighlightsView materials={library.materials} shell={shell} onOpenMaterial={showMaterial} onCountChange={setHighlightCount} />;
+        return <LibraryView library={library} progress={continuing ? progress : undefined} selected={librarySelected} onSelectionChange={(selection) => { setLibrarySelected(selection); setAddNotice(undefined); }} onOpenLink={openLink} onOpenMaterial={showMaterial} jumpToQuote={quoteJump} onOpenSettings={(section) => openSettings(section ?? "agent")} shell={shell} narrowed={scope.kind === "tag" || scope.id !== "all"} notice={addNotice} />;
       case "agent":
         return <AgentView sessions={agentSessions} requestedSession={requestedSession} onOpenMaterial={showMaterial} onOpenLink={openLink} onOpenSettings={() => openSettings("agent")} shell={shell} />;
       case "sources":
@@ -331,12 +362,14 @@ export function App() {
           </SplitGroup>
         </div>
       </SplitPanel>
-      <AddSheet open={addOpen} busy={addBusy} error={addError} onClose={() => { setAddOpen(false); setAddError(undefined); }} onSubmit={(url) => void submitUrl(url)} onSubscribed={(result) => void subscribed(result)} />
+      <AddSheet open={addOpen} busy={add.busy} error={add.error} onClose={add.close} onSubmit={add.url} onFile={add.file} onSubscribed={(result) => void subscribed(result)} />
+      {historyItem ? <HistoryPreview item={historyItem} onClose={() => setHistoryItem(undefined)} onOpen={showMaterial} onRefresh={async () => { await Promise.all([lists.refresh(), library.refresh()]); }} /> : null}
+      {routeError ? <div role="alert" className="absolute inset-x-0 bottom-4 z-40 mx-auto flex w-fit items-center gap-3 rounded-card bg-content p-3 shadow-float">{routeError}<Button size="sm" onPress={() => setRouteError(undefined)}>Dismiss</Button></div> : null}
       <SearchPalette open={searchOpen} onOpenChange={setSearchOpen} onOpenMaterial={showMaterial} onOpenItem={(id) => void openItemHit(id)} />
       <SettingsSheet open={settings.open} section={settings.section} onClose={() => setSettings({ open: false })} onOpenLink={openLink} />
     </SplitGroup>
     {layoutMode !== "wide" && sidebarDrawerOpen ? (
-      <div className="fixed inset-0 z-40 flex" role="dialog" aria-modal="true" aria-label="Sidebar">
+      <div className="fixed inset-0 z-40 flex" role="dialog" data-drawer="" aria-modal="true" aria-label="Sidebar">
         <div className="drawer-backdrop-in absolute inset-0 bg-black/20 backdrop-blur-[1px]" onClick={() => setSidebarDrawerOpen(false)} />
         <div className="drawer-left-in relative z-10 h-full w-[240px] max-w-[82vw] border-r border-separator bg-content shadow-window">
           <AppSidebar scope={scope} onScope={chooseScope} inbox={lists.inbox} queueCount={lists.queue.length} conversationCount={agentSessions.sessions.length} runningCount={agentRunning} tags={library.tags} sources={lists.sources} onHide={() => setSidebarDrawerOpen(false)} onOpenSettings={(section) => { setSidebarDrawerOpen(false); openSettings(section); }} onOpenMaterial={(id) => { setSidebarDrawerOpen(false); showMaterial(id); }} />

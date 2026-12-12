@@ -4,9 +4,26 @@
 use super::model::{AccountError, UserProfile};
 use crate::domains::settings::SecretEncryptor;
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+
+/// Only sequence numbers are kept here. Pending messages are re-fetched from the mailbox.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct MailProgress {
+    pub scanned: u64,
+    pub pending: VecDeque<u64>,
+}
+
+impl MailProgress {
+    pub fn confirmed(&self) -> u64 {
+        self.pending
+            .iter()
+            .min()
+            .map_or(self.scanned, |seq| seq.saturating_sub(1))
+    }
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +36,8 @@ pub(crate) struct AccountFile {
     pub refresh_sealed: Option<String>,
     #[serde(default)]
     pub mail_cursor: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail_retries: Option<MailProgress>,
 }
 
 pub struct AccountStore {
@@ -55,11 +74,26 @@ impl AccountStore {
         self.file.lock().map(|f| f.mail_cursor).unwrap_or(0)
     }
 
-    pub fn advance_mail_cursor(&self, seq: u64) -> Result<(), String> {
-        self.update(|f| {
-            if seq > f.mail_cursor {
-                f.mail_cursor = seq;
+    pub(crate) fn save_mail_progress(
+        &self,
+        owner: &str,
+        progress: &MailProgress,
+    ) -> Result<(), String> {
+        self.try_update(|f| {
+            if f.user.as_ref().map(|u| u.id.as_str()) != Some(owner) || f.refresh_sealed.is_none() {
+                return Err("Account changed during sync. Check mail again.".into());
             }
+            let confirmed = progress.confirmed();
+            if confirmed < f.mail_cursor
+                || f.mail_retries
+                    .as_ref()
+                    .is_some_and(|p| p.scanned > progress.scanned)
+            {
+                return Err("Mail sync is out of date. Check mail again.".into());
+            }
+            f.mail_cursor = confirmed;
+            f.mail_retries = (!progress.pending.is_empty()).then(|| progress.clone());
+            Ok(())
         })
     }
 
@@ -69,18 +103,16 @@ impl AccountStore {
         device_id: Option<String>,
         refresh_token: &str,
     ) -> Result<(), AccountError> {
-        let sealed = self
-            .encryptor
-            .encrypt(refresh_token)
-            .map_err(|e| {
-                AccountError::new(
-                    "KEYCHAIN_UNAVAILABLE",
-                    format!("Could not store the sign-in securely: {e}"),
-                )
-            })?;
+        let sealed = self.encryptor.encrypt(refresh_token).map_err(|e| {
+            AccountError::new(
+                "KEYCHAIN_UNAVAILABLE",
+                format!("Could not store the sign-in securely: {e}"),
+            )
+        })?;
         self.update(|f| {
             if f.user.as_ref().map(|u| &u.id) != Some(&user.id) {
                 f.mail_cursor = 0;
+                f.mail_retries = None;
             }
             f.user = Some(user);
             f.device_id = device_id;
@@ -119,12 +151,22 @@ impl AccountStore {
     }
 
     fn update(&self, change: impl FnOnce(&mut AccountFile)) -> Result<(), String> {
+        self.try_update(|f| {
+            change(f);
+            Ok(())
+        })
+    }
+
+    fn try_update(
+        &self,
+        change: impl FnOnce(&mut AccountFile) -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut guard = self
             .file
             .lock()
             .map_err(|_| "Account lock poisoned".to_string())?;
         let mut next = guard.clone();
-        change(&mut next);
+        change(&mut next)?;
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }

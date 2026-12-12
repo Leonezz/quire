@@ -121,7 +121,9 @@ impl KeychainAesEncryptor {
             .decode(&existing)
             .map_err(|_| EngineError::msg("Corrupted legacy Keychain master key"))?;
         if decoded.len() != 32 {
-            return Err(EngineError::msg("Invalid legacy Keychain master key length"));
+            return Err(EngineError::msg(
+                "Invalid legacy Keychain master key length",
+            ));
         }
         let mut key = [0u8; 32];
         key.copy_from_slice(&decoded);
@@ -153,7 +155,8 @@ impl SecretEncryptor for KeychainAesEncryptor {
 
     fn encrypt(&self, plain: &str) -> EngineResult<String> {
         let key = self.get_or_create_key()?;
-        let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| EngineError::msg(e.to_string()))?;
+        let cipher =
+            Aes256Gcm::new_from_slice(&key).map_err(|e| EngineError::msg(e.to_string()))?;
         let mut nonce_bytes = [0u8; 12];
         rand::thread_rng().fill_bytes(&mut nonce_bytes);
         let ciphertext = cipher
@@ -175,7 +178,7 @@ impl SecretEncryptor for KeychainAesEncryptor {
             (false, rest)
         } else {
             return Err(EngineError::msg(
-                "Unsupported secret format (legacy Electron safeStorage blob)",
+                "Unsupported legacy secret format. Sign in again.",
             ));
         };
         let combined = base64::engine::general_purpose::STANDARD
@@ -189,7 +192,8 @@ impl SecretEncryptor for KeychainAesEncryptor {
         } else {
             self.get_legacy_v1_key()?
         };
-        let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| EngineError::msg(e.to_string()))?;
+        let cipher =
+            Aes256Gcm::new_from_slice(&key).map_err(|e| EngineError::msg(e.to_string()))?;
         let plain_bytes = cipher
             .decrypt(Nonce::from_slice(&combined[..12]), &combined[12..])
             .map_err(|_| EngineError::msg("Authentication tag mismatch"))?;

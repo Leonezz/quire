@@ -87,20 +87,19 @@ judge（visual 模式）: SOURCE + EXTRACTED 文本 + 渲染截图 + 原页截�
 
 ## E. 一步上报（2026-10-13）
 
-目标：阅读中随时能报；报告足够详细（原文快照、实际抽取、实际渲染）；一个流程一次搞定。去向：**本地一键打包**（不自建服务、不需要读者的 GitHub 账号）。
+当前桌面实现以 `apps/desktop/src-tauri/src/ipc/system.rs` 的 `feedback_submit` 和 `apps/desktop/src-tauri/crates/quire-engine/src/domains/feedback/store.rs` 的 `FeedbackStore::submit` 为准。上面的 B 节记录早期分步设计。
 
-**入口**（随时）：快捷键（在 Settings › Keyboard 列出）；选区工具栏的 "Report"（选中坏掉的那段，报告精确指向它）；质量徽章菜单、Info 面板 Quality 行、低质量横幅照旧。
+**入口**包括阅读器快捷键、选区工具栏的 Report、质量徽章菜单、Info 面板的 Quality 行和低质量横幅。
 
-**流程**：紧凑的上报面板，问题类型和备注都是可选的，"附上原文"默认勾选（私密页面可取消）→ 按 Report → 进度（"正在截取阅读器…""正在渲染原页…""正在打包…"，几秒）→ 完成：浏览器打开预填好的 GitHub issue、Finder 里选中 zip、并排截图已复制到剪贴板。面板只剩一句话：在 issue 里按 ⌘V 粘贴截图，再把 zip 拖进去。
+**流程**中问题类型和备注均可选。可用时默认附上原文，应用记住上次选择。按 Report 后，应用在本机生成 zip，尝试打开预填的 GitHub issue 页面并在 Finder 中定位 zip。用户自行检查预填内容、添加附件并提交。zip 超过 24 MiB 会显示警告。
 
-**自动收集的内容**（zip，≤ 25 MB）：
+**压缩包内容**
 
-- 原文快照：`page.html.gz`（网页）或原 PDF；`meta.json`（评测语料条目）
-- 实际抽取：`reader-document.json`（reader.document.v2）、`extracted.md`、质量报告与问题
-- 实际渲染：读者当前视口的像素级截图（Electron `capturePage`）、有选区时选区附近的截图、整篇文章的截图（隐藏窗口加载渲染器的 `?render=` 页面，按当前阅读设置）
-- 原页：隐藏窗口（独立 session、关 JavaScript、开网络）加载快照，截取页顶与选区文字所在处（`findInPage` 定位）
-- `composite.png`：阅读器 | 原页 并排，复制到剪贴板
-- 上下文：应用与抽取器版本、视图、阅读设置、滚动位置、选区（引文与前后文）
+- `report.json` 和 `meta.json` 包含材料信息、视图、应用与抽取器版本、质量报告、问题和阅读上下文。选区报告还包含选中文字及前后文。
+- `extracted.md` 保存 Markdown 或纯文本。有结构化正文时另存 `reader-document.json`。
+- 勾选附上原文时，网页保存为 `page.html.gz`，PDF 保存为 `original.pdf`。
+
+当前打包流程不生成截图，也不写入剪贴板。打开预填页面时，GitHub 会收到 URL、标题、备注等表单信息。原文和 zip 由用户另行附加。
 
 **评测侧**：`pnpm --filter @read/eval import-feedback <zip>` 照旧导入网页报告；PDF 报告导入 `eval/pdf` 语料。
 

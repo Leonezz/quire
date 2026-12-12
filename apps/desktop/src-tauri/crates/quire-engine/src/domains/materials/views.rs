@@ -93,10 +93,10 @@ impl MaterialStore {
     ) -> EngineResult<()> {
         fs::create_dir_all(self.dir())?;
         if let Some(pdf) = pdf_bytes {
-            fs::write(self.view_pdf_path(id, &content.view), pdf)?;
+            super::store::atomic_write(&self.view_pdf_path(id, &content.view), pdf)?;
         }
         let json = serde_json::to_string(content)?;
-        fs::write(self.view_content_path(id, &content.view), json)?;
+        super::store::atomic_write(&self.view_content_path(id, &content.view), json.as_bytes())?;
         Ok(())
     }
 

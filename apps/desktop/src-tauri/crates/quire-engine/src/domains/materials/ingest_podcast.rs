@@ -6,8 +6,8 @@ use super::model::{
 };
 use super::store::MaterialStore;
 use super::stored::{
-    apply_overrides, byline_of, fallback_extracted_for, is_html_media,
-    is_single_paragraph_reader, StoredRecord,
+    apply_overrides, byline_of, fallback_extracted_for, is_html_media, is_single_paragraph_reader,
+    StoredRecord,
 };
 use crate::domains::feeds::model::{ItemContent, ItemRecord};
 use crate::domains::feeds::{is_audio_stream_url, ApplePodcastEpisode};
@@ -423,9 +423,9 @@ impl MaterialStore {
             fs::create_dir_all(self.dir())
                 .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
             if let Ok(raw_json) = serde_json::to_string(&tx.cues) {
-                let _ = fs::write(
-                    self.dir().join(format!("{}.transcript.raw.json", input.id)),
-                    raw_json,
+                let _ = super::store::atomic_write(
+                    &self.dir().join(format!("{}.transcript.raw.json", input.id)),
+                    raw_json.as_bytes(),
                 );
             }
             let tx_content = MaterialViewContent {

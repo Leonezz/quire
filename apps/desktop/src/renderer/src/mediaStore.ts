@@ -4,6 +4,7 @@ import { MEDIA_SCHEME, type MaterialRecord, type MediaCacheProgress, type Normal
 import { isPreview, read } from "./api";
 import { hostLabel } from "./ArtifactLineage";
 import { createLogger } from "./logger";
+import { rememberReadingProgress, undoReadingFinish } from "./readingProgress";
 
 const log = createLogger("media-store");
 
@@ -152,7 +153,6 @@ export function createMediaStore() {
   let previewTimer: ReturnType<typeof setInterval> | undefined;
   let lastSavedAt = 0;
   let unsubscribeCache: (() => void) | undefined;
-  const finishedIds = new Set<string>();
   const hydratedSpeeds = new Map<string, number>();
 
   const emit = () => {
@@ -182,12 +182,15 @@ export function createMediaStore() {
       .catch(() => undefined);
   };
 
-  const maybeRecordFinished = (materialId: string, pos: number, dur: number) => {
-    if (dur <= 0 || pos / dur < FINISHED_MEDIA_THRESHOLD || finishedIds.has(materialId)) return;
-    finishedIds.add(materialId);
-    void read.recordReadingEvent("finished", materialId).catch(() => {
-      finishedIds.delete(materialId);
-    });
+  // Loading a saved time and seeking both emit time updates, even when paused. Neither is playback.
+  const recordPlayback = (pos: number, dur: number, ended = false) => {
+    const id = state.materialId;
+    if (!id || !state.playing || state.snippetEndSec !== undefined || !(dur > 0)) return;
+    if (!ended && pos <= state.positionSec) return;
+    const fraction = pos / dur;
+    const entry = rememberReadingProgress(id, "media", fraction, fraction >= FINISHED_MEDIA_THRESHOLD);
+    if (!entry?.finished) return;
+    void read.recordReadingEvent("finished", id).catch(() => undoReadingFinish(id, entry));
   };
 
   const stopPreviewTicker = () => {
@@ -212,14 +215,14 @@ export function createMediaStore() {
         return;
       }
       if (state.durationSec > 0 && nextPos >= state.durationSec) {
+        recordPlayback(state.durationSec, state.durationSec, true);
         setState({ positionSec: state.durationSec, playing: false });
-        maybeRecordFinished(state.materialId, state.durationSec, state.durationSec);
         stopPreviewTicker();
         persistNow(true);
         return;
       }
+      recordPlayback(nextPos, state.durationSec);
       setState({ positionSec: nextPos });
-      maybeRecordFinished(state.materialId, nextPos, state.durationSec);
       persistNow(false);
     }, 250);
   };
@@ -257,8 +260,8 @@ export function createMediaStore() {
         persistNow(true);
         return;
       }
+      if (!el.seeking) recordPlayback(pos, dur);
       setState({ positionSec: pos, ...(dur > 0 ? { durationSec: dur } : {}) });
-      maybeRecordFinished(state.materialId, pos, dur);
       persistNow(false);
     });
     el.addEventListener("play", () => {
@@ -273,9 +276,7 @@ export function createMediaStore() {
     });
     el.addEventListener("ended", () => {
       if (usesExternalBridge()) return;
-      if (state.materialId && state.durationSec > 0) {
-        maybeRecordFinished(state.materialId, state.durationSec, state.durationSec);
-      }
+      recordPlayback(state.durationSec, state.durationSec, true);
       setState({ playing: false, backgroundSession: false, snippetEndSec: undefined });
       persistNow(true);
     });
@@ -573,15 +574,13 @@ export function createMediaStore() {
       persistNow(true);
       return;
     }
+    recordPlayback(pos, effDur);
     setState({ positionSec: pos, ...(effDur > 0 ? { durationSec: effDur } : {}) });
-    maybeRecordFinished(state.materialId, pos, effDur);
     persistNow(false);
   };
 
   const reportExternalState = (playing: boolean, ended = false): void => {
-    if (ended && state.materialId && state.durationSec > 0) {
-      maybeRecordFinished(state.materialId, state.durationSec, state.durationSec);
-    }
+    if (ended) recordPlayback(state.durationSec, state.durationSec, true);
     const nextBg = ended
       ? false
       : playing

@@ -135,6 +135,13 @@ describe("Podcast reading and companion player", () => {
 
     // Quality pill shows publisher transcript
     expect(screen.getByRole("button", { name: "Quality: publisher transcript" })).toBeTruthy();
+    // Reading the transcript to the end must never evict the unplayed episode.
+    const viewport = document.querySelector<HTMLElement>(".reader-viewport")!;
+    Object.defineProperties(viewport, { clientHeight: { value: 500 }, scrollHeight: { value: 1500 } });
+    fireEvent.wheel(viewport);
+    viewport.scrollTop = 990;
+    fireEvent.scroll(viewport);
+    expect(api.read.recordReadingEvent).not.toHaveBeenCalled();
 
     // Margin timestamps sit inside an aria-hidden container so text selection & copy stay unpolluted
     const stampBtn = screen.getByText("04:38");
@@ -273,6 +280,7 @@ describe("Podcast reading and companion player", () => {
 
     // Host and publication ("赛博对话") appear once in the header byline, not twice
     expect(screen.getAllByText("赛博对话")).toHaveLength(1);
+    expect(api.read.recordReadingEvent).not.toHaveBeenCalled();
 
     // Structured headings and list items are rendered instead of one collapsed paragraph
     expect(screen.getByRole("heading", { name: "本期嘉宾" })).toBeTruthy();

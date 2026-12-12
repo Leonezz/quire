@@ -1,4 +1,4 @@
-use super::schema::pragma_user_version;
+use super::schema::{material_meta, pragma_user_version};
 use crate::error::{EngineError, EngineResult};
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
@@ -23,6 +23,21 @@ pub(super) fn configure_memory_connection(conn: &mut SqliteConnection) -> Engine
     Ok(())
 }
 
+fn material_meta_ddl() -> String {
+    Table::create()
+        .table(Alias::new("material_meta"))
+        .if_not_exists()
+        .col(
+            ColumnDef::new(Alias::new("material_id"))
+                .text()
+                .not_null()
+                .primary_key(),
+        )
+        .col(ColumnDef::new(Alias::new("overrides")).text().not_null())
+        .col(ColumnDef::new(Alias::new("updated_at")).text().not_null())
+        .to_string(SqliteQueryBuilder)
+}
+
 fn build_schema_statements() -> Vec<String> {
     let mut stmts = Vec::new();
 
@@ -31,7 +46,12 @@ fn build_schema_statements() -> Vec<String> {
         Table::create()
             .table(Alias::new("sources"))
             .if_not_exists()
-            .col(ColumnDef::new(Alias::new("id")).text().not_null().primary_key())
+            .col(
+                ColumnDef::new(Alias::new("id"))
+                    .text()
+                    .not_null()
+                    .primary_key(),
+            )
             .col(ColumnDef::new(Alias::new("kind")).text().not_null())
             .col(
                 ColumnDef::new(Alias::new("locator"))
@@ -71,7 +91,12 @@ fn build_schema_statements() -> Vec<String> {
         Table::create()
             .table(Alias::new("items"))
             .if_not_exists()
-            .col(ColumnDef::new(Alias::new("id")).text().not_null().primary_key())
+            .col(
+                ColumnDef::new(Alias::new("id"))
+                    .text()
+                    .not_null()
+                    .primary_key(),
+            )
             .col(ColumnDef::new(Alias::new("source_id")).text().not_null())
             .col(ColumnDef::new(Alias::new("source_title")).text().not_null())
             .col(ColumnDef::new(Alias::new("source_kind")).text().not_null())
@@ -144,7 +169,12 @@ fn build_schema_statements() -> Vec<String> {
         Table::create()
             .table(Alias::new("reading_events"))
             .if_not_exists()
-            .col(ColumnDef::new(Alias::new("id")).text().not_null().primary_key())
+            .col(
+                ColumnDef::new(Alias::new("id"))
+                    .text()
+                    .not_null()
+                    .primary_key(),
+            )
             .col(ColumnDef::new(Alias::new("kind")).text().not_null())
             .col(ColumnDef::new(Alias::new("ref")).text().not_null())
             .col(ColumnDef::new(Alias::new("at")).text().not_null())
@@ -160,27 +190,19 @@ fn build_schema_statements() -> Vec<String> {
     );
 
     // 4. material_meta
-    stmts.push(
-        Table::create()
-            .table(Alias::new("material_meta"))
-            .if_not_exists()
-            .col(
-                ColumnDef::new(Alias::new("material_id"))
-                    .text()
-                    .not_null()
-                    .primary_key(),
-            )
-            .col(ColumnDef::new(Alias::new("overrides")).text().not_null())
-            .col(ColumnDef::new(Alias::new("updated_at")).text().not_null())
-            .to_string(SqliteQueryBuilder),
-    );
+    stmts.push(material_meta_ddl());
 
     // 5. agent_sessions
     stmts.push(
         Table::create()
             .table(Alias::new("agent_sessions"))
             .if_not_exists()
-            .col(ColumnDef::new(Alias::new("id")).text().not_null().primary_key())
+            .col(
+                ColumnDef::new(Alias::new("id"))
+                    .text()
+                    .not_null()
+                    .primary_key(),
+            )
             .col(ColumnDef::new(Alias::new("title")).text().not_null())
             .col(ColumnDef::new(Alias::new("context")).text().not_null())
             .col(ColumnDef::new(Alias::new("thread_id")).text())
@@ -202,7 +224,12 @@ fn build_schema_statements() -> Vec<String> {
         Table::create()
             .table(Alias::new("agent_turns"))
             .if_not_exists()
-            .col(ColumnDef::new(Alias::new("id")).text().not_null().primary_key())
+            .col(
+                ColumnDef::new(Alias::new("id"))
+                    .text()
+                    .not_null()
+                    .primary_key(),
+            )
             .col(ColumnDef::new(Alias::new("session_id")).text().not_null())
             .col(ColumnDef::new(Alias::new("role")).text().not_null())
             .col(ColumnDef::new(Alias::new("text")).text().not_null())
@@ -291,7 +318,12 @@ fn build_schema_statements() -> Vec<String> {
         Table::create()
             .table(Alias::new("learned_extraction_recipes"))
             .if_not_exists()
-            .col(ColumnDef::new(Alias::new("id")).text().not_null().primary_key())
+            .col(
+                ColumnDef::new(Alias::new("id"))
+                    .text()
+                    .not_null()
+                    .primary_key(),
+            )
             .col(ColumnDef::new(Alias::new("scope_kind")).text().not_null())
             .col(ColumnDef::new(Alias::new("scope_key")).text().not_null())
             .col(ColumnDef::new(Alias::new("recipe_json")).text().not_null())
@@ -337,40 +369,116 @@ fn build_schema_statements() -> Vec<String> {
     stmts
 }
 
-pub(super) fn ensure_schema(conn: &mut SqliteConnection) -> EngineResult<()> {
-    let version = read_schema_version(conn)?;
-    if version > SCHEMA_VERSION {
-        return Err(EngineError::unavailable(format!(
-            "The library database is schema version {version}, newer than this build understands ({SCHEMA_VERSION}). Update Quire or restore an older database."
-        )));
+fn has_column(conn: &mut SqliteConnection, table: &str, column: &str) -> EngineResult<bool> {
+    use diesel::sql_types::Text;
+
+    #[derive(QueryableByName)]
+    struct Column {
+        #[diesel(sql_type = Text)]
+        name: String,
     }
-    for ddl in build_schema_statements() {
-        conn.batch_execute(&ddl)?;
+    let columns = diesel::sql_query("SELECT name FROM pragma_table_info(?)")
+        .bind::<Text, _>(table)
+        .load::<Column>(conn)?;
+    Ok(columns.iter().any(|c| c.name == column))
+}
+
+// v2 and v3 stored typed fields. Convert them before replacing the old table in the
+// same transaction as the schema stamp. An unreadable row must roll the migration back.
+fn migrate_legacy_metadata(conn: &mut SqliteConnection) -> EngineResult<()> {
+    diesel::table! {
+        #[sql_name = "material_meta"]
+        legacy (material_id) {
+            material_id -> Text,
+            title -> Nullable<Text>,
+            byline -> Nullable<Text>,
+            published_at -> Nullable<Text>,
+            tags -> Text,
+            note -> Nullable<Text>,
+            updated_at -> Text,
+        }
     }
-    if version == 7 {
-        let add_status = Table::alter()
-            .table(Alias::new("learned_extraction_recipes"))
-            .add_column(
-                ColumnDef::new(Alias::new("status"))
-                    .text()
-                    .not_null()
-                    .default("provisional"),
-            )
-            .to_string(SqliteQueryBuilder);
-        let add_sample_count = Table::alter()
-            .table(Alias::new("learned_extraction_recipes"))
-            .add_column(
-                ColumnDef::new(Alias::new("sample_count"))
-                    .big_integer()
-                    .not_null()
-                    .default(1),
-            )
-            .to_string(SqliteQueryBuilder);
-        let _ = conn.batch_execute(&add_status);
-        let _ = conn.batch_execute(&add_sample_count);
-    }
-    if version < SCHEMA_VERSION {
-        conn.batch_execute(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
+    let rows = legacy::table.load::<(
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        String,
+        Option<String>,
+        String,
+    )>(conn)?;
+    let split = regex::Regex::new(r",|\band\b").expect("static byline expression");
+    conn.batch_execute("DROP TABLE material_meta")?;
+    conn.batch_execute(&material_meta_ddl())?;
+    for (id, title, byline, date, tags, note, updated_at) in rows {
+        let mut values = serde_json::Map::new();
+        for (key, value) in [("title", title), ("date", date), ("note", note)] {
+            if let Some(value) = value.filter(|s| !s.is_empty()) {
+                values.insert(key.into(), value.into());
+            }
+        }
+        let creators: Vec<_> = split
+            .split(byline.as_deref().unwrap_or_default())
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(|name| serde_json::json!({ "role": "author", "name": name }))
+            .collect();
+        if !creators.is_empty() {
+            values.insert("creators".into(), creators.into());
+        }
+        let tags: Vec<String> = serde_json::from_str(&tags)?;
+        if !tags.is_empty() {
+            values.insert("tags".into(), tags.into());
+        }
+        if !values.is_empty() {
+            diesel::insert_into(material_meta::table)
+                .values((
+                    material_meta::material_id.eq(id),
+                    material_meta::overrides.eq(serde_json::to_string(&values)?),
+                    material_meta::updated_at.eq(updated_at),
+                ))
+                .execute(conn)?;
+        }
     }
     Ok(())
+}
+
+pub(super) fn ensure_schema(conn: &mut SqliteConnection) -> EngineResult<()> {
+    conn.transaction(|conn| {
+        let version = read_schema_version(conn)?;
+        if version > SCHEMA_VERSION {
+            return Err(EngineError::unavailable(format!(
+                "The library database is schema version {version}, newer than this build understands ({SCHEMA_VERSION}). Update Quire or restore an older database."
+            )));
+        }
+        for ddl in build_schema_statements() {
+            conn.batch_execute(&ddl)?;
+        }
+
+        // A previous bootstrap could stamp v8 without adding columns to older tables.
+        // Inspect the actual schema on every open, including databases already at v8.
+        for (table, def) in [
+            ("items", ColumnDef::new(Alias::new("kept_at")).text()),
+            ("agent_turns", ColumnDef::new(Alias::new("sources")).text()),
+            ("items", ColumnDef::new(Alias::new("meta")).text()),
+            ("sources", ColumnDef::new(Alias::new("config")).text().not_null().default("{}")),
+            ("learned_extraction_recipes", ColumnDef::new(Alias::new("status")).text().not_null().default("provisional")),
+            ("learned_extraction_recipes", ColumnDef::new(Alias::new("sample_count")).big_integer().not_null().default(1)),
+        ] {
+            if !has_column(conn, table, &def.get_column_name())? {
+                let ddl = Table::alter()
+                    .table(Alias::new(table))
+                    .add_column(def)
+                    .to_string(SqliteQueryBuilder);
+                conn.batch_execute(&ddl)?;
+            }
+        }
+        if !has_column(conn, "material_meta", "overrides")? {
+            migrate_legacy_metadata(conn)?;
+        }
+        if version < SCHEMA_VERSION {
+            conn.batch_execute(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
+        }
+        Ok(())
+    })
 }

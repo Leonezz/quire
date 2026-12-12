@@ -182,6 +182,7 @@ fn run_normal(mut preopened: PreopenedCore, context: tauri::Context) {
             ipc::materials::material_bytes,
             ipc::materials::image_resolve,
             ipc::materials::annotation_list,
+            ipc::materials::annotation_query,
             ipc::materials::annotation_save,
             ipc::materials::annotation_delete,
             ipc::materials::material_list,

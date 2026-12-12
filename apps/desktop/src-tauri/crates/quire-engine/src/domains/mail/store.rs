@@ -43,12 +43,12 @@ impl MailMessageStore {
         })
     }
 
-    pub fn insert_ignore_on(db: &Db, msg: &NewMailMessage<'_>) -> EngineResult<()> {
-        db.with_conn(|conn| {
-            diesel::insert_or_ignore_into(mail_messages::table)
-                .values(msg)
-                .execute(conn)?;
-            Ok(())
-        })
+    pub fn insert_on(conn: &mut SqliteConnection, msg: &NewMailMessage<'_>) -> EngineResult<()> {
+        diesel::insert_into(mail_messages::table)
+            .values(msg)
+            .on_conflict(mail_messages::server_id)
+            .do_nothing()
+            .execute(conn)?;
+        Ok(())
     }
 }

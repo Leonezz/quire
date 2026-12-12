@@ -1,9 +1,9 @@
 import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
 
-// The judge runs the desktop engine's captureTextOf and the eval's normalizeSnapshot straight from
+// The judge runs the desktop normalizer's captureTextOf and the eval's normalizeSnapshot straight from
 // source (run.mjs drives it), so it needs the same workspace aliases as the PDF eval; linkedom
-// resolves from the engine file's own node_modules. Cases run JUDGE_CONCURRENCY at a time.
+// resolves from the normalizer file's own node_modules. Cases run JUDGE_CONCURRENCY at a time.
 const desktop = resolve(__dirname, "../../apps/desktop");
 export default defineConfig({
   resolve: { alias: [

@@ -55,9 +55,13 @@ function metaCharset(bytes: Uint8Array): CharsetEvidence | undefined {
   return undefined;
 }
 
-function fatalDecode(bytes: Uint8Array, label: string) {
-  const decoder = new TextDecoder(label, { fatal: true });
-  return { encoding: decoder.encoding, html: decoder.decode(bytes) };
+export function decodeHtmlBytes(bytes: Uint8Array, decoder: TextDecoder): string {
+  // Node 22.14's one-shot Windows-1252 decoder maps 0x80–0x9f to control
+  // characters. The streaming path respects the encoding, including aliases.
+  if (decoder.encoding === "windows-1252") {
+    return decoder.decode(bytes, { stream: true }) + decoder.decode();
+  }
+  return decoder.decode(bytes);
 }
 
 function fallbackDecode(
@@ -66,9 +70,8 @@ function fallbackDecode(
   prefixRules: string[] = [],
 ): HtmlDecodeResult {
   try {
-    const decoded = fatalDecode(bytes, "utf-8");
     return {
-      html: decoded.html,
+      html: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
       problems,
       rulesApplied: [...prefixRules, "article.decode.fallback.utf-8"],
     };
@@ -77,7 +80,7 @@ function fallbackDecode(
       problem("SOURCE_ARTICLE_CHARSET_GUESSED", "warning", "generic-fallback", "capture"),
     );
     return {
-      html: new TextDecoder("windows-1252").decode(bytes),
+      html: decodeHtmlBytes(bytes, new TextDecoder("windows-1252")),
       problems,
       rulesApplied: [...prefixRules, "article.decode.fallback.windows-1252"],
     };
@@ -92,9 +95,8 @@ export function decodeHtml(bytes: Uint8Array, mediaType: string): HtmlDecodeResu
     metaCharset(bytes);
   if (!evidence) {
     try {
-      const decoded = fatalDecode(bytes, "utf-8");
       return {
-        html: decoded.html,
+        html: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
         problems: [],
         rulesApplied: ["article.decode.default.utf-8"],
       };
@@ -103,9 +105,9 @@ export function decodeHtml(bytes: Uint8Array, mediaType: string): HtmlDecodeResu
     }
   }
 
-  let canonicalEncoding: string;
+  let decoder: TextDecoder;
   try {
-    canonicalEncoding = new TextDecoder(evidence.label, { fatal: true }).encoding;
+    decoder = new TextDecoder(evidence.label, { fatal: true });
   } catch {
     return fallbackDecode(
       bytes,
@@ -113,16 +115,16 @@ export function decodeHtml(bytes: Uint8Array, mediaType: string): HtmlDecodeResu
       [`article.decode.${evidence.source}.unsupported`],
     );
   }
+  const canonicalEncoding = decoder.encoding;
   try {
-    const decoded = fatalDecode(bytes, canonicalEncoding);
     return {
-      html: decoded.html,
+      html: decodeHtmlBytes(bytes, decoder),
       problems: [],
       rulesApplied: [`article.decode.${evidence.source}.${canonicalEncoding}`],
     };
   } catch {
     return {
-      html: new TextDecoder(canonicalEncoding).decode(bytes),
+      html: decodeHtmlBytes(bytes, new TextDecoder(canonicalEncoding)),
       problems: [
         problem("SOURCE_ARTICLE_DECODING_REPLACED", "warning", "generic-fallback", "capture"),
       ],

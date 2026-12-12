@@ -4,8 +4,8 @@ import { Button } from "@read/ui";
 import type { MaterialRecord, MaterialViewContent } from "../../shared/contracts";
 import { ArtifactSources, useArtifactCitations } from "./ArtifactCitations";
 
-// An agent artifact that is not a text document. HTML, React and Mermaid run in the sandbox main
-// serves on quire-artifact:// (artifact-protocol.ts): an opaque-origin frame whose only way out is
+// An agent artifact that is not a text document. HTML, React and Mermaid run in the sandbox Tauri
+// serves on quire-artifact:// (protocols/artifact.rs): an opaque-origin frame whose only way out is
 // postMessage. This side answers that bridge: the frame's height, the reader's theme as CSS
 // variables, links and citations, which open here only after they are checked, and the errors the
 // artifact hits, which the reader can hand to the agent to fix. SVG is drawn as an image, which runs

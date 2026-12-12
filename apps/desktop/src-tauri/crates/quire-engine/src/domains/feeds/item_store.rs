@@ -1,7 +1,7 @@
 use super::model::{ItemContent, ItemInput, ItemRecord, ItemSignals};
 use crate::domains::materials::model::{MaterialMeta, ReaderPayload};
 use crate::error::{EngineError, EngineResult};
-use crate::infra::db::schema::{items, lower};
+use crate::infra::db::schema::{items, quire_contains};
 use crate::infra::db::Db;
 use crate::infra::ids::sha256_hex;
 use crate::infra::time::now_iso;
@@ -103,6 +103,7 @@ struct NewItemRow<'a> {
     signals: &'a str,
     summary_only: i64,
     state: &'a str,
+    dismissed_at: Option<&'a str>,
     content_reader_schema: Option<&'a str>,
     content_reader: Option<&'a str>,
     content_markdown: Option<&'a str>,
@@ -150,85 +151,102 @@ impl ItemStore {
         source_kind: &str,
         inputs: &[ItemInput],
     ) -> EngineResult<u32> {
-        let fetched_at = now_iso();
         self.db.transaction(|conn| {
-            let before: i64 = items::table
-                .filter(items::source_id.eq(source_id))
-                .count()
-                .get_result(conn)?;
-
-            for input in inputs {
-                let id = item_id_for(source_id, &input.external_id);
-                let signals_json =
-                    serde_json::to_string(&input.signals).unwrap_or_else(|_| "{}".into());
-                let reader_schema = input
-                    .content
-                    .as_ref()
-                    .and_then(|c| c.reader.as_ref().map(|r| r.schema.as_str()));
-                let reader_payload = input
-                    .content
-                    .as_ref()
-                    .and_then(|c| c.reader.as_ref().map(|r| r.payload.as_str()));
-                let md = input.content.as_ref().and_then(|c| c.markdown.as_deref());
-                let plain = input.content.as_ref().and_then(|c| c.plain.as_deref());
-                let meta_json = input
-                    .meta
-                    .as_ref()
-                    .and_then(|m| serde_json::to_string(m).ok())
-                    .filter(|s| s != "{}");
-                let summary_only = if input.summary_only { 1i64 } else { 0i64 };
-                let reading_minutes = input.reading_minutes as i64;
-
-                let new_row = NewItemRow {
-                    id: &id,
-                    source_id,
-                    source_title,
-                    source_kind,
-                    external_id: &input.external_id,
-                    title: &input.title,
-                    gist: &input.gist,
-                    link: &input.link,
-                    published_at: &input.published_at,
-                    fetched_at: &fetched_at,
-                    reading_minutes,
-                    signals: &signals_json,
-                    summary_only,
-                    state: "undecided",
-                    content_reader_schema: reader_schema,
-                    content_reader: reader_payload,
-                    content_markdown: md,
-                    content_plain: plain,
-                    meta: meta_json.as_deref(),
-                };
-
-                diesel::insert_into(items::table)
-                    .values(&new_row)
-                    .on_conflict((items::source_id, items::external_id))
-                    .do_update()
-                    .set((
-                        items::source_title.eq(source_title),
-                        items::title.eq(&input.title),
-                        items::gist.eq(&input.gist),
-                        items::link.eq(&input.link),
-                        items::published_at.eq(&input.published_at),
-                        items::reading_minutes.eq(reading_minutes),
-                        items::signals.eq(&signals_json),
-                        items::summary_only.eq(summary_only),
-                        items::content_reader_schema.eq(reader_schema),
-                        items::content_reader.eq(reader_payload),
-                        items::content_markdown.eq(md),
-                        items::content_plain.eq(plain),
-                        items::meta.eq(meta_json.as_deref()),
-                    ))
-                    .execute(conn)?;
-            }
-
-            let after: i64 = items::table
-                .filter(items::source_id.eq(source_id))
-                .count()
-                .get_result(conn)?;
-            Ok((after - before).max(0) as u32)
+            Self::upsert_on(conn, source_id, source_title, source_kind, inputs, false)
         })
+    }
+
+    /// Also used by mail so the item and its delivery receipt commit together.
+    pub(crate) fn upsert_on(
+        conn: &mut SqliteConnection,
+        source_id: &str,
+        source_title: &str,
+        source_kind: &str,
+        inputs: &[ItemInput],
+        dismiss_new: bool,
+    ) -> EngineResult<u32> {
+        let fetched_at = now_iso();
+        let before: i64 = items::table
+            .filter(items::source_id.eq(source_id))
+            .count()
+            .get_result(conn)?;
+
+        for input in inputs {
+            let id = item_id_for(source_id, &input.external_id);
+            let signals_json = serde_json::to_string(&input.signals)?;
+            let reader_schema = input
+                .content
+                .as_ref()
+                .and_then(|c| c.reader.as_ref().map(|r| r.schema.as_str()));
+            let reader_payload = input
+                .content
+                .as_ref()
+                .and_then(|c| c.reader.as_ref().map(|r| r.payload.as_str()));
+            let md = input.content.as_ref().and_then(|c| c.markdown.as_deref());
+            let plain = input.content.as_ref().and_then(|c| c.plain.as_deref());
+            let meta_json = input
+                .meta
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?
+                .filter(|s| s != "{}");
+            let summary_only = if input.summary_only { 1i64 } else { 0i64 };
+            let reading_minutes = input.reading_minutes as i64;
+
+            let new_row = NewItemRow {
+                id: &id,
+                source_id,
+                source_title,
+                source_kind,
+                external_id: &input.external_id,
+                title: &input.title,
+                gist: &input.gist,
+                link: &input.link,
+                published_at: &input.published_at,
+                fetched_at: &fetched_at,
+                reading_minutes,
+                signals: &signals_json,
+                summary_only,
+                state: if dismiss_new {
+                    "dismissed"
+                } else {
+                    "undecided"
+                },
+                dismissed_at: dismiss_new.then_some(fetched_at.as_str()),
+                content_reader_schema: reader_schema,
+                content_reader: reader_payload,
+                content_markdown: md,
+                content_plain: plain,
+                meta: meta_json.as_deref(),
+            };
+
+            diesel::insert_into(items::table)
+                .values(&new_row)
+                .on_conflict((items::source_id, items::external_id))
+                .do_update()
+                .set((
+                    items::source_title.eq(source_title),
+                    items::title.eq(&input.title),
+                    items::gist.eq(&input.gist),
+                    items::link.eq(&input.link),
+                    items::published_at.eq(&input.published_at),
+                    items::reading_minutes.eq(reading_minutes),
+                    items::signals.eq(&signals_json),
+                    items::summary_only.eq(summary_only),
+                    items::content_reader_schema.eq(reader_schema),
+                    items::content_reader.eq(reader_payload),
+                    items::content_markdown.eq(md),
+                    items::content_plain.eq(plain),
+                    items::meta.eq(meta_json.as_deref()),
+                ))
+                .execute(conn)?;
+        }
+
+        let after: i64 = items::table
+            .filter(items::source_id.eq(source_id))
+            .count()
+            .get_result(conn)?;
+        Ok((after - before).max(0) as u32)
     }
 
     pub fn get(&self, id: &str) -> EngineResult<Option<ItemRecord>> {
@@ -268,7 +286,8 @@ impl ItemStore {
         let md = content.markdown.as_deref();
         let plain = content.plain.as_deref();
         let meta_json = meta
-            .and_then(|m| serde_json::to_string(m).ok())
+            .map(serde_json::to_string)
+            .transpose()?
             .filter(|s| s != "{}");
 
         self.db.transaction(|conn| {
@@ -277,7 +296,7 @@ impl ItemStore {
                 .select(items::meta)
                 .first::<Option<String>>(conn)
                 .optional()?
-                .flatten();
+                .ok_or_else(|| EngineError::code("ITEM_NOT_FOUND"))?;
             let next_meta = meta_json.or(existing_meta);
 
             diesel::update(items::table.find(id))
@@ -326,8 +345,11 @@ impl ItemStore {
 
     pub fn meta(&self, id: &str) -> EngineResult<Option<MaterialMeta>> {
         self.db.with_conn(|conn| {
-            let raw: Option<Option<String>> =
-                items::table.find(id).select(items::meta).first(conn).optional()?;
+            let raw: Option<Option<String>> = items::table
+                .find(id)
+                .select(items::meta)
+                .first(conn)
+                .optional()?;
             match raw.flatten() {
                 Some(s) => Ok(Some(serde_json::from_str(&s)?)),
                 None => Ok(None),
@@ -430,15 +452,18 @@ impl ItemStore {
     }
 
     pub fn reorder(&self, ids: &[String]) -> EngineResult<()> {
-        let current: Vec<String> = self.queue()?.into_iter().map(|i| i.id).collect();
-        let unique: HashSet<&String> = ids.iter().collect();
-        let same = current.len() == ids.len()
-            && unique.len() == ids.len()
-            && ids.iter().all(|id| current.contains(id));
-        if !same {
-            return Err(EngineError::code("QUEUE_ORDER_MISMATCH"));
-        }
         self.db.transaction(|conn| {
+            let current = items::table
+                .filter(items::state.eq("queued"))
+                .select(items::id)
+                .load::<String>(conn)?;
+            let unique: HashSet<&String> = ids.iter().collect();
+            if current.len() != ids.len()
+                || unique.len() != ids.len()
+                || current.iter().any(|id| !unique.contains(id))
+            {
+                return Err(EngineError::code("QUEUE_ORDER_MISMATCH"));
+            }
             for (pos, id) in ids.iter().enumerate() {
                 diesel::update(items::table.find(id))
                     .set(items::queue_position.eq(Some(pos as i64)))
@@ -506,9 +531,11 @@ impl ItemStore {
 
     pub fn unlink_material(&self, material_id: &str) -> EngineResult<usize> {
         self.db.with_conn(|conn| {
-            Ok(diesel::update(items::table.filter(items::material_id.eq(material_id)))
-                .set(items::material_id.eq(None::<String>))
-                .execute(conn)?)
+            Ok(
+                diesel::update(items::table.filter(items::material_id.eq(material_id)))
+                    .set(items::material_id.eq(None::<String>))
+                    .execute(conn)?,
+            )
         })
     }
 
@@ -529,7 +556,6 @@ impl ItemStore {
         let words: Vec<String> = query
             .to_lowercase()
             .split_whitespace()
-            .filter(|w| !w.is_empty())
             .take(8)
             .map(String::from)
             .collect();
@@ -540,37 +566,17 @@ impl ItemStore {
         self.db.with_conn(|conn| {
             let mut boxed = items::table.into_boxed();
             for word in &words {
-                let sql_safe: String = word
-                    .chars()
-                    .filter(|c| *c != '%' && *c != '_')
-                    .collect();
-                if !sql_safe.is_empty() {
-                    let pat = format!("%{sql_safe}%");
-                    boxed = boxed.filter(
-                        lower(items::title)
-                            .like(pat.clone())
-                            .or(lower(items::source_title).like(pat)),
-                    );
-                }
+                boxed = boxed.filter(
+                    quire_contains(items::title, word)
+                        .or(quire_contains(items::source_title, word)),
+                );
             }
-            let candidates: Vec<ItemRow> = boxed
-                .order(items::published_at.desc())
-                .limit(200)
+            let rows: Vec<ItemRow> = boxed
+                .order((items::published_at.desc(), items::id.asc()))
+                .limit(50)
                 .select(ItemRow::as_select())
                 .load(conn)?;
-
-            Ok(candidates
-                .into_iter()
-                .filter(|row| {
-                    let t_lower = row.title.to_lowercase();
-                    let s_lower = row.source_title.to_lowercase();
-                    words
-                        .iter()
-                        .all(|w| t_lower.contains(w) || s_lower.contains(w))
-                })
-                .take(50)
-                .map(ItemRecord::from)
-                .collect())
+            Ok(rows.into_iter().map(ItemRecord::from).collect())
         })
     }
 
@@ -583,5 +589,137 @@ impl ItemStore {
             )
             .execute(conn)?)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(external_id: &str, title: &str) -> ItemInput {
+        ItemInput {
+            external_id: external_id.into(),
+            title: title.into(),
+            link: format!("https://example.test/{external_id}"),
+            published_at: "2026-09-10T00:00:00Z".into(),
+            gist: "A summary".into(),
+            reading_minutes: 3,
+            signals: ItemSignals::default(),
+            summary_only: true,
+            content: None,
+            meta: None,
+        }
+    }
+
+    fn store() -> ItemStore {
+        ItemStore::new(Arc::new(Db::open_in_memory().unwrap()))
+    }
+
+    #[test]
+    fn sync_preserves_decisions_and_refreshes_metadata_per_source() -> EngineResult<()> {
+        let items = store();
+        let mut a = input("a", "First");
+        a.meta = Some(MaterialMeta::default());
+        assert_eq!(items.upsert("s", "Notes", "feed", &[a])?, 1);
+        let id = item_id_for("s", "a");
+        assert!(items.meta(&id)?.is_none());
+        items.decide(&id, "queue")?;
+        let mut renamed = input("a", "Renamed");
+        renamed.meta = Some(MaterialMeta {
+            title: Some("Original paper".into()),
+            ..Default::default()
+        });
+        assert_eq!(
+            items.upsert("s", "Notes", "feed", &[renamed, input("b", "Other")])?,
+            1
+        );
+        assert_eq!(
+            items.meta(&id)?.unwrap().title.as_deref(),
+            Some("Original paper")
+        );
+        assert_eq!(items.queue()?[0].title, "Renamed");
+        assert_eq!(
+            items.upsert("t", "Letters", "feed", &[input("a", "First")])?,
+            1
+        );
+        assert_eq!(items.inbox()?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn reorder_requires_exact_queue_and_dismiss_clears_position() -> EngineResult<()> {
+        let items = store();
+        items.upsert("s", "Notes", "feed", &[input("a", "A"), input("b", "B")])?;
+        let a = item_id_for("s", "a");
+        let b = item_id_for("s", "b");
+        assert_eq!(items.decide(&a, "queue")?.queue_position, Some(0));
+        assert_eq!(items.decide(&b, "queue")?.queue_position, Some(1));
+        items.reorder(&[b.clone(), a.clone()])?;
+        for ids in [
+            vec![a.clone()],
+            vec![a.clone(), a.clone()],
+            vec![a.clone(), "x".into()],
+        ] {
+            assert_eq!(
+                items.reorder(&ids).unwrap_err().to_string(),
+                "QUEUE_ORDER_MISMATCH"
+            );
+        }
+        assert_eq!(items.queue()?[0].id, b);
+        let dismissed = items.decide(&b, "dismiss")?;
+        assert!(dismissed.queued_at.is_none() && dismissed.queue_position.is_none());
+        assert!(items.inbox()?.is_empty());
+        items.decide(&b, "undismiss")?;
+        assert_eq!(items.inbox()?[0].id, b);
+        assert!(items.decide("missing", "queue").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn kept_and_opened_items_stay_decided_when_unqueued_or_unlinked() -> EngineResult<()> {
+        let items = store();
+        items.upsert("s", "Notes", "feed", &[input("a", "A"), input("b", "B")])?;
+        let a = item_id_for("s", "a");
+        let b = item_id_for("s", "b");
+        let first = items.mark_kept(&a, "m")?;
+        assert!(first.opened_at.is_none() && first.kept_at.is_some());
+        assert_eq!(items.mark_kept(&a, "n")?.kept_at, first.kept_at);
+        items.decide(&a, "queue")?;
+        items.decide(&a, "unqueue")?;
+        assert_eq!(items.inbox()?[0].id, b);
+        let opened = items.mark_opened(&a, "n")?;
+        assert_eq!(items.mark_opened(&a, "m")?.opened_at, opened.opened_at);
+        items.mark_opened(&b, "m")?;
+        assert_eq!(items.mark_finished("m")?, 2);
+        assert_eq!(items.mark_finished("m")?, 0);
+        assert_eq!(items.unlink_material("m")?, 2);
+        assert!(items.get(&a)?.unwrap().material_id.is_none());
+        assert!(items.inbox()?.is_empty());
+        assert!(items.mark_opened("missing", "m").is_err());
+        assert!(items.mark_kept("missing", "m").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn search_matches_literal_words_in_all_states_before_limiting_results() -> EngineResult<()> {
+        let items = store();
+        let mut rows: Vec<_> = (0..210)
+            .map(|i| input(&i.to_string(), "100X fooXbar"))
+            .collect();
+        let mut older = input("older", r"100% Foo_Bar \ ÉTUDE");
+        older.published_at = "2025-01-01T00:00:00Z".into();
+        rows.push(older);
+        items.upsert("s", "Systems Notes", "feed", &rows)?;
+        let id = item_id_for("s", "older");
+        items.decide(&id, "dismiss")?;
+        for query in ["%", "_", "100%", "FOO_bar systems", r"notes \", "étude"] {
+            let matches = items.search(query)?;
+            assert_eq!(matches.len(), 1, "query {query}");
+            assert_eq!(matches[0].id, id);
+        }
+        assert!(items.search("  ")?.is_empty());
+        assert!(items.search("absent notes")?.is_empty());
+        assert_eq!(items.search("notes")?.len(), 50);
+        Ok(())
     }
 }

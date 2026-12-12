@@ -2,7 +2,7 @@ import { useCallback, useEffect } from "react";
 import { ArrowDownToLine, ChevronDown, Hammer, TriangleAlert } from "lucide-react";
 import { Button, Icon, Menu, MenuItem, MenuTrigger, Segment, Segmented } from "@read/ui";
 import type { MaterialView, MaterialViewId } from "../../shared/contracts";
-import { isTypingTarget } from "./format";
+import { blocksBackgroundShortcut, isTypingTarget } from "./format";
 import { fetchVerb, isMaterialViewId, nextView } from "./materialViews";
 
 export interface ViewSwitchProps {
@@ -27,6 +27,7 @@ export function ViewSwitch({ view, views, fetching, onSelect }: ViewSwitchProps)
   // On `document`, like the readers' own t / i / n, so it stops at text fields and modified keys.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (blocksBackgroundShortcut(event)) return;
       if (event.key !== "v" || event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event.target)) return;
       event.preventDefault();
       cycle();
@@ -55,7 +56,7 @@ export function ViewSwitch({ view, views, fetching, onSelect }: ViewSwitchProps)
       </Segmented>
       <MenuTrigger>
         <Button size="sm" variant="quiet" isDisabled={fetching !== undefined} aria-label={`View: ${activeView.label} (v)`}
-          className="hidden h-7 shrink-0 gap-1 whitespace-nowrap rounded-pill bg-fill px-2.5 text-[12px] font-medium text-label @max-[439px]/reader:inline-flex">
+          className="h-7 shrink-0 gap-1 whitespace-nowrap rounded-pill bg-fill px-2.5 text-[12px] font-medium text-label @min-[439px]/reader:hidden">
           {activeView.label}
           <Icon of={ChevronDown} size="sm" className="opacity-60" />
         </Button>

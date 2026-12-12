@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { BookOpen, FileText, Headphones, Inbox as InboxIcon, ListOrdered, Mail, PanelLeft, Rss, Sparkles, Tag, Video } from "lucide-react";
+import { BookOpen, BookOpenCheck, Highlighter, FileText, Headphones, Inbox as InboxIcon, ListOrdered, Mail, PanelLeft, Rss, Sparkles, Tag, Video } from "lucide-react";
 import { Button, NowPlayingBar, Popover, Sidebar, SidebarItem, SidebarSection, ToolbarButton, type SidebarHealth } from "@read/ui";
 import type { ItemRecord, SourceRecord, TagCount } from "../../shared/contracts";
 import { sourceHealth } from "./format";
@@ -10,6 +10,7 @@ import { CUT_LABELS, LIBRARY_CUTS, scopeKey, scopeOfKey, type LibraryCut, type S
 
 function cutIcon(cut: LibraryCut) {
   switch (cut) {
+    case "highlights": return <Highlighter />;
     case "all": return <BookOpen />;
     case "podcasts": return <Headphones />;
     case "videos": return <Video />;
@@ -47,6 +48,12 @@ export interface AppSidebarProps {
   onOpenMaterial?: ((id: string) => void) | undefined;
 }
 
+/** The desktop Inbox is capped at the latest 500. Preview sources have no engine counts. */
+export function inboxTotal(sources: readonly SourceRecord[], shown: number): number {
+  if (!sources.length || sources.some((source) => source.undecidedCount == null)) return shown;
+  return Math.max(shown, sources.reduce((sum, source) => sum + (source.undecidedCount ?? 0), 0));
+}
+
 /** The browser preview has the full Inbox and no engine counts. */
 export function undecidedBySource(inbox: readonly ItemRecord[]): Map<string, number> {
   const counts = new Map<string, number>();
@@ -56,12 +63,13 @@ export function undecidedBySource(inbox: readonly ItemRecord[]): Map<string, num
 
 /**
  * The sidebar: the traffic lights' row on top (52px, draggable, the hide button at its right), then
- * every scope in one list — Inbox · Queue · Agent, the Library's cuts, the most used tags, every
+ * every scope in one list — Inbox · Continue Reading · Read Later, the Library's cuts, the most used tags, every
  * source with its health — and Settings pinned at the bottom, under the update notice when there is one.
  */
 export function AppSidebar({ slideWidth, scope, onScope, inbox, queueCount, conversationCount, runningCount, tags, sources, onHide, onOpenSettings, onOpenMaterial }: AppSidebarProps) {
   const [tagsOpen, setTagsOpen] = useState(false);
   const allTagsRef = useRef<HTMLDivElement>(null);
+  const inboxCount = inboxTotal(sources, inbox.length);
   const undecided = useMemo(() => undecidedBySource(inbox), [inbox]);
   const playback = useMediaPlayback();
   const showNowPlaying = Boolean(
@@ -84,12 +92,16 @@ export function AppSidebar({ slideWidth, scope, onScope, inbox, queueCount, conv
       </div>
       <Sidebar aria-label="Scopes" selectedKeys={new Set([selectedKey])} onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; if (key !== undefined) choose(String(key)); }}>
         <SidebarSection>
-          <SidebarItem id="inbox" icon={<InboxIcon />} label="Inbox" count={inbox.length} />
-          <SidebarItem id="queue" icon={<ListOrdered />} label="Queue" count={queueCount} />
-          <SidebarItem id="agent" icon={<Sparkles />} label="Agent" count={runningCount > 0 ? runningCount : conversationCount} busy={runningCount > 0} />
+          <SidebarItem id="inbox" icon={<InboxIcon />} label="Inbox" count={inboxCount} />
+          <SidebarItem id="library:continue" icon={<BookOpenCheck />} label={CUT_LABELS.continue} />
+          <SidebarItem id="queue" icon={<ListOrdered />} label="Read Later" count={queueCount} />
         </SidebarSection>
         <SidebarSection title="Library">
-          {LIBRARY_CUTS.map((cut) => <SidebarItem key={cut} id={`library:${cut}`} icon={cutIcon(cut)} label={cut === "all" ? "All" : CUT_LABELS[cut]} />)}
+          {LIBRARY_CUTS.filter((cut) => cut !== "continue" && cut !== "artifacts").map((cut) => <SidebarItem key={cut} id={`library:${cut}`} icon={cutIcon(cut)} label={cut === "all" ? "All" : CUT_LABELS[cut]} />)}
+        </SidebarSection>
+        <SidebarSection title="Workspace">
+          <SidebarItem id="agent" icon={<Sparkles />} label="Agent" count={runningCount > 0 ? runningCount : conversationCount} busy={runningCount > 0} />
+          <SidebarItem id="library:artifacts" icon={<FileText />} label={CUT_LABELS.artifacts} />
         </SidebarSection>
         <SidebarSection title="Tags">
           {shownTags.map((entry) => <SidebarItem key={entry.tag} id={`tag:${entry.tag}`} icon={<Tag />} label={entry.tag} count={entry.count} />)}

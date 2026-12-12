@@ -17,9 +17,7 @@ use crate::domains::feeds::{
 use crate::domains::youtube::parse_youtube_video_id;
 use crate::error::EngineResult;
 use crate::infra::ids::{id_for, sha256_hex};
-use crate::infra::net::{
-    assert_public_http_url, fetch_page, github_raw_markdown_url, PAGE_ACCEPT,
-};
+use crate::infra::net::{assert_public_http_url, fetch_page, github_raw_markdown_url, PAGE_ACCEPT};
 use crate::infra::text::reading_minutes;
 use crate::infra::time::now_iso;
 use crate::normalizer::ExtractMetaInput;
@@ -165,9 +163,13 @@ impl MaterialStore {
             ));
         }
         let raw_markdown_url = github_raw_markdown_url(&url);
-        let mut page = fetch_page(&self.http, raw_markdown_url.as_ref().unwrap_or(&url), PAGE_ACCEPT)
-            .await
-            .map_err(|e| (e.code, e.message))?;
+        let mut page = fetch_page(
+            &self.http,
+            raw_markdown_url.as_ref().unwrap_or(&url),
+            PAGE_ACCEPT,
+        )
+        .await
+        .map_err(|e| (e.code, e.message))?;
         if raw_markdown_url.is_some() {
             // raw.githubusercontent.com serves text/plain; force text/markdown so it goes through the AST pipeline.
             page.media_type = "text/markdown".into();
@@ -384,7 +386,7 @@ impl MaterialStore {
                 .map_err(|e| ("PDF_INVALID".into(), e.to_string()))?;
             fs::create_dir_all(self.dir())
                 .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
-            fs::write(self.pdf_path(id), bytes)
+            super::store::atomic_write(&self.pdf_path(id), bytes)
                 .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
             let parsed_url = Url::parse(final_url).ok();
             let file_name = parsed_url
@@ -497,7 +499,7 @@ impl MaterialStore {
             let capture = if keep {
                 fs::create_dir_all(self.dir())
                     .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
-                fs::write(self.html_path(id), bytes)
+                super::store::atomic_write(&self.html_path(id), bytes)
                     .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
                 Some(CaptureInfo {
                     byte_length: bytes.len() as u64,
@@ -568,7 +570,10 @@ impl MaterialStore {
             });
         }
 
-        if matches!(media_type, "text/markdown" | "text/plain" | "text/x-markdown") {
+        if matches!(
+            media_type,
+            "text/markdown" | "text/plain" | "text/x-markdown"
+        ) {
             let content = String::from_utf8_lossy(bytes).to_string();
             let title = MD_HEADING_TITLE_RE
                 .captures(&content)
@@ -676,7 +681,7 @@ impl MaterialStore {
         let capture = if let Some(ref html_bytes) = input.capture_html {
             if self.settings.get().keep_capture && !html_bytes.is_empty() {
                 fs::create_dir_all(self.dir())?;
-                fs::write(self.html_path(&id), html_bytes)?;
+                super::store::atomic_write(&self.html_path(&id), html_bytes)?;
                 Some(CaptureInfo {
                     byte_length: html_bytes.len() as u64,
                     media_type: "text/html".into(),

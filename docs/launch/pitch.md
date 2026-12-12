@@ -10,7 +10,7 @@ English: **Quire turns blogs, newsletters, arXiv papers and PDFs into one calm p
 2. **样式统一**：任何网站进来后字体、字号、行距一样；代码、公式、表格、图、脚注重新排版；图片缓存到本地。
 3. **阅读体验统一**：一套阅读设置（字体、字号、行宽、行距、Light / Paper / Dark）对所有材料生效；划线、笔记、复制引用在网页、PDF、Text 视图里一样用；arXiv 论文 Web 和 PDF 按 `v` 切换；双栏 PDF 可以读成单栏 Text 视图。
 
-这次**不讲**：Agent（只在 HN 正文里带一句）、评测和 Jev。**不说**：开源（仓库公开但还没有 LICENSE）、已签名或开箱即用（开发证书签名，未公证）、"替代你的 RSS 阅读器"、Windows / Linux。
+这次**不讲**：Agent（只在 HN 正文里带一句）、评测和 Jev。**不说**：开源（仓库公开但还没有 LICENSE）、未经当次发布核实的签名或公证状态、"替代你的 RSS 阅读器"、Windows / Linux。
 
 ## 发帖前要处理的事
 
@@ -105,7 +105,7 @@ English: **Quire turns blogs, newsletters, arXiv papers and PDFs into one calm p
 > - **Papers.** arXiv papers come with both HTML and PDF; press `v` to switch. Any PDF can also be read as a reflowed single-column Text view, and highlights carry over to the PDF.
 > - **One reading setup.** Font, size, measure, spacing and Light / Paper / Dark apply everywhere. Highlights and notes work the same on pages and PDFs and copy out as Markdown.
 >
-> It's a free alpha for macOS (Apple silicon and Intel). It's signed with a development certificate but not notarized yet, so the first launch needs System Settings → Privacy & Security → Open Anyway. No account; everything is stored on your Mac.
+> It's a free alpha for macOS (Apple silicon and Intel). Your reading library stays on your Mac.
 >
 > Download: https://github.com/Leonezz/quire/releases
 >
@@ -128,7 +128,7 @@ English: **Quire turns blogs, newsletters, arXiv papers and PDFs into one calm p
 >
 > There is also an optional agent that answers questions about what you're reading and only cites material it opened in that turn; it runs on your own Codex CLI login. It's not the point of this post.
 >
-> Stack: Electron, React Aria, SQLite via node:sqlite, pdf.js. macOS only, free alpha, development-signed but not notarized yet (first launch: Privacy & Security → Open Anyway).
+> Quire uses Tauri 2, Rust, SQLite, React Aria and pdf.js. The macOS alpha is free.
 >
 > https://github.com/Leonezz/quire
 >

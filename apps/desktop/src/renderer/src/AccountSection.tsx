@@ -93,7 +93,7 @@ function MailAddresses({ onError }: { onError: (message: string | undefined) => 
     setBusy("sync"); onError(undefined); setSyncNote(undefined);
     try {
       const r = await read.mailSyncNow();
-      setSyncNote(r.fetched === 0 ? "No new mail." : `${r.added} new in the Inbox${r.failed ? ` · ${r.failed} could not be filed` : ""}.`);
+      setSyncNote(r.fetched === 0 && !r.failed ? "No new mail." : `${r.added} new in the Inbox${r.failed ? ` · ${r.failed} could not be filed` : ""}.`);
     } catch (cause: unknown) { onError(accountErrorOf(cause).message); } finally { setBusy(undefined); }
   };
 

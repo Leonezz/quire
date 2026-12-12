@@ -29,12 +29,12 @@ export const KEYBOARD_MAP: ShortcutGroup[] = [
     { keys: "↑ ↓", action: "Move between scopes: Inbox, Queue, Agent, the Library's cuts, tags, sources" },
     { keys: "↵ · Space", action: "Show the focused scope" },
   ] },
-  { title: "Inbox, Queue and a source", shortcuts: [
+  { title: "Inbox, Read Later and a source", shortcuts: [
     { keys: "↑ ↓", action: "Move the selection" },
     { keys: "↵", action: "Read now" },
-    { keys: "k", action: "Keep in the library without reading" },
-    { keys: "q", action: "Queue (Inbox)" },
-    { keys: "e", action: "Dismiss (Inbox) · Remove (Queue)" },
+    { keys: "k", action: "Save to Library without reading" },
+    { keys: "q", action: "Add to Read Later (Inbox)" },
+    { keys: "e", action: "Dismiss (Inbox) · Remove (Read Later)" },
   ] },
   { title: "Library", shortcuts: [
     { keys: "⇧ click · ⌘ click", action: "Select several materials" },

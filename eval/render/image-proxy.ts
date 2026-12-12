@@ -1,6 +1,6 @@
 // The capture's answer to the render harness's `GET /__render/image?src=<url>` (renderReadiness.ts in the
 // renderer): the browser preview has no engine to fetch remote images, so Node fetches them with the same
-// rules as the app's ImageCache (apps/desktop/src/main/engine/images.ts): browser-ish headers with the
+// rules as the app's image cache (quire-engine/src/domains/media/image_cache.rs): browser-ish headers with the
 // image origin as referer, 15 s, 8 MiB (32 MiB for a GIF), and the bytes decide the type when the server
 // mislabels it.
 // A failure is an answer too (404 + reason): the reader then shows its "Image unavailable" placeholder.

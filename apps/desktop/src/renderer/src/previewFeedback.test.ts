@@ -20,18 +20,20 @@ describe("the preview's one-step report", () => {
     const unsubscribe = api.onFeedbackProgress((progress) => steps.push(progress.step));
     const selection = { quote: "a passage", prefix: "before", suffix: "after", rect: { x: 1, y: 2, width: 3, height: 4 } };
     const running = api.feedbackSubmit({ materialId: material.id, view: "web", kinds: [], note: "", includeCapture: true, viewport: { x: 0, y: 0, width: 800, height: 600, scrollFraction: 0.5 }, selection, prefs: { font: "serif" } });
-    await vi.advanceTimersByTimeAsync(PREVIEW_STEP_MS * 4);
+    await vi.advanceTimersByTimeAsync(PREVIEW_STEP_MS * 2);
     const record = await running;
     unsubscribe();
-    expect(steps).toEqual(["capturing", "rendering-original", "packaging", "opening"]);
+    expect(steps).toEqual(["packaging", "opening"]);
     expect(record.package?.zipPath).toMatch(new RegExp(`/${record.id}/quire-report-a-post-twice-${record.id}\\.zip$`));
-    expect(record.package?.screenshots).toContain("screenshots/original-selection.png");
+    expect(record.package?.screenshots).toEqual([]);
+    expect(record.package?.copiedToClipboard).toBe(false);
+    expect(record.package?.composite).toBeUndefined();
     expect(record.package?.warnings).toEqual([]);
     expect(record.selection).toEqual({ quote: "a passage", prefix: "before", suffix: "after" });
     expect(record.readerState).toEqual({ scrollFraction: 0.5, prefs: { font: "serif" } });
     expect(open).toHaveBeenCalledWith(expect.stringContaining("Problems%3A**+not+given"), "_blank", "noopener");
     expect((await api.feedbackList())[0]?.package?.zipBytes).toBe(record.package?.zipBytes);
-    await expect(api.feedbackCopyScreenshot(record.id)).resolves.toBeUndefined();
+    await expect(api.feedbackCopyScreenshot(record.id)).rejects.toThrow("no screenshot");
   });
 
   it("refuses an original the material does not have", async () => {

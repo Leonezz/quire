@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Sheet, SheetDialog, SheetFooter, TextField } from "@read/ui";
 import type { SourceDetection, SourceRecord } from "../../shared/contracts";
 import { read } from "./api";
@@ -26,7 +26,8 @@ function describe(detected: Detected): { line: string; action: string } {
  * recognised locally, without the network); a page reads at once, a feed or category offers to subscribe,
  * and a page that declares a feed offers reading first and its feed beside it.
  */
-export function AddSheet({ open, busy, error, onClose, onSubmit, onSubscribed }: { open: boolean; busy: boolean; error?: string | undefined; onClose: () => void; onSubmit: (url: string) => void; onSubscribed: (result: { source: SourceRecord; added: number }) => void }) {
+export function AddSheet({ open, busy, error, onClose, onSubmit, onFile, onSubscribed }: { open: boolean; busy: boolean; error?: string | undefined; onClose: () => void; onSubmit: (url: string) => void; onFile?: (file: File) => void; onSubscribed: (result: { source: SourceRecord; added: number }) => void }) {
+  const fileInput = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState("");
   const [detected, setDetected] = useState<Detected | undefined>(undefined);
   const [phase, setPhase] = useState<"idle" | "detecting" | "subscribing">("idle");
@@ -37,7 +38,8 @@ export function AddSheet({ open, busy, error, onClose, onSubmit, onSubscribed }:
   const message = localError ?? error;
 
   const reset = () => { setValue(""); setDetected(undefined); setLocalError(undefined); setPhase("idle"); };
-  const close = () => { if (!working) { reset(); onClose(); } };
+  useEffect(() => { if (!open) reset(); }, [open]);
+  const close = () => { if (!working) onClose(); };
   const onChange = (next: string) => {
     setValue(next); setLocalError(undefined);
     const trimmed = next.trim();
@@ -82,7 +84,13 @@ export function AddSheet({ open, busy, error, onClose, onSubmit, onSubscribed }:
             {...(message ? { errorMessage: message, isInvalid: true } : {})}
             {...(known ? {} : { description: "Pages are fetched once, extracted, and kept for offline reading. Feeds and arXiv categories become sources. Or drop a PDF, Markdown, HTML or text file anywhere in the window." })} />
           {known ? <p role="status" className="t-text-in m-0 -mt-2 text-[12.5px] text-label-2"><span className="rounded-pill bg-accent-soft px-2 py-px text-[11.5px] font-medium text-accent-text">recognised</span> <span className="ml-1">{describe(known).line}</span></p> : null}
+          {onFile ? <input ref={fileInput} type="file" hidden accept=".pdf,.md,.markdown,.html,.htm,.txt" onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (file) { setLocalError(undefined); onFile(file); }
+          }} /> : null}
           <SheetFooter>
+            {onFile ? <Button variant="plain" className="mr-auto" isDisabled={working} onPress={() => fileInput.current?.click()}>Choose file…</Button> : null}
             <Button variant="quiet" onPress={close} isDisabled={working}>Cancel</Button>
             {pageFeed ? <Button variant="plain" onPress={() => void subscribe(pageFeed)} isDisabled={working}>Subscribe to {pageFeedLabel}</Button> : null}
             <Button variant="primary" type="submit" isDisabled={working || !input}>{label}</Button>

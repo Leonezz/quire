@@ -15,8 +15,10 @@ const MAX_NOTE_LENGTH = 4000;
 /** How long each faked progress step lasts, so the panel's progress can be watched. */
 export const PREVIEW_STEP_MS = 450;
 type Progress = Parameters<Parameters<ReadApiFeedback["onFeedbackProgress"]>[0]>[0];
-const PREVIEW_STEPS: Progress["step"][] = ["capturing", "rendering-original", "packaging", "opening"];
-const PREVIEW_MESSAGES: Record<Progress["step"], string> = { capturing: "Capturing the reader…", "rendering-original": "Rendering the original page…", packaging: "Packaging…", opening: "Opening the issue…" };
+const PREVIEW_STEPS = [
+  { step: "packaging", message: "Packaging the report…" },
+  { step: "opening", message: "Opening the issue…" },
+] as const;
 
 function readAll(): RenderingFeedback[] {
   const raw = localStorage.getItem(PREVIEW_FEEDBACK_KEY);
@@ -58,25 +60,13 @@ function originalOfPreview(material: MaterialRecord): { byteLength: number; medi
 
 const slugOf = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "page";
 
-/**
- * What the desktop app would have produced, named as it names it; the sizes are made up (nothing is captured).
- * The issue really opens (a new tab); the zip cannot be shown (no Finder); the clipboard copy is pretended so the
- * done state reads as it does in the app — the preview has no screenshot to copy.
- */
-function previewPackage(record: RenderingFeedback, draft: RenderingFeedbackDraft): RenderingFeedbackPackage {
-  const original = draft.includeCapture;
-  const screenshots = [
-    "screenshots/reader-viewport.png",
-    ...(draft.selection ? ["screenshots/reader-selection.png"] : []),
-    "screenshots/reader-article.jpg",
-    ...(original ? ["screenshots/original-top.png", ...(draft.selection ? ["screenshots/original-selection.png"] : [])] : []),
-    "screenshots/composite.png",
-  ];
+/** The preview estimates the zip size and opens the issue form. It has no Finder or local bundle. */
+function previewPackage(record: RenderingFeedback): RenderingFeedbackPackage {
   return {
     zipPath: `${PREVIEW_BUNDLE_ROOT}/${record.id}/quire-report-${slugOf(record.title)}-${record.id}.zip`,
-    zipBytes: 1_400_000 + (record.capture.byteLength ?? 0) + screenshots.length * 180_000,
-    screenshots, composite: "screenshots/composite.png",
-    issueOpened: true, revealed: false, copiedToClipboard: true, warnings: [],
+    zipBytes: 1_400_000 + (record.capture.byteLength ?? 0),
+    screenshots: [],
+    issueOpened: true, revealed: false, copiedToClipboard: false, warnings: [],
   };
 }
 
@@ -118,13 +108,12 @@ export function createPreviewFeedback({ getMaterial }: { getMaterial: (id: strin
     feedbackSubmit: async ({ prefs, ...raw }) => {
       const draft = validateDraft(raw, { requireKinds: false });
       const base = await recordOf(draft);
-      const steps = PREVIEW_STEPS.filter((step) => step !== "rendering-original" || draft.includeCapture);
-      for (const step of steps) {
-        for (const listener of progressListeners) listener({ id: base.id, step, message: PREVIEW_MESSAGES[step] });
+      for (const step of PREVIEW_STEPS) {
+        for (const listener of progressListeners) listener({ id: base.id, ...step });
         await wait(PREVIEW_STEP_MS);
       }
       const record: RenderingFeedback = {
-        ...base, package: previewPackage(base, draft),
+        ...base, package: previewPackage(base),
         ...(draft.selection ? { selection: { quote: draft.selection.quote, prefix: draft.selection.prefix, suffix: draft.selection.suffix } } : {}),
         readerState: { scrollFraction: draft.viewport?.scrollFraction ?? 0, prefs },
       };
@@ -134,8 +123,7 @@ export function createPreviewFeedback({ getMaterial }: { getMaterial: (id: strin
       return record;
     },
     onFeedbackProgress: (listener) => { progressListeners.add(listener); return () => { progressListeners.delete(listener); }; },
-    // Nothing to copy in a browser (no composite exists); the preview resolves so the done state can be walked through.
-    feedbackCopyScreenshot: async (id) => { requireRecord(id); },
+    feedbackCopyScreenshot: async (id) => { requireRecord(id); throw new Error("This preview report has no screenshot to copy."); },
     feedbackList: async () => [...readAll()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     feedbackDelete: async (id) => { requireRecord(id); write(readAll().filter((entry) => entry.id !== id)); },
     feedbackOpenIssue: async (id) => { window.open(issueUrlOf(requireRecord(id)), "_blank", "noopener"); },

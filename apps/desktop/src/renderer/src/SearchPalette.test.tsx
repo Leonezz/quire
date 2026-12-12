@@ -7,7 +7,7 @@ import { deferred, flush, mockRead } from "./testApi";
 const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi").mockRead> }));
 vi.mock("./api", () => ({ get read() { return api.read; }, isPreview: true }));
 
-import { SearchPalette } from "./SearchPalette";
+import { HistoryPreview, SearchPalette } from "./SearchPalette";
 
 const hit = (id: string, title: string): SearchHit => ({ kind: "material", id, title, subtitle: "example.org" });
 // The debounce is 120 ms of real time: the overlay mounts through a portal on its own schedule, so the clock stays real.
@@ -16,6 +16,24 @@ const settle = () => act(() => new Promise<void>((resolve) => { setTimeout(resol
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("SearchPalette", () => {
+  it("previews dismissed history without mutating it and restores the exact result on request", async () => {
+    const item = {
+      id: "i7", sourceId: "s", sourceTitle: "Weekly", sourceKind: "feed" as const, title: "Earlier story",
+      gist: "Earlier excerpt", link: "https://example.org/7", publishedAt: "2026-09-18", fetchedAt: "2026-09-18",
+      readingMinutes: 1, signals: {}, summaryOnly: false, dismissedAt: "2026-09-19",
+    };
+    const onClose = vi.fn(), onOpen = vi.fn(), onRefresh = vi.fn(async () => {});
+    api.read = mockRead({ decideItem: vi.fn(async () => item) });
+    render(<HistoryPreview item={item} onClose={onClose} onOpen={onOpen} onRefresh={onRefresh} />);
+    expect(await screen.findByText("Earlier excerpt")).toBeTruthy();
+    expect(api.read.decideItem).not.toHaveBeenCalled();
+    expect(api.read.readItem).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Restore" })); await flush(); });
+    expect(api.read.decideItem).toHaveBeenCalledWith("i7", "undismiss");
+    expect(onRefresh).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onOpen).not.toHaveBeenCalled();
+  });
   it("debounces typing into one search and ignores a stale response", async () => {
     const first = deferred<SearchHit[]>();
     const second = deferred<SearchHit[]>();

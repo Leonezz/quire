@@ -2,14 +2,18 @@
 
 Status: accepted · 2026-09-16
 
-## 决定
+## 当前实现（2026-12-12）
+
+桌面壳与构建已迁移到 Tauri 2 和 Vite 7。Rust 引擎在 `apps/desktop/src-tauri/crates/quire-engine`，桌面命令在 `apps/desktop/src-tauri/src/ipc`，React 渲染层通过 `apps/desktop/src/renderer/src/tauriBridge.ts` 调用命令、订阅事件。正文提取、PDF 分析和 React artifact 编译由 Web Worker 执行。
+
+## 原始决定（2026-09-16）
 
 | 层 | 选择 | 版本 |
 |---|---|---|
 | 交互基座 | **React Aria Components**（Adobe） | 1.21 |
 | 样式 | Tailwind v4 + 设计令牌（CSS 变量，来自 `design/reading-first/apple.css`） | 4.3 |
-| 壳 | Electron + electron-vite（main / preload / renderer 三进程模板） | 44 / 5.0 |
-| 构建 | Vite 7（electron-vite 5 的上限）、TypeScript 5.9、pnpm workspace | |
+| 壳 | 原方案分主进程、预加载桥和渲染层，现已替换 | |
+| 构建 | Vite 7、TypeScript 5.9、pnpm workspace | |
 | 面板与布局 | react-resizable-panels（列表 / 预览 / inspector 拖拽分栏） | 4.x |
 | 浮层定位 | React Aria 的 Popover / Menu / Dialog；选区弹层用 @floating-ui/react（虚拟锚点） | |
 | 长列表 | React Aria `Virtualizer` + `ListLayout`（GridList / ListBox 原生虚拟化） | |

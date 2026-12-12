@@ -96,13 +96,10 @@ impl MaterialStore {
             .map(|p| p.id.clone())
             .unwrap_or_else(|| material_id_of(&parsed_watch));
         let fetched_at = now_iso();
-        let mut yt = fetch_youtube_watch_metadata_with_cookies(
-            &self.http,
-            video_id,
-            yt_cookies.as_deref(),
-        )
-        .await
-        .map_err(|e| (e.code, e.message))?;
+        let mut yt =
+            fetch_youtube_watch_metadata_with_cookies(&self.http, video_id, yt_cookies.as_deref())
+                .await
+                .map_err(|e| (e.code, e.message))?;
 
         let mut notes_reader: Option<ReaderPayload> = None;
         let mut notes_md: Option<String> = None;
@@ -187,9 +184,12 @@ impl MaterialStore {
                 let Ok(sheet_u) = assert_public_http_url(&batch.sheet_url) else {
                     continue;
                 };
-                let Ok(sheet_page) =
-                    fetch_page(&self.http, &sheet_u, "image/jpeg,image/webp,image/*,*/*;q=0.5")
-                        .await
+                let Ok(sheet_page) = fetch_page(
+                    &self.http,
+                    &sheet_u,
+                    "image/jpeg,image/webp,image/*,*/*;q=0.5",
+                )
+                .await
                 else {
                     continue;
                 };
@@ -306,13 +306,11 @@ impl MaterialStore {
         }
 
         if normalized_tx.is_none() && (!yt.captions.is_empty() || yt.duration_sec.is_none()) {
-            let all_declared_auto = !yt.captions.is_empty() && yt.captions.iter().all(|c| c.is_auto);
-            if let Some((raw_text, cap_media_type, is_auto)) = fetch_ytdlp_subtitles(
-                video_id,
-                yt_cookies.as_deref(),
-                &self.root.join("tmp-asr"),
-            )
-            .await
+            let all_declared_auto =
+                !yt.captions.is_empty() && yt.captions.iter().all(|c| c.is_auto);
+            if let Some((raw_text, cap_media_type, is_auto)) =
+                fetch_ytdlp_subtitles(video_id, yt_cookies.as_deref(), &self.root.join("tmp-asr"))
+                    .await
             {
                 if let Ok(tx) = self
                     .normalizer
@@ -346,77 +344,69 @@ impl MaterialStore {
             }
         }
 
-        let (
-            primary_view,
-            media_type,
-            reader,
-            markdown,
-            plain,
-            time_anchors,
-            reading_mins,
-            views,
-        ) = if let Some(tx) = normalized_tx {
-            fs::create_dir_all(self.dir())
-                .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
-            if let Ok(raw_json) = serde_json::to_string(&tx.cues) {
-                let _ = fs::write(
-                    self.dir().join(format!("{id}.transcript.raw.json")),
-                    raw_json,
-                );
-            }
-            let tx_content = MaterialViewContent {
-                view: "transcript".into(),
-                media_type: TRANSCRIPT_VIEW_MEDIA_TYPE.into(),
-                pdf: None,
-                reader: Some(tx.reader.clone()),
-                markdown: Some(tx.markdown.clone()),
-                plain: Some(tx.plain.clone()),
-                reading_minutes: tx.reading_minutes,
-                quality: ContentNormalizationQuality::default(),
-                problems: Vec::new(),
-                anchors: None,
-                time_anchors: Some(tx.time_anchors.clone()),
-                artifact_body: None,
-                report: None,
+        let (primary_view, media_type, reader, markdown, plain, time_anchors, reading_mins, views) =
+            if let Some(tx) = normalized_tx {
+                fs::create_dir_all(self.dir())
+                    .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
+                if let Ok(raw_json) = serde_json::to_string(&tx.cues) {
+                    let _ = super::store::atomic_write(
+                        &self.dir().join(format!("{id}.transcript.raw.json")),
+                        raw_json.as_bytes(),
+                    );
+                }
+                let tx_content = MaterialViewContent {
+                    view: "transcript".into(),
+                    media_type: TRANSCRIPT_VIEW_MEDIA_TYPE.into(),
+                    pdf: None,
+                    reader: Some(tx.reader.clone()),
+                    markdown: Some(tx.markdown.clone()),
+                    plain: Some(tx.plain.clone()),
+                    reading_minutes: tx.reading_minutes,
+                    quality: ContentNormalizationQuality::default(),
+                    problems: Vec::new(),
+                    anchors: None,
+                    time_anchors: Some(tx.time_anchors.clone()),
+                    artifact_body: None,
+                    report: None,
+                };
+                let tx_len = serde_json::to_string(&tx_content)
+                    .map(|s| s.len() as u64)
+                    .unwrap_or(0);
+                self.write_view_content(&id, &tx_content, None)
+                    .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
+                let tx_view = MaterialView {
+                    id: "transcript".into(),
+                    label: view_label("transcript").into(),
+                    url: caption_url_used,
+                    media_type: TRANSCRIPT_VIEW_MEDIA_TYPE.into(),
+                    status: "ready".into(),
+                    fetched_at: Some(fetched_at.clone()),
+                    byte_length: Some(tx_len),
+                    pdf: None,
+                    error: None,
+                };
+                (
+                    "transcript".to_string(),
+                    TRANSCRIPT_VIEW_MEDIA_TYPE.to_string(),
+                    Some(tx.reader),
+                    Some(tx.markdown),
+                    Some(tx.plain),
+                    Some(tx.time_anchors),
+                    tx.reading_minutes,
+                    vec![tx_view, shownotes_view],
+                )
+            } else {
+                (
+                    "shownotes".to_string(),
+                    SHOWNOTES_VIEW_MEDIA_TYPE.to_string(),
+                    shownotes_content.reader,
+                    shownotes_content.markdown,
+                    shownotes_content.plain,
+                    None,
+                    shownotes_content.reading_minutes,
+                    vec![shownotes_view],
+                )
             };
-            let tx_len = serde_json::to_string(&tx_content)
-                .map(|s| s.len() as u64)
-                .unwrap_or(0);
-            self.write_view_content(&id, &tx_content, None)
-                .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
-            let tx_view = MaterialView {
-                id: "transcript".into(),
-                label: view_label("transcript").into(),
-                url: caption_url_used,
-                media_type: TRANSCRIPT_VIEW_MEDIA_TYPE.into(),
-                status: "ready".into(),
-                fetched_at: Some(fetched_at.clone()),
-                byte_length: Some(tx_len),
-                pdf: None,
-                error: None,
-            };
-            (
-                "transcript".to_string(),
-                TRANSCRIPT_VIEW_MEDIA_TYPE.to_string(),
-                Some(tx.reader),
-                Some(tx.markdown),
-                Some(tx.plain),
-                Some(tx.time_anchors),
-                tx.reading_minutes,
-                vec![tx_view, shownotes_view],
-            )
-        } else {
-            (
-                "shownotes".to_string(),
-                SHOWNOTES_VIEW_MEDIA_TYPE.to_string(),
-                shownotes_content.reader,
-                shownotes_content.markdown,
-                shownotes_content.plain,
-                None,
-                shownotes_content.reading_minutes,
-                vec![shownotes_view],
-            )
-        };
 
         let mut base_meta = MaterialMeta {
             kind: Some("videoRecording".into()),
@@ -551,9 +541,9 @@ impl MaterialStore {
         fs::create_dir_all(self.dir())?;
         if overwrite_raw {
             if let Ok(raw_json) = serde_json::to_string(&tx.cues) {
-                let _ = fs::write(
-                    self.dir().join(format!("{id}.transcript.raw.json")),
-                    raw_json,
+                let _ = super::store::atomic_write(
+                    &self.dir().join(format!("{id}.transcript.raw.json")),
+                    raw_json.as_bytes(),
                 );
             }
         }

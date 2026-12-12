@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { SplitGroup } from "@read/ui";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Annotation, AnnotationPage, MaterialSummary } from "../../shared/contracts";
+import { read } from "./api";
+import { HighlightsView } from "./HighlightsView";
+import { rememberedView } from "./materialViews";
+import { deferred } from "./testApi";
+import { LayoutContext } from "./useLayoutMode";
+
+const sources = [
+  { id: "aaaaaaaaaaaaaaaa", title: "Cache keys" },
+  { id: "bbbbbbbbbbbbbbbb", title: "Letters from Ada" },
+] as MaterialSummary[];
+const first: Annotation = {
+  id: "1111111111111111", materialId: sources[0]!.id, kind: "highlight", color: "#ffd400", view: "pdf",
+  quote: "An unexpected result", note: "See appendix", locator: "pdf-region:v1:1",
+  createdAt: "2026-09-01T00:00:00.000Z", updatedAt: "2026-09-04T00:00:00.000Z",
+};
+// Annotation IDs belong to each material, so the two rows deliberately share one.
+const second: Annotation = {
+  ...first, materialId: sources[1]!.id, view: "web", quote: "A day in May", note: "Compare letters",
+  updatedAt: "2026-09-02T00:00:00.000Z",
+};
+const page = (...annotations: Annotation[]): AnnotationPage => ({ annotations, total: annotations.length, hasMore: false, skippedFiles: 0 });
+
+function show(compact = false) {
+  const onOpenMaterial = vi.fn();
+  const onCountChange = vi.fn();
+  const showContent = vi.fn();
+  render(
+    <LayoutContext.Provider value={{ mode: compact ? "compact" : "wide", compactPane: "list", contentInset: false, listTitle: "Highlights", showContent, showList: vi.fn(), toggleSidebar: vi.fn() }}>
+      <SplitGroup id="content" aria-label="Content">
+        <HighlightsView materials={sources} onOpenMaterial={onOpenMaterial} onCountChange={onCountChange} shell={{ listToolbar: null, trailing: null, agentPanel: undefined }} />
+      </SplitGroup>
+    </LayoutContext.Provider>,
+  );
+  return { onOpenMaterial, onCountChange, showContent };
+}
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
+
+describe("HighlightsView", () => {
+  it("reads one page across materials and opens the original quote in the saved view", async () => {
+    const query = vi.spyOn(read, "queryAnnotations").mockResolvedValue(page(first, second));
+    const list = vi.spyOn(read, "listAnnotations");
+    const { onOpenMaterial, onCountChange, showContent } = show(true);
+    const rows = await screen.findAllByRole("row");
+    expect(rows).toHaveLength(2);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(list).not.toHaveBeenCalled();
+    expect(onCountChange).toHaveBeenCalledWith(2);
+    expect(within(screen.getByRole("article")).getByText("See appendix")).toBeTruthy();
+    fireEvent.click(rows[1]!);
+    expect(showContent).toHaveBeenCalled();
+    expect(within(screen.getByRole("article")).getByText("Compare letters")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open in reader" }));
+    expect(onOpenMaterial).toHaveBeenCalledWith(second.materialId, second.quote);
+    expect(rememberedView(second.materialId)).toBe("web");
+  });
+
+  it("searches the preview's quotes, notes and source titles even with a broken file", async () => {
+    for (const a of [second, first]) localStorage.setItem(`read:preview-annotations:${a.materialId}`, JSON.stringify([a]));
+    localStorage.setItem("read:preview-annotations:cccccccccccccccc", "{broken");
+    const { onCountChange } = show();
+    expect(await screen.findByText(/Couldn’t read highlights from 1 material/)).toBeTruthy();
+    expect(screen.getAllByRole("row")[0]!.textContent).toContain(first.quote);
+    const search = screen.getByLabelText("Search highlights");
+    for (const [term, quote] of [["may", second.quote], ["APPENDIX", first.quote], ["Ada", second.quote]]) {
+      fireEvent.change(search, { target: { value: term } });
+      await waitFor(() => expect(screen.getByRole("row").textContent).toContain(quote));
+    }
+    fireEvent.change(search, { target: { value: "missing" } });
+    expect(await screen.findByText("No matching highlights.")).toBeTruthy();
+    expect(onCountChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the latest search result when a slow older request resolves", async () => {
+    const slow = deferred<AnnotationPage>();
+    const query = vi.spyOn(read, "queryAnnotations").mockReturnValueOnce(slow.promise).mockResolvedValue(page(second));
+    show();
+    await waitFor(() => expect(query).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByLabelText("Search highlights"), { target: { value: "May" } });
+    await screen.findByRole("row");
+    await act(async () => slow.resolve(page(first)));
+    expect(screen.getByRole("row").textContent).toContain(second.quote);
+  });
+
+  it("retries a failed query and pages through older highlights by cursor", async () => {
+    const query = vi.spyOn(read, "queryAnnotations").mockRejectedValueOnce(new Error("file error"))
+      .mockResolvedValueOnce({ ...page(first), total: 2, hasMore: true })
+      .mockResolvedValueOnce({ ...page(second), total: 2 });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Older" }));
+    await waitFor(() => expect(screen.getByRole("row").textContent).toContain(second.quote));
+    expect(query).toHaveBeenLastCalledWith({ before: [first.updatedAt, first.materialId, first.id] });
+  });
+});

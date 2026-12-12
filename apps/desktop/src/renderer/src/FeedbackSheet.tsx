@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Button, Checkbox, ChoiceChips, Icon, Sheet, SheetDialog, SheetFooter, TextField } from "@read/ui";
 import type { MaterialRecord, MaterialViewId, ReadApiFeedback, RenderingFeedback, RenderingProblemKind } from "../../shared/contracts";
@@ -43,12 +43,6 @@ export const STEP_LABELS: Record<ProgressStep, string> = {
 export const RUNNING_NOTE = "Takes a few seconds. It cannot be cancelled once started: Esc does not stop it, and the panel stays until the report is packaged.";
 const message = (cause: unknown, fallback: string) => (cause instanceof Error ? cause.message : fallback);
 
-/** Two frames: the panel's transparent frame is on screen before the main process captures the window. */
-const nextPaint = () => new Promise<void>((resolve) => { requestAnimationFrame(() => { requestAnimationFrame(() => resolve()); }); });
-
-/** While the reader is captured the panel is drawn transparent (still mounted, so focus and Esc stay inside it). */
-const CAPTURE_STYLE: CSSProperties = { opacity: 0, backdropFilter: "none", background: "transparent", transition: "none", animation: "none" };
-
 type Running = { step: ProgressStep; text: string };
 
 function AttachedSelection({ selection, onDetach, isDisabled }: { selection: ReportSelection; onDetach: () => void; isDisabled: boolean }) {
@@ -91,9 +85,8 @@ function ReportForm({ material, view, request, running, onRunning, onPackaged, o
   const submit = async () => {
     setError(undefined);
     runningRef.current = true;
-    onRunning({ step: "capturing", text: STEP_LABELS.capturing });
+    onRunning({ step: "packaging", text: STEP_LABELS.packaging });
     try {
-      await nextPaint();
       const measured = request.measure(selection);
       const record = await read.feedbackSubmit({
         materialId: material.id, view, kinds, note, includeCapture: includes,
@@ -144,10 +137,8 @@ function ReportForm({ material, view, request, running, onRunning, onPackaged, o
 }
 
 /**
- * "Report a problem": one step from the reader to a packaged report. Report hands the draft (with where the reader is,
- * the attached passage and the reading settings) to the main process, which captures, packages, opens the issue, shows
- * the zip and copies the screenshot; the panel then says how to finish. Nothing is uploaded by the app. Esc and an
- * outside click close the panel, except while a report is running.
+ * The engine packages the draft locally, opens the issue form and reveals the zip.
+ * The panel stays open while the report runs, then explains how to attach the zip.
  */
 export function FeedbackSheet({ isOpen, material, view, request, nonce, onClose }: FeedbackSheetProps) {
   const [packaged, setPackaged] = useState<RenderingFeedback | undefined>(undefined);
@@ -155,8 +146,7 @@ export function FeedbackSheet({ isOpen, material, view, request, nonce, onClose 
   const busy = running !== undefined;
   const close = () => { if (busy) return; setPackaged(undefined); onClose(); };
   return (
-    <Sheet isOpen={isOpen} isKeyboardDismissDisabled={busy} onOpenChange={(next) => { if (!next) close(); }}
-      style={running?.step === "capturing" ? CAPTURE_STYLE : undefined}>
+    <Sheet isOpen={isOpen} isKeyboardDismissDisabled={busy} onOpenChange={(next) => { if (!next) close(); }}>
       {packaged ? <ReportPackaged record={packaged} onClose={close} />
         : <ReportForm key={`${nonce}:${material.id}:${view}`} material={material} view={view} request={request} running={running} onRunning={setRunning} onPackaged={setPackaged} onClose={close} />}
     </Sheet>

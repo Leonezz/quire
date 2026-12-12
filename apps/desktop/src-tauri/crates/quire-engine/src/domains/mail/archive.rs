@@ -55,7 +55,12 @@ pub async fn heal_email_item(
     item: &ItemRecord,
     items: &ItemStore,
     normalizer: &dyn Normalizer,
-) -> Option<(ItemContent, String, Option<MaterialMeta>, Option<ExtractionInfo>)> {
+) -> Option<(
+    ItemContent,
+    String,
+    Option<MaterialMeta>,
+    Option<ExtractionInfo>,
+)> {
     let raw = read_raw_eml_bytes_for_item(&item.id, items)?;
     let parsed = parse_mail(&raw);
     let initial_web = parsed.html.as_deref().and_then(find_web_version);
@@ -64,11 +69,10 @@ pub async fn heal_email_item(
         .ok()
         .and_then(|u| u.host_str().map(String::from))
         .unwrap_or_default();
-    let learned_rows =
-        RecipeStore::list_for_scope_on(items.db(), "email_sender", &sender_domain)
-            .unwrap_or_default();
-    let learned_vals = (!learned_rows.is_empty())
-        .then(|| learned_rows.iter().map(|r| r.recipe.clone()).collect());
+    let learned_rows = RecipeStore::list_for_scope_on(items.db(), "email_sender", &sender_domain)
+        .unwrap_or_default();
+    let learned_vals =
+        (!learned_rows.is_empty()).then(|| learned_rows.iter().map(|r| r.recipe.clone()).collect());
     let mut issue =
         normalize_parsed_mail(normalizer, &parsed, &item.title, base_url, learned_vals).await;
     if let Some(ref mut ext) = issue.extraction {
@@ -92,13 +96,15 @@ pub async fn heal_email_item(
         meta.url = resolved_web;
     }
 
-    let _ = items.update_content(
+    if let Err(error) = items.update_content(
         &item.id,
         &final_link,
         issue.reading_minutes,
         &issue.gist,
         &issue.content,
         Some(&meta),
-    );
+    ) {
+        tracing::warn!(target: "quire::mail", %error, "could not cache extracted email content");
+    }
     Some((issue.content, final_link, Some(meta), issue.extraction))
 }

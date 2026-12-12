@@ -1,4 +1,4 @@
-// The only vocabulary that crosses the preload bridge. Types only.
+// Shared contract for the Tauri bridge and browser preview.
 import type {
   ContentNormalizationQuality,
   NormalizationProblem,
@@ -275,6 +275,23 @@ export interface Annotation {
   updatedAt: string;
 }
 
+export interface AnnotationQuery {
+  query?: string;
+  /** IDs whose library titles match the query, in addition to quote and note matches. */
+  titleMatches?: string[];
+  /** Exclusive cursor in descending order, taken from the previous page's last annotation. */
+  before?: [updatedAt: string, materialId: string, id: string];
+  /** Defaults to 100, capped at 200. Zero returns the count alone. */
+  limit?: number;
+}
+
+export interface AnnotationPage {
+  annotations: Annotation[];
+  total: number;
+  hasMore: boolean;
+  skippedFiles: number;
+}
+
 export type ThemeSource = "system" | "light" | "dark";
 
 export interface CorpusImportResult {
@@ -283,15 +300,15 @@ export interface CorpusImportResult {
   failed: { slug: string; message: string }[];
 }
 
-/** The scheme resolveImage answers on, served by main from disk (image-protocol.ts). */
+/** Tauri serves cached images and PDF figure crops from disk under this scheme. */
 export const IMAGE_SCHEME = "quire-image";
-/** The scheme companion audio/video streams from, proxied with Range support by main. */
+/** Tauri proxies companion audio and video under this scheme with Range support. */
 export const MEDIA_SCHEME = "quire-media";
 
 export interface ReadApi extends ReadApiM1, ReadApiM2, ReadApiM3, ReadApiViews, ReadApiUpdates, ReadApiFeedback, ReadApiMedia, ReadApiAccount {
   version: string;
   platform: string;
-  /** Fires after the main process changed the library on its own (an import); the renderer reloads the list. */
+  /** The renderer reloads the library after a change such as an import. */
   onLibraryChanged: (listener: () => void) => () => void;
   /** Development only: materialize every snapshot of the evaluation corpus into the library. */
   importCorpus: () => Promise<CorpusImportResult>;
@@ -303,11 +320,12 @@ export interface ReadApi extends ReadApiM1, ReadApiM2, ReadApiM3, ReadApiViews, 
   /**
    * A remote image as a `quire-image://cache/<key>` URL of its copy in the local cache (fetched once); undefined
    * when it cannot be cached. A text view's figure crop (`quire-figure://<materialId>/<n>.png`) answers with
-   * `quire-image://figure/<materialId>/<n>.png` while the crop is on disk. Main serves both, so the renderer never
+   * `quire-image://figure/<materialId>/<n>.png` while the crop is on disk. Tauri serves both, so the renderer never
    * holds the bytes as a string.
    */
   resolveImage: (url: string) => Promise<string | undefined>;
   listAnnotations: (materialId: string) => Promise<Annotation[]>;
+  queryAnnotations: (filter?: AnnotationQuery) => Promise<AnnotationPage>;
   saveAnnotation: (annotation: Annotation) => Promise<Annotation>;
   deleteAnnotation: (materialId: string, id: string) => Promise<void>;
   /** Raw bytes of a stored PDF; undefined when the material has none. With a view id, that view's bytes. */
@@ -485,10 +503,10 @@ export interface ReadApiM1 {
 }
 
 // ---------------------------------------------------------------------------
-// M2: the agent. Codex app-server in the main process; the renderer only sees text.
+// M2: the agent. The engine manages Codex app-server and streams events to the renderer.
 // ---------------------------------------------------------------------------
 
-/** What the question is about. The main process turns this into the turn's preamble. */
+/** What the question is about. The engine turns this into the turn's preamble. */
 export type AgentContext =
   | { kind: "library" }
   | { kind: "material"; materialId: string }
@@ -806,7 +824,7 @@ export interface ReadApiM3 {
   listAgentSessions: () => Promise<AgentSessionSummary[]>;
   getAgentSession: (id: string) => Promise<AgentSession | undefined>;
   deleteAgentSession: (id: string) => Promise<void>;
-  /** Fires after sessions changed on the main side (a turn was appended, a session deleted). */
+  /** Fires after the engine appends a turn or deletes a session. */
   onAgentSessionsChanged: (listener: () => void) => () => void;
 }
 

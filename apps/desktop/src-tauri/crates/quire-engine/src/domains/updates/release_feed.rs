@@ -14,16 +14,14 @@ static LI_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<li\b[^>]*>").
 static BLOCKS_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)</(?:p|div|li|h[1-6]|ul|ol|blockquote|pre|tr)>").unwrap());
 static NO_TAGS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").unwrap());
-static CLEAN_LINES_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[ \t]*\n[ \t]*").unwrap());
+static CLEAN_LINES_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]*\n[ \t]*").unwrap());
 static COLLAPSE_NL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n{3,}").unwrap());
 
 static FEED_ROOT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)^(?:\u{feff})?\s*(?:<\?xml[^>]*\?>\s*)?<feed\b").unwrap());
 static ENTRY_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)<entry\b[^>]*>(.*?)</entry>").unwrap());
-static ID_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?s)<id\b[^>]*>(.*?)</id>").unwrap());
+static ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<id\b[^>]*>(.*?)</id>").unwrap());
 static TITLE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)<title\b[^>]*>(.*?)</title>").unwrap());
 static CONTENT_RE: LazyLock<Regex> =
@@ -144,7 +142,10 @@ fn decode_entities(s: &str) -> String {
 
 pub fn html_to_plain_text(html: &str) -> String {
     let strip_scripts = STRIP_SCRIPTS_RE.replace_all(html, "");
-    let ws = strip_scripts.split_whitespace().collect::<Vec<_>>().join(" ");
+    let ws = strip_scripts
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     let br = BR_RE.replace_all(&ws, "\n");
     let li = LI_RE.replace_all(&br, "- ");
     let blocks = BLOCKS_RE.replace_all(&li, "\n");
@@ -174,7 +175,12 @@ pub fn parse_release_feed(xml: &str) -> EngineResult<Vec<GithubRelease>> {
             .and_then(|c| c.get(1))
             .map(|m| m.as_str().trim());
         let tag = id_text
-            .and_then(|id| id.rsplit('/').next().map(str::trim).filter(|s| !s.is_empty()))
+            .and_then(|id| {
+                id.rsplit('/')
+                    .next()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
             .map(decode_entities)
             .or_else(|| {
                 TITLE_RE
@@ -186,11 +192,18 @@ pub fn parse_release_feed(xml: &str) -> EngineResult<Vec<GithubRelease>> {
         let mut alt_url = None;
         for lcap in LINK_RE.captures_iter(entry) {
             let attrs = lcap.get(1).map(|m| m.as_str()).unwrap_or("");
-            let rel = REL_RE.captures(attrs).and_then(|c| c.get(1)).map(|m| m.as_str());
+            let rel = REL_RE
+                .captures(attrs)
+                .and_then(|c| c.get(1))
+                .map(|m| m.as_str());
             if rel.is_some() && rel != Some("alternate") {
                 continue;
             }
-            if let Some(h) = HREF_RE.captures(attrs).and_then(|c| c.get(1)).map(|m| m.as_str()) {
+            if let Some(h) = HREF_RE
+                .captures(attrs)
+                .and_then(|c| c.get(1))
+                .map(|m| m.as_str())
+            {
                 if !h.is_empty() {
                     alt_url = Some(decode_entities(h));
                     break;
@@ -273,7 +286,7 @@ fn unquote_yaml(s: &str) -> &str {
     }
 }
 
-/// Parses an entry for `file_name` from electron-builder-style `latest-mac.yml`.
+/// Parses an entry for `file_name` from the legacy `latest-mac.yml` feed.
 pub fn parse_mac_manifest_entry(yml: &str, file_name: &str) -> Option<MacManifestEntry> {
     let mut in_files = false;
     let mut cur_url: Option<String> = None;
@@ -282,10 +295,12 @@ pub fn parse_mac_manifest_entry(yml: &str, file_name: &str) -> Option<MacManifes
 
     let flush = |url: &Option<String>, sha: &Option<String>, size: &Option<u64>| {
         if url.as_deref() == Some(file_name) {
-            sha.as_ref().filter(|s| !s.is_empty()).map(|s| MacManifestEntry {
-                sha512: s.clone(),
-                size: *size,
-            })
+            sha.as_ref()
+                .filter(|s| !s.is_empty())
+                .map(|s| MacManifestEntry {
+                    sha512: s.clone(),
+                    size: *size,
+                })
         } else {
             None
         }

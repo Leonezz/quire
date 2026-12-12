@@ -61,6 +61,12 @@ describe("ReaderToolbar view switch", () => {
     document.body.append(input);
     fireEvent.keyDown(input, { key: "v" });
     fireEvent.keyDown(document, { key: "v", metaKey: true });
+    fireEvent.keyDown(document, { key: "v", isComposing: true });
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    document.body.append(dialog);
+    fireEvent.keyDown(document, { key: "v" });
+    dialog.remove();
     expect(onSelect).toHaveBeenCalledTimes(2);
     input.remove();
   });

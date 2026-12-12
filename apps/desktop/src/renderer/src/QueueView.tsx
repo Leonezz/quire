@@ -1,4 +1,3 @@
-import { useMemo } from "react";
 import { Bookmark } from "lucide-react";
 import { ItemGroup, ItemList, ItemRow, useDragAndDrop, type Key } from "@read/ui";
 import type { ItemRecord } from "../../shared/contracts";
@@ -18,7 +17,7 @@ const shortcuts = { e: "unqueue" } as const;
 
 /**
  * One group of the queue as its own flat list: RAC renders drop indicators only for flat
- * collections, and the groups come from `openedAt`, so reordering never crosses them.
+ * collections, and reading status determines the group, so reordering never crosses groups.
  */
 function QueueGroup({ title, items, selectedId, onSelect, onAction, onReorder }: { title: string; items: ItemRecord[]; selectedId: string | undefined; onSelect: (id: string) => void; onAction: (id: string) => void; onReorder: Reorder }) {
   const { dragAndDropHooks } = useDragAndDrop({
@@ -43,11 +42,10 @@ function QueueGroup({ title, items, selectedId, onSelect, onAction, onReorder }:
   );
 }
 
-/** The Queue: Continue and Up next on the left (drag to reorder), the preview or the reader on the right. */
+/** Read Later groups queued items by reading status, with the preview or reader on the right. */
 export function QueueView({ items, selectedId, onSelect, refresh, onOpenLink, onOpenMaterial, shell, error }: ItemViewProps) {
   const { mode, showContent } = useLayout();
-  const { continuing, upNext, reorderContinuing, reorderUpNext, error: reorderError } = useQueueOrder(items, refresh);
-  const orderedIds = useMemo(() => [...continuing, ...upNext].map((item) => item.id), [continuing, upNext]);
+  const { continuing, upNext, finished, orderedIds, reorder, error: reorderError } = useQueueOrder(items, refresh);
   const { reading, failure, decisionError, busy, kept, listRef, select, readNow, keep, decide, closeReader } = useItemReader({ orderedIds, selectedId, onSelect, refresh, leavesOnRead: false, leavesOnKeep: false, shortcuts });
   const current = items.find((item) => item.id === selectedId);
   const keptLine = kept ? <KeptNoticeLine title={kept.title} onOpen={() => onOpenMaterial(kept.materialId)} /> : undefined;
@@ -62,11 +60,12 @@ export function QueueView({ items, selectedId, onSelect, refresh, onOpenLink, on
           {reorderError ? <div className="px-3 pb-2"><InlineError title="The order was not saved." message={reorderError} /></div> : null}
           {items.length ? (
             <>
-              {continuing.length ? <QueueGroup title="Continue" items={continuing} selectedId={selectedId} onSelect={onSelectItem} onAction={onAction} onReorder={reorderContinuing} /> : null}
-              {upNext.length ? <QueueGroup title="Up next" items={upNext} selectedId={selectedId} onSelect={onSelectItem} onAction={onAction} onReorder={reorderUpNext} /> : null}
+              {continuing.length ? <QueueGroup title="Continue" items={continuing} selectedId={selectedId} onSelect={onSelectItem} onAction={onAction} onReorder={reorder} /> : null}
+              {upNext.length ? <QueueGroup title="Up next" items={upNext} selectedId={selectedId} onSelect={onSelectItem} onAction={onAction} onReorder={reorder} /> : null}
+              {finished.length ? <QueueGroup title="Finished" items={finished} selectedId={selectedId} onSelect={onSelectItem} onAction={onAction} onReorder={reorder} /> : null}
             </>
           ) : (
-            <EmptySentence>Nothing queued — press q on an Inbox item to save it for later.</EmptySentence>
+            <EmptySentence>Read Later is empty. Press q on an Inbox item to add it here.</EmptySentence>
           )}
         </div>
       </ListColumn>
@@ -78,8 +77,8 @@ export function QueueView({ items, selectedId, onSelect, refresh, onOpenLink, on
             {current ? (
               <ItemPreview item={current} busy={busy !== undefined} failure={failure?.itemId === current.id ? failure : undefined} error={decisionError?.itemId === current.id ? decisionError.message : undefined} kept={keptLine} onOpenLink={onOpenLink}
                 actions={[
-                  { label: busy === "read" ? "Opening…" : current.openedAt ? "Continue" : "Read now", kbd: "↵", onPress: () => void readNow(current.id) },
-                  { label: busy === "keep" ? "Keeping…" : current.keptAt ? "Kept" : "Keep", kbd: "k", icon: <Bookmark />, onPress: () => void keep(current.id) },
+                  { label: busy === "read" ? "Opening…" : finished.includes(current) ? "Read again" : continuing.includes(current) ? "Continue" : "Read now", kbd: "↵", onPress: () => void readNow(current.id) },
+                  { label: busy === "keep" ? "Saving…" : current.keptAt ? "Saved" : "Save to Library", kbd: "k", icon: <Bookmark />, onPress: () => void keep(current.id) },
                   { label: "Remove", kbd: "e", variant: "quiet", onPress: () => void decide(current.id, "unqueue") },
                 ]} />
             ) : (

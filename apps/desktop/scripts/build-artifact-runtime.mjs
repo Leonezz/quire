@@ -1,7 +1,7 @@
-// Builds the libraries an artifact can use inside its sandbox (main/artifact-runtime.ts) into
+// Builds the libraries an artifact can use inside its sandbox into
 // out/artifact-runtime/<name>.js. Each file is one classic script that registers its module on
 // window.QuireModules; React is bundled once, and every library that imports it reads that copy, so
-// an artifact loads only the files its imports name. Run before `electron-vite dev|build`.
+// an artifact loads only the files its imports name.
 import { build } from "esbuild";
 import { copyFile, mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -12,7 +12,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(root, "out", "artifact-runtime");
 const require = createRequire(join(root, "package.json"));
 
-// Module name → the runtime file that registers it. Keep in step with RUNTIME_MODULES in main/artifact-runtime.ts.
+// Module name → the runtime file that registers it. Keep in step with RUNTIME_MODULES in src/normalizer/artifact-compiler.ts.
 const LIBRARIES = {
   react: { modules: { react: "react", "react-dom": "react-dom", "react-dom/client": "react-dom/client", "react/jsx-runtime": "react/jsx-runtime" } },
   recharts: { modules: { recharts: "recharts" } },
@@ -44,7 +44,7 @@ for (const [name, library] of Object.entries(LIBRARIES)) {
   if (library.global) lines.push(`window[${JSON.stringify(library.global)}] = ${library.default ? "m0.default" : "m0"};`);
   await build({
     stdin: { contents: lines.join("\n"), resolveDir: root, loader: "js" },
-    bundle: true, minify: true, format: "iife", jsx: "automatic", platform: "browser", target: "chrome130", legalComments: "none",
+    bundle: true, minify: true, format: "iife", jsx: "automatic", platform: "browser", target: "safari17", legalComments: "none",
     define: { "process.env.NODE_ENV": "\"production\"" },
     plugins: name === "react" ? [] : [sharedReact],
     outfile: join(out, `${name}.js`), logLevel: "warning",

@@ -1,6 +1,6 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Bookmark } from "lucide-react";
-import { ItemList, ItemRow, ItemSection } from "@read/ui";
+import { Button, ItemList, ItemRow, ItemSection } from "@read/ui";
 import type { ItemRecord } from "../../shared/contracts";
 import { ContentToolbar } from "./AppToolbar";
 import { ContentColumn, ContentPane, EmptySentence, ListColumn, type ShellSlots } from "./ContentPane";
@@ -19,7 +19,8 @@ function groupByDay(items: ItemRecord[]): Group[] {
   for (const item of items) {
     const title = dayLabel(item.publishedAt);
     const group = groups.get(title) ?? { id: `day:${title}`, title, items: [] };
-    groups.set(title, { ...group, items: [...group.items, item] });
+    group.items.push(item);
+    groups.set(title, group);
   }
   return [...groups.values()];
 }
@@ -42,18 +43,23 @@ export interface ItemViewProps {
 }
 
 /** The Inbox (or one source's history): day groups on the left, the preview or the reader on the right. */
-export function InboxView({ items, selectedId, onSelect, refresh, onOpenLink, onOpenMaterial, shell, error, empty, sourceView = false }: ItemViewProps & { empty: string; sourceView?: boolean }) {
+export function InboxView({ items, selectedId, onSelect, refresh, onOpenLink, onOpenMaterial, shell, error, empty, welcome, sourceView = false }: ItemViewProps & { empty: string; welcome?: ReactNode; sourceView?: boolean }) {
   const { mode, showContent } = useLayout();
   const groups = useMemo(() => groupByDay(items), [items]);
   const orderedIds = useMemo(() => groups.flatMap((group) => group.items.map((item) => item.id)), [groups]);
   const current = items.find((item) => item.id === selectedId);
-  const { reading, failure, decisionError, busy, kept, listRef, select, readNow, keep, decide, closeReader } = useItemReader({ orderedIds, selectedId, onSelect, refresh, leavesOnRead: !sourceView, leavesOnKeep: !sourceView, shortcuts: current?.queuedAt ? queuedShortcuts : shortcuts });
+  const { reading, failure, decisionError, busy, kept, dismissed, undoDismiss, listRef, select, readNow, keep, decide, closeReader } = useItemReader({ orderedIds, selectedId, onSelect, refresh, leavesOnRead: !sourceView, leavesOnKeep: !sourceView, shortcuts: current?.queuedAt ? queuedShortcuts : shortcuts });
   const keptLine = kept ? <KeptNoticeLine title={kept.title} onOpen={() => onOpenMaterial(kept.materialId)} /> : undefined;
 
   return (
     <>
-      <ListColumn family="items" toolbar={shell.listToolbar} listRef={listRef}>
-        {error ? <div className="p-3"><InlineError title="The lists could not be loaded." message={error} /></div> : null}
+      <ListColumn family="items" toolbar={shell.listToolbar} listRef={listRef} footer={dismissed ? (
+        <div role="status" className="flex items-center gap-2 border-t border-separator px-3 py-2 text-[13px]">
+          <span className="min-w-0 flex-1 truncate">{dismissed.error ?? `Dismissed · ${dismissed.title}`}</span>
+          <Button size="sm" variant="plain" isDisabled={!!busy} onPress={() => void undoDismiss()}>Undo</Button>
+        </div>
+      ) : null}>
+        {error ? <div className="p-3"><InlineError title="Some items could not be loaded." message={error} /></div> : null}
         {items.length ? (
           <ItemList aria-label={sourceView ? "Source articles" : "Inbox"} items={groups} disallowTypeAhead selectionMode="single" selectionBehavior="replace" disallowEmptySelection selectedKeys={selectedId ? new Set([selectedId]) : new Set()}
             onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; if (key !== undefined && String(key) !== selectedId) { select(String(key)); if (mode === "compact") showContent(); } }}
@@ -70,7 +76,7 @@ export function InboxView({ items, selectedId, onSelect, refresh, onOpenLink, on
               </ItemSection>
             )}
           </ItemList>
-        ) : (
+        ) : welcome && mode === "compact" ? welcome : (
           <EmptySentence>{empty}</EmptySentence>
         )}
       </ListColumn>
@@ -83,14 +89,14 @@ export function InboxView({ items, selectedId, onSelect, refresh, onOpenLink, on
               <ItemPreview item={current} busy={busy !== undefined} failure={failure?.itemId === current.id ? failure : undefined} error={decisionError?.itemId === current.id ? decisionError.message : undefined} kept={keptLine} onOpenLink={onOpenLink}
                 actions={[
                   { label: busy === "read" ? "Opening…" : "Read now", kbd: "↵", onPress: () => void readNow(current.id) },
-                  { label: busy === "keep" ? "Keeping…" : "Keep", kbd: "k", icon: <Bookmark />, onPress: () => void keep(current.id) },
-                  { label: current.queuedAt ? "Unqueue" : "Queue", kbd: "q", onPress: () => void decide(current.id, current.queuedAt ? "unqueue" : "queue") },
+                  { label: busy === "keep" ? "Saving…" : "Save to Library", kbd: "k", icon: <Bookmark />, onPress: () => void keep(current.id) },
+                  { label: current.queuedAt ? "Remove from Read Later" : "Read Later", kbd: "q", onPress: () => void decide(current.id, current.queuedAt ? "unqueue" : "queue") },
                   { label: "Dismiss", kbd: "e", variant: "quiet", onPress: () => void decide(current.id, "dismiss") },
                 ]} />
             ) : (
               <>
                 {keptLine}
-                <EmptySentence>Select something to read.</EmptySentence>
+                {welcome ?? <EmptySentence>Select something to read.</EmptySentence>}
               </>
             )}
           </ContentPane>

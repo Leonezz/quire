@@ -109,9 +109,8 @@ impl MailIngest<'_> {
         let base_url = initial_web.as_deref().unwrap_or(&fallback_url);
 
         let sender_domain = domain_of(&m.from);
-        let learned_rows =
-            RecipeStore::list_for_scope_on(self.db, "email_sender", &sender_domain)
-                .unwrap_or_default();
+        let learned_rows = RecipeStore::list_for_scope_on(self.db, "email_sender", &sender_domain)
+            .unwrap_or_default();
         let learned_vals = (!learned_rows.is_empty())
             .then(|| learned_rows.iter().map(|r| r.recipe.clone()).collect());
         let issue =
@@ -167,34 +166,38 @@ impl MailIngest<'_> {
             content: Some(issue.content),
             meta: Some(meta),
         };
-        let added = self
-            .items
-            .upsert(&source.id, &source.title, EMAIL_KIND, &[input])?;
         let item_id = item_id_for(&source.id, &external_id);
-        if added > 0 && source.paused_at.is_some() {
-            let _ = self.items.decide(&item_id, "dismiss");
-        }
-
         let raw_path = save_raw_eml_gz(self.data_dir, &m.id, &raw)?;
         let auth_json = m.auth.to_string();
-        let flags_json = serde_json::to_string(&m.flags).unwrap_or_else(|_| "[]".into());
-        MailMessageStore::insert_ignore_on(
-            self.db,
-            &NewMailMessage {
-                server_id: &m.id,
-                seq: m.seq as i64,
-                source_id: &source.id,
-                item_id: &item_id,
-                message_id: m.message_id.as_deref(),
-                received_at: &m.received_at,
-                raw_path: &raw_path,
-                auth: &auth_json,
-                flags: &flags_json,
-            },
-        )?;
+        let flags_json = serde_json::to_string(&m.flags)?;
+        let added = self.items.db().transaction(|conn| {
+            let added = ItemStore::upsert_on(
+                conn,
+                &source.id,
+                &source.title,
+                EMAIL_KIND,
+                &[input],
+                source.paused_at.is_some(),
+            )?;
+            MailMessageStore::insert_on(
+                conn,
+                &NewMailMessage {
+                    server_id: &m.id,
+                    seq: m.seq as i64,
+                    source_id: &source.id,
+                    item_id: &item_id,
+                    message_id: m.message_id.as_deref(),
+                    received_at: &m.received_at,
+                    raw_path: &raw_path,
+                    auth: &auth_json,
+                    flags: &flags_json,
+                },
+            )?;
+            Ok(added)
+        })?;
 
         let now = now_iso();
-        let _ = self.sources.update_health(
+        if let Err(error) = self.sources.update_health(
             &source.id,
             SourceHealthUpdate {
                 last_sync_at: &now,
@@ -204,7 +207,9 @@ impl MailIngest<'_> {
                 title: Some(&display_name),
                 site_url: None,
             },
-        );
+        ) {
+            tracing::warn!(target: "quire::mail", %error, "could not update sender health");
+        }
         Ok(added > 0)
     }
 }
@@ -306,6 +311,42 @@ mod tests {
             flags: vec![],
             raw: base64::engine::general_purpose::STANDARD.encode(raw),
         }
+    }
+
+    #[tokio::test]
+    async fn receipt_failure_rolls_back_the_item_and_allows_a_clean_retry() {
+        use diesel::connection::SimpleConnection;
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let sources = SourceStore::new(db.clone());
+        let items = ItemStore::new(db.clone());
+        let ingest = MailIngest {
+            normalizer: &NoWebView,
+            sources: &sources,
+            items: &items,
+            db: &db,
+            data_dir: tmp.path(),
+        };
+        let message = wire("m1", 1, "<a@x>");
+        db.with_conn(|conn| {
+            conn.batch_execute(
+                "CREATE TRIGGER fail_receipt BEFORE INSERT ON mail_messages
+                BEGIN SELECT RAISE(ABORT, 'write failure'); END;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(ingest.ingest(&message).await.is_err());
+        assert!(items.inbox().unwrap().is_empty());
+        assert!(!MailMessageStore::exists_on(&db, "m1").unwrap());
+        db.with_conn(|conn| {
+            conn.batch_execute("DROP TRIGGER fail_receipt")?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(ingest.ingest(&message).await.unwrap());
+        assert!(!ingest.ingest(&message).await.unwrap());
+        assert_eq!(items.inbox().unwrap().len(), 1);
     }
 
     #[tokio::test]

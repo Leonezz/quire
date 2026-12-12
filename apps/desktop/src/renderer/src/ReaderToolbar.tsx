@@ -47,7 +47,7 @@ export function ReaderToolbar({ title, subtitle, badge, onReport, onRebuild, onR
     else if (key === "revert") onRevertRebuild?.();
   };
   const hideSecondaryClass = contentInset ? "@max-[699px]/reader:hidden" : "@max-[559px]/reader:hidden";
-  const showOverflowClass = contentInset ? "hidden @max-[699px]/reader:inline-flex" : "hidden @max-[559px]/reader:inline-flex";
+  const showOverflowClass = contentInset ? "@min-[699px]/reader:hidden" : "@min-[559px]/reader:hidden";
   return (
     <Toolbar aria-label="Reader toolbar" className={`titlebar-drag ${contentInset ? "pl-[92px]" : ""}`}>
       <CompactNavCluster />

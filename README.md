@@ -23,7 +23,7 @@ Blogs, newsletters, papers, PDFs — whatever you bring in, Quire turns it into 
 
 **Honest about quality.** Quire tells you where the text came from and when an extraction is partial, and always offers the original.
 
-**Subscribe, then decide.** Paste a feed, a site, or an arXiv category like `cs.CL`. New items land in an Inbox that asks one question per item: read it now (`↵`), queue it (`q`), or let it go (`e`). The Queue keeps what you saved in the order you want; Sources shows each subscription's health. `⌘K` finds anything by title.
+**Subscribe, then decide.** Paste a feed, a site, or an arXiv category like `cs.CL`. In the Inbox, press `↵` to read now, `q` to add an item to Read Later, `k` to save it in your Library, or `e` to dismiss it. Read Later groups items by reading status and lets you reorder each group. Sources shows each subscription's health. `⌘K` finds anything by title.
 
 **An agent that reads with you.** Press `⌘J` to ask about the article, a selected passage, or the whole library: explain, verify, find related material, summarise, or write a synthesis. Answers cite only the materials the agent actually opened, a synthesis is kept as its own artifact with its sources attached, and conversations stay with the material they are about (`⌘⇧J` lists them all). When a page came through garbled, ask the agent to rebuild it from the saved original. Runs on the Codex CLI signed in on your Mac.
 
@@ -42,17 +42,21 @@ Since alpha.5 Quire is signed with a Developer ID certificate and notarized by A
 
 **Coming from alpha.4 or earlier?** Those builds carried a development certificate, so installing alpha.5 in place stops at a code-signature error and **Settings › About** then offers the download page. Download alpha.5 once and replace Quire in Applications; your library stays where it is (`~/Library/Application Support/Quire`), and later updates install in place again.
 
-The agent needs the [Codex CLI](https://github.com/openai/codex) installed; everything else works without it. Quire runs Codex in a home of its own (`<userData>/codex`), so its conversations stay out of your Codex app and it asks you to sign in to ChatGPT once, from the agent panel. Threads an older Quire left in `~/.codex` can be listed and archived with `node apps/desktop/scripts/clean-codex-threads.mjs [--archive | --delete]`.
+The agent needs the [Codex CLI](https://github.com/openai/codex) installed; everything else works without it. Quire runs Codex in a home of its own (`~/Library/Application Support/Quire/codex` by default), so its conversations stay out of your Codex app and it asks you to sign in to ChatGPT once, from the agent panel. Threads an older Quire left in `~/.codex` can be listed and archived with `node apps/desktop/scripts/clean-codex-threads.mjs [--archive | --delete]`.
 
 ## Run it from source
+
+The macOS app uses Tauri 2, a Rust engine and a React frontend built with Vite. On macOS 14 or later, install Xcode Command Line Tools, CMake, stable Rust with Cargo, Node.js 22 or later, and pnpm 10.
 
 ```bash
 pnpm install
 pnpm dev
 ```
 
-macOS first. Requires Node 22 and pnpm.
+For a browser preview with sample data, run `pnpm --filter @read/desktop dev:web`. To build the macOS app and disk image, run `pnpm --filter @read/desktop package`.
 
 ## Contributing
 
-`pnpm typecheck && pnpm test` runs every suite. Design decisions live in `docs/adr/`, the roadmap in `docs/plan.md`.
+Run `pnpm typecheck && pnpm test` for the TypeScript packages. The UI tests use Chromium, which you can install with `pnpm --filter @read/ui exec playwright install chromium`. Build the frontend resources with `pnpm --filter @read/desktop build:web` before running `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --workspace` for the Rust workspace.
+
+Design decisions live in `docs/adr/`, the roadmap in `docs/plan.md`.

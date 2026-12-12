@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ItemRecord } from "../../shared/contracts";
 import { deferred, flush, mockRead } from "./testApi";
@@ -8,11 +8,12 @@ const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi"
 vi.mock("./api", () => ({ get read() { return api.read; }, isPreview: true }));
 
 import { orderBy, reorderIds, useQueueOrder } from "./useQueueOrder";
+import { forgetReadingProgress, rememberReadingProgress } from "./readingProgress";
 
 const item = (id: string, opened = false): ItemRecord => ({ id, sourceId: "s", sourceTitle: "S", sourceKind: "feed", title: id, gist: "", link: `https://x/${id}`, publishedAt: "2026-09-18T00:00:00.000Z", fetchedAt: "2026-09-18T00:00:00.000Z", readingMinutes: 1, signals: {}, summaryOnly: false, queuedAt: "q", ...(opened ? { openedAt: "o" } : {}) });
 const ids = (list: readonly ItemRecord[]) => list.map((entry) => entry.id);
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); forgetReadingProgress(["m1"]); vi.restoreAllMocks(); });
 
 describe("reorderIds / orderBy", () => {
   it("places the moved ids before or after the target", () => {
@@ -26,6 +27,20 @@ describe("reorderIds / orderBy", () => {
 });
 
 describe("useQueueOrder", () => {
+  it("moves completed items out of Continue, retaining all queued ids during a drop", () => {
+    const reorderQueue = vi.fn(() => deferred<void>().promise);
+    api.read = mockRead({ reorderQueue });
+    const items = [{ ...item("a", true), materialId: "m1" }, item("b"), { ...item("c", true), finishedAt: "f" }, item("d", true)];
+    const { result } = renderHook(() => useQueueOrder(items, vi.fn()));
+    expect(ids(result.current.continuing)).toEqual(["a", "d"]);
+    expect(ids(result.current.finished)).toEqual(["c"]);
+    act(() => { rememberReadingProgress("m1", "media", 0.91, true); });
+    expect(ids(result.current.continuing)).toEqual(["d"]);
+    expect(ids(result.current.finished)).toEqual(["a", "c"]);
+    act(() => { result.current.reorder(["c"], "a", "before"); });
+    expect(reorderQueue).toHaveBeenLastCalledWith(["d", "b", "c", "a"]);
+  });
+
   it("applies each drop locally at once and a second drop starts from the local order, not the stale list", async () => {
     const first = deferred<void>();
     const second = deferred<void>();
@@ -37,12 +52,12 @@ describe("useQueueOrder", () => {
     expect(ids(result.current.continuing)).toEqual(["a"]);
     expect(ids(result.current.upNext)).toEqual(["b", "c", "d"]);
 
-    act(() => { result.current.reorderUpNext(["d"], "b", "before"); });
+    act(() => { result.current.reorder(["d"], "b", "before"); });
     expect(ids(result.current.upNext)).toEqual(["d", "b", "c"]);
     expect(reorderQueue).toHaveBeenLastCalledWith(["a", "d", "b", "c"]);
 
     // Before the first save has come back, a second drop: computed from [d, b, c], never from the server's [b, c, d].
-    act(() => { result.current.reorderUpNext(["c"], "d", "before"); });
+    act(() => { result.current.reorder(["c"], "d", "before"); });
     expect(ids(result.current.upNext)).toEqual(["c", "d", "b"]);
     expect(reorderQueue).toHaveBeenLastCalledWith(["a", "c", "d", "b"]);
 
@@ -60,7 +75,7 @@ describe("useQueueOrder", () => {
     api.read = mockRead({ reorderQueue: vi.fn(async () => { throw new Error("order mismatch"); }) });
     const refresh = vi.fn(async () => undefined);
     const { result } = renderHook(() => useQueueOrder([item("b"), item("c")], refresh));
-    await act(async () => { result.current.reorderUpNext(["c"], "b", "before"); await flush(); });
+    await act(async () => { result.current.reorder(["c"], "b", "before"); await flush(); });
     expect(ids(result.current.upNext)).toEqual(["b", "c"]);
     expect(result.current.error).toBe("order mismatch");
     expect(refresh).not.toHaveBeenCalled();
