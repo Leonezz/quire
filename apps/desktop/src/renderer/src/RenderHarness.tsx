@@ -94,7 +94,7 @@ export function RenderHarness({ id, width, theme = "light", timeoutMs = RENDER_T
     return <div role="alert" data-render-error-message="" className="min-h-screen bg-content p-10 text-[15px] text-red-text">Render failed: {loaded.message}</div>;
   }
   return (
-    <div data-render-article="" className="min-h-screen bg-content" style={width === undefined ? undefined : { width: `${width}px` }}>
+    <div data-render-article="" className="@container/page min-h-screen bg-content" style={width === undefined ? undefined : { width: `${width}px` }}>
       {loaded.status === "ready"
         ? <ReaderArticle material={loaded.material} content={loaded.content} prefs={DEFAULT_PREFS} resolveImage={resolveImage} onOpenLink={ignoreLink} scrolls={false} bodyRef={bodyRef} />
         : <p className="p-10 text-[13px] text-label-3">Loading {id}…</p>}

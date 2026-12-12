@@ -92,6 +92,100 @@ describe("Single IR serializers (ReaderDocumentV2 -> GFM & Plain)", () => {
 });
 
 describe("Platform-first Web & Academic extractors", () => {
+  it("keeps short OpenAI subheads and sections regardless of their nesting below the headline", () => {
+    const html = `<!doctype html><html><body><main><article>
+      <div><div><div data-article-hero-copy-region="meta">May 13, 2024 · Milestone</div>
+        <div><h1>你好 GPT‑4o</h1></div>
+        <p data-article-hero-copy-region="subhead">我们隆重宣布推出新旗舰模型。</p>
+        <div data-article-hero-copy-region="support"><a href="/thanks">贡献</a><a href="/try">试用</a>、<a href="/more">更多</a></div>
+        <p><a href="/docs"><span>文档</span><span class="sr-only">（在新窗口中打开）</span></a></p>
+      </div></div>
+      <div><h2>模型评估</h2></div>
+      <p>${"新模型能够对音频、视觉内容和文本进行实时推理。".repeat(6)}</p>
+      <div><h3>Examples</h3></div><p>A short caption.</p>
+    </article></main></body></html>`;
+    const outcome = normalizeArticleCapture(captureHtml(html, "https://openai.com/zh-Hans-CN/index/hello-gpt-4o/"));
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const { provenance, representations } = outcome.article.materialization;
+    expect(provenance.rulesApplied).toContain("article.site-adapter.openai@1");
+    const gfm = representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(gfm).not.toContain("Milestone");
+    expect(gfm).toContain("[贡献](https://openai.com/thanks) · [试用](https://openai.com/try)、[更多](https://openai.com/more)");
+    expect(gfm).toContain("文档");
+    expect(gfm).not.toContain("在新窗口中打开");
+    expect(gfm).toContain("我们隆重宣布推出新旗舰模型。");
+    expect(gfm).toContain("## 模型评估");
+    expect(gfm).toContain("### Examples");
+    expect(gfm).toContain("A short caption.");
+  });
+
+  it("preserves Expressive Code lines, blank rows, indentation and language on Starlight pages", () => {
+    const html = `<!doctype html><html><body><h1 id="_top">Writing code</h1><div class="sl-markdown-content">
+      <p>${"Code examples should work when pasted into a text editor. ".repeat(4)}</p>
+      <div class="expressive-code"><figure><pre data-language="ts"><code>
+        <div class="ec-line"><div class="gutter">1</div><div class="code"><span>if</span> (a &lt; b) {</div></div>
+        <div class="ec-line"><div class="code">\n</div></div>
+        <div class="ec-line"><div class="code">  <span>return</span> a;</div></div>
+        <div class="ec-line"><div class="code">}</div></div>
+      </code></pre></figure></div>
+      <pre><code>plain\ncode</code></pre>
+    </div></body></html>`;
+    const outcome = normalizeArticleCapture(captureHtml(html, "https://starlight.astro.build/guides/authoring-content/"));
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const { provenance, representations } = outcome.article.materialization;
+    expect(provenance.rulesApplied).toContain("article.site-adapter.starlight@1");
+    const gfm = representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(gfm).toContain("```ts\nif (a < b) {\n\n  return a;\n}\n```");
+    expect(gfm).toContain("plain\ncode");
+  });
+
+  it("keeps one coherent GPS unit system and links script-only drawings back to the original", () => {
+    const html = `<!doctype html><html><body><div id="content"><div class="article">
+      <h1 class="post_title">GPS</h1>
+      <p>At a constant speed of <span class="imperial_word">60 mph</span><span class="metric_word">60 km/h</span>
+        we travel <span class="imperial_word">15 mi</span><span class="metric_word">15 km</span> in fifteen minutes.</p>
+      <p>Use the controls to <a href="#" onclick="change();return false"><em>change position</em></a> in this demonstration.</p>
+      <div class="drawer_container" id="map0"></div>
+      <div class="drawer_container" id="static"><img src="/diagram.png" alt="Diagram"></div>
+      <p>More on <a href="/orbits/">orbits</a>. A separate example uses <span class="imperial_word">miles</span>.</p>
+    </div></div></body></html>`;
+    const outcome = normalizeArticleCapture(captureHtml(html, "https://ciechanow.ski/gps/"));
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const { provenance, representations } = outcome.article.materialization;
+    expect(provenance.rulesApplied).toContain("article.site-adapter.ciechanowski@1");
+    const gfm = representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(gfm).toContain("60 km/h");
+    expect(gfm).toContain("15 km");
+    expect(gfm).not.toMatch(/60 mph|15 mi\b/u);
+    expect(gfm).toContain("miles");
+    expect(gfm).toContain("*change position*");
+    expect(gfm).not.toContain("https://ciechanow.ski/gps/#)");
+    expect(gfm).toContain("https://ciechanow.ski/gps/#map0");
+    expect(gfm).not.toContain("#static");
+    expect(gfm).toContain("https://ciechanow.ski/diagram.png");
+    expect(gfm).toContain("https://ciechanow.ski/orbits/");
+  });
+
+  it("keeps mdBook examples as shown without removing visible Rust entry points", () => {
+    const html = `<!doctype html><html><body><div id="mdbook-content"><main>
+      <h1>What is Ownership?</h1>
+      <p>${"Ownership governs how a Rust program manages memory. ".repeat(4)}</p>
+      <pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]\n</span><span class="boring">fn main() {\n</span>let s = "hello";\n<span class="boring">}</span></code></pre>
+      <pre><code class="language-rust">fn main() {\n    example();\n}</code></pre>
+    </main></div></body></html>`;
+    const outcome = normalizeArticleCapture(captureHtml(html, "https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html"));
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const { provenance, representations } = outcome.article.materialization;
+    expect(provenance.rulesApplied).toContain("article.site-adapter.mdbook@1");
+    const gfm = representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(gfm).toContain("```rust\nlet s = \"hello\";\n```");
+    expect(gfm).toContain("```rust\nfn main() {\n    example();\n}\n```");
+  });
+
   it("extracts Substack posts via .body.markup, keeping subtitle, CaptionedImage figures, and footnotes while stripping SubscribeWidget", () => {
     const html = `<!doctype html><html><head><title>Latent Space</title></head><body>
       <article class="typography newsletter-post post">
@@ -117,6 +211,8 @@ describe("Platform-first Web & Academic extractors", () => {
             <div data-component-name="SubscribeWidget" class="subscription-widget-wrap">
               <p>Subscribe now to get every issue in your inbox!</p>
             </div>
+            <h2 class="header-anchor-post"><div class="header-anchor-parent"><button aria-label="Link"></button></div></h2>
+            <h2 class="header-anchor-post"><div class="header-anchor-parent"></div>Postscript</h2>
             <p>Postscript at the very end with <a class="footnote-anchor" id="footnote-anchor-1" href="#footnote-1">1</a> and <a href="https://github.com/example/repo">one link</a>.</p>
             <div class="footnote" data-component-name="FootnoteToDOM">
               <a id="footnote-1" href="#footnote-anchor-1" class="footnote-number">1</a>
@@ -141,6 +237,9 @@ describe("Platform-first Web & Academic extractors", () => {
     expect(gfm).toContain("https://substack-post-media.s3.amazonaws.com/public/images/spectrum.png");
     expect(gfm).toContain("*The AI Engineering Spectrum*");
     expect(gfm).not.toContain("Subscribe now to get every issue");
+    const reader = JSON.parse(outcome.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content) as ReaderDocumentV2;
+    expect(reader.children.filter((n) => n.type === "heading")).toHaveLength(1);
+    expect(gfm).toContain("## Postscript");
     expect(gfm).toContain("Closing footnote kept intact without tail truncation.");
   });
 
@@ -197,6 +296,8 @@ describe("Platform-first Web & Academic extractors", () => {
             <p>${"Logistics and morale decide ancient sieges long before walls are breached. ".repeat(4)}</p>
             <figure><img src="https://acoup.blog/wp-content/uploads/map.png" alt="Campaign map"><figcaption> Pelennor Fields </figcaption></figure>
             <article id="mini-post-1" class="in-article-card"><p>Related mini card</p></article>
+            <div class="jetpack_subscription_widget"><h2 class="widgettitle"></h2><p>Subscribe now</p></div>
+            <h4>The Siege of Gondor</h4>
             <p>Final historical conclusion paragraph kept intact.</p>
             <div class="jp-relatedposts"><p>Related posts widget</p></div>
           </div>
@@ -219,6 +320,8 @@ describe("Platform-first Web & Academic extractors", () => {
     expect(gfm).not.toContain("First reader comment");
     expect(gfm).not.toContain("Related mini card");
     expect(gfm).not.toContain("Related posts widget");
+    expect(gfm).not.toContain("Subscribe now");
+    expect(gfm).toContain("#### The Siege of Gondor");
   });
 });
 

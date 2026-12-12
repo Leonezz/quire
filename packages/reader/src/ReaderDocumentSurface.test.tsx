@@ -462,6 +462,44 @@ describe("ReaderDocumentSurface", () => {
     expect(surface.textContent).not.toContain("This fallback must not render");
   });
 
+  it("resolves inline and bibliography destinations and renders old dangling references safely", () => {
+    const link = (id: string) => ({
+      type: "link", url: `https://example.test/paper#${id}`, targetAnchor: id,
+      title: null, children: [{ type: "text", value: id }],
+    });
+    const original = link("omitted");
+    const surface = renderSurface({
+      schema: "reader.document.v2",
+      fallback: { content: "Fallback", format: "plain" },
+      payload: {
+        type: "root", losses: [],
+        children: [
+          { type: "paragraph", children: [
+            link("ref1"), link("bib1"), original,
+            { type: "footnoteReference", identifier: "old-missing", label: "†" },
+          ] },
+          { type: "paragraph", children: [
+            { type: "anchor", anchor: "ref1", children: [{ type: "text", value: "Note" }] },
+          ] },
+          { type: "list", ordered: true, start: null, spread: false, children: [
+            { type: "listItem", anchor: "bib1", spread: false, children: [
+              { type: "paragraph", children: [{ type: "text", value: "Paper" }] },
+            ] },
+          ] },
+        ],
+      },
+    });
+    for (const id of ["ref1", "bib1"]) {
+      const target = surface.querySelector(`[data-reader-anchor="${id}"]`);
+      expect(target?.id).toBeTruthy();
+      expect(surface.querySelector(`[data-reader-link-anchor="${id}"]`)?.getAttribute("href")).toBe(`#${target?.id}`);
+    }
+    expect(surface.querySelector('a[href="https://example.test/paper#omitted"]')?.textContent).toBe("omitted");
+    expect(surface.querySelector("sup")?.textContent).toBe("†");
+    expect(surface.querySelector("sup a")).toBeNull();
+    expect(original.targetAnchor).toBe("omitted");
+  });
+
   it("keeps arbitrary footnote identifiers injective and namespaces anchors per reader surface", () => {
     const selectorSafeIdentifiers = ["?", "-3f-", "雪", "💡"];
     const identifiers = [...selectorSafeIdentifiers, "\ud800", "�"];
@@ -1535,11 +1573,20 @@ describe("ReaderDocumentSurface", () => {
     expect(
       container.querySelector('[aria-label="Energy equation"] .katex'),
     ).not.toBeNull();
-    expect(
-      container
-        .querySelector('[aria-label="Energy equation"]')
-        ?.getAttribute("data-reader-math-status"),
-    ).toBe("rendered");
+    const formula = container.querySelector<HTMLElement>(
+      '[aria-label="Energy equation"]',
+    )!;
+    expect(formula.getAttribute("data-reader-math-status")).toBe("rendered");
+    // A display formula can be only a few pixels wider than a narrow column.
+    Object.defineProperties(formula, {
+      clientWidth: { value: 380 },
+      scrollWidth: { value: 383 },
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(formula.getAttribute("data-reader-math-overflow")).toBe("true");
+    expect(formula.tabIndex).toBe(0);
     expect(
       container
         .querySelector('[aria-label="Preserved MathML source"]')

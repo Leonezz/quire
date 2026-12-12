@@ -3,15 +3,26 @@
    Type follows the design's reading scale: 18px/1.65 SF Pro, 680px measure. */
 .reader-body { max-width: var(--measure, 680px); margin: 0 auto; color: var(--label); font: var(--t-reading, 400 18px/1.65 var(--font)); letter-spacing: -.003em; overflow-wrap: anywhere; }
 .reader-body.is-serif { font-family: var(--font-serif); font-size: 19px; }
+.reader-body:is(:lang(zh), :lang(ja)) {
+  line-height: var(--reading-cjk-leading, 1.78);
+  letter-spacing: normal;
+  line-break: strict;
+  text-autospace: normal;
+}
+.reader-body :is(h1, h2, h3, h4, h5, h6, pre, figcaption, [data-reader-chrome]) { text-align: start; }
+.reader-body :is(h2, h3, h4, h5, h6) { text-wrap: pretty; }
 /* Pretty, not balance: balance halves a title that just overflows (a 22-character CJK title became two 386px
    lines in the 680px column, so it read as a narrow block). Pretty fills the first line (667px + 105px) and
    still keeps a lone word or character off the last one. */
-.reader-body h1 { margin: 0 0 14px; font: 700 36px/1.12 var(--font-display, var(--font)); letter-spacing: -.025em; text-wrap: pretty; }
-.reader-body h2 { margin: 36px 0 12px; font: 700 23px/1.25 var(--font-display, var(--font)); letter-spacing: -.018em; }
-.reader-body h3 { margin: 28px 0 10px; font: 600 19px/1.3 var(--font-display, var(--font)); letter-spacing: -.012em; }
-.reader-body h4, .reader-body h5, .reader-body h6 { margin: 22px 0 8px; font: 600 16px/1.4 var(--font); }
-.reader-body p, .reader-body ul, .reader-body ol { margin: 0 0 18px; }
-.reader-body ul, .reader-body ol { padding-left: 26px; }
+.reader-body h1 { margin: 0 0 12px; font: 700 clamp(31px, 2em, 42px)/1.17 var(--font-display, var(--font)); letter-spacing: -.025em; text-wrap: pretty; }
+.reader-body h2 { margin: 1.65em 0 .55em; font: 700 1.38em/1.28 var(--font-display, var(--font)); letter-spacing: -.018em; }
+.reader-body h3 { margin: 1.5em 0 .5em; font: 650 1.14em/1.36 var(--font-display, var(--font)); letter-spacing: -.012em; }
+.reader-body :is(h4, h5, h6) { margin: 1.35em 0 .45em; font: 650 1em/1.45 var(--font-display, var(--font)); }
+.reader-body:is(:lang(zh), :lang(ja)) :is(h1, h2, h3) { line-height: 1.38; letter-spacing: normal; }
+.reader-body .reader-document h1 { margin-block: 1.5em .55em; font-size: 1.55em; }
+.reader-body .reader-document > :is(h1, h2, h3):first-child { margin-block-start: 0; }
+.reader-body :is(p, ul, ol) { margin: 0 0 1em; }
+.reader-body :is(ul, ol) { padding-inline-start: 1.5em; }
 /* Tailwind's preflight sets `list-style: none` on every ul/ol; the reader must put the markers back,
    or bulleted and numbered lists read as indented paragraphs (found by the visual judge, 2026-10-09). */
 .reader-body ul { list-style: disc outside; }
@@ -34,26 +45,29 @@
 .reader-body .reader-callout-title { margin: 0 0 6px; color: color-mix(in srgb, var(--callout) 78%, var(--label)); font: 600 12.5px/18px var(--font); letter-spacing: .04em; text-transform: uppercase; }
 .reader-body .reader-callout > :not(.reader-callout-title) { font-size: .94em; }
 .reader-body .reader-callout :is(p, ul, ol) { margin-bottom: 10px; }
-.reader-body a { color: var(--accent-text); text-decoration: underline; text-decoration-color: var(--accent-soft); text-underline-offset: 3px; }
+.reader-body a { color: var(--accent-text); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-decoration-skip-ink: auto; }
 .reader-body a:hover { text-decoration-color: var(--accent-text); }
+.reader-body :is(a, pre, .reader-document-table):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 3px; border-radius: 4px; }
+.reader-body :is([id], [data-reader-anchor]) { scroll-margin-block-start: 2em; }
+.reader-body :is([data-reader-footnote-definition], [data-reader-footnote-ref], [data-reader-anchor]:not(section)):target,
+.reader-body section[data-reader-anchor]:target > :first-child {
+  background-color: var(--accent-soft);
+  box-shadow: -3px 0 0 var(--accent);
+}
 .reader-body strong { font-weight: 600; }
-.reader-body pre { margin: 0 0 22px; padding: 16px 18px; border-radius: var(--r-card, 14px); background: var(--content-2); box-shadow: inset 0 0 0 1px var(--separator-soft); font: 400 13.5px/1.6 var(--mono); overflow-x: auto; letter-spacing: 0; }
-.reader-body code { font-family: var(--mono); font-size: .92em; }
-.reader-body :not(pre) > code { padding: 1px 5px; border-radius: 5px; background: var(--content-2); }
-.reader-body table { width: 100%; border-collapse: collapse; margin: 0 0 22px; font: 400 15px/1.5 var(--font); }
-.reader-body th, .reader-body td { padding: 9px 12px; border-bottom: 1px solid var(--separator-soft); text-align: left; vertical-align: top; }
-.reader-body th { font: 600 11.5px/16px var(--font); color: var(--label-3); text-transform: uppercase; letter-spacing: .06em; }
-.reader-body blockquote { margin: 0 0 20px; padding: 4px 0 4px 18px; border-left: 3px solid var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); color: var(--label-2); }
+.reader-body :is(code, pre) { font-family: var(--mono); letter-spacing: normal; text-autospace: no-autospace; }
+.reader-body blockquote { margin: 1.4em 0; border-inline-start: 3px solid var(--separator); color: var(--label-2); }
+.reader-body blockquote > :last-child { margin-block-end: 0; }
 .reader-body img, .reader-body video { max-width: 100%; height: auto; border-radius: 10px; }
 .reader-body hr { margin: 28px 0; border: 0; border-top: 1px solid var(--separator-soft); }
 .reader-body figure { margin: 6px 0 22px; }
 .reader-body figcaption { margin-top: 8px; font: 400 12.5px/17px var(--font); color: var(--label-2); }
-.reader-body h1, .reader-body h2, .reader-body h3, .reader-body h4, .reader-body h5, .reader-body h6 { scroll-margin-top: 24px; }
+.reader-body :is(h1, h2, h3, h4, h5, h6) { scroll-margin-top: 24px; }
 .reader-body :is(h1, h2, h3, h4, h5, h6) a {
   font-weight: inherit;
   text-decoration-color: currentColor;
 }
-.reader-body sup a { color: var(--accent-text); text-decoration: none; font: 600 11px/1 var(--mono); padding: 0 2px; }
+.reader-body sup a { color: var(--accent-text); text-decoration: none; font: 600 max(11px, 0.95em)/1 var(--mono); padding: 0 2px; }
 
 /* ---- rules carried over from the previous reader (re-scoped, re-tokened) */
 
@@ -70,7 +84,7 @@
   animation:article-reader-navigation-focus 900ms ease-out;
 }
 
-.reader-body:is(h1, h2, h3, h4, h5, h6)[data-reader-navigation-focus="true"] {
+.reader-body :is(h1, h2, h3, h4, h5, h6)[data-reader-navigation-focus="true"] {
   width:fit-content;
   max-width:100%;
 }
@@ -116,17 +130,14 @@
 
 .reader-body pre {
   position:relative;
-  padding:20px;
-  border:1px solid var(--separator-soft);
+  margin:1.45em 0;
+  padding:16px 18px;
+  border:1px solid var(--separator);
   border-radius:10px;
   color:var(--label);
   background:var(--content-2);
-  font:13px/1.65 ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    Monaco,
-    Consolas,
-    monospace;
+  font:400 clamp(13px, .79em, 17px)/1.65 var(--mono);
+  direction:ltr;
   tab-size:2;
 }
 
@@ -135,11 +146,10 @@
   left:0;
   display:block;
   width:fit-content;
-  margin:-7px 0 10px;
+  margin:0 0 12px;
   color:var(--label-2);
   content:attr(data-language);
-  font:600 10px/1.2
-    var(--font-sans, "Geist Variable", ui-sans-serif, system-ui, sans-serif);
+  font:600 11px/1.25 var(--font);
   letter-spacing:0.05em;
   text-transform:uppercase;
   user-select:none;
@@ -165,10 +175,14 @@
 .reader-body .reader-code-token {
   color:inherit;
 }
+/* Shiki puts the light color inline and the dark color on each token. */
+:root[data-theme="dark"] .reader-body .reader-code-token {
+  color:var(--shiki-dark, inherit) !important;
+}
 
 .reader-body blockquote {
-  padding:0.15em 0 0.15em 1.15em;
-  border-left-width:2px;
+  padding-block:0.1em;
+  padding-inline-start:1em;
   font-style:normal;
   font-weight:400;
 }
@@ -179,8 +193,8 @@
 }
 
 .reader-body .reader-document-table {
-  margin-block:1.8em;
-  border:1px solid var(--separator-soft);
+  margin-block:1.4em;
+  border:1px solid var(--separator);
   border-radius:9px;
 }
 
@@ -198,27 +212,28 @@
   min-width:100%;
   margin:0;
   border-collapse:collapse;
-  font-family:var(
-    --font-sans,
-    "Geist Variable",
-    ui-sans-serif,
-    system-ui,
-    sans-serif
-  );
-  font-size:0.82em;
+  font:400 max(14px, .84em)/1.52 var(--font);
+  font-variant-numeric:tabular-nums;
 }
 
 .reader-body th,
 .reader-body td {
   min-width:7rem;
   padding:10px 12px;
+  border-bottom:1px solid var(--separator-soft);
+  vertical-align:top;
+  text-align:start;
   overflow-wrap:anywhere;
   white-space:normal;
 }
 .reader-body th {
+  font-weight:620;
+  vertical-align:bottom;
   color:var(--label);
-  background:color-mix(in srgb, var(--content-2), transparent 25%);
+  background:var(--content-2);
 }
+.reader-body :is(th, td) .reader-math-display { display:inline-block; padding:0; margin:0; vertical-align:middle; }
+.reader-body th > .reader-math-display:first-child + p:last-child { display:inline; margin-inline-start:.2em; }
 
 .reader-body th > :first-child,
 .reader-body td > :first-child {
@@ -231,11 +246,12 @@
 }
 
 .reader-body .reader-figure {
-  margin-block:2.2em;
+  margin-block:1.65em;
 }
 
 .reader-body .reader-figure-media {
   display:grid;
+  grid-template-columns:minmax(0, 1fr);
   gap:12px;
 }
 
@@ -244,8 +260,7 @@
   gap:3px;
   margin-top:10px;
   color:var(--label-2);
-  font:500 0.76em/1.55
-    var(--font-sans, "Geist Variable", ui-sans-serif, system-ui, sans-serif);
+  font:400 max(13px, .8em)/1.55 var(--font);
 }
 
 .reader-body .reader-figure-credit {
@@ -300,8 +315,8 @@
 
 .reader-body .reader-math-display {
   display:block;
-  padding:0.75em 0;
-  margin-block:1.5em;
+  padding:0.35em 0;
+  margin-block:1.2em;
   overflow-x:hidden;
   overflow-x:clip;
   overscroll-behavior-inline:contain;
@@ -471,11 +486,15 @@
   .article-reader-meta {
     flex-basis:100%;
   }
+  .reader-body > h1 { font-size:clamp(26px, 1.6em, 34px); }
+  .reader-body h2 { font-size:1.25em; }
+  .reader-body .reader-byline { margin-bottom:1.65em; }
   .reader-body pre {
-    margin-inline:-8px;
-    padding:16px;
+    padding:12px 14px;
     border-radius:8px;
   }
+  .reader-body :is(th, td) { padding:8px 10px; min-width:5.5rem; }
+  .reader-body .reader-figure { margin-block:1.3em; }
   .article-reader-footer {
     padding-top:36px;
   }
@@ -493,8 +512,9 @@
     --article-reader-code: var(--content-2);
   }
 
+  :root:not([data-theme]) .reader-body .reader-code-token,
   .article-reader-surface[data-reader-theme="system"] .reader-code-token {
-    color:var(--shiki-dark) !important;
+    color:var(--shiki-dark, inherit) !important;
   }
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { layoutPage } from "./columns";
+import { hasVisibleInk } from "./crop";
 import { captionKind, figureRegionsOf } from "./figures";
 import { sequencesOf } from "./sequences";
 import { column, line, pageOf } from "./testing";
@@ -18,6 +19,44 @@ describe("captionKind", () => {
 });
 
 describe("figureRegionsOf", () => {
+  it("keeps a displayed fraction and its equation number together without absorbing adjacent prose", () => {
+    const page = pageOf([
+      line({ text: "We compute the matrix of outputs as:", x: 108, y: 442, w: 200 }),
+      line({ text: "QKT", x: 356, y: 466, w: 22 }),
+      line({ text: "Attention(Q, K, V ) = softmax( √", x: 220, y: 473, w: 146 }),
+      line({ text: ")V (1)", x: 380, y: 473, w: 125 }),
+      line({ text: "dk", x: 366, y: 480, w: 9 }),
+      line({ text: "We used a dimension of d = 512 in our experiments (2)", x: 108, y: 500, w: 395 }),
+    ]);
+    const layout = layoutPage(page);
+    const regions = figureRegionsOf(page, layout, 10);
+    expect(regions).toHaveLength(1);
+    const eq = regions[0]!;
+    expect(eq.kind).toBe("equation");
+    expect(eq.consumed.map((part) => part.text)).toEqual(["QKT", "Attention(Q, K, V ) = softmax( √", ")V (1)", "dk"]);
+    expect(eq.rect.y).toBeLessThan(466);
+    expect(eq.rect.y + eq.rect.h).toBeGreaterThan(490);
+    expect(sequencesOf(layout, regions).flatMap((sequence) => sequence.items.map((item) => item.kind))).toEqual(["line", "figure", "line"]);
+  });
+
+  it("preserves uncaptioned slide images once, even when no text line can anchor them", () => {
+    const page = { ...pageOf([line({ text: "David Marr, 1970s", x: 160, y: 15, w: 200 })]), images: [{ x: 197, y: 30, w: 331, h: 424 }] };
+    const layout = layoutPage(page);
+    expect(sequencesOf(layout, figureRegionsOf(page, layout, 10)).flatMap((s) => s.items)).toMatchObject([
+      { kind: "line" },
+      { kind: "figure", region: { kind: "illustration", rect: page.images[0] } },
+    ]);
+  });
+
+  it("keeps function calls ending in numeric arguments as text", () => {
+    const page = pageOf([
+      ...column(72, 100, 450, 3),
+      line({ text: ">>> time = Time (9)", x: 72, y: 150, w: 120 }),
+      line({ text: "self.maps = BetterMap(2)", x: 72, y: 170, w: 450 }),
+    ]);
+    expect(figureRegionsOf(page, layoutPage(page), 10)).toEqual([]);
+  });
+
   it("crops the gap above a figure caption up to the previous body line and swallows the labels inside it", () => {
     const page = pageOf([
       ...column(72, 100, 450, 5),
@@ -79,6 +118,11 @@ describe("figureRegionsOf", () => {
     const items = sequencesOf(layout, figureRegionsOf(page, layout, 10)).flatMap((sequence) => sequence.items);
     expect(items.map((item) => (item.kind === "line" ? item.line.text.split(" ")[0] : `[${item.region.kind}]`))).toEqual(["before", "before", "before", "[figure]", "after", "after", "after"]);
   });
+});
+
+it("rejects transparent and white crops, but keeps coloured illustrations", () => {
+  expect(hasVisibleInk(new Uint8ClampedArray([0, 0, 0, 0, 255, 255, 255, 255]))).toBe(false);
+  expect(hasVisibleInk(new Uint8ClampedArray([255, 255, 255, 255, 255, 0, 255, 255]))).toBe(true);
 });
 
 describe("isProse", () => {

@@ -31,6 +31,9 @@ export function qualityLabel(material: Pick<MaterialRecord, "origin" | "media" |
   if (material.origin === "agent") return { text: "written by the agent", low: false };
   if (q.safety === "degraded_plaintext") return { text: "plain text only", low: true };
   if (q.completeness === "summary") return { text: "summary only", low: true };
+  if (q.warnings.some((warning) => warning.code === "SOURCE_EMBEDDED_CONTENT_OMITTED")) {
+    return { text: "embedded media missing", low: true };
+  }
   if (material.origin === "file") {
     const format = fileFormat(material.mediaType);
     return q.conformance === "conformant" ? { text: format, low: false } : { text: `${format} · partial`, low: true };

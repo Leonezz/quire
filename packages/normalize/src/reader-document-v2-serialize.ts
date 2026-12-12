@@ -108,6 +108,7 @@ function phrasingNodeToGfm(node: ReaderV2PhrasingNode, ctx: InlineContext): stri
       return wrapInlineMarker(phrasingListToGfm(node.children, { ...ctx, atLineStart: false }), "~~");
     case "quote":
       return `"${phrasingListToGfm(node.children, { ...ctx, atLineStart: false })}"`;
+    case "anchor":
     case "abbreviation":
     case "insert":
     case "keyboard":
@@ -344,7 +345,8 @@ function phrasingNodeToPlain(node: ReaderV2PhrasingNode): string {
     case "image":
       return node.alt;
     case "footnoteReference":
-      return `[${node.label}]`;
+      return node.label.startsWith("[") && node.label.endsWith("]") ? node.label : `[${node.label}]`;
+    case "anchor":
     case "abbreviation":
     case "cite":
     case "delete":

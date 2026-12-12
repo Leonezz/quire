@@ -64,6 +64,7 @@ export const hybridData = (): ReportData => buildReportData({ results: hybridRes
 export const emptyData = (): ReportData => buildReportData({ results: [], baseline: {}, corpus: [], generatedAt: AT });
 
 export const renderMetrics = (overrides: Partial<RenderMetrics> = {}): RenderMetrics => ({
+  internalLinks: { total: 0, broken: 0, samples: [] },
   images: { total: 3, broken: 0, brokenSrc: [] }, overflow: { count: 0, samples: [] }, rawMarkup: { count: 0, samples: [] },
   mathErrors: 0, unmarkedLists: 0, collapsedCode: 0, emptyCellTables: { count: 0, samples: [] }, emptyHeadings: 0, duplicateTitleHeadings: 0,
   counts: { codeBlocks: 1, tables: 0, figures: 3, lists: 2, footnotes: 0, headings: 5, words: 1200 }, height: 6000, ...overrides,

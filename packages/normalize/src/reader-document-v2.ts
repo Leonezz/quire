@@ -178,6 +178,9 @@ const sanitizerSchema: SanitizeOptions = {
       "width",
     ]),
     math: ["display", "id", "mathVariant", "title"],
+    // The default list policy keeps only the GFM task-list class.
+    ol: ["className", ...(defaultSchema.attributes?.ol ?? [])],
+    ul: ["className", ...(defaultSchema.attributes?.ul ?? [])],
     section: appendAttributes("section", ["className", "role"]),
     span: appendAttributes("span", ["className", "role"]),
     td: appendAttributes("td", ["align", "colSpan", "rowSpan"]),
@@ -196,6 +199,8 @@ const sanitizerSchema: SanitizeOptions = {
 
 type Context = {
   baseUri?: string;
+  referencedAnchors: Set<string>;
+  footnoteTargets: Set<string>;
   /** Characters of base64 inline images kept so far, against MAX_INLINE_IMAGES_CHARACTERS. */
   inlineImageCharacters: number;
   losses: ReaderV2Loss[];
@@ -292,23 +297,30 @@ function safeUrl(
   }
 }
 
-function normalizedIdentifier(value: string | undefined) {
+function fragmentIdentifier(value: string | undefined) {
   if (!value) return undefined;
   let identifier = value.startsWith("#") ? value.slice(1) : value;
   try {
     identifier = decodeURIComponent(identifier);
   } catch {}
-  identifier = identifier
-    .replace(/^reader-/u, "")
-    .replace(/^user-content-/u, "");
+  return identifier.replace(/^user-content-/u, "").trim() || undefined;
+}
+
+function normalizedIdentifier(value: string | undefined) {
+  const identifier = fragmentIdentifier(value?.replace(/^reader-/u, ""));
+  if (!identifier) return undefined;
   const match = /^(?:fn(?:ref)?|footnote)(?:[-_:]?)(.+)$/iu.exec(identifier);
   const normalized = (match?.[1] ?? identifier).trim();
   return normalized || undefined;
 }
 
-function sourceAnchor(element: Element, context: Context) {
-  const anchor = normalizedIdentifier(propertyString(element, "id"));
-  return anchor ? bounded(context, anchor) : undefined;
+function sourceAnchor(element: Element, context: Context, preserve = false) {
+  // id and name carry the sanitizer's clobber prefix. A fragment in an href does not.
+  for (const key of element.tagName === "a" ? ["id", "name"] : ["id"]) {
+    const anchor = fragmentIdentifier(propertyString(element, key)?.replace(/^reader-/u, ""));
+    if (anchor && (preserve || context.referencedAnchors.has(anchor))) return bounded(context, anchor);
+  }
+  return undefined;
 }
 
 function sameDocumentTargetAnchor(
@@ -317,7 +329,7 @@ function sameDocumentTargetAnchor(
 ) {
   const value = rawHref.trim();
   if (!value) return undefined;
-  if (value.startsWith("#")) return normalizedIdentifier(value);
+  if (value.startsWith("#")) return fragmentIdentifier(value);
   if (!baseUri) return undefined;
   try {
     const target = new URL(value, baseUri);
@@ -329,7 +341,7 @@ function sameDocumentTargetAnchor(
       target.search !== base.search
     )
       return undefined;
-    return normalizedIdentifier(target.hash);
+    return fragmentIdentifier(target.hash);
   } catch {
     return undefined;
   }
@@ -822,7 +834,12 @@ function serializeMathMl(root: Nodes, context: Context): string {
 }
 
 // A note's address: #fn1, #fn-1 or #fn:1 (Pandoc, markdown-it, kramdown), #footnote-1 (Substack), #footnote2-1 (WordPress).
-const FOOTNOTE_HREF = /#(?:reader-)?(?:user-content-)?(?:fn|footnote)(?:[-_:\d]|$)/iu;
+const FOOTNOTE_HREF = /#(?:reader-)?(?:user-content-)?(?:fn|footnote|cite_note)(?:[-_:\d]|$)/iu;
+
+function isFootnoteBacklink(element: Element) {
+  return propertyString(element, "role") === "doc-backlink" ||
+    hasProperty(element, "dataFootnoteBackref");
+}
 
 function footnoteReference(
   element: Element,
@@ -844,11 +861,13 @@ function footnoteReference(
             FOOTNOTE_HREF.test(propertyString(candidate, "href") ?? "")),
       )[0];
   // Readability writes the reference as an absolute URL of this page; a note on another page is a plain link.
-  const identifier = anchor
-    ? sameDocumentTargetAnchor(propertyString(anchor, "href") ?? "", context.baseUri)
-    : normalizedIdentifier(propertyString(element, "id"));
+  // An id on <sup> labels this occurrence. It is not evidence of a note (e.g. a table's †).
+  if (!anchor) return undefined;
+  const target = sameDocumentTargetAnchor(propertyString(anchor, "href") ?? "", context.baseUri);
+  if (!target || !context.footnoteTargets.has(target)) return undefined;
+  const identifier = normalizedIdentifier(target);
   if (!identifier) return undefined;
-  const label = textContent(anchor ?? element).trim() || identifier;
+  const label = textContent(anchor).trim() || identifier;
   return {
     identifier: bounded(context, identifier),
     label: bounded(context, label),
@@ -857,6 +876,17 @@ function footnoteReference(
 }
 
 function phrasingFromElement(
+  element: Element,
+  path: string,
+  context: Context,
+  insideLink: boolean,
+): ReaderV2PhrasingNode[] {
+  const children = inlineContent(element, path, context, insideLink);
+  const anchor = sourceAnchor(element, context);
+  return anchor ? [{ type: "anchor", anchor, children }] : children;
+}
+
+function inlineContent(
   element: Element,
   path: string,
   context: Context,
@@ -892,11 +922,7 @@ function phrasingFromElement(
     return math ? [math] : [];
   }
   if (element.tagName === "a") {
-    if (
-      propertyString(element, "role") === "doc-backlink" ||
-      hasProperty(element, "dataFootnoteBackref")
-    )
-      return [];
+    if (isFootnoteBacklink(element)) return [];
     const children = phrasingFromChildren(
       element.children,
       path,
@@ -913,6 +939,8 @@ function phrasingFromElement(
       return children;
     }
     const rawHref = propertyString(element, "href") ?? "";
+    if (!rawHref && (hasProperty(element, "id") || hasProperty(element, "name"))) return children;
+    if (children.length === 0 && rawHref.startsWith("#")) return [];
     const url = safeUrl(rawHref, context.baseUri, "link");
     if (!url) {
       loss(context, {
@@ -1580,7 +1608,8 @@ function isFootnoteSection(element: Element) {
     .toLowerCase();
   return (
     propertyString(element, "role") === "doc-endnotes" ||
-    hasClass(element, "footnotes") ||
+    classNames(element).some((name) => /^footnotes\d*$/u.test(name)) ||
+    hasClass(element, "mw-references") ||
     hasClass(element, "footnote-list") ||
     id === "footnotes"
   );
@@ -1592,7 +1621,7 @@ function flowFromElement(
   context: Context,
 ): MappedFlow {
   if (/^h[1-6]$/u.test(element.tagName)) {
-    const anchor = sourceAnchor(element, context);
+    const anchor = sourceAnchor(element, context, true);
     return {
       ...(anchor ? { anchor } : {}),
       children: compactPhrasing(
@@ -1603,8 +1632,10 @@ function flowFromElement(
       type: "heading",
     };
   }
-  if (isFootnoteSection(element))
-    return footnoteDefinitionsFromSection(element, path, context);
+  if (isFootnoteSection(element)) {
+    const definitions = footnoteDefinitionsFromSection(element, path, context);
+    if (definitions.length) return definitions;
+  }
   const delimitedDisplayMath =
     element.tagName === "p" || BLOCK_TAGS.has(element.tagName)
       ? displayMathFromDelimitedText(textContent(element), context)
@@ -1620,7 +1651,7 @@ function flowFromElement(
     };
   }
   if (element.tagName === "section") {
-    const anchor = sourceAnchor(element, context);
+    const anchor = sourceAnchor(element, context, true);
     return {
       ...(anchor ? { anchor } : {}),
       children: flowFromChildren(element.children, path, context),
@@ -1632,6 +1663,7 @@ function flowFromElement(
       isElement(child) && child.tagName === "li"
         ? [
             {
+              anchor: sourceAnchor(child, context),
               children: flowFromChildren(
                 child.children,
                 elementPath(path, child, index),
@@ -1741,7 +1773,12 @@ function flowFromChildren(
     const flow = flowFromElement(child, path, context);
     if (flow !== undefined) {
       flush();
-      result.push(...(Array.isArray(flow) ? flow : [flow]));
+      const nodes = Array.isArray(flow) ? flow : [flow];
+      // Figures can dissolve into several code and caption blocks. Keep their one shared target.
+      const anchor = child.tagName === "section" || /^h[1-6]$/u.test(child.tagName)
+        ? undefined : sourceAnchor(child, context);
+      if (anchor && nodes.length) result.push({ type: "section", anchor, children: nodes });
+      else result.push(...nodes);
       return;
     }
     pending.push(...phrasingFromElement(child, path, context, false));
@@ -1757,7 +1794,7 @@ function auditTree(
   context: Context,
 ) {
   let count = 0;
-  const stack: { depth: number; node: Nodes; path: string }[] = root.children
+  const stack: { depth: number; node: Nodes; path: string; inNotes?: boolean }[] = root.children
     .map((node, index) => ({
       depth: 1,
       node,
@@ -1789,9 +1826,27 @@ function auditTree(
         sourceTag: current.node.tagName,
       });
     }
+    if (current.node.tagName === "a") {
+      // WordPress also writes an unmarked return arrow. The reader supplies its own backlinks.
+      const [label] = current.node.children;
+      if (current.inNotes && hasClass(current.node, "backlink") && current.node.children.length === 1 &&
+          label && isText(label) && /^[↩↑]$/u.test(label.value.trim())) {
+        current.node.properties.dataFootnoteBackref = true;
+      }
+      const href = propertyString(current.node, "href");
+      const target = href?.includes("#") && label && !isFootnoteBacklink(current.node)
+        ? sameDocumentTargetAnchor(href, context.baseUri) : undefined;
+      if (target) context.referencedAnchors.add(target);
+    }
+    if (current.inNotes && current.node.tagName === "li") {
+      const target = fragmentIdentifier(propertyString(current.node, "id"));
+      if (target) context.footnoteTargets.add(target);
+    }
+    const inNotes = current.inNotes || isFootnoteSection(current.node);
     current.node.children.forEach((node, index) => {
       stack.push({
         depth: current.depth + 1,
+        inNotes,
         node,
         path: isElement(node)
           ? elementPath(current.path, node, index)
@@ -1820,6 +1875,8 @@ export function readerDocumentV2FromHtml(input: {
   const parsed = processor.parse(input.html) as Root;
   const context: Context = {
     baseUri: input.baseUri,
+    referencedAnchors: new Set(),
+    footnoteTargets: new Set(),
     inlineImageCharacters: 0,
     losses: [],
     outputBudget: new Utf8Budget(

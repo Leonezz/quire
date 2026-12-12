@@ -3,13 +3,14 @@ import { createHash } from "node:crypto";
 import { parseHTML } from "linkedom";
 import { describe, expect, it } from "vitest";
 
-import { normalizeArticleCapture, normalizeFeedCapture } from "./module";
+import { normalizeArticleCapture, normalizeFeedCapture, normalizeWebArticle } from "./module";
 import {
   applyArticleSiteAdapter,
   articleSiteAdapterRule,
 } from "./article-site-adapters";
 import { readerDocumentV2Schema } from "./reader-document-v2-contract";
 import { readerDocumentV2FromHtml } from "./reader-document-v2";
+import { readerDocumentV2ToGfm, readerDocumentV2ToPlainText } from "./reader-document-v2-serialize";
 import { parseXmlDocument, rawText } from "./xml";
 
 function sha256(value: string | Uint8Array): `sha256:${string}` {
@@ -81,6 +82,35 @@ function windows1252Bytes(value: string) {
     }),
   );
 }
+
+describe("web capture limits", () => {
+  const baseLocator = "https://example.test/long";
+  const mediaType = "text/html";
+
+  it("keeps the article after a large non-content block above the old 8 MiB limit", () => {
+    const text = "The transformer is a sequence model. ".repeat(12);
+    const bytes = new TextEncoder().encode(
+      `<html><head><script>${"x".repeat(8 * 1024 * 1024)}</script></head><body><article><h1>Research</h1><p>${text}</p></article></body></html>`,
+    );
+    const result = normalizeWebArticle({ baseLocator, mediaType, bytes });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.article.materialization.representations.find((r) => r.schema === "selection.text.v1")?.content).toContain(text.trim());
+    }
+  });
+
+  it("offers only a bounded text preview for oversized HTML, excluding hidden script content", () => {
+    const bytes = new Uint8Array(16 * 1024 * 1024 + 1);
+    bytes.set(new TextEncoder().encode("<body><script>secret</script><p>Visible text</p><p>" + "字".repeat(25_000)));
+    const result = normalizeWebArticle({ baseLocator, mediaType, bytes });
+    expect(result).toMatchObject({ ok: false, problems: [{ code: "SOURCE_ARTICLE_TOO_LARGE" }] });
+    if (!result.ok) {
+      expect(result.fallbackText).toContain("Visible text");
+      expect(result.fallbackText).not.toContain("secret");
+      expect(new TextEncoder().encode(result.fallbackText).length).toBeLessThanOrEqual(64 * 1024);
+    }
+  });
+});
 
 describe("ContentNormalizationModule", () => {
   it("decodes XML character references in feed metadata exactly once", () => {
@@ -274,6 +304,47 @@ describe("ContentNormalizationModule", () => {
         /"targetAnchor":"section-7\.1-1"/gu,
       ),
     ).toHaveLength(2);
+  });
+
+  it("keeps referenced list items, code figures and inline targets while missing fragments retain their source", () => {
+    const { document } = readerDocumentV2FromHtml({
+      baseUri: "https://example.test/paper",
+      html: `<p><a href="#bib.1">Paper</a> <a href="#fig">Code</a>
+        <a href="#%E9%9B%AA">Note</a> <a href="#interactive">Interactive</a></p>
+        <ol><li id="bib.1">A citation</li></ol>
+        <figure id="fig"><pre>fn main() {}</pre><figcaption>Listing</figcaption></figure>
+        <p>Before <a name="雪">inline target</a> after</p>`,
+      maxDepth: 40, maxNodes: 1000, maxOutputBytes: 100_000, outputBudgetErrorCode: "TOO_LONG",
+    });
+    const paragraph = document.children[0];
+    const links = paragraph?.type === "paragraph" ? paragraph.children.filter((node) => node.type === "link") : [];
+    expect(links.map((link) => link.targetAnchor)).toEqual(["bib.1", "fig", "雪", undefined]);
+    expect(links[3]?.url).toBe("https://example.test/paper#interactive");
+    expect(document.children[1]).toMatchObject({ type: "list", children: [{ anchor: "bib.1" }] });
+    expect(document.children[2]).toMatchObject({ type: "section", anchor: "fig" });
+    expect(readerDocumentV2ToGfm(document)).toContain("Before inline target after");
+    expect(readerDocumentV2ToPlainText(document)).toContain("Before inline target after");
+  });
+
+  it("resolves MediaWiki and secondary WordPress notes without turning unrelated superscripts into citations", () => {
+    const { document } = readerDocumentV2FromHtml({
+      baseUri: "https://example.test/paper",
+      html: `<p>A<sup id="cite_ref-1"><a href="#cite_note-:0-1">[1]</a></sup>
+        B<sup><a href="#footnote2-1-100">1</a></sup> C<sup id="cell.1">†</sup>
+        D<sup><a href="#fn404">4</a></sup></p>
+        <ol class="mw-references references"><li id="cite_note-:0-1">One</li></ol>
+        <div class="footnotes2"><ol><li id="footnote2-1-100">Two</li></ol></div>`,
+      maxDepth: 40, maxNodes: 1000, maxOutputBytes: 100_000, outputBudgetErrorCode: "TOO_LONG",
+    });
+    const [p, ...definitions] = document.children;
+    const notes = p?.type === "paragraph" ? p.children.filter((node) => node.type === "footnoteReference") : [];
+    expect(notes.map((node) => node.identifier)).toEqual(["cite_note-:0-1", "2-1-100"]);
+    expect(definitions.map((node) => node.type === "footnoteDefinition" && node.identifier)).toEqual(["cite_note-:0-1", "2-1-100"]);
+    const markdown = readerDocumentV2ToGfm(document);
+    expect(markdown).toContain("C†");
+    expect(markdown).not.toContain("cell.1");
+    expect(markdown).toContain("[4](https://example.test/paper#fn404)");
+    expect(readerDocumentV2ToPlainText(document)).toContain("A[1]");
   });
 
   it("extracts TeX environments from generic flow containers", () => {

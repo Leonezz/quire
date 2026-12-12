@@ -1,12 +1,11 @@
 import type { PdfDocument } from "../pdf";
 import type { Rect } from "./types";
 
-// Figure crops: the page rendered by pdf.js into a Node canvas, at twice the page's point
-// size, with the viewport offset so only the region lands on the canvas. pdf.js brings its
-// own canvas factory (backed by @napi-rs/canvas when that optional native package is
-// installed); when it is missing the reflow is told so and says so, instead of pretending.
+// Offset the viewport so only the selected region lands on the canvas. Limit the
+// longest edge for oversized posters and slides before allocating pixel buffers.
 
 export const CROP_SCALE = 2;
+const MAX_CROP_EDGE = 2048;
 
 export interface CropResult { png: Uint8Array; width: number; height: number }
 
@@ -14,14 +13,23 @@ export interface FigureRenderer {
   render: (page: number, rect: Rect) => Promise<CropResult>;
 }
 
-interface NodeCanvasLike {
+/** PDF.js can resolve render() with a white canvas when a bitmap failed to decode. */
+export function hasVisibleInk(pixels: Uint8ClampedArray): boolean {
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i + 3]! > 0 && Math.min(pixels[i]!, pixels[i + 1]!, pixels[i + 2]!) < 250) return true;
+  }
+  return false;
+}
+
+interface CropCanvas {
   encode?: (format: "png") => Promise<Uint8Array> | Uint8Array;
   toBuffer?: (mime: "image/png") => Uint8Array;
+  convertToBlob?: (options: ImageEncodeOptions) => Promise<Blob>;
 }
 
 interface CanvasFactoryLike {
-  create: (width: number, height: number) => { canvas: NodeCanvasLike; context: CanvasRenderingContext2D };
-  destroy?: (entry: { canvas: NodeCanvasLike; context: CanvasRenderingContext2D }) => void;
+  create: (width: number, height: number) => { canvas: CropCanvas; context: CanvasRenderingContext2D };
+  destroy?: (entry: { canvas: CropCanvas; context: CanvasRenderingContext2D }) => void;
 }
 
 function canvasFactoryOf(doc: PdfDocument): CanvasFactoryLike {
@@ -30,27 +38,31 @@ function canvasFactoryOf(doc: PdfDocument): CanvasFactoryLike {
   return factory as CanvasFactoryLike;
 }
 
-async function encodePng(canvas: NodeCanvasLike): Promise<Uint8Array> {
+async function encodePng(canvas: CropCanvas): Promise<Uint8Array> {
+  if (canvas.convertToBlob) return new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer());
   if (typeof canvas.encode === "function") return canvas.encode("png");
   if (typeof canvas.toBuffer === "function") return canvas.toBuffer("image/png");
-  throw new Error("The canvas cannot encode PNG (neither encode() nor toBuffer() exists).");
+  throw new Error("The canvas cannot encode PNG.");
 }
 
-function offscreenCanvasFactory(): CanvasFactoryLike | undefined {
-  if (typeof OffscreenCanvas === "undefined") return undefined;
-  return {
-    create(width, height) {
-      const canvas = new OffscreenCanvas(width, height);
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("OffscreenCanvas 2d context is unavailable.");
-      return {
-        canvas: {
-          encode: async () => new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer()),
-        },
-        context: context as unknown as CanvasRenderingContext2D,
-      };
-    },
-  };
+// PDF.js also uses the factory for temporary canvases while downsampling scans. The
+// normalizer worker's HTML parser supplies a document, but it has no canvas backend.
+export class WorkerCanvasFactory {
+  create(width: number, height: number) {
+    const canvas = new OffscreenCanvas(width, height);
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error("OffscreenCanvas 2d context is unavailable.");
+    return { canvas, context };
+  }
+
+  reset({ canvas }: { canvas: OffscreenCanvas }, width: number, height: number) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+
+  destroy(entry: { canvas: OffscreenCanvas }) {
+    this.reset(entry, 0, 0);
+  }
 }
 
 /**
@@ -62,22 +74,25 @@ export function figureRendererOf(doc: PdfDocument): { renderer: FigureRenderer }
   try {
     factory = canvasFactoryOf(doc);
     const probe = factory.create(1, 1);
+    const available = probe.context && (probe.canvas.convertToBlob || probe.canvas.encode || probe.canvas.toBuffer);
     factory.destroy?.(probe);
+    if (!available) throw new Error("No canvas with PNG support.");
   } catch (error) {
-    const offscreen = offscreenCanvasFactory();
-    if (!offscreen) return { error: error instanceof Error ? error.message : String(error) };
-    factory = offscreen;
+    return { error: error instanceof Error ? error.message : String(error) };
   }
   return {
     renderer: {
       async render(pageNumber, rect) {
         const page = await doc.getPage(pageNumber);
-        const width = Math.max(1, Math.round(rect.w * CROP_SCALE));
-        const height = Math.max(1, Math.round(rect.h * CROP_SCALE));
-        const viewport = page.getViewport({ scale: CROP_SCALE, offsetX: -rect.x * CROP_SCALE, offsetY: -rect.y * CROP_SCALE });
+        const scale = Math.min(CROP_SCALE, MAX_CROP_EDGE / Math.max(rect.w, rect.h));
+        const width = Math.max(1, Math.round(rect.w * scale));
+        const height = Math.max(1, Math.round(rect.h * scale));
+        const viewport = page.getViewport({ scale, offsetX: -rect.x * scale, offsetY: -rect.y * scale });
         const entry = factory.create(width, height);
         try {
-          await page.render({ canvas: null, canvasContext: entry.context, viewport, background: "#ffffff" }).promise;
+          // A worker has no animation frame loop. Use the print intent for a static crop.
+          await page.render({ canvas: null, canvasContext: entry.context, viewport, intent: "print", background: "#ffffff" }).promise;
+          if (!hasVisibleInk(entry.context.getImageData(0, 0, width, height).data)) throw new Error("PDF crop is blank.");
           return { png: await encodePng(entry.canvas), width, height };
         } finally {
           factory.destroy?.(entry);

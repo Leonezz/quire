@@ -113,6 +113,7 @@ function listItemOf(block: Block): Block {
 /** A figure block the rules made from a caption-less grid: the judge can give its lines back to the text. */
 function reclassified(block: Block, kind: JudgeKind, context: ApplyContext): Block[] {
   if (block.kind !== "figure") return asKind(block, kind, context);
+  if (block.region?.kind === "equation" || block.region?.kind === "illustration") return [block];
   if (kind === "table" || kind === "caption") return [block];
   return restoredFrom(block).flatMap((restored) => asKind(restored, kind, context));
 }
@@ -175,6 +176,7 @@ function mergeTables(blocks: readonly Block[], context: ApplyContext): Block[] {
 
 /** A judge-found caption, or a "Table N" paragraph beside a judged table, names the nearest caption-less figure of its page. */
 function isCaptionFor(block: Block, figure: Block): boolean {
+  if (figure.region?.kind === "equation" || figure.region?.kind === "illustration") return false;
   if (block.kind !== "paragraph" || block.page !== figure.page) return false;
   return block.role === "caption" || (judgedTables.has(figure) && captionKind(block.text) === "table");
 }

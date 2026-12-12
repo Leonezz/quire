@@ -91,4 +91,15 @@ describe("buildTextView", () => {
     const bytes = Uint8Array.from(blank, (char) => char.charCodeAt(0));
     await expect(buildTextView(bytes, "0123456789abcdef", { figures: sinkOf() })).rejects.toMatchObject({ code: "TEXT_VIEW_NO_TEXT" });
   });
+
+  it("keeps readable text and identifies the affected pages when a crop cannot be saved", async () => {
+    const content = await buildTextView(await fixture("arxiv-two-column.pdf"), "8667175ac66aac06", {
+      figures: { write: async () => { throw new Error("Unavailable figure store"); } },
+    });
+    expect(content.plain).toContain("Harm Laundering in GPT Models");
+    expect(content.quality.completeness).toBe("ambiguous");
+    expect(content.report?.degradedPages.length).toBeGreaterThan(0);
+    expect(content.problems.some((p) => p.code === "TEXT_VIEW_CROP_FAILED" || p.code === "TEXT_VIEW_NO_FIGURES")).toBe(true);
+    expect(content.markdown).not.toContain("quire-figure://");
+  }, 60_000);
 });

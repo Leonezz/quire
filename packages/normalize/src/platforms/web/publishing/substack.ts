@@ -34,6 +34,11 @@ export const substackWebAdapter = compileDeclarativeRecipe({
     "button.view-image",
   ],
   transform(root, doc) {
+    // Substack can leave a heading containing only the copy-link control.
+    for (const control of Array.from(root.querySelectorAll(".header-anchor-post > .header-anchor-parent:only-child"))) {
+      const heading = control.parentElement;
+      if (heading && !squeeze(heading.textContent)) heading.remove();
+    }
     for (const fig of Array.from(root.querySelectorAll("figure"))) {
       for (const btn of Array.from(fig.querySelectorAll("button, .image-link-expand"))) btn.remove();
       const link = fig.querySelector("a.image-link");

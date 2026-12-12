@@ -26,6 +26,19 @@ export const starlightAdapter = compileDeclarativeRecipe({
     "button",
   ],
   transform(root, doc) {
+    // Expressive Code uses one div per source line and a lone newline for a blank line.
+    for (const code of Array.from(root.querySelectorAll(".expressive-code pre > code"))) {
+      const lines = Array.from(code.querySelectorAll(":scope > .ec-line"));
+      if (!lines.length) continue;
+      code.textContent = lines.map((line) => {
+        const source = line.querySelector(":scope > .code") ?? line;
+        return (source.textContent ?? "").replace(/\r?\n$/u, "") + "\n";
+      }).join("");
+      const language = code.parentElement?.getAttribute("data-language");
+      if (language && /^[a-z0-9_+#.-]+$/iu.test(language)) {
+        code.classList.add(`language-${language}`);
+      }
+    }
     for (const aside of Array.from(root.querySelectorAll("aside.starlight-aside"))) {
       const kind = mapCalloutClassToKind(aside.getAttribute("class") ?? "");
       const titleEl = aside.querySelector(".starlight-aside__title");

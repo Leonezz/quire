@@ -92,6 +92,13 @@ import {
 if (typeof window !== "undefined" && pdfjs.GlobalWorkerOptions) {
   pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 }
+// Stable across renders: React-PDF reloads the document if options change identity.
+const PDF_OPTIONS = {
+  cMapUrl: "/pdfjs/cmaps/",
+  standardFontDataUrl: "/pdfjs/standard_fonts/",
+  wasmUrl: "/pdfjs/wasm/",
+  useWorkerFetch: false,
+};
 
 const ZOOM_STEP = 0.1;
 const DEFAULT_PAGE_WIDTH = 720;
@@ -1678,6 +1685,7 @@ export const PdfCanvasViewer = forwardRef<
         externalLinkRel="noopener noreferrer"
         externalLinkTarget="_blank"
         file={url}
+        options={PDF_OPTIONS}
         loading={
           <div className="pdf-canvas-viewer__state" role="status">
             <strong>Loading PDF</strong>

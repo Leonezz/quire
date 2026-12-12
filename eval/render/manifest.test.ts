@@ -10,6 +10,7 @@ const tempDir = () => { const dir = mkdtempSync(join(tmpdir(), "render-manifest-
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 const metrics: RenderMetrics = {
+  internalLinks: { total: 7, broken: 1, samples: ["Listing 4-1"] },
   images: { total: 3, broken: 1, brokenSrc: ["https://e.com/a.png"] }, overflow: { count: 2, samples: [] }, rawMarkup: { count: 4, samples: [] },
   mathErrors: 5, collapsedCode: 1, unmarkedLists: 0, emptyCellTables: { count: 0, samples: [] }, emptyHeadings: 0, duplicateTitleHeadings: 0, counts: { codeBlocks: 0, tables: 0, figures: 0, lists: 0, footnotes: 0, headings: 0, words: 10 }, height: 26_107,
 };
@@ -100,6 +101,6 @@ describe("cachedManifest", () => {
 
 describe("summaryLine", () => {
   it("prints one line per slug, marking truncated sides with +", () => {
-    expect(summaryLine(manifest(), "fresh")).toBe(`${"lilian-attention".padEnd(24)}  fresh   rendered 1+ tiles (26107 px) · reference 2 tiles · broken images 1 · overflow 2 · raw markup 4 · math errors 5 · collapsed code 1 · images 1 shown, 1/2 original matched · embeds 1 (1 not in reader) · warnings: images-timeout`);
+    expect(summaryLine(manifest(), "fresh")).toBe(`${"lilian-attention".padEnd(24)}  fresh   rendered 1+ tiles (26107 px) · reference 2 tiles · broken links 1/7 · broken images 1 · overflow 2 · raw markup 4 · math errors 5 · collapsed code 1 · images 1 shown, 1/2 original matched · embeds 1 (1 not in reader) · warnings: images-timeout`);
   });
 });

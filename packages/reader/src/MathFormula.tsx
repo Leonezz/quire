@@ -7,7 +7,8 @@ import {
 } from "react";
 
 const MAX_MATH_CHARACTERS = 10_000;
-const MATH_OVERFLOW_TOLERANCE_PX = 4;
+// Ignore subpixel rounding, but allow scrolling even for a short clipped suffix.
+const MATH_OVERFLOW_TOLERANCE_PX = 1;
 
 /**
  * Some long-running RSS publishers emit MathJax-era macro declarations such

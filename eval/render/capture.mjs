@@ -160,6 +160,7 @@ async function captureRendered(input, warnings) {
     const x = Math.max(0, Math.floor(facts.box.left));
     const tiles = await shoot(page, plan.tiles, "rendered", input.outDir, x, Math.max(1, Math.min(input.width - x, Math.ceil(facts.box.width))), true, warnings);
     const metrics = buildMetrics(facts, input.title, failures.map((f) => f.src));
+    if (metrics.internalLinks.broken) warnings.push(`broken internal links: ${metrics.internalLinks.broken}/${metrics.internalLinks.total}`);
     const images = buildRenderedImages(facts.images.map((image) => ({ ...image, tile: tileAt(image.top, plan.tiles) })), input.imageNodes);
     const tables = buildRenderedTables(facts.tables.map(({ top, ...table }) => ({ ...table, tile: tileAt(top, plan.tiles) })));
     const code = buildRenderedCode(facts.code.map((block) => ({ text: block.text, tile: tileAt(block.top, plan.tiles) })));

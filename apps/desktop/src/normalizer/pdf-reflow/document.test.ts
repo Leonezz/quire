@@ -72,6 +72,16 @@ describe("assembleDocument", () => {
     expect(placeholder.plain).toBe("[Figure 1: Figure 1: The architecture.]");
     expect(placeholder.document.children[0]).toMatchObject({ type: "paragraph" });
     expect(placeholder.anchors).toEqual([{ page: 1, rect: [0.1, 0.25, 0.8, 0.2375], start: 0, end: 39 }]);
+    expect(placeholder.document.losses).toMatchObject([{ code: "TEXT_VIEW_CROP_FAILED", sourcePath: "page[1]/figure[1]" }]);
+    const equation = assembleDocument([{
+      ...base, text: "", pieces: [],
+      region: { ...region, kind: "equation", caption: [], consumed: [line({ text: "x = y (7)", x: 120, y: 320, w: 160 })] },
+      asset: { url: "quire-figure://0123456789abcdef/1.png", width: 960, height: 380 },
+    }], sizes);
+    expect(equation.plain).toBe("[Equation (7), page 1]");
+    expect(equation.document.children[0]).toMatchObject({ type: "figure", media: [{ alt: "Equation (7), page 1" }] });
+    expect(equation.document.losses).toMatchObject([{ code: "TEXT_VIEW_EQUATION_AS_IMAGE", sourceTag: "equation" }]);
+    expect(readerDocumentV2Schema.safeParse(equation.document).success).toBe(true);
   });
 });
 

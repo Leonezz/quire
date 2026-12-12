@@ -25,6 +25,8 @@ export const mdbookAdapter = compileDeclarativeRecipe({
     ".buttons",
     ".fa-copy",
     "button",
+    // mdBook hides these runnable example wrappers until the reader asks to show them.
+    "pre > code > span.boring",
   ],
   transform(root, doc) {
     for (const hLink of Array.from(

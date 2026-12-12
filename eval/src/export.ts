@@ -6,12 +6,14 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseHTML } from "../../packages/normalize/node_modules/linkedom";
+import { extractPage } from "../../apps/desktop/src/normalizer/metadata";
+import { readingMinutes } from "../../apps/desktop/src/normalizer/reading-time";
+import { creatorsText } from "../../apps/desktop/src/renderer/src/materialMeta";
 import { ROOT, normalizeSnapshot, snapshots, type Snapshot } from "./corpus";
 import { summarize } from "./summarize";
 
 export const OUT = join(ROOT, "out");
 export const PREVIEW = join(ROOT, "..", "apps", "desktop", "src", "renderer", "public", "dev", "corpus");
-const WORDS_PER_MINUTE = 240;
 
 export interface IndexEntry { id: string; slug: string; [key: string]: unknown }
 export interface ExportResult { exported: { slug: string; id: string }[]; failed: { slug: string; problems: string[] }[] }
@@ -50,19 +52,24 @@ function exportOne(snapshot: Snapshot): Exported {
   writeFileSync(join(dir, "extracted.md"), markdown);
   const id = previewId(snapshot.finalUrl);
   const plain = by("selection.text.v1");
-  const words = (plain ?? markdown).trim().split(/\s+/).filter(Boolean).length;
+  const { meta } = extractPage({
+    html: snapshot.bytes, url: snapshot.finalUrl, mediaType: "text/html", origin: "web",
+    fetchedAt: snapshot.fetchedAt, fallback: outcome.article,
+  });
+  const byline = creatorsText(meta.creators);
   const v2 = by("reader.document.v2");
   const record = {
-    id, url: snapshot.url, finalUrl: snapshot.finalUrl, title: outcome.article.title,
-    ...(outcome.article.byline ? { byline: outcome.article.byline } : {}),
-    ...(outcome.article.publishedAt ? { publishedAt: outcome.article.publishedAt } : {}),
-    fetchedAt: snapshot.fetchedAt, readingMinutes: Math.max(1, Math.round(words / WORDS_PER_MINUTE)), origin: "web", mediaType: "text/html",
+    id, url: snapshot.url, finalUrl: snapshot.finalUrl, title: meta.title ?? outcome.article.title,
+    extracted: meta, meta, lang: outcome.article.lang, dir: outcome.article.dir,
+    ...(byline ? { byline } : {}),
+    ...(meta.date ? { publishedAt: meta.date } : {}),
+    fetchedAt: snapshot.fetchedAt, readingMinutes: readingMinutes(plain ?? markdown), origin: "web", mediaType: "text/html",
     ...(v2 ? { reader: { schema: "reader.document.v2", payload: v2 } } : {}),
     markdown, ...(plain ? { plain } : {}),
     quality: outcome.article.materialization.quality, problems: outcome.problems,
   };
   writeFileSync(join(PREVIEW, `${id}.json`), JSON.stringify(record));
-  const { reader: _reader, markdown: _md, plain: _plain, problems: _problems, ...listed } = record;
+  const { reader: _reader, markdown: _md, plain: _plain, problems: _problems, meta: _meta, extracted: _extracted, ...listed } = record;
   return { ok: true, slug: snapshot.slug, id, entry: { ...listed, slug: snapshot.slug } };
 }
 

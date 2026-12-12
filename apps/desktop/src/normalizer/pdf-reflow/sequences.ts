@@ -13,7 +13,7 @@ export function sequencesOf(layout: PageLayout, regions: readonly FigureRegion[]
   const hidden = new Set(regions.flatMap((region) => [...region.caption, ...region.consumed]));
   const byAnchor = new Map(regions.flatMap((region) => { const anchor = anchorOf(region); return anchor ? [[anchor, region] as const] : []; }));
   const last = layout.extents[layout.extents.length - 1]!;
-  return layout.bands.flatMap((band) =>
+  const sequences = layout.bands.flatMap((band) =>
     band.columns.flatMap((column, at) => {
       const items = column.flatMap((line): SequenceItem[] => {
         const region = byAnchor.get(line);
@@ -25,4 +25,10 @@ export function sequencesOf(layout: PageLayout, regions: readonly FigureRegion[]
       return [{ page: layout.page, items, left, right }];
     }),
   );
+  for (const region of regions) {
+    if (region.kind !== "illustration") continue;
+    // Slides often have only a title and a bitmap, with no caption to anchor it.
+    sequences.push({ page: layout.page, items: [{ kind: "figure", region }], left: region.rect.x, right: region.rect.x + region.rect.w });
+  }
+  return sequences;
 }

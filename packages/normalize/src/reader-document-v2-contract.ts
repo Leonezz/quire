@@ -61,6 +61,7 @@ export type ReaderV2FootnoteReference = {
 
 export type ReaderV2PhrasingNode =
   | ReaderV2Abbreviation
+  | { type: "anchor"; anchor: string; children: ReaderV2PhrasingNode[] }
   | ReaderV2FootnoteReference
   | ReaderV2Image
   | ReaderV2Link
@@ -108,6 +109,7 @@ export type ReaderV2List = {
 };
 
 export type ReaderV2ListItem = {
+  anchor?: string;
   children: ReaderV2FlowNode[];
   spread: boolean;
   type: "listItem";
@@ -243,6 +245,7 @@ const readerV2NodeSchema: z.ZodType<unknown> = z.lazy(() =>
       z.object({ children: z.array(readerV2NodeSchema), type: z.literal(type) }).strict(),
     ),
     z.object({ children: z.array(readerV2NodeSchema), title: titleSchema, type: z.literal("abbreviation") }).strict(),
+    z.object({ anchor: nonEmptyString, children: z.array(readerV2NodeSchema), type: z.literal("anchor") }).strict(),
     z.object({
       display: z.boolean(),
       format: z.enum(["mathml", "tex"]),
@@ -271,7 +274,7 @@ const readerV2NodeSchema: z.ZodType<unknown> = z.lazy(() =>
       start: z.number().int().nullable(),
       type: z.literal("list"),
     }).strict(),
-    z.object({ children: z.array(readerV2NodeSchema), spread: z.boolean(), type: z.literal("listItem") }).strict(),
+    z.object({ anchor: nonEmptyString.optional(), children: z.array(readerV2NodeSchema), spread: z.boolean(), type: z.literal("listItem") }).strict(),
     z.object({ lang: titleSchema, meta: titleSchema, type: z.literal("code"), value: z.string() }).strict(),
     z.object({
       caption: z.array(readerV2NodeSchema),
@@ -307,7 +310,7 @@ const readerV2NodeSchema: z.ZodType<unknown> = z.lazy(() =>
 );
 
 function isPhrasing(node: ReaderV2AnyNode) {
-  return ["abbreviation", "break", "cite", "delete", "emphasis", "footnoteReference", "image", "inlineCode", "insert", "keyboard", "link", "mark", "quote", "strong", "subscript", "superscript", "text"].includes(node.type) || (node.type === "math" && !node.display);
+  return ["abbreviation", "anchor", "break", "cite", "delete", "emphasis", "footnoteReference", "image", "inlineCode", "insert", "keyboard", "link", "mark", "quote", "strong", "subscript", "superscript", "text"].includes(node.type) || (node.type === "math" && !node.display);
 }
 
 function isFlow(node: ReaderV2AnyNode): node is ReaderV2FlowNode {
@@ -326,6 +329,7 @@ function nodeHasValidGrammar(node: ReaderV2AnyNode, insideLink: boolean): boolea
   if (node.type === "link" && insideLink) return false;
   switch (node.type) {
     case "abbreviation":
+    case "anchor":
     case "cite":
     case "delete":
     case "emphasis":
@@ -369,15 +373,44 @@ function nodeHasValidGrammar(node: ReaderV2AnyNode, insideLink: boolean): boolea
   }
 }
 
-function collectFootnoteDefinitions(nodes: readonly ReaderV2FlowNode[], identifiers: Set<string>) {
-  for (const node of nodes) {
-    if (node.type === "footnoteDefinition") identifiers.add(node.identifier);
-    if (node.type === "section" || node.type === "blockquote" || node.type === "footnoteDefinition") {
-      collectFootnoteDefinitions(node.children, identifiers);
-    } else if (node.type === "list") {
-      for (const item of node.children) collectFootnoteDefinitions(item.children, identifiers);
+/** Resolve against what survived extraction, including forward references inside figures and tables.
+ * Zod has already cloned the nodes, so this also repairs older stored payloads without changing them. */
+function resolveReferences(children: ReaderV2FlowNode[]) {
+  const anchors = new Set<string>();
+  const definitions = new Set<string>();
+  const links: ReaderV2Link[] = [];
+  const references: { nodes: ReaderV2AnyNode[]; index: number; note: ReaderV2FootnoteReference }[] = [];
+  let unique = true;
+  function visit(nodes: ReaderV2AnyNode[]) {
+    nodes.forEach((node, index) => {
+      if ("anchor" in node && node.anchor) anchors.add(node.anchor);
+      if (node.type === "link" && node.targetAnchor) links.push(node);
+      if (node.type === "footnoteReference") references.push({ nodes, index, note: node });
+      if (node.type === "footnoteDefinition") {
+        if (definitions.has(node.identifier)) unique = false;
+        definitions.add(node.identifier);
+      }
+      if ("children" in node) visit(node.children);
+      if (node.type === "figure") {
+        visit(node.caption);
+        visit(node.credit);
+      } else if (node.type === "table") {
+        visit(node.caption);
+        if (node.head) visit(node.head.children);
+        visit(node.bodies);
+        if (node.foot) visit(node.foot.children);
+      }
+    });
+  }
+  visit(children);
+  // A missing fragment still has its absolute source link. A legacy note has only its label.
+  for (const link of links) if (link.targetAnchor && !anchors.has(link.targetAnchor)) delete link.targetAnchor;
+  for (const { nodes, index, note } of references) {
+    if (!definitions.has(note.identifier)) {
+      nodes[index] = { type: "superscript", children: [{ type: "text", value: note.label }] };
     }
   }
+  return unique;
 }
 
 const rawReaderDocumentV2Schema = z
@@ -392,25 +425,14 @@ const rawReaderDocumentV2Schema = z
     type: z.literal("root"),
   })
   .strict()
-  .superRefine((document, context) => {
+  .transform((document, context) => {
     const children = document.children as ReaderV2AnyNode[];
     if (!flowChildrenAreValid(children)) {
       context.addIssue({ code: "custom", message: "Document nodes do not follow the Reader Document v2 grammar." });
-    }
-    const identifiers = new Set<string>();
-    let definitionCount = 0;
-    const countDefinitions = (nodes: readonly ReaderV2FlowNode[]) => {
-      for (const node of nodes) {
-        if (node.type === "footnoteDefinition") definitionCount += 1;
-        if (node.type === "section" || node.type === "blockquote" || node.type === "footnoteDefinition") countDefinitions(node.children);
-        else if (node.type === "list") for (const item of node.children) countDefinitions(item.children);
-      }
-    };
-    collectFootnoteDefinitions(children.filter(isFlow), identifiers);
-    countDefinitions(children.filter(isFlow));
-    if (definitionCount !== identifiers.size) {
+    } else if (!resolveReferences(children as ReaderV2FlowNode[])) {
       context.addIssue({ code: "custom", message: "Footnote definition identifiers must be unique." });
     }
+    return document;
   });
 
 export const readerDocumentV2Schema = rawReaderDocumentV2Schema as unknown as z.ZodType<ReaderDocumentV2>;

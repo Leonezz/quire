@@ -1201,7 +1201,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
             />
           ) : null}
           banner={content.view === "text" && content.report
-            ? <TextViewBanner report={content.report} onOpenPdf={() => views.select("pdf")} />
+            ? <TextViewBanner report={content.report} equationsAsImages={content.problems.some((p) => p.code === "TEXT_VIEW_EQUATION_AS_IMAGE")} onOpenPdf={() => views.select("pdf")} />
             : <>
                 <ArtifactVersionBar versions={artifactVersions} />
                 {transcription.job ? (

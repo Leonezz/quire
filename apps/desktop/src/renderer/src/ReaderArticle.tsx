@@ -283,7 +283,8 @@ export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLi
     : "px-14 @max-[719px]/page:px-8 @max-[519px]/page:px-5";
   return (
     <div ref={viewportRef} className={`reader-viewport ${horizontalPad} ${material.media ? "pb-[156px]" : "pb-[120px]"} pt-12 @max-[519px]/page:pt-8${scrolls ? " overflow-y-auto overflow-x-hidden" : ""}`} style={prefsStyle(prefs)}>
-      <article ref={setBodyRefs} onClick={onSelectKeyframeTime ? handleArticleClick : undefined} data-view={content.view} data-video-figures={onSelectKeyframeTime ? "true" : undefined} className="reader-body relative" style={{ textAlign: prefs.justify ? "justify" : "start" }}>
+      <article ref={setBodyRefs} lang={material.meta.language || material.lang} dir={material.dir}
+        onClick={onSelectKeyframeTime ? handleArticleClick : undefined} data-view={content.view} data-video-figures={onSelectKeyframeTime ? "true" : undefined} className="reader-body relative" style={{ textAlign: prefs.justify ? "justify" : "start" }}>
         {stamps.length > 0 ? (
           <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-[calc(100%+18px)] select-none @max-[519px]/page:right-[calc(100%+8px)]">
             {stamps.map((stamp) => {
@@ -312,15 +313,15 @@ export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLi
                   {originBadge.label}
                 </span>
               ) : null}
-              <span>{host}</span>
+              <span className="text-label-2">{host}</span>
             </p>
           )}
         <h1>{material.title}</h1>
-        <div data-reader-chrome="" className="mb-8 flex select-none flex-wrap gap-x-3 text-[12.5px] text-label-2">
+        <div data-reader-chrome="" className="reader-byline mb-8 flex select-none flex-wrap items-baseline gap-x-3 gap-y-1 text-[13px] leading-5 text-label-2">
           {headerParts(material.meta).map((part, index) => <span key={`${index}-${part}`}>{part}</span>)}
           {artifactLabel(material.artifact) ? <span>{artifactLabel(material.artifact)}</span> : null}
           {material.origin === "agent" && material.artifact ? <span>{artifactDate(material.artifact.updatedAt)}</span> : null}
-          <span>{content.readingMinutes} min</span>
+          {content.reader || fallback.content.trim() ? <span>{content.readingMinutes} min</span> : null}
           {bylineExtra}
         </div>
         {hero}

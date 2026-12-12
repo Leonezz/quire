@@ -37,7 +37,7 @@ import {
 } from "./xml";
 
 export * from "./agent-extract";
-export { normalizeArticleCapture } from "./article";
+export { normalizeArticleCapture, normalizeWebArticle } from "./article";
 export { normalizeEmail, preprocessEmailHtml } from "./email";
 export type { EmailNormalizeBudget, EmailNormalizeInput, EmailNormalizeResult } from "./email";
 export { normalizePdfCapture } from "./pdf";

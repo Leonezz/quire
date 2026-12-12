@@ -61,6 +61,42 @@ import { inspectHtmlStructureBeforeParse, transformInputByteLimit } from "./outp
 import { applyArticlePlatformExtractor } from "./platforms/registry";
 import { createRepresentations, embeddedContentOmitted, sha256Identity } from "./representations";
 
+const WEB_OUTPUT_BYTES = 8 * 1024 * 1024;
+const WEB_BUDGET = {
+  maxBytes: transformInputByteLimit(WEB_OUTPUT_BYTES),
+  maxDepth: 100,
+  maxNodes: 100_000,
+  maxOutputBytes: WEB_OUTPUT_BYTES,
+};
+
+/** The same limits and fallback for desktop web captures and the evaluation corpus. */
+export function normalizeWebArticle(
+  capture: Omit<ArticleCaptureInput["capture"], "contentIdentity">,
+  learnedRecipes?: ArticleCaptureInput["learnedRecipes"],
+): ArticleNormalizationOutcome {
+  const { bytes, mediaType, baseLocator } = capture;
+  if (bytes.byteLength > WEB_BUDGET.maxBytes) {
+    // Never build a DOM or hash an oversized page. The bounded scanner skips scripts and styles.
+    let fallbackText: string | undefined;
+    if (safeSourceUrl(baseLocator) && /^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/iu.test(mediaType)) {
+      const { html } = decodeHtml(bytes.subarray(0, 1024 * 1024), mediaType);
+      fallbackText = inspectHtmlStructureBeforeParse(
+        html, WEB_BUDGET.maxDepth, WEB_BUDGET.maxNodes, MAX_FALLBACK_TEXT_BYTES,
+      ).fallbackText;
+    }
+    return articleFailure(
+      [problem("SOURCE_ARTICLE_TOO_LARGE", "fatal", fallbackText ? "plain-text-fallback" : "none", "capture")],
+      WEB_OUTPUT_BYTES,
+      fallbackText,
+    );
+  }
+  return normalizeArticleCapture({
+    budget: WEB_BUDGET,
+    capture: { ...capture, contentIdentity: sha256Identity(bytes) },
+    ...(learnedRecipes?.length ? { learnedRecipes } : {}),
+  });
+}
+
 export function normalizeArticleCapture(
   input: ArticleCaptureInput,
 ): ArticleNormalizationOutcome {
@@ -398,8 +434,9 @@ export function normalizeArticleCapture(
         ? [embeddedContentOmitted()]
         : [];
     const articleProblems = [...problems, ...representationResult.problems, ...extractionProblems];
+    const omittedMedia = articleProblems.some((entry) => entry.code === "SOURCE_EMBEDDED_CONTENT_OMITTED");
     const quality: ContentMaterialization["quality"] = {
-      completeness: "declared_full",
+      completeness: omittedMedia ? "ambiguous" : "declared_full",
       conformance: decoding.problems.length > 0 ? "recoverable" : "conformant",
       identityConfidence: "strong",
       safety: "safe",
