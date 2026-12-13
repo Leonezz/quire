@@ -1,0 +1,81 @@
+.ask-demo {
+  container: ask / size;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(360px, 100%);
+  grid-template-rows: 100%;
+  overflow: hidden;
+}
+
+.ask-panel {
+  position: relative;
+  min-width: 0;
+  border-left: 1px solid var(--separator);
+}
+.ask-panel > div {
+  gap: 12px;
+  padding-inline: 16px;
+}
+.ask-panel h3 { margin: 0 0 8px; }
+.ask-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.ask-exchange {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--label-4) transparent;
+  margin-inline: -4px;
+  padding: 0 4px 4px;
+}
+.ask-exchange > * + * { margin-top: 8px; }
+.ask-composer {
+  background: var(--content-2);
+  box-shadow: 0 0 0 1px var(--separator);
+  padding: 8px;
+  border-radius: var(--r-card);
+}
+.ask-composer > span { margin-left: 6px; }
+.ask-composer button:first-child {
+  flex-shrink: 1;
+  font-size: 13px;
+  padding-inline: 6px;
+  color: var(--label);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ask-citations button {
+    animation: t-stream-in var(--stream-fade) var(--ease-smooth-out) 480ms backwards;
+  }
+}
+@container ask (max-width: 700px) {
+  .ask-essay { display: none; }
+  .ask-panel { grid-column: 1 / -1; border: 0; }
+}
+@container ask (max-width: 345px) {
+  .ask-panel > div { padding-inline: 10px; }
+  .ask-actions { gap: 4px; }
+  .ask-actions button { padding-inline: 8px; font-size: 12px; }
+}
+@container ask (max-height: 430px) {
+  .ask-panel > div { padding-block: 8px; gap: 7px; }
+  .ask-actions { margin-top: 6px; }
+  .ask-exchange > * + * { margin-top: 5px; }
+  .ask-composer { padding: 4px 6px; }
+}
+@container ask (max-height: 370px) {
+  .ask-panel { grid-template-rows: 32px minmax(0, 1fr); }
+  .ask-panel > div { padding-block: 6px; gap: 5px; }
+  .ask-panel h3, .ask-exchange [data-status="done"] + [data-status="done"] { display: none; }
+  .ask-composer > span { position: absolute; top: 6px; right: 43px; }
+}
+@container ask (max-height: 320px) {
+  .ask-tools { display: none; }
+  .ask-exchange p { padding-block: 5px; }
+  .ask-exchange > :last-child { font-size: 13px; line-height: 17px; }
+}

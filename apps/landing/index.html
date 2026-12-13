@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#fcf9f2" />
+    <title>Quire — A quiet place to read on Mac</title>
+    <meta name="description" content="Read articles, email newsletters, papers, PDFs, and transcripts from YouTube and podcasts in Quire for Mac. Annotate offline and ask questions across your library." />
+    <link rel="icon" href="../desktop/src-tauri/icons/128x128.png" />
+    <link rel="preload" href="./assets/lake.webp" as="image" />
+    <link rel="stylesheet" href="./page.css" />
+  </head>
+  <body id="top">
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="apple" viewBox="0 0 24 24">
+        <path fill="currentColor" stroke="none" d="M17.05 12.54c.03 3.25 2.85 4.33 2.88 4.35-.03.08-.45 1.54-1.49 3.05-.9 1.3-1.84 2.6-3.31 2.63-1.45.03-1.92-.85-3.58-.85-1.65 0-2.18.82-3.55.88-1.42.05-2.5-1.41-3.41-2.7C2.74 17.24 1.33 12.4 3.22 9.1c.94-1.64 2.62-2.67 4.44-2.7 1.39-.03 2.7.93 3.56.93.86 0 2.46-1.15 4.14-.98.7.03 2.69.28 3.97 2.16-.1.06-2.31 1.35-2.28 4.03ZM14.32 4.58c.75-.91 1.26-2.17 1.12-3.43-1.08.04-2.4.73-3.18 1.64-.7.81-1.32 2.07-1.16 3.3 1.21.1 2.45-.61 3.22-1.51Z" />
+      </symbol>
+      <symbol id="download" viewBox="0 0 24 24">
+        <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+      </symbol>
+    </svg>
+
+    <header class="masthead">
+      <a class="brand" href="#top">
+        <img src="../desktop/src-tauri/icons/128x128.png" width="46" height="46" alt="" />
+        Quire
+      </a>
+      <nav aria-label="Main navigation">
+        <a href="#features">Features</a>
+        <a href="#faq">FAQ</a>
+        <a href="https://github.com/Leonezz/quire">GitHub
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12" /></svg>
+        </a>
+        <a class="nav-download" href="https://github.com/Leonezz/quire/releases">
+          <svg aria-hidden="true"><use href="#download" /></svg>Download
+        </a>
+      </nav>
+    </header>
+
+    <main>
+      <div class="intro">
+        <div class="landscape"></div>
+        <h1><span>A quiet place</span> to <em>read.</em></h1>
+        <p>Read blogs, newsletters, papers, and PDFs alongside YouTube and podcast transcripts. All in one Mac app.</p>
+        <a class="cta" href="https://github.com/Leonezz/quire/releases">
+          <svg aria-hidden="true"><use href="#apple" /></svg>Download for Mac
+        </a>
+        <small>Free alpha <span>·</span> macOS 14+</small>
+      </div>
+
+      <section class="showcase" id="features" aria-label="Interactive preview of Quire">
+        <noscript><img src="../../docs/launch/screenshots/2-reader.png" alt="Quire’s three-pane Mac reader" /></noscript>
+      </section>
+
+      <section class="features" aria-label="Reading in Quire">
+        <article>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4" /><path d="M3 13h5l2 3h4l2-3h5M8 7h8M8 10h6" /></svg>
+          <h2>One inbox</h2>
+          <p>Follow RSS feeds, newsletters, YouTube channels, podcasts, and arXiv categories. Press <kbd>↵</kbd> to read now or <kbd>Q</kbd> to save for later.</p>
+        </article>
+        <article>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6C8 3.8 5 3.8 2 4.5v15c3-.7 6-.7 10 1.5 4-2.2 7-2.2 10-1.5v-15C19 3.8 16 3.8 12 6Zm0 0v15M5 8l4 .7M5 11.5l4 .7" /></svg>
+          <h2>Your kind of page</h2>
+          <p>Set the type, spacing, and theme once. Read a paper in a single column, then switch back to the PDF to check a figure.</p>
+        </article>
+        <article>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 11 9-9 4 4-9 9-4-4Zm0 0-3 1-2 5 3 3 5-2 1-3m-9 2-2 4h4l1-1m5 1h10" /></svg>
+          <h2>A library of your own</h2>
+          <p>Keep your library on your Mac. Read saved articles offline, copy citations, and take your notes and highlights with you as Markdown.</p>
+        </article>
+      </section>
+
+      <section class="faq" id="faq" aria-labelledby="faq-title">
+        <h2 id="faq-title">Questions</h2>
+        <div>
+          <details>
+            <summary>Is Quire free?</summary>
+            <p>Yes. The Mac app is free during the alpha. You can check for updates in Settings → About.</p>
+          </details>
+          <details>
+            <summary>Which Macs can run Quire?</summary>
+            <p>Quire requires macOS 14 Sonoma or later. On the <a href="https://github.com/Leonezz/quire/releases">Releases page</a>, download the arm64 disk image for Apple silicon or x64 for Intel. Check your chip in the Apple menu under <strong>About This Mac</strong>.</p>
+          </details>
+          <details>
+            <summary>Can I read offline?</summary>
+            <p>Yes. Quire saves your library, downloaded articles, images, and PDFs on your Mac. You’ll need a connection to fetch new material.</p>
+          </details>
+          <details>
+            <summary>Do I need an account?</summary>
+            <p>You can follow feeds, read files, and take notes without signing in. To get a dedicated email address for newsletters, sign in with GitHub in Settings → Account. Use that address when you subscribe and new issues arrive in your Quire inbox.</p>
+          </details>
+          <details>
+            <summary>How do video and podcast transcripts work?</summary>
+            <p>Follow a YouTube channel or podcast, or paste a single episode link. When a timed transcript is available, click a timestamp to play that passage. If captions are missing, you can try transcribing the episode. Some videos require a YouTube sign-in.</p>
+          </details>
+          <details>
+            <summary>What can I ask the agent?</summary>
+            <p>Press <kbd>⌘J</kbd> to ask about a selection, review your highlights, or compare sources across your library. Follow citations back to the materials the agent opened. This optional feature requires the <a href="https://github.com/openai/codex">Codex CLI</a> and a ChatGPT sign-in.</p>
+          </details>
+          <details>
+            <summary>How can I report a problem?</summary>
+            <p>For a page that looks wrong, press ⌥⌘R in the reader to open a report. For anything else, <a href="https://github.com/Leonezz/quire/issues">open an issue on GitHub</a>.</p>
+          </details>
+        </div>
+      </section>
+      <section class="closing" aria-label="Get Quire">
+        <h2>Make time to <em>read.</em></h2>
+        <a class="cta" href="https://github.com/Leonezz/quire/releases">
+          <svg aria-hidden="true"><use href="#apple" /></svg>Download for Mac
+        </a>
+      </section>
+    </main>
+
+    <footer>
+      <a href="#top" class="brand"><img src="../desktop/src-tauri/icons/128x128.png" width="38" height="38" alt="" />Quire</a>
+      <a href="https://github.com/Leonezz/quire/releases">Release notes</a>
+      <a href="https://github.com/Leonezz/quire">GitHub ↗</a>
+    </footer>
+
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>
