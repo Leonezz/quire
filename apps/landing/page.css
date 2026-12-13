@@ -1,0 +1,332 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@import "@read/ui/tokens.css";
+@import "@read/ui/theme.css";
+@import "@read/reader/reader.css";
+@source "../../packages/ui/src/primitives";
+@source "./*.tsx";
+@source "../desktop/src/renderer/src/ItemPreview.tsx";
+
+@font-face {
+  font-family: Newsreader;
+  src: url("@fontsource-variable/newsreader/files/newsreader-latin-standard-normal.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: Newsreader;
+  src: url("@fontsource-variable/newsreader/files/newsreader-latin-standard-italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 200 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: "DM Sans";
+  src: url("@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 1000;
+  font-display: swap;
+}
+
+:root {
+  --paper: #fcf9f2;
+  --ink: #24241f;
+  --soft: #5c5c54;
+  --rust: #bf512a;
+  --line: #33260929;
+  --serif: Newsreader, Georgia, serif;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "DM Sans", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+@layer base {
+*, ::before, ::after { box-sizing: border-box; border: 0 solid; }
+body, h1, h2, p { margin: 0; }
+a { color: inherit; text-decoration: none; }
+a, button { transition: background-color var(--duration-quick), color var(--duration-quick), transform var(--duration-fast) var(--ease-smooth-out); }
+button { background: none; font: inherit; color: inherit; border: 0; padding: 0; }
+button, summary { cursor: pointer; }
+:focus-visible { outline: 3px solid #b85a2b; outline-offset: 3px; }
+.symbols { position: absolute; width: 0; height: 0; }
+svg {
+  width: 1.15em;
+  height: 1.15em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  flex: none;
+}
+}
+
+.masthead, nav, .brand, nav a, .cta, footer, footer a, .installer {
+  display: flex;
+  align-items: center;
+}
+.masthead, footer {
+  width: min(87%, 1240px);
+  margin-inline: auto;
+  justify-content: space-between;
+}
+.masthead { padding-block: 24px; }
+.brand {
+  gap: 6px;
+  font: 570 35px/1 var(--serif);
+  letter-spacing: -.055em;
+  padding-top: 5px;
+}
+.brand img { margin: -5px 0 0 -4px; }
+nav { gap: clamp(26px, 2.8vw, 46px); }
+nav a, footer a:not(.brand) {
+  gap: 4px;
+  font-size: 15px;
+  letter-spacing: -.018em;
+  font-weight: 550;
+}
+nav a:hover, footer a:hover, .faq a, dialog > a:last-child { color: var(--rust); }
+.nav-download {
+  padding: 10px 18px;
+  border-radius: 40px;
+  border: 1px solid #302b214a;
+  gap: 8px;
+  font-size: 14px;
+}
+.nav-download:hover { background: #fff9; }
+
+.intro {
+  position: relative;
+  padding: clamp(49px, 4.55vw, 88px) 16px 46px;
+  text-align: center;
+}
+.landscape {
+  position: absolute;
+  z-index: -1;
+  width: 100%;
+  left: 0;
+  height: clamp(460px, 43.5vw, 950px);
+  bottom: clamp(-440px, -17vw, -160px);
+  background: url("./assets/lake.webp") center / 100% 100% no-repeat;
+  mask-image: linear-gradient(transparent, #000 25%, #000 85%, transparent);
+}
+.intro h1 {
+  font: 450 clamp(68px, 7.05vw, 115px)/1 var(--serif);
+  letter-spacing: -.04em;
+  text-wrap: balance;
+}
+.intro h1 em {
+  color: var(--rust);
+  font-weight: 430;
+  letter-spacing: -.035em;
+}
+.intro p {
+  max-width: 590px;
+  margin: 8px auto 28px;
+  font-size: clamp(18px, 1.44vw, 21px);
+  line-height: 1.5;
+  letter-spacing: -.016em;
+  color: #524d43;
+  text-wrap: balance;
+}
+.cta {
+  justify-content: center;
+  padding: 0 27px;
+  width: fit-content;
+  margin-inline: auto;
+  height: 54px;
+  gap: 10px;
+  background: var(--ink);
+  border-radius: 40px;
+  color: #fff;
+  box-shadow: 0 2px 4px #30200d13, inset 0 1px 1px #ffffff26;
+  font-size: 17px;
+  font-weight: 580;
+  letter-spacing: -.023em;
+}
+.cta svg { font-size: 20px; margin: -3px -2px 0 -2px; }
+.cta:hover { background: #3c3c33; transform: translateY(-2px); }
+.cta:active { transform: none; }
+.intro small {
+  display: block;
+  margin-top: 13px;
+  color: #635c50;
+  font-size: 13px;
+  font-weight: 480;
+}
+.intro small span { margin-inline: 4px; }
+
+.showcase, .features, .faq {
+  width: min(1080px, 82%);
+  margin-inline: auto;
+  scroll-margin-top: 48px;
+}
+#preview {
+  overflow: hidden;
+  border-radius: 17px;
+  box-shadow: 0 0 0 1px #31291e2e, 0 5px 14px #3927070e, 0 24px 65px -12px #3927073d;
+  background: white;
+}
+.showcase noscript img { display: block; width: 100%; border-radius: 16px; }
+.features, .faq {
+  display: grid;
+  gap: 6%;
+  padding-block: clamp(76px, 8vw, 125px);
+}
+.features { grid-template-columns: repeat(3, 1fr); }
+.features svg { color: var(--rust); width: 31px; height: 31px; stroke-width: 1.5; }
+:where(.tour-caption, .features, .faq, .closing, dialog) h2 { font: 490 34px/1.08 var(--serif); letter-spacing: -.04em; }
+.features h2 { margin: 23px 0 10px; }
+.features p, .faq p, dialog p { color: var(--soft); line-height: 1.65; letter-spacing: -.01em; }
+.features kbd, .faq kbd {
+  display: inline-block;
+  font: 550 .78em/1.4 "DM Sans", sans-serif;
+  background: #f6f2e9;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  padding-inline: .37em;
+}
+.faq { grid-template-columns: 1fr 2fr; border-top: 1px solid var(--line); }
+.faq h2 { font-size: clamp(44px, 4vw, 60px); }
+.faq details { border-bottom: 1px solid var(--line); }
+.faq summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: 22px;
+  font-weight: 530;
+  font-size: 19px;
+  letter-spacing: -.03em;
+}
+summary::-webkit-details-marker { display: none; }
+.faq summary::after {
+  content: "+";
+  font: 340 24px/1 "DM Sans", sans-serif;
+  transition: transform var(--duration-fast) var(--ease-smooth-out);
+}
+.faq details[open] summary::after { transform: rotate(45deg); }
+.faq summary:hover { color: var(--rust); }
+.faq details:first-child summary { padding-top: 6px; }
+.faq details p { padding: 0 26px 24px 0; }
+.closing {
+  text-align: center;
+  padding: 60px 16px clamp(110px, 12vw, 240px);
+  position: relative;
+  overflow: clip;
+}
+.closing::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("./assets/lake.webp") center 74% / cover;
+  mask-image: linear-gradient(transparent, #000 80%);
+  z-index: -1;
+}
+.closing h2 { margin-bottom: 22px; font-size: clamp(44px, 5vw, 82px); }
+.closing em { color: var(--rust); }
+footer { padding-block: 30px; gap: 32px; }
+footer .brand { font-size: 28px; margin-right: auto; }
+
+dialog {
+  background: var(--paper);
+  color: var(--ink);
+  border: none;
+  border-radius: 22px;
+  box-shadow: 0 20px 90px #211c1340;
+  max-width: min(420px, 92vw);
+  padding: 32px;
+  font-size: 14px;
+}
+dialog::backdrop { background: #19160c66; backdrop-filter: blur(5px); }
+dialog button { position: absolute; right: 14px; top: 14px; width: 36px; height: 36px; font-size: 26px; }
+dialog img { margin-left: -6px; }
+dialog h2 { margin: 16px 0 4px; font-size: 37px; }
+dialog p { margin-bottom: 20px; }
+.installer {
+  font-size: 16px;
+  font-weight: 600;
+  gap: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  padding: 16px;
+  margin-block: 8px;
+  background: #fff;
+}
+.installer small { margin-left: auto; font-weight: 430; color: var(--soft); }
+.installer:hover { background: #fcf0e0; }
+.installer + p { margin: 20px 0 12px; }
+
+@media (max-width: 1080px) {
+  .masthead, footer, .showcase, .features, .faq { width: 91%; }
+  .features { gap: 4%; }
+  .features h2 { font-size: 30px; }
+}
+@media (max-width: 800px) {
+  .intro { padding-top: 46px; }
+  .intro p { max-width: 460px; }
+  .landscape { height: 46vw; bottom: -15vw; }
+  .features, .faq { grid-template-columns: 1fr; gap: 40px; max-width: 530px; width: 85%; }
+  .features h2 { margin-top: 14px; }
+}
+@media (max-width: 620px) {
+  .masthead { padding-block: 18px; }
+  .brand { font-size: 29px; gap: 4px; }
+  .brand img { width: 38px; height: 38px; }
+  nav { gap: clamp(14px, 4.5vw, 26px); }
+  nav a, footer a:not(.brand) { font-size: 14px; }
+  .nav-download { display: none; }
+  .intro { padding: 40px 6% 70px; }
+  .intro h1 { font-size: clamp(46px, 15vw, 78px); margin: auto; }
+  .intro h1 span { display: block; }
+  .intro p { margin-block: 16px 24px; font-size: 17px; max-width: 360px; }
+  .cta { font-size: 16px; padding-inline: 21px; height: 50px; }
+  .landscape { height: 46vw; bottom: -10vw; }
+  .intro small { font-size: 12px; }
+  #preview { border-radius: 13px; }
+  .faq, .features { padding-block: 60px; }
+  .faq summary { font-size: 17px; }
+  footer { display: grid; grid-template-columns: auto auto; gap: 18px; }
+  footer .brand { grid-column: 1 / -1; }
+  footer a:last-child { justify-self: end; }
+  dialog { padding: 22px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+  .landscape { transform: translateY(calc(var(--rise, 0) * 110px)); }
+  .intro h1 { transform: translateY(calc(var(--rise, 0) * -36px)); }
+  .intro > :not(.landscape), .masthead, .faq details[open] p {
+    animation: arrive var(--duration-very-slow) var(--ease-smooth-out) backwards;
+  }
+  .intro > :nth-child(2) { animation-delay: var(--duration-stagger); }
+  .intro > :nth-child(3) { animation-delay: calc(2 * var(--duration-stagger)); }
+  .intro > :nth-child(4) { animation-delay: calc(3 * var(--duration-stagger)); }
+  .intro > :nth-child(5) { animation-delay: calc(4 * var(--duration-stagger)); }
+  .faq details[open] p { animation-duration: var(--duration-fast); }
+  dialog[open] { animation: open-dialog var(--duration-fast) var(--ease-smooth-out); }
+  dialog[open]::backdrop { animation: fade-in var(--duration-quick); }
+  @supports (animation-timeline: view()) {
+    .features article, .faq h2, .faq details, .closing h2, .closing .cta {
+      animation: arrive linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 85%;
+    }
+    .closing::before {
+      animation: landscape-drift linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 60%;
+    }
+  }
+}
+@keyframes arrive {
+  from { opacity: 0; translate: 0 12px; filter: blur(3px); }
+}
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes open-dialog { from { opacity: 0; transform: scale(.96); } }
+@keyframes landscape-drift { from { transform: translateY(36px) scale(1.08); } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+  .cta:hover { transform: none; }
+}
