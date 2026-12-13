@@ -4,6 +4,10 @@
   --inset: max(12px, (100svh - var(--pane) - var(--deck)) / 2);
   scroll-margin-top: var(--inset);
 }
+/* Reserve the reader and controls before React mounts, keeping the no-JS image at its natural size. */
+@media (scripting: enabled) {
+  .showcase:not(:has(.stage)) { min-height: calc(var(--pane) + var(--deck)); }
+}
 .stage {
   position: relative;
   display: flex;

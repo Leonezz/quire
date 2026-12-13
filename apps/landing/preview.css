@@ -71,7 +71,12 @@
   min-width: 0;
 }
 .reader .reader-body { font: var(--t-reading); }
-.reader .reader-body h1 { font-size: clamp(26px, 5.9cqw, 36px); }
+.reader .reader-body > h2 {
+  margin: 0 0 12px;
+  font-size: clamp(26px, 5.9cqw, 36px);
+  line-height: 1.17;
+  letter-spacing: -.025em;
+}
 .reader-body .reader-host { margin-bottom: 12px; }
 .reader-body .reader-byline { margin-bottom: 27px; }
 .reader-body .reader-document img { display: block; width: 100%; }

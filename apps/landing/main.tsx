@@ -92,7 +92,7 @@ function Story({ index, marked, agent = false, onProgress }: {
           <span className={`rounded-pill px-2 py-px text-[11px] leading-[15px] ${origin(index) === "Email" ? "bg-accent-soft text-accent-text" : "bg-fill"}`}>{origin(index)}</span>
           {story.source}
         </div>
-        <h1>{story.title}</h1>
+        <h2>{story.title}</h2>
         <div className="reader-byline flex flex-wrap gap-x-3 text-[13px] leading-5 text-label-2">
           <span>{bylineDate.format(new Date(story.publishedAt))}</span><span>{story.minutes} min</span>
         </div>
@@ -124,7 +124,8 @@ function Paper({ layout, marked }: { layout: "PDF" | "Text"; marked: boolean }) 
       )}
       <div key={layout} className={pdf ? "paper-scroll" : "reader-viewport bg-content"} tabIndex={0} role="region" aria-label="Sample paper layout">
         <article className={pdf ? "paper-sheet" : "reader-body"} style={pdf ? { zoom: zoom / 100 } : undefined}>
-          {pdf ? <h2>{paper.title}</h2> : <><p className="text-[13px] font-medium text-label-2">File · Reading notes</p><h1>{paper.title}</h1></>}
+          {!pdf && <p className="text-[13px] font-medium text-label-2">File · Reading notes</p>}
+          <h2>{paper.title}</h2>
           <p className="authors">Vaswani et al. · 2017</p>
           <div className="paper-columns">
             <section>
@@ -279,7 +280,7 @@ function Preview() {
   return (
     <div className="stage" data-scene={scene}>
       <TourControls scene={scene} choose={choose} />
-      <div id="preview" role="tabpanel" ref={preview} aria-labelledby={`tab-${scene}`}
+      <div id="preview" role="tabpanel" data-nosnippet="" ref={preview} aria-labelledby={`tab-${scene}`}
         onKeyDown={(e) => {
           if (e.key === "Escape") { setPanel(undefined); setDrawer(false); }
           if (e.target instanceof HTMLInputElement || e.altKey || e.ctrlKey || e.metaKey || panel) return;
@@ -393,7 +394,7 @@ function Preview() {
             ) : active === undefined ? (
               <div className="empty"><Button variant="plain" onPress={() => { selectScope("Articles"); setBrowse(false); }}>Back to Articles</Button></div>
             ) : isPreview ? (
-              <ItemPreview item={entries[active]!} busy={false} onOpenLink={() => decide("read")} actions={[
+              <ItemPreview heading="h2" item={entries[active]!} busy={false} onOpenLink={() => decide("read")} actions={[
                 { label: "Read now", kbd: "↵", onPress: () => decide("read") },
                 { label: "Save to Library", kbd: "k", icon: <Bookmark />, onPress: () => decide("save") },
                 { label: later.includes(active) ? "Remove from Read Later" : "Read Later", kbd: "q", onPress: () => decide("later") },
@@ -446,7 +447,7 @@ function Preview() {
             {panel === "Contents" && <div className="results">
               {[title, story.intro, story.body].map((text, i) => <Button key={i} variant="quiet" onPress={() => {
                 const el = preview.current?.querySelector(".reader-viewport");
-                const target = el?.querySelectorAll<HTMLElement>("h1, .reader-document p")[i];
+                const target = el?.querySelectorAll<HTMLElement>(".reader-body > h2, .reader-document p")[i];
                 if (el && target) el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - 25;
                 setPanel(undefined);
               }}><span>{text}</span></Button>)}

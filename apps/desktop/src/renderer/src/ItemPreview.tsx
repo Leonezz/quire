@@ -29,7 +29,16 @@ export function KeptNoticeLine({ title, onOpen }: { title: string; onOpen: () =>
 }
 
 /** The right pane of Inbox and Queue: what the item is, and the decisions. Previewing does not mark it read. */
-export function ItemPreview({ item, actions, busy, failure, error, kept, onOpenLink }: { item: ItemRecord; actions: PreviewAction[]; busy: boolean; failure?: { message: string; action: "read" | "keep" } | undefined; error?: string | undefined; kept?: React.ReactNode; onOpenLink: (url: string) => void }) {
+export function ItemPreview({ item, actions, busy, failure, error, kept, onOpenLink, heading: Heading = "h1" }: {
+  item: ItemRecord;
+  actions: PreviewAction[];
+  busy: boolean;
+  failure?: { message: string; action: "read" | "keep" } | undefined;
+  error?: string | undefined;
+  kept?: React.ReactNode;
+  onOpenLink: (url: string) => void;
+  heading?: "h1" | "h2";
+}) {
   const [primary, ...rest] = actions;
   const when = `${dayLabel(item.publishedAt)} · ${timeOf(item.publishedAt)}`;
   const duration = durationLabel(item.signals.durationSec);
@@ -55,7 +64,7 @@ export function ItemPreview({ item, actions, busy, failure, error, kept, onOpenL
           <span className="truncate">{item.sourceTitle}</span>
           <span className={`whitespace-nowrap rounded-pill px-2 py-px text-[11.5px] font-medium ${pillWarn ? "bg-orange-soft text-orange-text" : pillAccent ? "bg-accent-soft text-accent-text" : "bg-fill"}`}>{pillText}</span>
         </div>
-        <h1 className="mb-1.5 mt-2.5 text-[24px] font-bold leading-[29px] tracking-[-.02em] text-balance">{item.title}</h1>
+        <Heading className="mb-1.5 mt-2.5 text-[24px] font-bold leading-[29px] tracking-[-.02em] text-balance">{item.title}</Heading>
         <div className="flex flex-wrap gap-x-3 text-[12.5px] text-label-2"><span>{when}</span><span>{duration ?? `${item.readingMinutes} min`}</span>{item.openedAt ? <span>opened {dayLabel(item.openedAt).toLowerCase()}</span> : null}{item.keptAt ? <span className="inline-flex items-center gap-1"><Icon of={Bookmark} size="sm" className="fill-current" />kept</span> : null}</div>
       </div>
       <div className="flex flex-wrap items-center gap-2 px-9 py-[18px]">

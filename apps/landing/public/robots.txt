@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://quire-app.zhuwenq.cc/sitemap.xml
