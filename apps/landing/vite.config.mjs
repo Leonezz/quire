@@ -3,9 +3,6 @@ import { resolve } from "node:path";
 import { defineConfig } from "vite";
 import tailwindcss from "@tailwindcss/vite";
 
-// Pin the published binaries independently of any unreleased desktop changes.
-const release = "0.2.0-alpha.19";
-
 export default defineConfig(({ command }) => ({
   base: "./",
   // The desktop renderer normally gets the automatic JSX runtime from its React plugin.
@@ -18,7 +15,6 @@ export default defineConfig(({ command }) => ({
     transformIndexHtml: {
       order: "pre",
       handler(html) {
-        html = html.replaceAll("%RELEASE%", release);
         // Vite bundles workspace images directly, but the dev server needs filesystem URLs.
         if (command === "serve") {
           return html.replaceAll(/"(\.\.\/[^"]+\.png)"/g, (_, path) => `"/@fs/${resolve(path)}"`);

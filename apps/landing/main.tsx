@@ -19,20 +19,6 @@ import { TourControls, useTour, type Scene } from "./Tour";
 import { AgentDemo } from "./AgentDemo";
 import { MediaDemo } from "./MediaDemo";
 
-const downloads = document.querySelector<HTMLDialogElement>("#downloads")!;
-for (const link of document.querySelectorAll("[data-download]")) {
-  link.setAttribute("aria-haspopup", "dialog");
-  link.addEventListener("click", (event) => {
-    event.preventDefault();
-    downloads.showModal();
-  });
-}
-downloads.addEventListener("click", (event) => {
-  if (event.target !== downloads) return;
-  const { left, right, top, bottom } = downloads.getBoundingClientRect();
-  if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) downloads.close();
-});
-
 const stories = [
   {
     source: "Field Notes", title: "The Art of Slow Reading",

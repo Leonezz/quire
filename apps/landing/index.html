@@ -31,7 +31,7 @@
         <a href="https://github.com/Leonezz/quire">GitHub
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12" /></svg>
         </a>
-        <a class="nav-download" data-download href="https://github.com/Leonezz/quire/releases">
+        <a class="nav-download" href="https://github.com/Leonezz/quire/releases">
           <svg aria-hidden="true"><use href="#download" /></svg>Download
         </a>
       </nav>
@@ -42,7 +42,7 @@
         <div class="landscape"></div>
         <h1><span>A quiet place</span> to <em>read.</em></h1>
         <p>Read blogs, newsletters, papers, and PDFs alongside YouTube and podcast transcripts. All in one Mac app.</p>
-        <a class="cta" data-download href="https://github.com/Leonezz/quire/releases">
+        <a class="cta" href="https://github.com/Leonezz/quire/releases">
           <svg aria-hidden="true"><use href="#apple" /></svg>Download for Mac
         </a>
         <small>Free alpha <span>·</span> macOS 14+</small>
@@ -79,7 +79,7 @@
           </details>
           <details>
             <summary>Which Macs can run Quire?</summary>
-            <p>Quire runs on both Apple silicon and Intel Macs with macOS 14 Sonoma or later. Choose your chip when you <a href="https://github.com/Leonezz/quire/releases" data-download>download Quire</a>.</p>
+            <p>Quire requires macOS 14 Sonoma or later. On the <a href="https://github.com/Leonezz/quire/releases">Releases page</a>, download the arm64 disk image for Apple silicon or x64 for Intel. Check your chip in the Apple menu under <strong>About This Mac</strong>.</p>
           </details>
           <details>
             <summary>Can I read offline?</summary>
@@ -105,7 +105,7 @@
       </section>
       <section class="closing" aria-label="Get Quire">
         <h2>Make time to <em>read.</em></h2>
-        <a class="cta" data-download href="https://github.com/Leonezz/quire/releases">
+        <a class="cta" href="https://github.com/Leonezz/quire/releases">
           <svg aria-hidden="true"><use href="#apple" /></svg>Download for Mac
         </a>
       </section>
@@ -117,20 +117,6 @@
       <a href="https://github.com/Leonezz/quire">GitHub ↗</a>
     </footer>
 
-    <dialog id="downloads" aria-labelledby="download-title">
-      <form method="dialog"><button aria-label="Close downloads" autofocus>×</button></form>
-      <img src="../desktop/src-tauri/icons/128x128.png" alt="" width="64" height="64" />
-      <h2 id="download-title">Quire for Mac</h2>
-      <p>Version %RELEASE% · macOS 14 or later</p>
-      <a class="installer" href="https://github.com/Leonezz/quire/releases/download/v%RELEASE%/Quire-%RELEASE%-arm64.dmg">
-        Apple silicon <small>arm64 .dmg</small><svg aria-hidden="true"><use href="#download" /></svg>
-      </a>
-      <a class="installer" href="https://github.com/Leonezz/quire/releases/download/v%RELEASE%/Quire-%RELEASE%-x64.dmg">
-        Intel <small>x64 .dmg</small><svg aria-hidden="true"><use href="#download" /></svg>
-      </a>
-      <p>Check your chip in the Apple menu under <strong>About This Mac</strong>. Open the disk image and drag Quire to Applications.</p>
-      <a href="https://github.com/Leonezz/quire/releases">View all releases ↗</a>
-    </dialog>
     <script type="module" src="./main.tsx"></script>
   </body>
 </html>

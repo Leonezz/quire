@@ -62,7 +62,7 @@ svg {
 }
 }
 
-.masthead, nav, .brand, nav a, .cta, footer, footer a, .installer {
+.masthead, nav, .brand, nav a, .cta, footer, footer a {
   display: flex;
   align-items: center;
 }
@@ -86,7 +86,7 @@ nav a, footer a:not(.brand) {
   letter-spacing: -.018em;
   font-weight: 550;
 }
-nav a:hover, footer a:hover, .faq a, dialog > a:last-child { color: var(--rust); }
+nav a:hover, footer a:hover, .faq a { color: var(--rust); }
 .nav-download {
   padding: 10px 18px;
   border-radius: 40px;
@@ -176,9 +176,9 @@ nav a:hover, footer a:hover, .faq a, dialog > a:last-child { color: var(--rust);
 }
 .features { grid-template-columns: repeat(3, 1fr); }
 .features svg { color: var(--rust); width: 31px; height: 31px; stroke-width: 1.5; }
-:where(.tour-caption, .features, .faq, .closing, dialog) h2 { font: 490 34px/1.08 var(--serif); letter-spacing: -.04em; }
+:where(.tour-caption, .features, .faq, .closing) h2 { font: 490 34px/1.08 var(--serif); letter-spacing: -.04em; }
 .features h2 { margin: 23px 0 10px; }
-.features p, .faq p, dialog p { color: var(--soft); line-height: 1.65; letter-spacing: -.01em; }
+.features p, .faq p { color: var(--soft); line-height: 1.65; letter-spacing: -.01em; }
 .features kbd, .faq kbd {
   display: inline-block;
   font: 550 .78em/1.4 "DM Sans", sans-serif;
@@ -230,35 +230,6 @@ summary::-webkit-details-marker { display: none; }
 footer { padding-block: 30px; gap: 32px; }
 footer .brand { font-size: 28px; margin-right: auto; }
 
-dialog {
-  background: var(--paper);
-  color: var(--ink);
-  border: none;
-  border-radius: 22px;
-  box-shadow: 0 20px 90px #211c1340;
-  max-width: min(420px, 92vw);
-  padding: 32px;
-  font-size: 14px;
-}
-dialog::backdrop { background: #19160c66; backdrop-filter: blur(5px); }
-dialog button { position: absolute; right: 14px; top: 14px; width: 36px; height: 36px; font-size: 26px; }
-dialog img { margin-left: -6px; }
-dialog h2 { margin: 16px 0 4px; font-size: 37px; }
-dialog p { margin-bottom: 20px; }
-.installer {
-  font-size: 16px;
-  font-weight: 600;
-  gap: 12px;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  padding: 16px;
-  margin-block: 8px;
-  background: #fff;
-}
-.installer small { margin-left: auto; font-weight: 430; color: var(--soft); }
-.installer:hover { background: #fcf0e0; }
-.installer + p { margin: 20px 0 12px; }
-
 @media (max-width: 1080px) {
   .masthead, footer, .showcase, .features, .faq { width: 91%; }
   .features { gap: 4%; }
@@ -291,7 +262,6 @@ dialog p { margin-bottom: 20px; }
   footer { display: grid; grid-template-columns: auto auto; gap: 18px; }
   footer .brand { grid-column: 1 / -1; }
   footer a:last-child { justify-self: end; }
-  dialog { padding: 22px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   html { scroll-behavior: smooth; }
@@ -305,8 +275,6 @@ dialog p { margin-bottom: 20px; }
   .intro > :nth-child(4) { animation-delay: calc(3 * var(--duration-stagger)); }
   .intro > :nth-child(5) { animation-delay: calc(4 * var(--duration-stagger)); }
   .faq details[open] p { animation-duration: var(--duration-fast); }
-  dialog[open] { animation: open-dialog var(--duration-fast) var(--ease-smooth-out); }
-  dialog[open]::backdrop { animation: fade-in var(--duration-quick); }
   @supports (animation-timeline: view()) {
     .features article, .faq h2, .faq details, .closing h2, .closing .cta {
       animation: arrive linear both;
@@ -323,8 +291,6 @@ dialog p { margin-bottom: 20px; }
 @keyframes arrive {
   from { opacity: 0; translate: 0 12px; filter: blur(3px); }
 }
-@keyframes fade-in { from { opacity: 0; } }
-@keyframes open-dialog { from { opacity: 0; transform: scale(.96); } }
 @keyframes landscape-drift { from { transform: translateY(36px) scale(1.08); } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
