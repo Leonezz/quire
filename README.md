@@ -3,9 +3,9 @@
 [![project tokens](https://img.shields.io/badge/built%20with-491M%20tokens-10b981?style=flat&labelColor=18181b)](https://github.com/Leonezz/token-island)
 [![author tokens](https://tokens.zhuwenq.cc/u/leonezz/badge.svg?metric=tokens&label=author%20tokens&theme=auto)](https://github.com/Leonezz/token-island)
 
-A quiet place to read everything you subscribe to.
+[Quire for Mac](https://quire-app.zhuwenq.cc/) is a quiet place to read everything you subscribe to.
 
-Blogs, newsletters, papers, PDFs — whatever you bring in, Quire turns it into the same clean page, remembers where you were, keeps what you mark, and stays out of the way.
+Read RSS feeds, email newsletters, arXiv papers, PDFs, and transcripts from YouTube and podcasts in one app. Quire remembers where you were and keeps your highlights and notes on your Mac.
 
 *A quire is a gathering of folded sheets, the unit a book is bound from.*
 

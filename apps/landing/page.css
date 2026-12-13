@@ -168,7 +168,7 @@ nav a:hover, footer a:hover, .faq a { color: var(--rust); }
   box-shadow: 0 0 0 1px #31291e2e, 0 5px 14px #3927070e, 0 24px 65px -12px #3927073d;
   background: white;
 }
-.showcase noscript img { display: block; width: 100%; border-radius: 16px; }
+.showcase noscript img { display: block; width: 100%; height: auto; border-radius: 16px; }
 .features, .faq {
   display: grid;
   gap: 6%;
