@@ -56,6 +56,7 @@ import { qualityLabel } from "./qualityLabel";
 import { isReportShortcut } from "./keyboardMap";
 import { reportSelectionOf, takeLiveSelection, viewportOf, rectOf, type ReportRequest, type ReportSelection } from "./reportRequest";
 import { outlineOf, type OutlineEntry } from "./outline";
+import { useMaterialTags } from "./useMaterialTags";
 
 const NO_PLACEMENTS: ReadonlyMap<string, TextAnnotationPlacement> = new Map();
 const VIDEO_SPLIT_ANCHOR_ID = "quire-video-split-anchor";
@@ -152,6 +153,9 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const fractionRef = useRef(0);
   const [prefs, setPrefs] = useReadingPrefs();
   const [findOpen, setFindOpen] = useState(false);
+  const tags = useMaterialTags(material, onMaterialSaved);
+  const toggleTags = tags.onOpenChange;
+  const tagsOpen = tags.open;
   const [bodyGeneration, setBodyGeneration] = useState(0);
   const scrollByViewRef = useRef<Map<string, number>>(new Map());
   const prevViewRef = useRef<{ id: string; view: string }>({ id: material.id, view });
@@ -544,6 +548,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       if (event.key === "t" && !event.metaKey && !event.ctrlKey && !event.altKey) { event.preventDefault(); setTocPinned((pinned) => !pinned); }
       if (event.key === "n" && !event.metaKey && !event.ctrlKey && !event.altKey) { event.preventDefault(); setPanel((open) => (open === "notes" ? null : "notes")); }
       if (event.key === "i" && !event.metaKey && !event.ctrlKey && !event.altKey) { event.preventDefault(); setPanel((open) => (open === "info" ? null : "info")); }
+      if (event.key === "#" && !event.metaKey && !event.ctrlKey && !event.altKey) { event.preventDefault(); toggleTags(!tagsOpen); }
       if (hasMedia && !event.metaKey && !event.ctrlKey && !event.altKey) {
         if (event.key === "k") { event.preventDefault(); void mediaStore.togglePlay(material); return; }
         if (event.key === "j") { event.preventDefault(); mediaStore.skip(material.media?.kind === "video" ? -10 : -15, material); return; }
@@ -561,7 +566,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [panel, onBack, report, captureSelection, hasMedia, material]);
+  }, [panel, onBack, report, captureSelection, hasMedia, material, toggleTags, tagsOpen]);
 
   // A stable resolver: the surface keys its image cache by resolver identity, so a new function per render
   // would re-request every image on each scroll tick (flicker and layout jumps).
@@ -1164,7 +1169,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
 
   return (
     <div className="@container/reader grid h-full min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[52px_minmax(0,1fr)] overflow-hidden">
-      <ReaderToolbar title={material.title} subtitle={subtitle} badge={quality} onReport={reportFromChrome} onRebuild={onRebuild} onRevertRebuild={onRevertRebuild} tocPinned={tocPinned} onTocChange={setTocPinned} panel={panel} onPanelChange={setPanel} prefs={prefs} onPrefsChange={setPrefs} trailing={trailing} views={viewSwitch} />
+      <ReaderToolbar title={material.title} subtitle={subtitle} badge={quality} onReport={reportFromChrome} onRebuild={onRebuild} onRevertRebuild={onRevertRebuild} tocPinned={tocPinned} onTocChange={setTocPinned} panel={panel} onPanelChange={setPanel} prefs={prefs} onPrefsChange={setPrefs} trailing={trailing} views={viewSwitch} tags={tags} />
 
       <div ref={bodyAreaRef} className="relative h-full min-h-0 overflow-hidden">
       <SplitGroup id="reader" aria-label="Reader and panel" className="h-full">

@@ -5,6 +5,23 @@ export function timeOf(iso: string): string {
   return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
+/** "16:20" for today, "Dec 13" within the current year, or "Dec 13, 2025" for earlier years. */
+export function shortDateTime(iso: string, now = Date.now()): string {
+  const date = new Date(iso);
+  const current = new Date(now);
+  if (
+    date.getFullYear() === current.getFullYear() &&
+    date.getMonth() === current.getMonth() &&
+    date.getDate() === current.getDate()
+  ) {
+    return timeOf(iso);
+  }
+  if (date.getFullYear() === current.getFullYear()) {
+    return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  }
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
 /** "just now", "5 min ago", "3 h ago", "2 d ago", or the date beyond a week. */
 export function relativeTime(iso: string | undefined, now = Date.now()): string {
   if (!iso) return "never";

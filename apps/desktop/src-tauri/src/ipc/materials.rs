@@ -270,6 +270,53 @@ pub fn material_tags(state: State<'_, AppState>) -> EngineResult<Vec<TagCount>> 
 }
 
 #[tauri::command]
+pub fn material_batch_tags(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    add: Option<Vec<String>>,
+    remove: Option<Vec<String>>,
+) -> EngineResult<u32> {
+    if ids.is_empty() || ids.len() > 5000 || ids.iter().any(|id| !valid_hex_16(id)) {
+        return Err(EngineError::code("IPC_INVALID_IDS"));
+    }
+    let existing: Vec<String> = ids.into_iter().filter(|id| state.store.has(id)).collect();
+    if existing.is_empty() {
+        return Err(EngineError::code("MATERIAL_NOT_FOUND"));
+    }
+    let updated = state.meta.batch_update_tags(
+        &existing,
+        add.as_deref().unwrap_or(&[]),
+        remove.as_deref().unwrap_or(&[]),
+    )?;
+    if updated > 0 {
+        state.publisher.library_changed();
+    }
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn material_rename_tag(
+    state: State<'_, AppState>,
+    from: String,
+    to: String,
+) -> EngineResult<u32> {
+    let updated = state.meta.rename_tag(&from, &to)?;
+    if updated > 0 {
+        state.publisher.library_changed();
+    }
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn material_delete_tag(state: State<'_, AppState>, tag: String) -> EngineResult<u32> {
+    let updated = state.meta.delete_tag(&tag)?;
+    if updated > 0 {
+        state.publisher.library_changed();
+    }
+    Ok(updated)
+}
+
+#[tauri::command]
 pub async fn material_delete(
     state: State<'_, AppState>,
     ids: Vec<String>,

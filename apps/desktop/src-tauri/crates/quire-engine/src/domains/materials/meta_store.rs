@@ -456,4 +456,266 @@ impl MetaStore {
             Ok(())
         })
     }
+
+    pub fn batch_update_tags(
+        &self,
+        ids: &[String],
+        add: &[String],
+        remove: &[String],
+    ) -> EngineResult<u32> {
+        if add.len() > 40 || remove.len() > 40 {
+            return Err(EngineError::validation(
+                "Invalid metadata: tags has more than 40 entries.",
+            ));
+        }
+        for raw in add.iter().chain(remove.iter()) {
+            if raw.chars().count() > 80 {
+                return Err(EngineError::validation(
+                    "Invalid metadata: tag is longer than 80 characters.",
+                ));
+            }
+        }
+        let norm_add = normalize_tags(add);
+        let norm_remove = normalize_tags(remove);
+        if norm_add.is_empty() && norm_remove.is_empty() {
+            return Ok(0);
+        }
+        let remove_lower: HashSet<String> =
+            norm_remove.iter().map(|t| t.to_lowercase()).collect();
+        let updated_at = now_iso();
+        self.db.transaction(|conn| {
+            let mut updated = 0u32;
+            let mut seen_ids = HashSet::new();
+            for id in ids {
+                if !seen_ids.insert(id.as_str()) {
+                    continue;
+                }
+                let raw: Option<String> = material_meta::table
+                    .find(id)
+                    .select(material_meta::overrides)
+                    .first(conn)
+                    .optional()?;
+                let mut meta: MaterialMeta = match raw {
+                    Some(s) => serde_json::from_str(&s)?,
+                    None => MaterialMeta::default(),
+                };
+                let prev = meta.tags.clone().unwrap_or_default();
+                let mut combined: Vec<String> = prev
+                    .iter()
+                    .filter(|t| !remove_lower.contains(&t.to_lowercase()))
+                    .cloned()
+                    .collect();
+                combined.extend(norm_add.iter().cloned());
+                let next = normalize_tags(&combined);
+                if next == prev {
+                    continue;
+                }
+                meta.tags = if next.is_empty() { None } else { Some(next) };
+                persist_meta_row(conn, id, &meta, &updated_at)?;
+                updated += 1;
+            }
+            Ok(updated)
+        })
+    }
+
+    pub fn rename_tag(&self, from: &str, to: &str) -> EngineResult<u32> {
+        let from_trim = from.trim();
+        let to_trim = to.trim();
+        if from_trim.is_empty() || to_trim.is_empty() {
+            return Err(EngineError::validation("Tag name cannot be empty."));
+        }
+        if to_trim.chars().count() > 40 {
+            return Err(EngineError::validation(
+                "Invalid metadata: tag is longer than 40 characters.",
+            ));
+        }
+        let from_lower = from_trim.to_lowercase();
+        let updated_at = now_iso();
+        self.db.transaction(|conn| {
+            let rows: Vec<OwnedMaterialMetaRow> = material_meta::table
+                .select(OwnedMaterialMetaRow::as_select())
+                .load(conn)?;
+            let mut updated = 0u32;
+            for row in rows {
+                let Ok(mut meta) = serde_json::from_str::<MaterialMeta>(&row.overrides) else {
+                    continue;
+                };
+                let Some(prev) = meta.tags.as_ref() else {
+                    continue;
+                };
+                if !prev.iter().any(|t| t.to_lowercase() == from_lower) {
+                    continue;
+                }
+                let replaced: Vec<String> = prev
+                    .iter()
+                    .map(|t| {
+                        if t.to_lowercase() == from_lower {
+                            to_trim.to_string()
+                        } else {
+                            t.clone()
+                        }
+                    })
+                    .collect();
+                let next = normalize_tags(&replaced);
+                if next == *prev {
+                    continue;
+                }
+                meta.tags = if next.is_empty() { None } else { Some(next) };
+                persist_meta_row(conn, &row.material_id, &meta, &updated_at)?;
+                updated += 1;
+            }
+            Ok(updated)
+        })
+    }
+
+    pub fn delete_tag(&self, tag: &str) -> EngineResult<u32> {
+        let tag_trim = tag.trim();
+        if tag_trim.is_empty() {
+            return Err(EngineError::validation("Tag name cannot be empty."));
+        }
+        let tag_lower = tag_trim.to_lowercase();
+        let updated_at = now_iso();
+        self.db.transaction(|conn| {
+            let rows: Vec<OwnedMaterialMetaRow> = material_meta::table
+                .select(OwnedMaterialMetaRow::as_select())
+                .load(conn)?;
+            let mut updated = 0u32;
+            for row in rows {
+                let Ok(mut meta) = serde_json::from_str::<MaterialMeta>(&row.overrides) else {
+                    continue;
+                };
+                let Some(prev) = meta.tags.as_ref() else {
+                    continue;
+                };
+                let next: Vec<String> = prev
+                    .iter()
+                    .filter(|t| t.to_lowercase() != tag_lower)
+                    .cloned()
+                    .collect();
+                if next.len() == prev.len() {
+                    continue;
+                }
+                meta.tags = if next.is_empty() { None } else { Some(next) };
+                persist_meta_row(conn, &row.material_id, &meta, &updated_at)?;
+                updated += 1;
+            }
+            Ok(updated)
+        })
+    }
+}
+
+fn persist_meta_row(
+    conn: &mut diesel::SqliteConnection,
+    material_id: &str,
+    meta: &MaterialMeta,
+    updated_at: &str,
+) -> EngineResult<()> {
+    let json = serde_json::to_string(meta)?;
+    if json == "{}" {
+        diesel::delete(material_meta::table.find(material_id)).execute(conn)?;
+        return Ok(());
+    }
+    let row = MaterialMetaRow {
+        material_id,
+        overrides: &json,
+        updated_at,
+    };
+    diesel::insert_into(material_meta::table)
+        .values(&row)
+        .on_conflict(material_meta::material_id)
+        .do_update()
+        .set((
+            material_meta::overrides.eq(&json),
+            material_meta::updated_at.eq(updated_at),
+        ))
+        .execute(conn)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batch_update_tags_adds_removes_and_cleans_empty_rows() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let store = MetaStore::new(db);
+        let ids = vec!["0000000000000001".to_string(), "0000000000000002".to_string()];
+
+        let updated = store
+            .batch_update_tags(&ids, &["Rust".into(), "gpui".into()], &[])
+            .unwrap();
+        assert_eq!(updated, 2);
+        assert_eq!(
+            store.get(&ids[0]).unwrap().unwrap().tags.unwrap(),
+            vec!["Rust", "gpui"]
+        );
+
+        // Case-insensitive dedupe & partial removal
+        let updated = store
+            .batch_update_tags(&[ids[0].clone()], &["rust".into()], &["GPUI".into()])
+            .unwrap();
+        assert_eq!(updated, 1);
+        assert_eq!(
+            store.get(&ids[0]).unwrap().unwrap().tags.unwrap(),
+            vec!["Rust"]
+        );
+
+        // Removing the only override removes the row
+        let updated = store
+            .batch_update_tags(&[ids[0].clone()], &[], &["rust".into()])
+            .unwrap();
+        assert_eq!(updated, 1);
+        assert!(store.get(&ids[0]).unwrap().is_none());
+    }
+
+    #[test]
+    fn rename_tag_handles_case_change_and_merges_duplicates() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let store = MetaStore::new(db);
+        let id1 = "0000000000000001";
+        let id2 = "0000000000000002";
+
+        store
+            .batch_update_tags(&[id1.into()], &["rust".into(), "ui".into()], &[])
+            .unwrap();
+        store
+            .batch_update_tags(&[id2.into()], &["rust".into(), "systems".into()], &[])
+            .unwrap();
+
+        // Case-only rename
+        assert_eq!(store.rename_tag("rust", "Rust").unwrap(), 2);
+        assert_eq!(
+            store.get(id1).unwrap().unwrap().tags.unwrap(),
+            vec!["Rust", "ui"]
+        );
+
+        // Merge "Rust" into "ui" on id1 (already has "ui") and rename on id2
+        assert_eq!(store.rename_tag("rust", "ui").unwrap(), 2);
+        assert_eq!(store.get(id1).unwrap().unwrap().tags.unwrap(), vec!["ui"]);
+        assert_eq!(
+            store.get(id2).unwrap().unwrap().tags.unwrap(),
+            vec!["ui", "systems"]
+        );
+    }
+
+    #[test]
+    fn delete_tag_removes_from_all_rows_and_cleans_empty_rows() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let store = MetaStore::new(db);
+        let id1 = "0000000000000001";
+        let id2 = "0000000000000002";
+
+        store
+            .batch_update_tags(&[id1.into()], &["rust".into()], &[])
+            .unwrap();
+        store
+            .batch_update_tags(&[id2.into()], &["rust".into(), "gpui".into()], &[])
+            .unwrap();
+
+        assert_eq!(store.delete_tag("RUST").unwrap(), 2);
+        assert!(store.get(id1).unwrap().is_none());
+        assert_eq!(store.get(id2).unwrap().unwrap().tags.unwrap(), vec!["gpui"]);
+        assert_eq!(store.delete_tag("missing").unwrap(), 0);
+    }
 }

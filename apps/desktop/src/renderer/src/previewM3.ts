@@ -2,7 +2,7 @@ import type { LibraryFilter, MaterialMeta, MaterialRecord, MaterialSummary, Read
 import { publicationOf } from "./materialMeta";
 import { bibtexOf } from "../../shared/bibtex";
 import { keepPreviewItem } from "./previewM1";
-import { extractedOfSummary, knownFieldsOf, mergeOverrides, overlayRecord, overlaySummary } from "./previewMeta";
+import { extractedOfSummary, knownFieldsOf, mergeOverrides, normalizeTags, overlayRecord, overlaySummary } from "./previewMeta";
 import { recordRebuild } from "./previewRebuild";
 import { deleteSession, getSession, listSessions, onPreviewSessionsChanged } from "./previewSessions";
 
@@ -204,6 +204,81 @@ export function createPreviewM3(deps: { getMaterial: (id: string) => Promise<Mat
         for (const tag of meta.tags ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1);
       }
       return [...counts.entries()].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, undefined, { sensitivity: "base" }));
+    },
+    updateMaterialsTags: async (ids, patch) => {
+      const deleted = deletedIds();
+      const all = overridesAll();
+      const normAdd = normalizeTags(patch.add ?? []);
+      const removeLower = new Set(normalizeTags(patch.remove ?? []).map((tag) => tag.toLowerCase()));
+      if (normAdd.length === 0 && removeLower.size === 0) return 0;
+      let updated = 0;
+      const seen = new Set<string>();
+      for (const id of ids) {
+        if (seen.has(id) || deleted.has(id)) continue;
+        seen.add(id);
+        const current = all[id] ?? {};
+        const prev = current.tags ?? [];
+        const next = normalizeTags([...prev.filter((tag) => !removeLower.has(tag.toLowerCase())), ...normAdd]);
+        if (next.length === prev.length && next.every((tag, idx) => tag === prev[idx])) continue;
+        const { tags: _dropped, ...rest } = current;
+        const nextMeta = next.length ? { ...rest, tags: next } : rest;
+        if (Object.keys(nextMeta).length) all[id] = nextMeta;
+        else delete all[id];
+        updated += 1;
+      }
+      if (updated > 0) {
+        writeJson(META_KEY, all);
+        notify();
+      }
+      return updated;
+    },
+    renameTag: async (from, to) => {
+      const fromTrim = from.trim();
+      const toTrim = to.trim();
+      if (!fromTrim || !toTrim) throw new Error("Tag name cannot be empty.");
+      if (toTrim.length > 40) throw new Error("Invalid metadata: tag is longer than 40 characters.");
+      const fromLower = fromTrim.toLowerCase();
+      const all = overridesAll();
+      let updated = 0;
+      for (const [id, current] of Object.entries(all)) {
+        const prev = current.tags;
+        if (!prev || !prev.some((tag) => tag.toLowerCase() === fromLower)) continue;
+        const next = normalizeTags(prev.map((tag) => (tag.toLowerCase() === fromLower ? toTrim : tag)));
+        if (next.length === prev.length && next.every((tag, idx) => tag === prev[idx])) continue;
+        const { tags: _dropped, ...rest } = current;
+        const nextMeta = next.length ? { ...rest, tags: next } : rest;
+        if (Object.keys(nextMeta).length) all[id] = nextMeta;
+        else delete all[id];
+        updated += 1;
+      }
+      if (updated > 0) {
+        writeJson(META_KEY, all);
+        notify();
+      }
+      return updated;
+    },
+    deleteTag: async (tag) => {
+      const tagTrim = tag.trim();
+      if (!tagTrim) throw new Error("Tag name cannot be empty.");
+      const tagLower = tagTrim.toLowerCase();
+      const all = overridesAll();
+      let updated = 0;
+      for (const [id, current] of Object.entries(all)) {
+        const prev = current.tags;
+        if (!prev) continue;
+        const next = prev.filter((candidate) => candidate.toLowerCase() !== tagLower);
+        if (next.length === prev.length) continue;
+        const { tags: _dropped, ...rest } = current;
+        const nextMeta = next.length ? { ...rest, tags: next } : rest;
+        if (Object.keys(nextMeta).length) all[id] = nextMeta;
+        else delete all[id];
+        updated += 1;
+      }
+      if (updated > 0) {
+        writeJson(META_KEY, all);
+        notify();
+      }
+      return updated;
     },
     deleteMaterials: async (ids) => {
       if (ids.length === 0) throw new Error("Nothing selected to delete.");

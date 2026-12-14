@@ -14,7 +14,7 @@ const web: MaterialView = { id: "web", label: "Web", url: "https://example.org/a
 const pdf: MaterialView = { id: "pdf", label: "PDF", url: "https://example.org/a.pdf", mediaType: "application/pdf", status: "available" };
 const failed: MaterialView = { id: "markdown", label: "Markdown", url: "https://example.org/a.md", mediaType: "text/markdown", status: "failed", error: "HTTP 503" };
 
-function renderToolbar(views: ReaderToolbarProps["views"], extra: Partial<Pick<ReaderToolbarProps, "badge" | "onReport" | "onRebuild" | "onRevertRebuild">> = {}) {
+function renderToolbar(views: ReaderToolbarProps["views"], extra: Partial<Pick<ReaderToolbarProps, "badge" | "onReport" | "onRebuild" | "onRevertRebuild" | "tags">> = {}) {
   api.read = mockRead();
   render(<ReaderToolbar title="A page" subtitle="example.org · 0% · 3 min" badge={{ text: "web extract", low: false }} onReport={() => undefined} tocPinned={false} onTocChange={() => undefined} panel={null} onPanelChange={() => undefined} prefs={DEFAULT_PREFS} onPrefsChange={() => undefined} views={views} {...extra} />);
 }
@@ -112,5 +112,41 @@ describe("ReaderToolbar quality pill", () => {
     const reset = await screen.findByRole("menuitem", { name: "Reset to default extraction" });
     await act(async () => { fireEvent.click(reset); await flush(); });
     expect(onRevertRebuild).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ReaderToolbar tags", () => {
+  const single = { view: "web" as const, views: [web], fetching: undefined, onSelect: () => undefined };
+
+  it("shows tag count and opens TagPicker popover", async () => {
+    const onOpenChange = vi.fn();
+    const onToggle = vi.fn(async () => true);
+    api.read = mockRead({ listTags: vi.fn(async () => [{ tag: "rust", count: 3 }, { tag: "ui", count: 1 }]) });
+    const props = (open: boolean) => ({
+      title: "A page",
+      subtitle: "example.org · 0% · 3 min",
+      badge: { text: "web extract", low: false },
+      onReport: () => undefined,
+      tocPinned: false,
+      onTocChange: () => undefined,
+      panel: null,
+      onPanelChange: () => undefined,
+      prefs: DEFAULT_PREFS,
+      onPrefsChange: () => undefined,
+      views: single,
+      tags: { value: ["rust"], open, onOpenChange, onToggle },
+    });
+    const { rerender } = render(<ReaderToolbar {...props(false)} />);
+
+    const button = screen.getByRole("button", { name: "Tags (#) — 1" });
+    expect(button.textContent).toContain("1");
+    fireEvent.click(button);
+    expect(onOpenChange).toHaveBeenCalledWith(true);
+
+    rerender(<ReaderToolbar {...props(true)} />);
+    expect(await screen.findByRole("checkbox", { name: /ui/i })).toBeTruthy();
+
+    await act(async () => { fireEvent.click(screen.getByRole("checkbox", { name: /ui/i })); await flush(); });
+    expect(onToggle).toHaveBeenCalledWith("ui", true);
   });
 });

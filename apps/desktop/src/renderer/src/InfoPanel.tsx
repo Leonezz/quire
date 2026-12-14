@@ -71,10 +71,10 @@ export function InfoPanel({ material, views, onSaved, onOpenLink, onOpenMaterial
           <MetaTextField editor={editor} field="title" />
           <MetaTextField editor={editor} field="shortTitle" />
           <InfoCreators key={material.id} editor={editor} />
+          <TagsField editor={editor} />
           <MetaTextField editor={editor} field="abstract" multiline />
           <InfoFields editor={editor} kind={kind} />
           <InfoIdentifiers editor={editor} kind={kind} onOpenLink={onOpenLink} />
-          <TagsField editor={editor} />
           <InfoRelated editor={editor} selfId={material.id} onOpenMaterial={onOpenMaterial} />
           <MetaTextField editor={editor} field="note" multiline />
           <MetaTextField editor={editor} field="extra" multiline />

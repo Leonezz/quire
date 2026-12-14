@@ -117,7 +117,7 @@ export interface ItemRowProps extends Omit<GridListItemProps, "children"> {
   state?: RowState;
   tag?: "agent" | "summary" | "artifact" | "rebuilt";
   progress?: number;
-  /** User tags, shown as small chips after the source (the first `maxChips`, then "+n"). */
+  /** User tags, shown on a compact tag row below the source/gist (the first `maxChips`, then "+n"). */
   chips?: string[];
   maxChips?: number;
   /** A bookmark glyph after the time: the item was kept into the library. */
@@ -172,19 +172,21 @@ export function ItemRow({ title, source, origin, originTone = "neutral", time, g
               {origin}
             </span>
           ) : null}
-          <span className="min-w-0 truncate">{source}</span>
-          {shownChips.length ? (
-            <span className="flex shrink-0 items-center gap-1" aria-label={`tags: ${chips.join(", ")}`}>
-              {shownChips.map((chip) => <span key={chip} className="max-w-[96px] truncate rounded-pill bg-fill px-1.5 text-[10.5px] font-medium leading-[15px] text-label-2">{chip}</span>)}
-              {hiddenChips > 0 ? <span className="text-[10.5px] font-medium text-label-3">+{hiddenChips}</span> : null}
-            </span>
-          ) : null}
+          <span className="min-w-0 flex-1 truncate">{source}</span>
+          {minutes !== undefined ? <span className="shrink-0 whitespace-nowrap text-[11.5px] tabular-nums text-label-3">{minutes} min</span> : null}
         </div>
         {detail ? <div className="mt-0.5 line-clamp-2 text-[12.5px] leading-[17px]">{detail}</div> : null}
         {gist ? <div className="mt-0.5 line-clamp-2 text-[13px] leading-[18.5px] text-label-2">{gist}</div> : null}
-        {minutes !== undefined || signals.length || progress !== undefined ? (
+        {shownChips.length ? (
+          <div className="mt-1 flex flex-wrap items-center gap-1" aria-label={`tags: ${chips.join(", ")}`}>
+            {shownChips.map((chip) => (
+              <span key={chip} className="max-w-[112px] truncate rounded-pill bg-fill px-1.5 text-[10.5px] font-medium leading-[16px] text-label-2">{chip}</span>
+            ))}
+            {hiddenChips > 0 ? <span className="text-[10.5px] font-medium text-label-3">+{hiddenChips}</span> : null}
+          </div>
+        ) : null}
+        {signals.length || progress !== undefined ? (
           <div className="mt-[5px] flex items-center gap-2 text-[11.5px] text-label-3">
-            {minutes !== undefined ? <span>{minutes} min</span> : null}
             {signals.length ? <span className="font-mono text-[10.5px] font-medium">{signals.join(" · ")}</span> : null}
             {progress !== undefined ? <span aria-label={`${progress}% read`} className="h-1 w-[72px] overflow-hidden rounded-sm bg-fill-2"><i className="block h-full rounded-sm bg-accent" style={{ width: `${progress}%` }} /></span> : null}
           </div>
