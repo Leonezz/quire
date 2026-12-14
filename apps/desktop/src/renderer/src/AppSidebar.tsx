@@ -46,6 +46,8 @@ export interface AppSidebarProps {
   onHide: () => void;
   onOpenSettings: (section?: "account") => void;
   onOpenMaterial?: ((id: string) => void) | undefined;
+  onRenameTag?: ((tag: string) => void) | undefined;
+  onDeleteTag?: ((entry: TagCount) => void) | undefined;
 }
 
 /** The desktop Inbox is capped at the latest 500. Preview sources have no engine counts. */
@@ -66,9 +68,11 @@ export function undecidedBySource(inbox: readonly ItemRecord[]): Map<string, num
  * every scope in one list — Inbox · Continue Reading · Read Later, the Library's cuts, the most used tags, every
  * source with its health — and Settings pinned at the bottom, under the update notice when there is one.
  */
-export function AppSidebar({ slideWidth, scope, onScope, inbox, queueCount, conversationCount, runningCount, tags, sources, onHide, onOpenSettings, onOpenMaterial }: AppSidebarProps) {
+export function AppSidebar({ slideWidth, scope, onScope, inbox, queueCount, conversationCount, runningCount, tags, sources, onHide, onOpenSettings, onOpenMaterial, onRenameTag, onDeleteTag }: AppSidebarProps) {
   const [tagsOpen, setTagsOpen] = useState(false);
   const allTagsRef = useRef<HTMLDivElement>(null);
+  const [tagMenu, setTagMenu] = useState<TagCount | undefined>(undefined);
+  const tagMenuAnchorRef = useRef<HTMLElement | null>(null);
   const inboxCount = inboxTotal(sources, inbox.length);
   const undecided = useMemo(() => undecidedBySource(inbox), [inbox]);
   const playback = useMediaPlayback();
@@ -85,12 +89,28 @@ export function AppSidebar({ slideWidth, scope, onScope, inbox, queueCount, conv
     if (next) onScope(next);
   };
 
+  const openTagMenu = (event: React.MouseEvent, entry: TagCount, anchor: HTMLElement) => {
+    if (!onRenameTag && !onDeleteTag) return;
+    event.preventDefault();
+    tagMenuAnchorRef.current = anchor;
+    setTagMenu(entry);
+  };
+  const onSidebarContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    const option = (event.target as HTMLElement | null)?.closest<HTMLElement>('[role="option"][data-key^="tag:"]');
+    const key = option?.dataset.key;
+    if (!option || !key) return;
+    const tag = key.slice(4);
+    const entry = tags.find((candidate) => candidate.tag === tag);
+    if (entry) openTagMenu(event, entry, option);
+  };
+
   return (
     <div className="grid h-full w-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[52px_minmax(0,1fr)_auto] overflow-hidden" style={slideWidth === undefined ? undefined : { width: slideWidth }}>
       <div className="titlebar-drag flex items-center justify-end pr-2">
         <ToolbarButton aria-label="Hide sidebar (⌘\\)" isSelected={false} onChange={onHide}><PanelLeft /></ToolbarButton>
       </div>
-      <Sidebar aria-label="Scopes" selectedKeys={new Set([selectedKey])} onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; if (key !== undefined) choose(String(key)); }}>
+      <div className="flex min-h-0 flex-col" onContextMenu={onSidebarContextMenu}>
+      <Sidebar className="flex-1" aria-label="Scopes" selectedKeys={new Set([selectedKey])} onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; if (key !== undefined) choose(String(key)); }}>
         <SidebarSection>
           <SidebarItem id="inbox" icon={<InboxIcon />} label="Inbox" count={inboxCount} />
           <SidebarItem id="library:continue" icon={<BookOpenCheck />} label={CUT_LABELS.continue} />
@@ -103,15 +123,18 @@ export function AppSidebar({ slideWidth, scope, onScope, inbox, queueCount, conv
           <SidebarItem id="agent" icon={<Sparkles />} label="Agent" count={runningCount > 0 ? runningCount : conversationCount} busy={runningCount > 0} />
           <SidebarItem id="library:artifacts" icon={<FileText />} label={CUT_LABELS.artifacts} />
         </SidebarSection>
-        <SidebarSection title="Tags">
-          {shownTags.map((entry) => <SidebarItem key={entry.tag} id={`tag:${entry.tag}`} icon={<Tag />} label={entry.tag} count={entry.count} />)}
-          <SidebarItem id={ALL_TAGS_KEY} ref={allTagsRef} label={tags.length ? "All tags…" : "No tags yet"} quiet isDisabled={tags.length === 0} />
-        </SidebarSection>
+        {tags.length > 0 ? (
+          <SidebarSection title="Tags">
+            {shownTags.map((entry) => <SidebarItem key={entry.tag} id={`tag:${entry.tag}`} icon={<Tag />} label={entry.tag} count={entry.count} />)}
+            {tags.length > TOP_TAGS ? <SidebarItem id={ALL_TAGS_KEY} ref={allTagsRef} label="All tags…" quiet /> : null}
+          </SidebarSection>
+        ) : null}
         <SidebarSection title="Sources">
           {sources.map((source) => <SidebarItem key={source.id} id={`source:${source.id}`} health={sourceHealth(source).tone as SidebarHealth} trailingIcon={sourceKindIcon(source.kind)} label={source.title} count={source.undecidedCount ?? undecided.get(source.id) ?? 0} />)}
           <SidebarItem id="sources" label="Manage sources…" quiet />
         </SidebarSection>
       </Sidebar>
+      </div>
       <div className="min-w-0 pb-2.5 pt-1">
         {showNowPlaying && playback.materialId ? (
           <NowPlayingBar
@@ -131,13 +154,29 @@ export function AppSidebar({ slideWidth, scope, onScope, inbox, queueCount, conv
       <Popover triggerRef={allTagsRef} isOpen={tagsOpen} onOpenChange={setTagsOpen} placement="right top" aria-label="All tags" className="max-h-[420px] w-[240px] overflow-auto p-1.5">
         <ul className="m-0 grid list-none gap-px p-0">
           {tags.map((entry) => (
-            <li key={entry.tag}>
+            <li key={entry.tag} onContextMenu={(event) => openTagMenu(event, entry, event.currentTarget)}>
               <Button variant="quiet" size="sm" className="w-full justify-start gap-2 px-2.5 text-[13px]" onPress={() => { setTagsOpen(false); onScope({ kind: "tag", id: entry.tag }); }}>
                 <span className="min-w-0 flex-1 truncate text-left">{entry.tag}</span><span className="tabular-nums text-label-3">{entry.count}</span>
               </Button>
             </li>
           ))}
         </ul>
+      </Popover>
+      <Popover triggerRef={tagMenuAnchorRef} isOpen={Boolean(tagMenu)} onOpenChange={(next) => { if (!next) setTagMenu(undefined); }} placement="right top" aria-label={tagMenu ? `Actions for tag ${tagMenu.tag}` : "Tag actions"} className="min-w-[160px] rounded-card p-1.5">
+        {tagMenu ? (
+          <div className="grid gap-0.5">
+            {onRenameTag ? (
+              <Button variant="quiet" size="sm" className="w-full justify-start px-2.5 text-[13px]" onPress={() => { const name = tagMenu.tag; setTagMenu(undefined); setTagsOpen(false); onRenameTag(name); }}>
+                Rename…
+              </Button>
+            ) : null}
+            {onDeleteTag ? (
+              <Button variant="quiet" size="sm" className="w-full justify-start px-2.5 text-[13px] text-red-text" onPress={() => { const entry = tagMenu; setTagMenu(undefined); setTagsOpen(false); onDeleteTag(entry); }}>
+                Delete tag…
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </Popover>
     </div>
   );

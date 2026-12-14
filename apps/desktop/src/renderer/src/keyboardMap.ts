@@ -38,6 +38,7 @@ export const KEYBOARD_MAP: ShortcutGroup[] = [
   ] },
   { title: "Library", shortcuts: [
     { keys: "⇧ click · ⌘ click", action: "Select several materials" },
+    { keys: "#", action: "Tag the selected materials" },
     { keys: "⌫", action: "Delete the selected materials (asks first)" },
   ] },
   { title: "Agent", shortcuts: [
@@ -49,6 +50,7 @@ export const KEYBOARD_MAP: ShortcutGroup[] = [
     { keys: "t", action: "Pin the contents rail" },
     { keys: "i", action: "Info panel (title, author, tags, note); i again closes it" },
     { keys: "n", action: "Notes panel; n again closes it" },
+    { keys: "#", action: "Tags popover; # again closes it" },
     { keys: "k · j · l", action: "Play or pause · Skip back · Skip forward (podcasts and videos; Space stays page-down)" },
     { keys: "[ · ]", action: "Slower · Faster playback speed (±0.25×)" },
     { keys: "m", action: "Show or hide the companion video stage" },

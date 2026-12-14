@@ -22,6 +22,7 @@ import { revealPdfQuote } from "./pdfQuoteSearch";
 import { qualityLabel } from "./qualityLabel";
 import { isReportShortcut } from "./keyboardMap";
 import { reportSelectionOf, takeLiveSelection, viewportOf, type ReportSelection } from "./reportRequest";
+import { useMaterialTags } from "./useMaterialTags";
 
 type Loaded = { status: "loading" } | { status: "ready"; url: string } | { status: "error"; message: string };
 
@@ -36,6 +37,9 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
   const fractionRef = useRef(0);
   const [panel, setPanel] = useState<ReaderPanel | null>(initialPanel ?? null);
   useEffect(() => { onPanelChange?.(panel); }, [onPanelChange, panel]);
+  const tags = useMaterialTags(material, onMaterialSaved);
+  const toggleTags = tags.onOpenChange;
+  const tagsOpen = tags.open;
   const sizes = useSplitSizes("reader");
   const { annotations, error: annotationsError, add, updateNote, remove } = useAnnotations(material.id);
   // This view's notes are regions on these pages, and so are the text view's once its anchors are loaded; the Notes panel still lists every view's.
@@ -138,10 +142,11 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
       if (event.key === "n" && !typing && !event.metaKey && !event.ctrlKey) { event.preventDefault(); setPanel((open) => (open === "notes" ? null : "notes")); }
       if (event.key === "i" && !typing && !event.metaKey && !event.ctrlKey) { event.preventDefault(); setPanel((open) => (open === "info" ? null : "info")); }
       if (event.key === "t" && !typing && !event.metaKey && !event.ctrlKey) { event.preventDefault(); setTocPinned((pinned) => !pinned); }
+      if (event.key === "#" && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) { event.preventDefault(); toggleTags(!tagsOpen); }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [panel, onBack, report, captureSelection]);
+  }, [panel, onBack, report, captureSelection, toggleTags, tagsOpen]);
 
   // The current section is the last outline entry that starts on or before the visible page.
   const activeEntry = useMemo(() => outline.filter((entry) => entry.page <= page).at(-1)?.id, [outline, page]);
@@ -185,7 +190,7 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
 
   return (
     <div className="@container/reader grid h-full min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[52px_minmax(0,1fr)] overflow-hidden">
-      <ReaderToolbar title={material.title} subtitle={subtitle} badge={badge} onReport={reportFromChrome} tocPinned={tocPinned} tocDisabled={outline.length === 0} onTocChange={setTocPinned} panel={panel} onPanelChange={setPanel} prefs={prefs} onPrefsChange={setPrefs} trailing={trailing} views={viewSwitch} />
+      <ReaderToolbar title={material.title} subtitle={subtitle} badge={badge} onReport={reportFromChrome} tocPinned={tocPinned} tocDisabled={outline.length === 0} onTocChange={setTocPinned} panel={panel} onPanelChange={setPanel} prefs={prefs} onPrefsChange={setPrefs} trailing={trailing} views={viewSwitch} tags={tags} />
 
       <div ref={bodyAreaRef} className="relative h-full min-h-0 overflow-hidden">
       <SplitGroup id="reader" aria-label="Reader and panel" className="h-full">

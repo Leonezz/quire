@@ -90,6 +90,55 @@ describe("LibraryView notice", () => {
     expect(rows[0]?.textContent).toContain("Newsletter · JavaScript Weekly");
     expect(rows[1]?.textContent).toContain("Web");
   });
+
+  it("formats dates with shortDateTime and omits redundant pdf signal on PDF rows", () => {
+    api.read = mockRead();
+    const pdfMat: MaterialSummary = {
+      ...summary("dddddddddddddddd", "GPUI Architecture"),
+      mediaType: "application/pdf",
+      kind: "preprint",
+      fetchedAt: "2026-01-15T10:30:00.000Z",
+    };
+    const pdfLib: Library = { ...library, materials: [pdfMat] };
+    render(
+      <SplitGroup id="content" aria-label="Content">
+        <LibraryView library={pdfLib} selected={new Set()} onSelectionChange={() => undefined} onOpenLink={() => undefined} onOpenMaterial={() => undefined} onOpenSettings={() => undefined} shell={shell} narrowed={false} />
+      </SplitGroup>,
+    );
+    const row = screen.getByRole("row");
+    expect(row.textContent).toContain("3 min");
+    expect(row.textContent).not.toContain("2026-01-15");
+    expect(within(row).queryByText("pdf")).toBeNull();
+  });
+
+  it("tags selected materials via the Tag button and # shortcut", async () => {
+    const updateMaterialsTags = vi.fn(async () => 2);
+    const refresh = vi.fn(async () => undefined);
+    api.read = mockRead({ updateMaterialsTags });
+    const taggedLib: Library = {
+      ...library,
+      tags: [{ tag: "rust", count: 1 }],
+      refresh,
+    };
+    render(
+      <SplitGroup id="content" aria-label="Content">
+        <LibraryView library={taggedLib} selected={new Set(["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"])} onSelectionChange={() => undefined} onOpenLink={() => undefined} onOpenMaterial={() => undefined} onOpenSettings={() => undefined} shell={shell} narrowed={false} />
+      </SplitGroup>,
+    );
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Tag selected materials (#)" })); await flush(); });
+    const input = await screen.findByRole("textbox", { name: "Filter or create tag" });
+    fireEvent.change(input, { target: { value: "gpui" } });
+    await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); await flush(); });
+
+    expect(updateMaterialsTags).toHaveBeenCalledWith(["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"], { add: ["gpui"] });
+    expect(refresh).toHaveBeenCalled();
+
+    // Closing and re-opening via # shortcut
+    await act(async () => { fireEvent.keyDown(document.body, { key: "Escape" }); await flush(); });
+    await act(async () => { fireEvent.keyDown(window, { key: "#" }); await flush(); });
+    expect(await screen.findByRole("textbox", { name: "Filter or create tag" })).toBeTruthy();
+  });
 });
 
 describe("LibraryView delete", () => {

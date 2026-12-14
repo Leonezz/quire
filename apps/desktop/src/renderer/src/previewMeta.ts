@@ -53,7 +53,7 @@ export function extractedOf(material: MaterialRecord): MaterialMeta {
 }
 
 /** Trimmed, at most 40 characters each, deduplicated case-insensitively (first spelling wins), at most 20 — as the engine does. */
-function normalizeTags(tags: readonly string[]): string[] {
+export function normalizeTags(tags: readonly string[]): string[] {
   const seen = new Set<string>();
   return tags.reduce<string[]>((kept, raw) => {
     const tag = raw.trim().slice(0, MAX_TAG_LENGTH).trim();

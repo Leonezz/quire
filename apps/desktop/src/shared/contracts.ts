@@ -817,6 +817,9 @@ export interface ReadApiM3 {
   /** BibTeX entries for the given materials, from their effective metadata. */
   exportBibtex: (ids: string[]) => Promise<string>;
   listTags: () => Promise<TagCount[]>;
+  updateMaterialsTags: (ids: string[], patch: { add?: string[]; remove?: string[] }) => Promise<number>;
+  renameTag: (from: string, to: string) => Promise<number>;
+  deleteTag: (tag: string) => Promise<number>;
   /** Removes the records, their bytes and the cached pictures no remaining material shows; items that pointed at them lose the link. */
   deleteMaterials: (ids: string[]) => Promise<DeleteMaterialsResult>;
   /** Keep an Inbox/Queue item in the library without reading it (materializes it, marks it kept). */

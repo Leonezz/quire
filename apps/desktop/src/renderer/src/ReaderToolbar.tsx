@@ -1,12 +1,49 @@
-import type { ReactNode } from "react";
-import { Ellipsis, Highlighter, Info, List, Sparkles } from "lucide-react";
-import { AskButton, Button, Kbd, Menu, MenuItem, MenuTrigger, Toolbar, ToolbarButton, ToolbarGroup, ToolbarPill, ToolbarTitle } from "@read/ui";
+import { useEffect, useState, type ReactNode } from "react";
+import { Ellipsis, Highlighter, Info, List, Sparkles, Tag } from "lucide-react";
+import { AskButton, Button, DialogTrigger, Kbd, Menu, MenuItem, MenuTrigger, Popover, Toolbar, ToolbarButton, ToolbarGroup, ToolbarPill, ToolbarTitle } from "@read/ui";
+import type { TagCount } from "../../shared/contracts";
+import { read } from "./api";
 import { CompactNavCluster } from "./AppToolbar";
 import type { ReaderPanel } from "./ReaderInspector";
 import { ReadingSettings } from "./ReadingSettings";
 import type { ReadingPrefs } from "./readingPrefs";
+import { TagPicker } from "./TagPicker";
 import { useLayout } from "./useLayoutMode";
 import { ViewSwitch, type ViewSwitchProps } from "./ViewSwitch";
+
+export interface ReaderTagsProps {
+  value: readonly string[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onToggle: (tag: string, present: boolean) => Promise<boolean | void> | boolean | void;
+  busy?: boolean | undefined;
+  error?: string | undefined;
+}
+
+function ReaderTagsControl({ value, open, onOpenChange, onToggle, busy, error }: ReaderTagsProps) {
+  const [known, setKnown] = useState<TagCount[]>([]);
+  const valueKey = value.join("\n");
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    read.listTags()
+      .then((list) => { if (!cancelled) setKnown(list); })
+      .catch(() => { if (!cancelled) setKnown([]); });
+    return () => { cancelled = true; };
+  }, [open, valueKey]);
+
+  return (
+    <DialogTrigger isOpen={open} onOpenChange={onOpenChange}>
+      <ToolbarButton aria-label={value.length ? `Tags (#) — ${value.length}` : "Tags (#)"} isSelected={open}>
+        <Tag />
+        {value.length ? <span className="text-[11px] font-medium tabular-nums">{value.length}</span> : null}
+      </ToolbarButton>
+      <Popover placement="bottom end" className="w-[268px] p-2.5" aria-label="Tags">
+        <TagPicker materialTags={[value]} knownTags={known} onToggle={onToggle} busy={busy} error={error} />
+      </Popover>
+    </DialogTrigger>
+  );
+}
 
 export interface ReaderToolbarProps {
   title: string;
@@ -30,10 +67,11 @@ export interface ReaderToolbarProps {
   trailing?: ReactNode;
   /** The material's views (Web · PDF · Markdown); the switch shows only when there are at least two. */
   views?: ViewSwitchProps | undefined;
+  tags?: ReaderTagsProps | undefined;
 }
 
-/** The toolbar's content segment while a material is open: title · where · progress, then the view switch (v) · Contents (t) · Info (i) · Notes (n) · Aa · Ask (⌘J), then the shell's icons. */
-export function ReaderToolbar({ title, subtitle, badge, onReport, onRebuild, onRevertRebuild, tocPinned, tocDisabled = false, onTocChange, panel, onPanelChange, prefs, onPrefsChange, trailing, views }: ReaderToolbarProps) {
+/** The toolbar's content segment while a material is open: title · where · progress, then the view switch (v) · Contents (t) · Info (i) · Notes (n) · Tags (#) · Aa · Ask (⌘J), then the shell's icons. */
+export function ReaderToolbar({ title, subtitle, badge, onReport, onRebuild, onRevertRebuild, tocPinned, tocDisabled = false, onTocChange, panel, onPanelChange, prefs, onPrefsChange, trailing, views, tags }: ReaderToolbarProps) {
   const { contentInset } = useLayout();
   const toggle = (which: ReaderPanel) => (on: boolean) => onPanelChange(on ? which : null);
   const qualityActions = [
@@ -63,6 +101,7 @@ export function ReaderToolbar({ title, subtitle, badge, onReport, onRebuild, onR
         <ToolbarButton aria-label="Contents (t)" isSelected={tocPinned} isDisabled={tocDisabled} onChange={onTocChange}><List /></ToolbarButton>
         <ToolbarButton aria-label="Info (i)" isSelected={panel === "info"} onChange={toggle("info")}><Info /></ToolbarButton>
         <ToolbarButton aria-label="Notes (n)" isSelected={panel === "notes"} onChange={toggle("notes")}><Highlighter /></ToolbarButton>
+        {tags ? <ReaderTagsControl {...tags} /> : null}
         <ReadingSettings prefs={prefs} onChange={onPrefsChange} />
         <AskButton aria-label="Ask" isSelected={panel === "agent"} onChange={toggle("agent")} className="@max-[539px]/reader:px-2">
           <Sparkles />

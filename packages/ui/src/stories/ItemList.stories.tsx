@@ -136,3 +136,23 @@ export const Grouped: Story = {
     await expect(rows[2]).toHaveAttribute("aria-selected", "true");
   },
 };
+
+const libraryItems = [
+  { id: "l1", title: "Sponsor Lightning Talk (Zed) - Mikayla Maki", origin: "Web", source: "Video · Rust Foundation · Show notes + Transcript", time: "16:20", minutes: 3, state: "read" as const },
+  { id: "l2", title: "I'm Using GPUI For Everything", origin: "Web", source: "Video · Syntax · Show notes + Transcript", time: "Dec 13", minutes: 25, state: "read" as const, chips: ["rust", "gpui"] },
+];
+
+export const Library: Story = {
+  render: () => (
+    <Frame>
+      <ItemList aria-label="Library" items={libraryItems} selectionMode="multiple" selectionBehavior="replace">
+        {(item) => <ItemRow {...item} />}
+      </ItemList>
+    </Frame>
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText("3 min")).toBeVisible();
+    await expect(canvas.getByLabelText("tags: rust, gpui")).toBeVisible();
+  },
+};
