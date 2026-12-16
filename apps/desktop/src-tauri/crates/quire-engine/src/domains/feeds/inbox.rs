@@ -3,91 +3,22 @@ use super::event_store::EventStore;
 use super::item_store::ItemStore;
 use super::model::ItemRecord;
 use crate::domains::mail::{heal_email_item, EMAIL_KIND};
-use crate::domains::materials::model::{
-    view_label, MaterialMeta, MaterialRecord, MaterialView, OpenUrlResult,
-};
+use crate::domains::materials::model::{MaterialMeta, MaterialRecord, OpenUrlResult};
 use crate::domains::materials::{FeedMaterialInput, MaterialStore};
 use crate::ports::EventPublisher;
-
-fn with_arxiv_view(
-    store: &MaterialStore,
-    mat: MaterialRecord,
-    view: MaterialView,
-) -> OpenUrlResult {
-    if mat.ready_views.contains(&view.id) {
-        return OpenUrlResult::success(mat, false);
-    }
-    match store.register_view(&mat.id, view) {
-        Ok(updated) => OpenUrlResult::success(updated, false),
-        Err(msg) => OpenUrlResult::failure("NORMALIZE_FAILED", msg.to_string()),
-    }
-}
 
 async fn materialize_arxiv(
     item: &ItemRecord,
     store: &MaterialStore,
     meta: Option<MaterialMeta>,
 ) -> OpenUrlResult {
-    let Some(id) = arxiv_id_of(&item.link) else {
+    if arxiv_id_of(&item.link).is_none() {
         return OpenUrlResult::failure(
             "ARXIV_ID_INVALID",
             format!("Not an arXiv link: {}", item.link),
         );
-    };
-    let html_url = format!("https://arxiv.org/html/{id}");
-    let pdf_url = format!("https://arxiv.org/pdf/{id}");
-
-    let html = store.open_url(&html_url, "feed", meta.clone()).await;
-    let html_err = match html {
-        OpenUrlResult::Ok { material, .. } => {
-            return with_arxiv_view(
-                store,
-                *material,
-                MaterialView {
-                    id: "pdf".into(),
-                    label: view_label("pdf").into(),
-                    url: pdf_url,
-                    media_type: "application/pdf".into(),
-                    status: "available".into(),
-                    fetched_at: None,
-                    byte_length: None,
-                    pdf: None,
-                    error: None,
-                },
-            );
-        }
-        OpenUrlResult::Err { code, message, .. } => (code, message),
-    };
-
-    let pdf = store.open_url(&pdf_url, "feed", meta).await;
-    match pdf {
-        OpenUrlResult::Ok { material, .. } => {
-            let no_html = html_err.0 == "HTTP_404" || html_err.0 == "HTTP_410";
-            let web_view = MaterialView {
-                id: "web".into(),
-                label: view_label("web").into(),
-                url: html_url,
-                media_type: "text/html".into(),
-                status: if no_html {
-                    "available".into()
-                } else {
-                    "failed".into()
-                },
-                fetched_at: None,
-                byte_length: None,
-                pdf: None,
-                error: if no_html { None } else { Some(html_err.1) },
-            };
-            with_arxiv_view(store, *material, web_view)
-        }
-        OpenUrlResult::Err { code, message, .. } => OpenUrlResult::failure(
-            code,
-            format!(
-                "Neither the HTML rendering ({}) nor the PDF ({message}) of {id} could be read.",
-                html_err.1
-            ),
-        ),
     }
+    store.open_url(&item.link, "feed", meta).await
 }
 
 async fn materialize_feed_item(

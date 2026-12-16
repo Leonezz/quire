@@ -14,8 +14,10 @@ pub use apple_podcasts::{
     ApplePodcastEpisode, ApplePodcastRef,
 };
 pub use arxiv::{
-    arxiv_category_from_input, arxiv_entry_meta_of, arxiv_id_of, arxiv_id_of_url, arxiv_query_url,
-    arxiv_rendering_version, arxiv_version_of, is_arxiv_category,
+    arxiv_category_from_input, arxiv_entry_meta_of, arxiv_id_of, arxiv_id_of_url,
+    arxiv_paper_id_from_input, arxiv_query_url, arxiv_rendering_version, arxiv_version_of,
+    is_arxiv_category, normalize_arxiv_category, parse_arxiv_paper_url, ArxivPaperTarget,
+    ArxivUrlKind,
 };
 pub use detect::{alternate_feed_of, detect_source, detect_source_with_cookies, subscription_of};
 pub use event_store::EventStore;

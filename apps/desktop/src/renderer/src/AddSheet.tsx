@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Sheet, SheetDialog, SheetFooter, TextField } from "@read/ui";
 import type { SourceDetection, SourceRecord } from "../../shared/contracts";
 import { read } from "./api";
-import { isArxivCategory } from "./format";
+import { normalizeArxivCategory } from "./format";
 
 type Detected = SourceDetection & { input: string };
 
@@ -43,7 +43,8 @@ export function AddSheet({ open, busy, error, onClose, onSubmit, onFile, onSubsc
   const onChange = (next: string) => {
     setValue(next); setLocalError(undefined);
     const trimmed = next.trim();
-    if (isArxivCategory(trimmed)) setDetected({ kind: "arxiv", category: trimmed, title: `arXiv ${trimmed}`, input: trimmed });
+    const arxivCategory = normalizeArxivCategory(trimmed);
+    if (arxivCategory) setDetected({ kind: "arxiv", category: arxivCategory, title: `arXiv ${arxivCategory}`, input: trimmed });
   };
 
   const subscribe = async (target: string) => {

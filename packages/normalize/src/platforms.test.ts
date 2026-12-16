@@ -570,4 +570,57 @@ describe("Platform-first Email Newsletter extractors", () => {
     expect(bdGfm).toContain("rendezvous with web engineering");
     expect(bdGfm).not.toContain("Powered by");
   });
+
+  it("extracts arXiv LaTeXML HTML papers and /abs/ landing pages cleanly via built-in adapters", () => {
+    const latexmlHtml = `<!doctype html><html><head>
+      <title>SafeUMM</title>
+    </head><body>
+      <article class="ltx_document">
+        <h1 class="ltx_title ltx_title_document">SafeUMM: Safety Alignment</h1>
+        <div class="ltx_authors"><span class="ltx_personname">Viet Nguyen</span><span class="ltx_personname">Chi Tran</span></div>
+        <div class="ltx_abstract"><h6 class="ltx_title ltx_title_abstract">Abstract</h6><p>Unified multimodal models integrate understanding and generation.</p></div>
+        <section class="ltx_section"><h2>Introduction</h2><p>${"Safety alignment across both modalities remains challenging in unified frameworks. ".repeat(3)}</p></section>
+      </article>
+    </body></html>`;
+    const htmlOut = normalizeArticleCapture(captureHtml(latexmlHtml, "https://arxiv.org/html/2612.25141"));
+    expect(htmlOut.ok).toBe(true);
+    if (htmlOut.ok) {
+      expect(htmlOut.article.title).toBe("SafeUMM: Safety Alignment");
+      expect(htmlOut.article.byline).toBe("Viet Nguyen, Chi Tran");
+      expect(htmlOut.article.materialization.provenance.rulesApplied).toContain(
+        "article.site-adapter.arxiv-latexml@1",
+      );
+    }
+
+    const absHtml = `<!doctype html><html><head>
+      <title>[2612.25141] SafeUMM: Safety Alignment</title>
+      <meta name="citation_title" content="SafeUMM: Safety Alignment" />
+      <meta name="citation_date" content="2026/12/15" />
+    </head><body>
+      <div id="header">Computer Science &gt; Computer Vision and Pattern Recognition</div>
+      <div id="content"><div id="abs">
+        <div class="dateline">[Submitted on 15 Dec 2026]</div>
+        <h1 class="title mathjax"><span class="descriptor">Title:</span>SafeUMM: Safety Alignment</h1>
+        <div class="authors"><span class="descriptor">Authors:</span><a href="https://arxiv.org/search/cs">Viet Nguyen</a>, <a href="https://arxiv.org/search/cs">Chi Tran</a></div>
+        <div id="download-button-info" hidden>View a PDF</div>
+        <a class="mobile-submission-download" href="/pdf/2612.25141">View PDF</a>
+        <blockquote class="abstract mathjax"><span class="descriptor">Abstract:</span>${"Unified multimodal models integrate understanding and generation across tasks cleanly. ".repeat(2)}</blockquote>
+      </div></div>
+    </body></html>`;
+    const absOut = normalizeArticleCapture(captureHtml(absHtml, "https://arxiv.org/abs/2612.25141"));
+    expect(absOut.ok).toBe(true);
+    if (absOut.ok) {
+      expect(absOut.article.title).toBe("SafeUMM: Safety Alignment");
+      expect(absOut.article.byline).toBe("Viet Nguyen, Chi Tran");
+      expect(absOut.article.publishedAt).toContain("2026-12-15");
+      expect(absOut.article.materialization.provenance.rulesApplied).toContain(
+        "article.site-adapter.arxiv-abs@1",
+      );
+      const gfm = absOut.article.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+      expect(gfm).not.toContain("Abstract:");
+      expect(gfm).not.toContain("Title:");
+      expect(gfm).not.toContain("View PDF");
+      expect(gfm).toContain("Unified multimodal models integrate");
+    }
+  });
 });

@@ -1,18 +1,20 @@
 use super::identity::{material_id_of, request_keys_of, with_aliases, with_names_of};
 use super::ingest_podcast::PodcastEpisodeInput;
 use super::model::{
-    CaptureInfo, ContentNormalizationQuality, CorpusFailure, CorpusImportResult, MaterialMeta,
-    MaterialRecord, MediaInfo, NormalizationProblem, OpenUrlResult, PdfInfo,
+    view_label, CaptureInfo, ContentNormalizationQuality, CorpusFailure, CorpusImportResult,
+    MaterialMeta, MaterialRecord, MaterialView, MediaInfo, NormalizationProblem, OpenUrlResult,
+    PdfInfo,
 };
 use super::store::MaterialStore;
 use super::stored::{
-    apply_overrides, fallback_extracted_for, is_fallback_copy, is_feed_copy, is_html_media,
-    is_legacy_collapsed_shownotes, is_pdf, is_unreadable_page, media_type_for_name, merge_views,
-    StoredRecord,
+    apply_overrides, fallback_extracted_for, is_arxiv_abs_stub, is_fallback_copy, is_feed_copy,
+    is_html_media, is_legacy_collapsed_shownotes, is_pdf, is_unreadable_page, media_type_for_name,
+    merge_views, StoredRecord,
 };
 use crate::domains::feeds::model::ItemContent;
 use crate::domains::feeds::{
-    arxiv_id_of_url, arxiv_rendering_version, is_audio_stream_url, resolve_apple_podcast_episode,
+    arxiv_id_of_url, arxiv_rendering_version, is_audio_stream_url, parse_arxiv_paper_url,
+    resolve_apple_podcast_episode, ArxivPaperTarget, ArxivUrlKind,
 };
 use crate::domains::youtube::parse_youtube_video_id;
 use crate::error::EngineResult;
@@ -106,9 +108,158 @@ impl MaterialStore {
             .find_by_url(&url)
             .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
         if let Some(ref k) = known {
-            if !is_fallback_copy(k) && !is_legacy_collapsed_shownotes(k) {
+            if !is_fallback_copy(k) && !is_legacy_collapsed_shownotes(k) && !is_arxiv_abs_stub(k)
+            {
                 return self
                     .existing_result(k.clone(), item.as_ref(), &[raw.to_string()])
+                    .await
+                    .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()));
+            }
+        }
+        if let Some(arxiv) = parse_arxiv_paper_url(&url) {
+            return Ok(self.open_arxiv_paper(arxiv, raw, origin, item).await);
+        }
+        self.open_url_direct(raw, origin, item, &[]).await
+    }
+
+    pub async fn open_arxiv_paper(
+        &self,
+        target: ArxivPaperTarget,
+        requested_url: &str,
+        origin: &str,
+        item: Option<MaterialMeta>,
+    ) -> OpenUrlResult {
+        let mut meta = item.unwrap_or_default();
+        if meta.kind.is_none() {
+            meta.kind = Some("preprint".into());
+        }
+        if meta.arxiv_id.is_none() {
+            meta.arxiv_id = Some(target.id.clone());
+        }
+        if meta.publication.is_none() {
+            meta.publication = Some("arXiv".into());
+        }
+        let html_url = target.html_url();
+        let pdf_url = target.pdf_url();
+        let aliases = vec![requested_url.to_string(), target.abs_url()];
+
+        let attach_view = |mat: MaterialRecord, view: MaterialView| -> OpenUrlResult {
+            if mat.ready_views.contains(&view.id) {
+                return OpenUrlResult::success(mat, false);
+            }
+            match self.register_view(&mat.id, view) {
+                Ok(updated) => OpenUrlResult::success(updated, false),
+                Err(msg) => OpenUrlResult::failure("NORMALIZE_FAILED", msg.to_string()),
+            }
+        };
+
+        if target.kind == ArxivUrlKind::Pdf {
+            let pdf = match self
+                .open_url_direct(&pdf_url, origin, Some(meta), &aliases)
+                .await
+            {
+                Ok(res) => res,
+                Err((code, message)) => return OpenUrlResult::failure(code, message),
+            };
+            return match pdf {
+                OpenUrlResult::Ok { material, .. } => attach_view(
+                    *material,
+                    MaterialView {
+                        id: "web".into(),
+                        label: view_label("web").into(),
+                        url: html_url,
+                        media_type: "text/html".into(),
+                        status: "available".into(),
+                        fetched_at: None,
+                        byte_length: None,
+                        pdf: None,
+                        error: None,
+                    },
+                ),
+                err => err,
+            };
+        }
+
+        let html = self
+            .open_url_direct(&html_url, origin, Some(meta.clone()), &aliases)
+            .await;
+        let (html_code, html_msg) = match html {
+            Ok(OpenUrlResult::Ok { material, .. }) => {
+                return attach_view(
+                    *material,
+                    MaterialView {
+                        id: "pdf".into(),
+                        label: view_label("pdf").into(),
+                        url: pdf_url,
+                        media_type: "application/pdf".into(),
+                        status: "available".into(),
+                        fetched_at: None,
+                        byte_length: None,
+                        pdf: None,
+                        error: None,
+                    },
+                );
+            }
+            Ok(OpenUrlResult::Err { code, message, .. }) => (code, message),
+            Err((code, message)) => (code, message),
+        };
+
+        let pdf = self
+            .open_url_direct(&pdf_url, origin, Some(meta), &aliases)
+            .await;
+        match pdf {
+            Ok(OpenUrlResult::Ok { material, .. }) => {
+                let no_html = html_code == "HTTP_404" || html_code == "HTTP_410";
+                attach_view(
+                    *material,
+                    MaterialView {
+                        id: "web".into(),
+                        label: view_label("web").into(),
+                        url: html_url,
+                        media_type: "text/html".into(),
+                        status: if no_html {
+                            "available".into()
+                        } else {
+                            "failed".into()
+                        },
+                        fetched_at: None,
+                        byte_length: None,
+                        pdf: None,
+                        error: if no_html { None } else { Some(html_msg) },
+                    },
+                )
+            }
+            Ok(OpenUrlResult::Err { code, message, .. }) | Err((code, message)) => {
+                OpenUrlResult::failure(
+                    code,
+                    format!(
+                        "Neither the HTML rendering ({html_msg}) nor the PDF ({message}) of {} could be read.",
+                        target.id
+                    ),
+                )
+            }
+        }
+    }
+
+    async fn open_url_direct(
+        &self,
+        raw: &str,
+        origin: &str,
+        item: Option<MaterialMeta>,
+        extra_aliases: &[String],
+    ) -> Result<OpenUrlResult, (String, String)> {
+        let url = assert_public_http_url(raw).map_err(|e| (e.code, e.message))?;
+        let known = self
+            .find_by_url(&url)
+            .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
+        if let Some(ref k) = known {
+            if !is_fallback_copy(k) && !is_legacy_collapsed_shownotes(k) && !is_arxiv_abs_stub(k)
+            {
+                let mut aliases = Vec::with_capacity(1 + extra_aliases.len());
+                aliases.push(raw.to_string());
+                aliases.extend(extra_aliases.iter().cloned());
+                return self
+                    .existing_result(k.clone(), item.as_ref(), &aliases)
                     .await
                     .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()));
             }
@@ -220,13 +371,13 @@ impl MaterialStore {
             .or(known);
 
         if let Some(ref prev) = previous {
-            if !is_fallback_copy(prev) {
+            if !is_fallback_copy(prev) && !is_arxiv_abs_stub(prev) {
+                let mut aliases = Vec::with_capacity(2 + extra_aliases.len());
+                aliases.push(raw.to_string());
+                aliases.push(page.final_url.clone());
+                aliases.extend(extra_aliases.iter().cloned());
                 return self
-                    .existing_result(
-                        prev.clone(),
-                        item.as_ref(),
-                        &[raw.to_string(), page.final_url.clone()],
-                    )
+                    .existing_result(prev.clone(), item.as_ref(), &aliases)
                     .await
                     .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()));
             }
@@ -269,7 +420,10 @@ impl MaterialStore {
                     .await
                     .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()));
             }
-            let merged = with_names_of(&prev, merge_views(&prev, record));
+            let mut merged = with_names_of(&prev, merge_views(&prev, record));
+            if !extra_aliases.is_empty() {
+                merged = with_aliases(merged, extra_aliases);
+            }
             let saved = self
                 .save_stored(merged)
                 .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
@@ -280,6 +434,11 @@ impl MaterialStore {
             ));
         }
 
+        let record = if extra_aliases.is_empty() {
+            record
+        } else {
+            with_aliases(record, extra_aliases)
+        };
         let saved = self
             .save_stored(record)
             .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
