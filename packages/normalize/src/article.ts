@@ -375,6 +375,10 @@ export function normalizeArticleCapture(
             declared.some((name) => headingStatesTitle(preferredTitle, name)));
         const agreed = statesDeclared ? [preferredTitle] : [];
         return [
+          ...(selected.sourcePath === "article.extractor.site-adapter" &&
+          siteAdapterApplication?.title
+            ? [selected.title]
+            : []),
           ...agreed,
           preferredExtractedTitle(selected.content, declared),
           preferredTitle,

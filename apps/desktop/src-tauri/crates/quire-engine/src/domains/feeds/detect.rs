@@ -1,5 +1,7 @@
 use super::apple_podcasts::{detect_apple_podcast, is_audio_stream_url, parse_apple_podcast_url};
-use super::arxiv::arxiv_category_from_input;
+use super::arxiv::{
+    arxiv_category_from_input, arxiv_paper_id_from_input, parse_arxiv_paper_url,
+};
 use super::model::SourceDetection;
 use super::ruanyf_weekly::{is_weekly_url, WEEKLY_LOCATOR, WEEKLY_TITLE};
 use crate::domains::youtube::{classify_youtube_url, detect_youtube_target_with_cookies};
@@ -114,6 +116,16 @@ pub async fn detect_source_with_cookies(
             category,
         });
     }
+    if let Some((id, version)) = arxiv_paper_id_from_input(value) {
+        let spec = match version {
+            Some(v) => format!("{id}v{v}"),
+            None => id,
+        };
+        return Ok(SourceDetection::Page {
+            url: format!("https://arxiv.org/abs/{spec}"),
+            feed: None,
+        });
+    }
     let normalized = if value.starts_with("http://")
         || value.starts_with("https://")
         || value.to_lowercase().starts_with("http")
@@ -123,6 +135,12 @@ pub async fn detect_source_with_cookies(
         format!("https://{value}")
     };
     let url = assert_public_http_url(&normalized)?;
+    if parse_arxiv_paper_url(&url).is_some() {
+        return Ok(SourceDetection::Page {
+            url: url.to_string(),
+            feed: None,
+        });
+    }
     if is_weekly_url(&url) {
         return Ok(SourceDetection::Feed {
             url: WEEKLY_LOCATOR.into(),
@@ -262,5 +280,58 @@ pub fn subscription_of(detection: &SourceDetection) -> Option<(String, String, S
         }
         SourceDetection::Page { feed: None, .. }
         | SourceDetection::Episode { feed: None, .. } => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn short_circuits_arxiv_paper_urls_ids_and_rss_without_network() {
+        let client = reqwest::Client::new();
+        assert_eq!(
+            detect_source(&client, "https://arxiv.org/abs/2612.25141")
+                .await
+                .unwrap(),
+            SourceDetection::Page {
+                url: "https://arxiv.org/abs/2612.25141".into(),
+                feed: None,
+            }
+        );
+        assert_eq!(
+            detect_source(&client, "https://arxiv.org/pdf/2612.25141.pdf")
+                .await
+                .unwrap(),
+            SourceDetection::Page {
+                url: "https://arxiv.org/pdf/2612.25141.pdf".into(),
+                feed: None,
+            }
+        );
+        assert_eq!(
+            detect_source(&client, "arxiv:2612.25141")
+                .await
+                .unwrap(),
+            SourceDetection::Page {
+                url: "https://arxiv.org/abs/2612.25141".into(),
+                feed: None,
+            }
+        );
+        assert_eq!(
+            detect_source(&client, "cs.cl").await.unwrap(),
+            SourceDetection::Arxiv {
+                category: "cs.CL".into(),
+                title: "arXiv cs.CL".into(),
+            }
+        );
+        assert_eq!(
+            detect_source(&client, "https://rss.arxiv.org/rss/cs.CL")
+                .await
+                .unwrap(),
+            SourceDetection::Arxiv {
+                category: "cs.CL".into(),
+                title: "arXiv cs.CL".into(),
+            }
+        );
     }
 }

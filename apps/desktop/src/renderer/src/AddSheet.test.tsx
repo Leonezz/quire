@@ -169,4 +169,19 @@ describe("AddSheet", () => {
     expect(onSubscribed).toHaveBeenCalled();
     expect(onSubmit).not.toHaveBeenCalled();
   });
+
+  it("normalizes lowercase and hyphenated arXiv categories locally before subscribing", async () => {
+    api.read = mockRead({ addSource: vi.fn(async () => ({ ok: true as const, source, added: 8 })) });
+    const { input, form, onSubscribed } = setup();
+    fireEvent.change(input, { target: { value: "cs.cl" } });
+    expect(screen.getByRole("status").textContent).toContain("arXiv category · cs.CL");
+    expect(screen.getByRole("button", { name: "Subscribe to arXiv cs.CL" })).toBeTruthy();
+    expect(api.read.detectSource).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.submit(form); await flush(); });
+    expect(api.read.addSource).toHaveBeenCalledWith("cs.CL");
+    expect(onSubscribed).toHaveBeenCalledWith({ source, added: 8 });
+
+    fireEvent.change(input, { target: { value: "cond-mat.mtrl-sci" } });
+    expect(screen.getByRole("status").textContent).toContain("arXiv category · cond-mat.mtrl-sci");
+  });
 });

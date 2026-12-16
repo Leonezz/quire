@@ -1,4 +1,5 @@
 import type { ArticlePlatformExtractor } from "../types";
+import { arxivAbsAdapter } from "./docs/arxiv-abs";
 import { arxivLatexmlAdapter } from "./docs/arxiv-latexml";
 import { distillAdapter } from "./docs/distill";
 import { docusaurusAdapter } from "./docs/docusaurus";
@@ -81,6 +82,7 @@ export const WEB_PLATFORM_EXTRACTORS: readonly ArticlePlatformExtractor[] = [
 
   // 2. Academic, documentation & wiki frameworks (`./docs/<key>.ts`)
   arxivLatexmlAdapter,
+  arxivAbsAdapter,
   distillAdapter,
   googleDevsiteAdapter,
   quartoPandocAdapter,

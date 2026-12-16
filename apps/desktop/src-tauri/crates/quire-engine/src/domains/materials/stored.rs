@@ -4,7 +4,7 @@ use super::model::{
     MaterialViewContent, MediaInfo, NormalizationProblem, PdfInfo, ReaderPayload, TranscriptAnchor,
     SHOWNOTES_VIEW_MEDIA_TYPE, TEXT_VIEW_MEDIA_TYPE, TRANSCRIPT_VIEW_MEDIA_TYPE,
 };
-use crate::domains::feeds::arxiv_id_of_url;
+use crate::domains::feeds::{arxiv_id_of_url, parse_arxiv_paper_url, ArxivUrlKind};
 use crate::normalizer::TranscriptKeyframeDto;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -710,6 +710,14 @@ pub(super) fn is_fallback_copy(record: &StoredRecord) -> bool {
     is_unreadable_page(record) || is_feed_copy(record)
 }
 
+pub(super) fn is_arxiv_abs_stub(record: &StoredRecord) -> bool {
+    is_html_media(&record.media_type)
+        && Url::parse(&record.final_url)
+            .ok()
+            .and_then(|u| parse_arxiv_paper_url(&u))
+            .is_some_and(|target| target.kind == ArxivUrlKind::Abs)
+}
+
 fn parse_caption_clock_sec(caption: &str) -> Option<f64> {
     let token = caption.split_whitespace().next()?;
     let parts: Vec<&str> = token.split(':').collect();
@@ -917,5 +925,23 @@ mod tests {
             effective.meta.title.as_deref(),
             Some("Why ESLint isn't being rewritten in Rust")
         );
+    }
+
+    #[test]
+    fn flags_arxiv_abs_html_records_as_stubs_for_upgrade() {
+        let mut rec: StoredRecord = serde_json::from_value(serde_json::json!({
+            "id": "1111111111111111", "origin": "web", "mediaType": "text/html",
+            "url": "https://arxiv.org/abs/2612.25141", "finalUrl": "https://arxiv.org/abs/2612.25141",
+            "title": "Computer Science > CV", "readingMinutes": 1, "fetchedAt": "2026-12-16T00:00:00Z"
+        }))
+        .unwrap();
+        assert!(is_arxiv_abs_stub(&rec));
+
+        rec.final_url = "https://arxiv.org/html/2612.25141".into();
+        assert!(!is_arxiv_abs_stub(&rec));
+
+        rec.final_url = "https://arxiv.org/abs/2612.25141".into();
+        rec.media_type = "application/pdf".into();
+        assert!(!is_arxiv_abs_stub(&rec));
     }
 }

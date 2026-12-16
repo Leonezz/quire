@@ -158,10 +158,28 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 const ARXIV_ARCHIVES = ["astro-ph", "cond-mat", "cs", "econ", "eess", "gr-qc", "hep-ex", "hep-lat", "hep-ph", "hep-th", "math", "math-ph", "nlin", "nucl-ex", "nucl-th", "physics", "q-bio", "q-fin", "quant-ph", "stat"];
-const ARXIV_CATEGORY = /^([a-z-]+)(\.[A-Z]{2})?$/;
+const ARXIV_CAT_PARTS = /^([a-z-]+)(?:\.([a-z-]+))?$/i;
+const ARXIV_LONG_SUBCAT = /^[a-z]{3,}(?:-[a-z]+)?$/;
+
+/** Canonicalizes "cs.cl" -> "cs.CL", "cond-mat.mtrl-sci" -> "cond-mat.mtrl-sci", etc. */
+export function normalizeArxivCategory(input: string): string | undefined {
+  const match = ARXIV_CAT_PARTS.exec(input.trim());
+  if (!match) return undefined;
+  const archive = (match[1] ?? "").toLowerCase();
+  if (!ARXIV_ARCHIVES.includes(archive)) return undefined;
+  const sub = match[2];
+  if (!sub) return archive;
+  if (sub.length === 2 && /^[a-z]{2}$/i.test(sub)) {
+    return `${archive}.${sub.toUpperCase()}`;
+  }
+  const lowerSub = sub.toLowerCase();
+  if ((archive === "cond-mat" || archive === "physics") && ARXIV_LONG_SUBCAT.test(lowerSub)) {
+    return `${archive}.${lowerSub}`;
+  }
+  return undefined;
+}
 
 /** "cs.CL", "stat.ML", "hep-th": an arXiv category, recognised without the network. */
 export function isArxivCategory(input: string): boolean {
-  const match = ARXIV_CATEGORY.exec(input.trim());
-  return match !== null && ARXIV_ARCHIVES.includes(match[1] ?? "");
+  return normalizeArxivCategory(input) !== undefined;
 }

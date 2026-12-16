@@ -43,7 +43,8 @@ pub struct FetchedPage {
 pub fn build_http_client() -> reqwest::Client {
     apply_system_proxy(
         reqwest::Client::builder()
-            .timeout(Duration::from_secs(20))
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(45))
             .redirect(reqwest::redirect::Policy::limited(10)),
     )
     .build()
@@ -66,7 +67,7 @@ pub async fn fetch_page(
         .await
         .map_err(|e| {
             if e.is_timeout() {
-                FetchError::new("TIMEOUT", "The page took longer than 20 seconds.")
+                FetchError::new("TIMEOUT", "The page took longer than 45 seconds.")
             } else {
                 FetchError::new("NETWORK", e.to_string())
             }
