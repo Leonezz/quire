@@ -728,14 +728,6 @@ export interface Settings {
   dataDirectory: string;
   /** Check GitHub Releases for a newer alpha on launch and daily (default true). */
   checkUpdatesAutomatically: boolean;
-  /**
-   * Who classifies the blocks of a PDF reflow: the built-in rules, or the rules refined by TypeSafe's
-   * Jev model over the network for blocks the rules are unsure about (needs the API key; the page
-   * text of those blocks leaves the machine). Default "rules".
-   */
-  reflowJudge: "rules" | "jev";
-  /** Whether a TypeSafe API key is stored (the key itself is never returned; it is kept encrypted). */
-  typesafeApiKeySet: boolean;
   /** Speech-to-text backend for podcasts & videos without publisher transcripts. */
   asrProvider?: AsrProvider;
   /** OpenAI-compatible `/audio/transcriptions` base URL (HTTPS remote or `http://localhost`). */
@@ -753,8 +745,7 @@ export interface Settings {
 }
 
 /** What updateSettings accepts: every editable field, plus the write-only keys ("" removes them). */
-export type SettingsPatch = Partial<Omit<Settings, "dataDirectory" | "typesafeApiKeySet" | "asrApiKeySet" | "youtubeConnected">> & {
-  typesafeApiKey?: string;
+export type SettingsPatch = Partial<Omit<Settings, "dataDirectory" | "asrApiKeySet" | "youtubeConnected">> & {
   asrApiKey?: string;
 };
 
@@ -841,12 +832,8 @@ export interface ReadApiM3 {
 // Views: one material, several ways to read it (the arXiv HTML rendering and the PDF; a page and a file).
 // ---------------------------------------------------------------------------
 
-/**
- * "text" is the reflowed reading view of a PDF (SDT-lite): built locally from the PDF's own text,
- * never fetched. It exists only for materials that have a pdf view. "artifact" is an agent artifact
- * that is not a text document (HTML, SVG): it renders from its source, not through the reader.
- */
-export type MaterialViewId = "web" | "pdf" | "markdown" | "text" | "artifact" | "transcript" | "shownotes";
+/** "artifact" is an agent artifact that is not a text document (HTML, SVG): it renders from its source, not through the reader. */
+export type MaterialViewId = "web" | "pdf" | "markdown" | "artifact" | "transcript" | "shownotes";
 
 /** A way to read the material. Only `ready` views have content stored; `available` ones are fetched on demand. */
 export interface MaterialView {
@@ -862,35 +849,6 @@ export interface MaterialView {
   error?: string;
 }
 
-/**
- * One line of the reflowed text view mapped back to the PDF page it came from. `start`/`end`
- * are character offsets into the view's `plain` text; `rect` is in the same canonical page
- * space (0..1 of page width/height, top-left origin) that `pdf-regions:v1` locators use.
- */
-export interface TextViewAnchor {
-  page: number;
-  rect: [x: number, y: number, w: number, h: number];
-  start: number;
-  end: number;
-}
-
-/** What the reflow decided about a PDF, for the Info panel and for the eval. */
-export interface TextViewReport {
-  pages: number;
-  /** 1 for single-column pages; the most common column count otherwise. */
-  columns: number;
-  /** Lines dropped as repeated page furniture (running heads, footers, page numbers). */
-  furnitureLines: number;
-  headings: number;
-  paragraphs: number;
-  /** Regions rendered as images because they were not text (figures, tables, equations). */
-  figures: number;
-  /** Pages whose text layer was empty or unusable; their content is missing from the view. */
-  degradedPages: number[];
-  /** Present when a judge refined the rules: how many blocks it was asked about and how many it changed. */
-  judged?: { provider: "jev"; asked: number; changed: number; error?: string };
-}
-
 /** The content of one view, in the same shape the readers already take. */
 export interface MaterialViewContent {
   view: MaterialViewId;
@@ -902,17 +860,14 @@ export interface MaterialViewContent {
   readingMinutes: number;
   quality: ContentNormalizationQuality;
   problems: NormalizationProblem[];
-  /** text view only: line anchors back into the PDF, in `plain` order. */
-  anchors?: TextViewAnchor[];
   /** transcript view only: paragraph anchors mapping `plain` character spans to `[startSec, endSec]` media timestamps. */
   timeAnchors?: TranscriptAnchor[];
   /** artifact view only: the artifact's type, source and revision, rendered in a sandbox (HTML) or as an image (SVG). */
   artifactBody?: { type: CanvasArtifactType; source: string; version: number };
-  report?: TextViewReport;
 }
 
 export interface ReadApiViews {
-  /** Fetches an `available` view (e.g. the arXiv PDF) and stores it; for "text" it builds the reflow from the stored PDF instead. */
+  /** Fetches an `available` view (e.g. the arXiv PDF) and stores it. */
   fetchMaterialView: (id: string, view: MaterialViewId) => Promise<OpenUrlResult>;
   /** Content of a ready view; undefined when the view is not stored. The primary view's content is also on the record itself. */
   getMaterialView: (id: string, view: MaterialViewId) => Promise<MaterialViewContent | undefined>;
@@ -1023,8 +978,6 @@ export interface RenderingFeedback {
   app: { version: string; platform: string; normalize: string };
   quality: ContentNormalizationQuality;
   problems: NormalizationProblem[];
-  /** The text view's report when the report is about the text view. */
-  report?: TextViewReport;
   capture: { included: boolean; byteLength?: number; mediaType?: string };
   /**
    * Where the bundle lives: `<userData>/feedback/<id>/` holding report.json (this record), meta.json and

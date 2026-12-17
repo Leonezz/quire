@@ -1,17 +1,13 @@
 // Turns an app feedback report into an eval case. The input is the one-step report's zip
-// (quire-report-<slug>-<id>.zip: report.json, meta.json, page.html.gz or original.pdf, extracted.md,
+// (quire-report-<slug>-<id>.zip: report.json, meta.json, page.html.gz, extracted.md,
 // reader-document.json, screenshots/*, composite.png; files at the root or under one top-level folder)
 // or the bundle directory itself (<userData>/feedback/<id>/, loose files or just the zip).
 //   node import-feedback.mjs <bundleDir|bundle.zip> [--slug s]
 // - web reports  → eval/corpus/<slug>/{meta.json,page.html.gz,feedback.json} + a corpus.json entry
-// - PDF reports (view pdf or text) → eval/pdf/corpus/<slug>.pdf + <slug>.feedback.json + an
-//   eval/pdf/sources.json entry { slug, url, kind: "feedback", layout: "unknown" }: the reader never
-//   says which kind of PDF it is or how it is laid out, so the entry is marked as a reader report
-//   and its layout as unknown until someone looks at it.
 // feedback.json keeps where the reader pointed (selection quote/prefix/suffix, note, kinds, reader state).
 // Screenshots and composite.png are not corpus material; they go to eval/feedback-screenshots/<slug>/.
 // Refuses (nothing written) when report.json is missing, the original was not included, the view
-// is not one the eval covers, or the slug (or, for PDFs, the URL) is already taken: pass --slug.
+// is not one the eval covers, or the slug is already taken: pass --slug.
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -20,9 +16,6 @@ import { crc32, inflateRawSync } from "node:zlib";
 const GENERIC_HOST_LABELS = new Set(["www", "blog", "blogs", "docs", "news", "posts", "web", "m", "en", "zh"]);
 const SLUG_MAX = 60;
 const WEB_VIEWS = new Set(["web"]);
-const PDF_VIEWS = new Set(["pdf", "text"]);
-const PDF_KIND = "feedback";
-const PDF_LAYOUT = "unknown";
 const INCLUDE_HINT = 'Ask the reader to report again with "Include the original page" ticked.';
 
 const slugify = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -55,18 +48,6 @@ export function deriveSlug(url) {
 }
 
 /**
- * A PDF corpus slug: the web rule for http(s) URLs, the file name for a PDF opened from disk (file:).
- * @param {string} url
- */
-export function derivePdfSlug(url) {
-  const parsed = new URL(url);
-  if (parsed.protocol !== "file:") return deriveSlug(url);
-  const name = slugify(basename(decodeURIComponent(parsed.pathname)).replace(/\.pdf$/i, "")).slice(0, SLUG_MAX).replace(/-+$/, "");
-  if (!name) throw new Error(`cannot derive a slug from ${url}; pass --slug <name>`);
-  return name;
-}
-
-/**
  * corpus.json with one more entry; returns the JSON text to write (immutable: the input text is not
  * changed). Throws when the slug is already present. Keeps the file's trailing-newline convention.
  * @param {string} corpusText
@@ -78,24 +59,6 @@ export function appendCorpusEntry(corpusText, entry) {
   if (entries.some((existing) => existing.slug === entry.slug)) throw new Error(`slug ${entry.slug} already exists in corpus.json; pass --slug <other> to import under another name`);
   const next = [...entries, { slug: entry.slug, url: entry.url, framework: entry.framework, tags: [...entry.tags] }];
   return JSON.stringify(next, null, 2) + (corpusText.endsWith("\n") ? "\n" : "");
-}
-
-/**
- * eval/pdf/sources.json with one more entry in its own shape ({ slug, url, kind, layout }); returns the
- * JSON text to write. Throws on a duplicate slug, and on a duplicate URL unless `allowSameUrl` (the
- * caller passes it when the user chose the slug with --slug, i.e. wants a second case of the same PDF).
- * @param {string} sourcesText
- * @param {{ slug: string; url: string; kind: string; layout: string }} entry
- * @param {{ allowSameUrl?: boolean }} [options]
- */
-export function appendPdfSource(sourcesText, entry, options = {}) {
-  const entries = JSON.parse(sourcesText);
-  if (!Array.isArray(entries)) throw new Error("eval/pdf/sources.json is not an array");
-  if (entries.some((existing) => existing.slug === entry.slug)) throw new Error(`slug ${entry.slug} already exists in eval/pdf/sources.json; pass --slug <other> to import under another name`);
-  const sameUrl = entries.find((existing) => existing.url === entry.url);
-  if (sameUrl && !options.allowSameUrl) throw new Error(`${entry.url} is already in eval/pdf/sources.json as ${sameUrl.slug}; pass --slug <other> to import this report as a second case of it`);
-  const next = [...entries, { slug: entry.slug, url: entry.url, kind: entry.kind, layout: entry.layout }];
-  return JSON.stringify(next, null, 2) + (sourcesText.endsWith("\n") ? "\n" : "");
 }
 
 // --- zip reading (stored and deflated entries; the app's bundles stay far below the zip64 limits) ---
@@ -254,29 +217,6 @@ function importWeb(files, report, { evalRoot, slugOverride }) {
   return { type: "web", slug, url: report.url, tags, framework, target, feedbackPath: join(target, "feedback.json"), feedback, screenshotsDir: shots.length ? shotsDir : undefined, screenshots };
 }
 
-function importPdf(files, report, { evalRoot, slugOverride }) {
-  if (!files.has("original.pdf")) throw new Error(`The report has no original.pdf: the PDF was not included, so there is nothing to evaluate. ${INCLUDE_HINT}`);
-  const pdf = files.get("original.pdf");
-  if (pdf.subarray(0, 4).toString("latin1") !== "%PDF") throw new Error("original.pdf in the report is not a PDF");
-  const slug = slugOverride ?? derivePdfSlug(report.url);
-  const pdfRoot = join(evalRoot, "pdf");
-  const target = join(pdfRoot, "corpus", `${slug}.pdf`);
-  if (existsSync(target)) throw new Error(`eval/pdf/corpus/${slug}.pdf already exists; pass --slug <other> to import under another name`);
-  const sourcesPath = join(pdfRoot, "sources.json");
-  const entry = { slug, url: report.url, kind: PDF_KIND, layout: PDF_LAYOUT };
-  const sourcesText = appendPdfSource(readFileSync(sourcesPath, "utf8"), entry, { allowSameUrl: slugOverride !== undefined });
-  const shots = screenshotFiles(files);
-  const shotsDir = screenshotsTarget(evalRoot, slug, shots);
-  const feedback = feedbackRecord(report, slug);
-  const feedbackPath = join(pdfRoot, "corpus", `${slug}.feedback.json`);
-  mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(target, pdf);
-  writeJson(feedbackPath, feedback);
-  writeFileSync(sourcesPath, sourcesText);
-  const screenshots = writeScreenshots(files, shotsDir, shots);
-  return { type: "pdf", slug, url: report.url, tags: [PDF_KIND], kind: PDF_KIND, layout: PDF_LAYOUT, target, feedbackPath, feedback, screenshotsDir: shots.length ? shotsDir : undefined, screenshots };
-}
-
 /**
  * The import itself, against any eval root (tests use a temp one). Every check runs before anything is written.
  * @param {{ bundlePath: string; evalRoot: string; slugOverride?: string }} options
@@ -286,8 +226,7 @@ export function importFeedback({ bundlePath, evalRoot, slugOverride }) {
   const report = parseJson(files, "report.json");
   if (typeof report.url !== "string" || !report.url) throw new Error("report.json has no url");
   if (WEB_VIEWS.has(report.view)) return importWeb(files, report, { evalRoot, slugOverride });
-  if (PDF_VIEWS.has(report.view)) return importPdf(files, report, { evalRoot, slugOverride });
-  throw new Error(`report.json is about the ${JSON.stringify(report.view ?? null)} view; only web (eval/corpus) and pdf/text (eval/pdf) reports can be imported`);
+  throw new Error(`report.json is about the ${JSON.stringify(report.view ?? null)} view; only web (eval/corpus) reports can be imported`);
 }
 
 const clip = (text, length, fromEnd) => (text.length <= length ? text : fromEnd ? `…${text.slice(-length)}` : `${text.slice(0, length)}…`);
@@ -305,10 +244,6 @@ export function describeFeedback(feedback) {
 }
 
 function nextSteps(imported) {
-  if (imported.type === "pdf") return [
-    `  node eval/pdf/run.mjs --rules-only ${imported.slug}      # rules judge on the reported PDF`,
-    `  node eval/pdf/run.mjs ${imported.slug}                   # with Jev (needs the TypeSafe key)`,
-  ];
   return [
     `  cd eval && GOLDEN=1 npx vitest run -t ${imported.slug}      # write the golden for the new case`,
     `  pnpm --filter @read/eval judge ${imported.slug}             # judge it`,
@@ -325,7 +260,7 @@ function main() {
   const evalRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
   try {
     const imported = importFeedback({ bundlePath: positional[0], evalRoot, slugOverride });
-    const what = imported.type === "pdf" ? `PDF (kind ${imported.kind}, layout ${imported.layout}; edit eval/pdf/sources.json once you know them)` : `${imported.framework}; tags ${imported.tags.join(", ")}`;
+    const what = `${imported.framework}; tags ${imported.tags.join(", ")}`;
     process.stdout.write([
       `Imported ${imported.url} as ${imported.slug} (${what}) → ${imported.target}`,
       ...describeFeedback(imported.feedback),

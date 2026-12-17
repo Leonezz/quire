@@ -2,7 +2,7 @@ use super::model::{
     view_label, ArtifactBody, ArtifactInfo, CaptureInfo, ContentNormalizationQuality, Creator,
     ExtractionInfo, MaterialMeta, MaterialRecord, MaterialSummary, MaterialView,
     MaterialViewContent, MediaInfo, NormalizationProblem, PdfInfo, ReaderPayload, TranscriptAnchor,
-    SHOWNOTES_VIEW_MEDIA_TYPE, TEXT_VIEW_MEDIA_TYPE, TRANSCRIPT_VIEW_MEDIA_TYPE,
+    SHOWNOTES_VIEW_MEDIA_TYPE, TRANSCRIPT_VIEW_MEDIA_TYPE,
 };
 use crate::domains::feeds::{arxiv_id_of_url, parse_arxiv_paper_url, ArxivUrlKind};
 use crate::normalizer::TranscriptKeyframeDto;
@@ -40,8 +40,6 @@ pub fn is_artifact_media_type(media_type: &str) -> bool {
 pub fn view_id_for_media_type(media_type: &str) -> &'static str {
     if media_type == "application/pdf" {
         "pdf"
-    } else if media_type == TEXT_VIEW_MEDIA_TYPE {
-        "text"
     } else if media_type == TRANSCRIPT_VIEW_MEDIA_TYPE {
         "transcript"
     } else if media_type == SHOWNOTES_VIEW_MEDIA_TYPE {
@@ -374,38 +372,31 @@ pub fn apply_overrides(
 }
 
 pub fn primary_view_of(record: &StoredRecord) -> String {
-    record
-        .primary_view
-        .clone()
-        .unwrap_or_else(|| view_id_for_media_type(&record.media_type).to_string())
-}
-
-fn with_text_view(views: Vec<MaterialView>) -> Vec<MaterialView> {
-    let has_text = views.iter().any(|v| v.id == "text");
-    if !has_text {
-        if let Some(pdf) = views.iter().find(|v| v.id == "pdf").cloned() {
-            let mut next = views;
-            next.push(MaterialView {
-                id: "text".into(),
-                label: view_label("text").into(),
-                url: pdf.url,
-                media_type: TEXT_VIEW_MEDIA_TYPE.into(),
-                status: "available".into(),
-                fetched_at: None,
-                byte_length: None,
-                pdf: None,
-                error: None,
-            });
-            return next;
+    if let Some(ref pv) = record.primary_view {
+        if pv != "text" {
+            return pv.clone();
+        }
+        if record.pdf.is_some()
+            || record
+                .views
+                .as_ref()
+                .is_some_and(|vs| vs.iter().any(|v| v.id == "pdf"))
+        {
+            return "pdf".into();
         }
     }
-    views
+    view_id_for_media_type(&record.media_type).to_string()
 }
 
 pub fn views_of(record: &StoredRecord) -> Vec<MaterialView> {
     if let Some(v) = &record.views {
-        if !v.is_empty() {
-            return with_text_view(v.clone());
+        let filtered: Vec<MaterialView> = v
+            .iter()
+            .filter(|view| view.id != "text")
+            .cloned()
+            .collect();
+        if !filtered.is_empty() {
+            return filtered;
         }
     }
     let id = view_id_for_media_type(&record.media_type);
@@ -414,7 +405,7 @@ pub fn views_of(record: &StoredRecord) -> Vec<MaterialView> {
         .as_ref()
         .map(|p| p.byte_length)
         .or_else(|| record.capture.as_ref().map(|c| c.byte_length));
-    with_text_view(vec![MaterialView {
+    vec![MaterialView {
         id: id.into(),
         label: view_label(id).into(),
         url: record.final_url.clone(),
@@ -424,11 +415,19 @@ pub fn views_of(record: &StoredRecord) -> Vec<MaterialView> {
         byte_length,
         pdf: record.pdf.clone(),
         error: None,
-    }])
+    }]
 }
 
 pub fn with_primary_view(mut record: StoredRecord) -> StoredRecord {
-    if record.views.as_ref().is_some_and(|v| !v.is_empty()) && record.primary_view.is_some() {
+    let has_valid_views = record
+        .views
+        .as_ref()
+        .is_some_and(|v| !v.is_empty() && v.iter().all(|view| view.id != "text"));
+    let has_valid_primary = record
+        .primary_view
+        .as_deref()
+        .is_some_and(|pv| pv != "text");
+    if has_valid_views && has_valid_primary {
         return record;
     }
     let views = views_of(&record);
@@ -451,16 +450,9 @@ pub fn upsert_view(views: &[MaterialView], view: MaterialView) -> Vec<MaterialVi
             })
             .collect();
     }
-    if view.id == "text" {
-        let mut out = views.to_vec();
-        out.push(view);
-        out
-    } else {
-        let mut out: Vec<MaterialView> = views.iter().filter(|v| v.id != "text").cloned().collect();
-        out.push(view);
-        out.extend(views.iter().filter(|v| v.id == "text").cloned());
-        out
-    }
+    let mut out = views.to_vec();
+    out.push(view);
+    out
 }
 
 pub fn merge_views(previous: &StoredRecord, mut next: StoredRecord) -> StoredRecord {
@@ -502,10 +494,8 @@ pub fn primary_content_of(record: &StoredRecord) -> MaterialViewContent {
         reading_minutes: record.reading_minutes,
         quality: record.quality.clone(),
         problems: record.problems.clone(),
-        anchors: None,
         time_anchors: record.time_anchors.clone(),
         artifact_body,
-        report: None,
     }
 }
 

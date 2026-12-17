@@ -1,5 +1,5 @@
 use crate::domains::materials::model::{
-    ContentNormalizationQuality, NormalizationProblem, TextViewReport,
+    ContentNormalizationQuality, NormalizationProblem,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -109,8 +109,6 @@ pub struct RenderingFeedback {
     pub app: FeedbackAppInfo,
     pub quality: ContentNormalizationQuality,
     pub problems: Vec<NormalizationProblem>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub report: Option<TextViewReport>,
     pub capture: FeedbackCaptureMeta,
     pub bundle_dir: String,
     #[serde(skip_serializing_if = "Option::is_none")]

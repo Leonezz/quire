@@ -179,7 +179,7 @@ impl FeedbackStore {
                 ))
             })?;
 
-        let is_pdf_view = draft.view == "pdf" || draft.view == "text";
+        let is_pdf_view = draft.view == "pdf";
         let original: Option<(bool, Vec<u8>)> = if draft.include_capture {
             if is_pdf_view {
                 let bytes = self.materials.bytes(&material.id, Some("pdf"))?.ok_or_else(|| {
@@ -245,11 +245,6 @@ impl FeedbackStore {
             app: self.app_info.clone(),
             quality: content.quality.clone(),
             problems: content.problems.clone(),
-            report: if draft.view == "text" {
-                content.report.clone()
-            } else {
-                None
-            },
             capture: capture_meta,
             bundle_dir: bundle_dir.to_string_lossy().to_string(),
             issue_url: None,

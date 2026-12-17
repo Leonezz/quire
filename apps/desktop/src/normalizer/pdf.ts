@@ -1,4 +1,20 @@
-import { WorkerCanvasFactory } from "./pdf-reflow/crop";
+class WorkerCanvasFactory {
+  create(width: number, height: number) {
+    const canvas = new OffscreenCanvas(width, height);
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error("OffscreenCanvas 2d context is unavailable.");
+    return { canvas, context };
+  }
+
+  reset({ canvas }: { canvas: OffscreenCanvas }, width: number, height: number) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+
+  destroy(entry: { canvas: OffscreenCanvas }) {
+    this.reset(entry, 0, 0);
+  }
+}
 
 /** What the engine learns about a PDF before it is stored. Rendering happens in the renderer. */
 export interface PdfInspection {

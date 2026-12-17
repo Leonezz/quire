@@ -28,8 +28,6 @@ import { canonicalLinkOf } from "../../normalizer/material-identity";
 import { extractPage } from "../../normalizer/metadata";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { inspectPdf, setPdfWorkerSrc } from "../../normalizer/pdf";
-import { buildTextView } from "../../normalizer/pdf-reflow";
-import { JevJudge, RulesJudge } from "../../normalizer/pdf-reflow/judge";
 import { readingMinutes } from "../../normalizer/reading-time";
 
 setPdfWorkerSrc(pdfWorkerUrl);
@@ -306,32 +304,6 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
   if (op === "inspectPdf") {
     const bytes = fromBase64(String(payload.bytesBase64 ?? ""));
     return inspectPdf(bytes);
-  }
-
-  if (op === "buildTextView") {
-    const bytes = fromBase64(String(payload.bytesBase64 ?? ""));
-    const materialId = String(payload.materialId ?? "");
-    const title = String(payload.title ?? "");
-    const judgeName = String(payload.judge ?? "rules");
-    const apiKey = payload.typesafeApiKey as string | undefined;
-    const figures: { index: number; pngBase64: string }[] = [];
-
-    const judge =
-      judgeName === "jev" && apiKey
-        ? new JevJudge((u, init) => fetch(u, init), apiKey)
-        : new RulesJudge();
-
-    const content = await buildTextView(bytes, materialId, {
-      title,
-      judge,
-      figures: {
-        write: async (mid, index, png) => {
-          figures.push({ index, pngBase64: toBase64(png) });
-          return `quire-figure://${mid}/${index}.png`;
-        },
-      },
-    });
-    return { content, figures };
   }
 
   if (op === "parseFeed") {

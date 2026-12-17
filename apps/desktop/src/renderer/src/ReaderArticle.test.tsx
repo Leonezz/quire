@@ -7,7 +7,6 @@ vi.mock("./api", () => ({ read: {}, isPreview: false }));
 
 import { ReaderArticle } from "./ReaderArticle";
 import { QualityBanner } from "./RebuildBanner";
-import { TextViewBanner } from "./TextViewBanner";
 import { qualityLabel } from "./qualityLabel";
 import { annotationsMarkdown, citationFor } from "./annotations";
 import { DEFAULT_PREFS } from "./readingPrefs";
@@ -45,16 +44,6 @@ describe("ReaderArticle", () => {
   it("surfaces omitted media even on a previously saved platform extract", () => {
     const quality: MaterialRecord["quality"] = { completeness: "declared_full", conformance: "conformant", safety: "safe", identityConfidence: "strong", warnings: [{ code: "SOURCE_EMBEDDED_CONTENT_OMITTED", severity: "warning", scope: "representation", recoverBy: "none" }] };
     expect(qualityLabel({ ...material, extraction: { origin: "platform_adapter", key: "test" } }, { ...content, quality }).low).toBe(true);
-  });
-
-  it("distinguishes a preserved equation from a missing page", () => {
-    const open = vi.fn();
-    const report = { pages: 3, columns: 1, furnitureLines: 0, headings: 1, paragraphs: 7, figures: 1, degradedPages: [] };
-    const { getByRole } = render(<TextViewBanner report={report} equationsAsImages onOpenPdf={open} />);
-    expect(getByRole("status").textContent).toContain("equations are shown as images");
-    expect(getByRole("status").textContent).not.toContain("could not be reflowed");
-    getByRole("button").click();
-    expect(open).toHaveBeenCalledOnce();
   });
 
   it("only links local citations when the file has an actual source URL", () => {

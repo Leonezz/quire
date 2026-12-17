@@ -53,9 +53,6 @@ import { useUpdateStore } from "./updateStore";
 
 type Patch = SettingsPatch;
 type Field = keyof Patch;
-/** The one-line privacy note of the Jev judge, from the Settings contract. */
-export const JEV_PRIVACY_NOTE =
-  "Jev refines the blocks the rules are unsure about over the network; the page text of those blocks leaves the machine.";
 type FieldErrors = Partial<Record<Field, string>>;
 export type SettingsSection =
   | "reading"
@@ -80,7 +77,7 @@ const SECTIONS: SectionMeta[] = [
   { id: "reading", title: "Reading", subtitle: "Theme, typography, and page geometry", icon: <BookOpen />, group: "preferences" },
   { id: "sources", title: "Sources", subtitle: "Feed refresh cadence and site sessions", icon: <Rss />, group: "preferences" },
   { id: "account", title: "Account", subtitle: "GitHub sign-in, newsletter addresses, and signed-in Macs", icon: <User />, group: "preferences" },
-  { id: "agent", title: "Agent", subtitle: "Local Codex runtime and PDF reflow judge", icon: <Sparkles />, group: "intelligence" },
+  { id: "agent", title: "Agent", subtitle: "Local Codex runtime and reasoning defaults", icon: <Sparkles />, group: "intelligence" },
   { id: "transcription", title: "Transcription", subtitle: "Speech-to-text provider and local Whisper weights", icon: <Mic />, group: "intelligence" },
   { id: "storage", title: "Storage", subtitle: "Local library footprint, media cache, and retention", icon: <HardDrive />, group: "system" },
   { id: "feedback", title: "Feedback", subtitle: "Saved rendering reports and diagnostic bundles", icon: <Flag />, group: "system" },
@@ -224,7 +221,6 @@ export function SettingsSheet({
     codexPath: string;
     agentModel: string;
     syncIntervalMinutes: number;
-    typesafeApiKey: string;
     asrBaseUrl: string;
     asrModel: string;
     asrApiKey: string;
@@ -232,7 +228,6 @@ export function SettingsSheet({
     codexPath: "",
     agentModel: "",
     syncIntervalMinutes: 30,
-    typesafeApiKey: "",
     asrBaseUrl: "",
     asrModel: "",
     asrApiKey: "",
@@ -265,7 +260,6 @@ export function SettingsSheet({
           codexPath: loaded.codexPath,
           agentModel: loaded.agentModel,
           syncIntervalMinutes: loaded.syncIntervalMinutes,
-          typesafeApiKey: "",
           asrBaseUrl: loaded.asrBaseUrl ?? "",
           asrModel: loaded.asrModel ?? "",
           asrApiKey: "",
@@ -294,7 +288,7 @@ export function SettingsSheet({
   };
 
   const save = async (field: Field, value: Patch[Field]) => {
-    if (field !== "typesafeApiKey" && field !== "asrApiKey" && settings && settings[field] === value) return;
+    if (field !== "asrApiKey" && settings && settings[field] === value) return;
     setErrors((current) => ({ ...current, [field]: undefined }));
     try {
       const next = await read.updateSettings({ [field]: value } as Patch);
@@ -303,7 +297,6 @@ export function SettingsSheet({
         codexPath: next.codexPath,
         agentModel: next.agentModel,
         syncIntervalMinutes: next.syncIntervalMinutes,
-        typesafeApiKey: "",
         asrBaseUrl: next.asrBaseUrl ?? "",
         asrModel: next.asrModel ?? "",
         asrApiKey: "",
@@ -333,7 +326,6 @@ export function SettingsSheet({
       void save(field, drafts[field]);
     }
   };
-  const storeKey = () => { if (drafts.typesafeApiKey.trim()) void save("typesafeApiKey", drafts.typesafeApiKey); };
   const storeAsrKey = () => { if (drafts.asrApiKey.trim()) void save("asrApiKey", drafts.asrApiKey); };
   const asrProvider: AsrProvider = settings?.asrProvider ?? "openai_compatible";
 
@@ -680,77 +672,6 @@ export function SettingsSheet({
                       errorMessage={errors.codexPath}
                       className="[&_input]:font-mono [&_input]:text-[13px]"
                     />
-                  </SettingsFieldRow>
-                </SettingsGroup>
-
-                <SettingsGroup title="PDF reflow judge">
-                  <SettingsRow
-                    label="PDF reflow judge"
-                    align="start"
-                    hint={JEV_PRIVACY_NOTE}
-                    badge={<SavedIndicator text={savedNote("reflowJudge")} />}
-                    detail={
-                      !settings?.typesafeApiKeySet || errors.reflowJudge ? (
-                        <div className="grid gap-1">
-                          {!settings?.typesafeApiKeySet ? (
-                            <span className="text-[11.5px] text-label-3">Jev needs a stored TypeSafe API key.</span>
-                          ) : null}
-                          {errors.reflowJudge ? (
-                            <p role="alert" className="t-text-in m-0 text-[12px] text-red-text">{errors.reflowJudge}</p>
-                          ) : null}
-                        </div>
-                      ) : undefined
-                    }
-                  >
-                    <Segmented
-                      aria-label="PDF reflow judge"
-                      selectedKeys={[settings?.reflowJudge ?? "rules"]}
-                      isDisabled={!settings}
-                      onSelectionChange={(keys) => {
-                        const key = [...keys][0];
-                        if (key === "rules" || key === "jev") void save("reflowJudge", key);
-                      }}
-                    >
-                      <Segment id="rules">Rules</Segment>
-                      <Segment id="jev" isDisabled={!settings?.typesafeApiKeySet}>Jev</Segment>
-                    </Segmented>
-                  </SettingsRow>
-
-                  <SettingsFieldRow
-                    label="TypeSafe API key"
-                    hint="Kept encrypted on this machine; used only by the PDF reflow judge."
-                    status={<SavedIndicator text={savedNote("typesafeApiKey")} />}
-                  >
-                    {settings?.typesafeApiKeySet ? (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-content-2 px-3 py-2 text-[13px] text-label">
-                        <StatusBadge tone="ok">Key stored</StatusBadge>
-                        <Button size="sm" variant="quiet" onPress={() => void save("typesafeApiKey", "")}>Remove</Button>
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
-                        <TextField
-                          aria-label="TypeSafe API key"
-                          type="password"
-                          placeholder="Paste the key and press Enter"
-                          value={drafts.typesafeApiKey}
-                          onChange={(value) => setDrafts((current) => ({ ...current, typesafeApiKey: value }))}
-                          onBlur={storeKey}
-                          onKeyDown={(event) => {
-                            if (event.key === "Enter") {
-                              event.preventDefault();
-                              storeKey();
-                            }
-                          }}
-                          isDisabled={!settings}
-                        />
-                        <Button size="md" variant="default" isDisabled={!settings || !drafts.typesafeApiKey.trim()} onPress={storeKey}>
-                          Save key
-                        </Button>
-                      </div>
-                    )}
-                    {errors.typesafeApiKey ? (
-                      <p role="alert" className="t-text-in m-0 text-[12px] text-red-text">{errors.typesafeApiKey}</p>
-                    ) : null}
                   </SettingsFieldRow>
                 </SettingsGroup>
               </>

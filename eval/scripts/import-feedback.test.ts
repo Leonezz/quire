@@ -1,11 +1,11 @@
-// Unit tests for import-feedback: the slug rules, the corpus.json / sources.json appends, the zip
+// Unit tests for import-feedback: the slug rules, the corpus.json appends, the zip
 // reader, and the whole import against reports in temp directories (never the real eval/corpus).
 import { crc32, deflateRawSync, gzipSync } from "node:zlib";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { appendCorpusEntry, appendPdfSource, deriveSlug, derivePdfSlug, describeFeedback, importFeedback, readZip } from "./import-feedback.mjs";
+import { appendCorpusEntry, deriveSlug, describeFeedback, importFeedback, readZip } from "./import-feedback.mjs";
 
 /** A minimal zip writer (deflated entries, or stored with `store`), so the fixtures need no zip tool. */
 function zip(files: Record<string, string | Uint8Array>, options: { store?: boolean } = {}): Buffer {
@@ -58,13 +58,6 @@ describe("deriveSlug", () => {
   });
 });
 
-describe("derivePdfSlug", () => {
-  it("uses the web rule for http(s) and the file name for a local PDF", () => {
-    expect(derivePdfSlug("https://arxiv.org/pdf/2106.09685")).toBe("arxiv-2106-09685");
-    expect(derivePdfSlug("file:///Users/me/Papers/Some%20Paper%20v2.pdf")).toBe("some-paper-v2");
-  });
-});
-
 describe("appendCorpusEntry", () => {
   const original = JSON.stringify([{ slug: "a", url: "https://a.test/", framework: "hugo", tags: [] }], null, 2);
 
@@ -78,22 +71,6 @@ describe("appendCorpusEntry", () => {
 
   it("refuses a duplicate slug", () => {
     expect(() => appendCorpusEntry(original, { slug: "a", url: "u", framework: "f", tags: [] })).toThrow(/slug a already exists/);
-  });
-});
-
-describe("appendPdfSource", () => {
-  const original = `${JSON.stringify([{ slug: "p", url: "https://p.test/a.pdf", kind: "arxiv", layout: "two-column" }], null, 2)}\n`;
-
-  it("appends in the sources.json shape and keeps the trailing newline", () => {
-    const next = appendPdfSource(original, { slug: "q", url: "https://q.test/b.pdf", kind: "feedback", layout: "unknown" });
-    expect(JSON.parse(next)[1]).toEqual({ slug: "q", url: "https://q.test/b.pdf", kind: "feedback", layout: "unknown" });
-    expect(next.endsWith("]\n")).toBe(true);
-  });
-
-  it("refuses a duplicate slug always, and a duplicate URL unless allowed", () => {
-    expect(() => appendPdfSource(original, { slug: "p", url: "u", kind: "k", layout: "l" }, { allowSameUrl: true })).toThrow(/slug p already exists/);
-    expect(() => appendPdfSource(original, { slug: "r", url: "https://p.test/a.pdf", kind: "k", layout: "l" })).toThrow(/already in eval\/pdf\/sources\.json as p/);
-    expect(JSON.parse(appendPdfSource(original, { slug: "r", url: "https://p.test/a.pdf", kind: "k", layout: "l" }, { allowSameUrl: true }))).toHaveLength(2);
   });
 });
 
@@ -123,37 +100,31 @@ describe("importFeedback", () => {
 
   const tempDir = (prefix: string) => { const dir = mkdtempSync(join(tmpdir(), prefix)); dirs.push(dir); return dir; };
   const WEB_URL = "https://blog.example.test/2026/09/broken-page/";
-  const PDF_URL = "https://arxiv.org/pdf/2609.12345";
   const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
-  const PDF = Buffer.from("%PDF-1.7\n%fake\n");
   const selection = { quote: "the broken table", prefix: "Here comes ", suffix: " and more text" };
 
   function evalRoot(): string {
     const root = tempDir("quire-eval-");
     mkdirSync(join(root, "corpus"));
-    mkdirSync(join(root, "pdf", "corpus"), { recursive: true });
     writeFileSync(join(root, "corpus.json"), JSON.stringify([{ slug: "taken", url: "https://taken.test/", framework: "x", tags: [] }], null, 2));
-    writeFileSync(join(root, "pdf", "sources.json"), `${JSON.stringify([{ slug: "arxiv-old", url: "https://arxiv.org/pdf/1810.04805", kind: "arxiv", layout: "two-column ACL/NAACL" }], null, 2)}\n`);
     return root;
   }
 
   /** The files of a one-step report, as the app packs them. */
   function reportFiles(options: { view?: string; capture?: boolean; url?: string } = {}): Record<string, string | Uint8Array> {
     const view = options.view ?? "web";
-    const url = options.url ?? (view === "web" ? WEB_URL : PDF_URL);
+    const url = options.url ?? WEB_URL;
     const included = options.capture ?? true;
-    const pdf = view === "pdf" || view === "text";
     const files: Record<string, string | Uint8Array> = {
       "report.json": JSON.stringify({ id: "0123456789abcdef", createdAt: "2026-10-13T00:00:00Z", url, title: "Broken", view, kinds: ["missing_content", "tables"], note: "table lost its rows", app: { version: "0.1", platform: "darwin", normalize: "0.0.1" }, capture: { included }, selection, readerState: { scrollFraction: 0.4, prefs: { fontSize: 18 } } }),
-      "meta.json": JSON.stringify({ slug: "app-side-slug", url, finalUrl: url, status: 200, contentType: pdf ? "application/pdf" : "text/html", bytes: 12, generator: "", fetchedAt: "2026-09-23T00:00:00Z", framework: "", tags: [] }),
+      "meta.json": JSON.stringify({ slug: "app-side-slug", url, finalUrl: url, status: 200, contentType: "text/html", bytes: 12, generator: "", fetchedAt: "2026-09-23T00:00:00Z", framework: "", tags: [] }),
       "extracted.md": "# Broken\n",
       "reader-document.json": "{}",
       "screenshots/reader-viewport.png": PNG,
       "screenshots/original-top.jpg": PNG,
       "composite.png": PNG,
     };
-    if (included && pdf) files["original.pdf"] = PDF;
-    if (included && !pdf) files["page.html.gz"] = gzipSync(Buffer.from("<html><body><p>hi</p></body></html>"));
+    if (included) files["page.html.gz"] = gzipSync(Buffer.from("<html><body><p>hi</p></body></html>"));
     return files;
   }
 
@@ -207,22 +178,6 @@ describe("importFeedback", () => {
     expect(existsSync(join(root, "feedback-screenshots", "example-broken-page", "composite.png"))).toBe(true);
   });
 
-  it.each(["pdf", "text"])("imports a %s-view report into eval/pdf: the PDF, a sources.json entry and the reported spot", (view) => {
-    const root = evalRoot();
-    const result = importFeedback({ bundlePath: bundleZip(reportFiles({ view })), evalRoot: root });
-    expect(result).toMatchObject({ type: "pdf", slug: "arxiv-2609-12345", kind: "feedback", layout: "unknown" });
-    expect(readFileSync(join(root, "pdf", "corpus", "arxiv-2609-12345.pdf"))).toEqual(PDF);
-    expect(readJson(join(root, "pdf", "corpus", "arxiv-2609-12345.feedback.json"))).toMatchObject({ view, selection });
-    const sourcesText = readFileSync(join(root, "pdf", "sources.json"), "utf8");
-    expect(JSON.parse(sourcesText)).toEqual([
-      { slug: "arxiv-old", url: "https://arxiv.org/pdf/1810.04805", kind: "arxiv", layout: "two-column ACL/NAACL" },
-      { slug: "arxiv-2609-12345", url: PDF_URL, kind: "feedback", layout: "unknown" },
-    ]);
-    expect(sourcesText.endsWith("]\n")).toBe(true);
-    expect(readJson(join(root, "corpus.json"))).toHaveLength(1);
-    expect(existsSync(join(root, "feedback-screenshots", "arxiv-2609-12345", "screenshots", "original-top.jpg"))).toBe(true);
-  });
-
   it("honours --slug", () => {
     const root = evalRoot();
     expect(importFeedback({ bundlePath: bundleZip(reportFiles()), evalRoot: root, slugOverride: "custom" }).slug).toBe("custom");
@@ -232,9 +187,7 @@ describe("importFeedback", () => {
   it("refuses a report without the original, naming the checkbox, and writes nothing", () => {
     const root = evalRoot();
     expect(() => importFeedback({ bundlePath: bundleZip(reportFiles({ capture: false })), evalRoot: root })).toThrow(/no page\.html\.gz.*"Include the original page" ticked/);
-    expect(() => importFeedback({ bundlePath: bundleZip(reportFiles({ view: "pdf", capture: false })), evalRoot: root })).toThrow(/no original\.pdf.*"Include the original page" ticked/);
     expect(readJson(join(root, "corpus.json"))).toHaveLength(1);
-    expect(readJson(join(root, "pdf", "sources.json"))).toHaveLength(1);
     expect(existsSync(join(root, "feedback-screenshots"))).toBe(false);
   });
 
@@ -242,7 +195,7 @@ describe("importFeedback", () => {
     const root = evalRoot();
     const { "report.json": _report, ...rest } = reportFiles();
     expect(() => importFeedback({ bundlePath: bundleZip(rest), evalRoot: root })).toThrow(/has no report\.json/);
-    expect(() => importFeedback({ bundlePath: bundleZip(reportFiles({ view: "markdown" })), evalRoot: root })).toThrow(/"markdown" view; only web .* and pdf\/text/);
+    expect(() => importFeedback({ bundlePath: bundleZip(reportFiles({ view: "markdown" })), evalRoot: root })).toThrow(/"markdown" view; only web/);
     expect(() => importFeedback({ bundlePath: bundleZip(reportFiles({ view: "slides" })), evalRoot: root })).toThrow(/"slides" view/);
   });
 
@@ -251,15 +204,5 @@ describe("importFeedback", () => {
     expect(() => importFeedback({ bundlePath: bundleZip(reportFiles({ url: "https://taken.test/" })), evalRoot: root, slugOverride: "taken" })).toThrow(/already exists/);
     mkdirSync(join(root, "corpus", "example-broken-page"));
     expect(() => importFeedback({ bundlePath: bundleZip(reportFiles()), evalRoot: root })).toThrow(/eval\/corpus\/example-broken-page already exists/);
-  });
-
-  it("refuses a duplicate PDF (same slug, or same URL without --slug) and leaves sources.json untouched", () => {
-    const root = evalRoot();
-    importFeedback({ bundlePath: bundleZip(reportFiles({ view: "pdf" })), evalRoot: root });
-    expect(() => importFeedback({ bundlePath: bundleZip(reportFiles({ view: "pdf" })), evalRoot: root })).toThrow(/eval\/pdf\/corpus\/arxiv-2609-12345\.pdf already exists/);
-    expect(() => importFeedback({ bundlePath: bundleZip(reportFiles({ view: "pdf", url: "https://arxiv.org/pdf/1810.04805" })), evalRoot: root })).toThrow(/already in eval\/pdf\/sources\.json as arxiv-old/);
-    expect(readJson(join(root, "pdf", "sources.json"))).toHaveLength(2);
-    expect(importFeedback({ bundlePath: bundleZip(reportFiles({ view: "pdf", url: "https://arxiv.org/pdf/1810.04805" })), evalRoot: root, slugOverride: "bert-reported" }).slug).toBe("bert-reported");
-    expect(readJson(join(root, "pdf", "sources.json"))).toHaveLength(3);
   });
 });

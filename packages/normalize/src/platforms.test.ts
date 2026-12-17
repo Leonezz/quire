@@ -623,4 +623,99 @@ describe("Platform-first Email Newsletter extractors", () => {
       expect(gfm).toContain("Unified multimodal models integrate");
     }
   });
+
+  it("cleans arXiv LaTeXML TeX spacing, equation tables, footnotes, lists, and figure caps", () => {
+    const html = `<!doctype html><html><head><title>LaTeXML Cleanup</title></head><body>
+      <article class="ltx_document">
+        <h1 class="ltx_title ltx_title_document">LaTeXML Paper Title</h1>
+        <div class="ltx_authors">
+          <span class="ltx_personname">Noam Shazeer<span class="ltx_note ltx_role_footnotemark"><sup class="ltx_note_mark">1</sup>footnotemark: 1</span><br>Google</span>
+        </div>
+        <div id="abstract1" class="ltx_abstract">
+          <h6 class="ltx_title ltx_title_abstract">\\vskip-21.52771pt</h6>
+          <p class="ltx_p">${"This abstract introduces our method clearly and thoroughly across benchmarks. ".repeat(2)}</p>
+        </div>
+        <section class="ltx_section">
+          <h2>Method</h2>
+          <p class="ltx_p">ORepE resolves both problems through two key shifts<span class="ltx_note ltx_role_footnote"><sup class="ltx_note_mark">1</sup><span class="ltx_note_outer"><span class="ltx_note_content"><sup class="ltx_note_mark">1</sup>We argue that this formulation applies broadly.</span></span></span>:</p>
+          <ol class="ltx_enumerate">
+            <li class="ltx_item"><span class="ltx_tag ltx_tag_item">1.</span><div class="ltx_para"><p class="ltx_p">Entity-targeted judgment stimuli pair narratives cleanly.</p></div></li>
+            <li class="ltx_item"><span class="ltx_tag ltx_tag_item">2.</span><div class="ltx_para"><p class="ltx_p">Gradients rather than activations isolate directions.</p></div></li>
+          </ol>
+          <table id="S2.E1" class="ltx_equation ltx_eqn_table">
+            <tbody><tr class="ltx_equation ltx_eqn_row ltx_align_baseline">
+              <td class="ltx_eqn_cell ltx_eqn_center_padleft"></td>
+              <td class="ltx_eqn_cell ltx_align_center"><math id="S2.E1.m1" display="block"><semantics><annotation encoding="application/x-tex">J=\\frac{V_{\\infty}}{nD},</annotation></semantics></math></td>
+              <td class="ltx_eqn_cell ltx_eqn_center_padright"></td>
+              <td class="ltx_eqn_cell ltx_eqn_eqno"><span class="ltx_tag ltx_tag_equation">(1)</span></td>
+            </tr></tbody>
+          </table>
+          <table id="S2.E2" class="ltx_equationgroup ltx_eqn_table">
+            <tbody>
+              <tr class="ltx_eqn_row"><td class="ltx_eqn_cell"><math display="block"><semantics><annotation encoding="application/x-tex">a = b + c</annotation></semantics></math></td></tr>
+              <tr class="ltx_eqn_row"><td class="ltx_eqn_cell"><math display="block"><semantics><annotation encoding="application/x-tex">d = e + f</annotation></semantics></math></td><td class="ltx_eqn_cell ltx_eqn_eqno"><span class="ltx_tag ltx_tag_equation">(2)</span></td></tr>
+            </tbody>
+          </table>
+          <figure id="S2.F1" class="ltx_figure">
+            <img src="2409.12345v1/Thin_Disc_Original.png" class="ltx_graphics" width="234" height="180" alt="Refer to caption">
+            <figcaption class="ltx_caption">Figure 1: Thrust coefficient.</figcaption>
+          </figure>
+          <figure id="S3.F6" class="ltx_figure">
+            <div class="ltx_flex_figure">
+              <div class="ltx_flex_cell"><figure id="S3.F6.sf1" class="ltx_figure ltx_figure_panel"><img src="2409.12345v1/a.png" class="ltx_graphics" width="234" height="154" alt=""><figcaption>(a) Lift curve</figcaption></figure></div>
+              <div class="ltx_flex_cell"><figure id="S3.F6.sf2" class="ltx_figure ltx_figure_panel"><img src="2409.12345v1/b.png" class="ltx_graphics" width="234" height="154" alt=""><figcaption>(b) Drag curve</figcaption></figure></div>
+            </div>
+            <figcaption class="ltx_caption">Figure 6: Polar curves.</figcaption>
+          </figure>
+        </section>
+      </article>
+    </body></html>`;
+
+    const out = normalizeArticleCapture(captureHtml(html, "https://arxiv.org/html/2409.12345"));
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+
+    expect(out.article.byline).toBe("Noam Shazeer");
+    const readerJson = out.article.materialization.representations.find(
+      (r) => r.schema === "reader.document.v2",
+    )!.content;
+    const gfm = out.article.materialization.representations.find(
+      (r) => r.schema === "agent.gfm.v1",
+    )!.content;
+
+    expect(gfm).not.toContain("\\vskip");
+    expect(gfm).toContain("## Abstract");
+    expect(gfm).not.toContain("footnotemark");
+    expect(gfm).toContain("shifts[^ltx-1]:");
+    expect(gfm).toContain("[^ltx-1]: We argue that this formulation");
+
+    const doc = JSON.parse(readerJson);
+    const nodes: Array<Record<string, unknown>> = [];
+    const walk = (n: Record<string, unknown>) => {
+      nodes.push(n);
+      if (Array.isArray(n.children)) n.children.forEach((c) => walk(c as Record<string, unknown>));
+    };
+    walk(doc);
+
+    expect(nodes.filter((n) => n.type === "table")).toHaveLength(0);
+    const displayMaths = nodes.filter((n) => n.type === "math" && n.display === true);
+    expect(displayMaths).toHaveLength(2);
+    expect(String(displayMaths[0]?.value)).toContain("\\tag*{(1)}");
+    expect(String(displayMaths[1]?.value)).toContain("\\begin{aligned}");
+    expect(String(displayMaths[1]?.value)).toContain("\\tag*{(2)}");
+
+    expect(nodes.some((n) => n.type === "footnoteReference")).toBe(true);
+    expect(nodes.some((n) => n.type === "footnoteDefinition")).toBe(true);
+
+    const list = nodes.find((n) => n.type === "list") as { children: unknown[] } | undefined;
+    expect(list?.children).toHaveLength(2);
+    expect(gfm).not.toMatch(/1\.\s+1\./u);
+
+    const figures = nodes.filter((n) => n.type === "figure") as Array<{ media: Array<Record<string, unknown>>; caption: Array<{ value?: string }> }>;
+    expect(figures.length).toBeGreaterThanOrEqual(3);
+    expect(figures[0]!.media[0]!.width).toBeUndefined();
+    expect(figures[0]!.media[0]!.maxDisplayWidth).toBeUndefined();
+    expect(figures.some((f) => f.caption.some((c) => c.value?.includes("(a)")))).toBe(true);
+    expect(figures.some((f) => f.caption.some((c) => c.value?.includes("(b)")))).toBe(true);
+  });
 });

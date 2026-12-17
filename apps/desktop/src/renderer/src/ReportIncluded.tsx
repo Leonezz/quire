@@ -9,13 +9,13 @@ import { qualityLabel } from "./qualityLabel";
 // "What's included" in a one-step report: one line, and a disclosure that says what each part holds.
 // The Rust feedback store writes the bundle (docs/design/eval-feedback.md § E).
 
-/** The original the report can carry: the saved page (web) or the PDF itself (the PDF and Text views, or a PDF without a capture). */
+/** The original the report can carry: the saved page (web) or the PDF itself. */
 export type ReportOriginal = { kind: "page"; byteLength: number; mediaType: string } | { kind: "pdf"; byteLength?: number | undefined };
 
 export function originalOf(material: MaterialRecord, view: MaterialViewId): ReportOriginal | undefined {
   const pdfView = material.views.find((entry) => entry.id === "pdf" && entry.status === "ready");
   const hasPdf = material.pdf !== undefined || pdfView !== undefined;
-  const wantsPdf = view === "pdf" || view === "text";
+  const wantsPdf = view === "pdf";
   if (hasPdf && (wantsPdf || !material.capture)) return { kind: "pdf", byteLength: material.pdf?.byteLength ?? pdfView?.byteLength };
   if (material.capture) return { kind: "page", byteLength: material.capture.byteLength, mediaType: material.capture.mediaType };
   return undefined;

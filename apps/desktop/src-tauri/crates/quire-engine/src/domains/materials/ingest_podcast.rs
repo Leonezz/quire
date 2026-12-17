@@ -347,10 +347,8 @@ impl MaterialStore {
             reading_minutes: notes_mins,
             quality: ContentNormalizationQuality::default(),
             problems: Vec::new(),
-            anchors: None,
             time_anchors: None,
             artifact_body: None,
-            report: None,
         };
         let shownotes_bytes = serde_json::to_string(&shownotes_content)
             .map(|s| s.len() as u64)
@@ -438,10 +436,8 @@ impl MaterialStore {
                 reading_minutes: tx.reading_minutes,
                 quality: ContentNormalizationQuality::default(),
                 problems: Vec::new(),
-                anchors: None,
                 time_anchors: Some(tx.time_anchors.clone()),
                 artifact_body: None,
-                report: None,
             };
             let tx_len = serde_json::to_string(&tx_content)
                 .map(|s| s.len() as u64)

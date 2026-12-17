@@ -107,7 +107,7 @@ impl MaterialStore {
         if view != primary_view_of(&record) {
             return self.read_view_content(id, view);
         }
-        if view == "text" || view == "transcript" {
+        if view == "transcript" {
             if let Some(c) = self.read_view_content(id, view)? {
                 return Ok(Some(c));
             }
@@ -140,11 +140,8 @@ impl MaterialStore {
             );
         }
 
-        let outcome: Result<(MaterialViewContent, u64), (String, String)> = if view_id == "text" {
-            self.build_text_view_for(&record).await
-        } else {
-            self.fetch_remote_view(&record, &view).await
-        };
+        let outcome: Result<(MaterialViewContent, u64), (String, String)> =
+            self.fetch_remote_view(&record, &view).await;
 
         match outcome {
             Ok((content, byte_len)) => {
@@ -233,10 +230,8 @@ impl MaterialStore {
                     warnings: Vec::new(),
                 },
                 problems: Vec::new(),
-                anchors: None,
                 time_anchors: None,
                 artifact_body: None,
-                report: None,
             };
             self.write_view_content(&record.id, &content, Some(&page.bytes))
                 .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
@@ -261,57 +256,6 @@ impl MaterialStore {
         Ok((content, byte_len))
     }
 
-    async fn build_text_view_for(
-        &self,
-        record: &StoredRecord,
-    ) -> Result<(MaterialViewContent, u64), (String, String)> {
-        let views = views_of(record);
-        let pdf_ready = views.iter().any(|v| v.id == "pdf" && v.status == "ready");
-        if !pdf_ready {
-            return Err((
-                "PDF_NOT_STORED".into(),
-                "The PDF is not stored yet; fetch the PDF view before building the text view."
-                    .into(),
-            ));
-        }
-        let pdf_bytes = self
-            .bytes(&record.id, Some("pdf"))
-            .map_err(|e| ("PDF_NOT_STORED".into(), e.to_string()))?
-            .ok_or_else(|| {
-                (
-                    "PDF_NOT_STORED".into(),
-                    "The PDF view is listed as stored but its file is missing.".into(),
-                )
-            })?;
-        let cur = self.settings.get();
-        let (judge, api_key) = if cur.reflow_judge == "jev" {
-            let key = self
-                .settings
-                .secret("typesafeApiKey")
-                .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
-            ("jev".to_string(), Some(key))
-        } else {
-            ("rules".to_string(), None)
-        };
-        let _ = self.figures.remove(&record.id);
-        let built = self
-            .normalizer
-            .build_text_view(&pdf_bytes, &record.id, &record.title, &judge, api_key)
-            .await
-            .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
-        for fig in &built.figures {
-            if let Ok(png) = base64::engine::general_purpose::STANDARD.decode(&fig.png_base64) {
-                let _ = self.figures.write(&record.id, fig.index, &png);
-            }
-        }
-        let json = serde_json::to_string(&built.content)
-            .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
-        let byte_len = json.len() as u64;
-        self.write_view_content(&record.id, &built.content, None)
-            .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
-        Ok((built.content, byte_len))
-    }
-
     pub fn set_primary_view(&self, id: &str, view: &str) -> EngineResult<MaterialRecord> {
         let record = with_primary_view(self.require_stored(id)?);
         let current_primary = primary_view_of(&record);
@@ -329,7 +273,7 @@ impl MaterialStore {
                 "The {view} view of {id} is listed as stored but its file is missing."
             ))
         })?;
-        let outgoing = if current_primary == "text" || current_primary == "transcript" {
+        let outgoing = if current_primary == "transcript" {
             self.read_view_content(id, &current_primary)?
                 .unwrap_or_else(|| primary_content_of(&record))
         } else {
@@ -343,7 +287,7 @@ impl MaterialStore {
         if incoming.pdf.is_some() {
             fs::rename(self.view_pdf_path(id, &incoming.view), self.pdf_path(id))?;
         }
-        if incoming.view != "text" && incoming.view != "transcript" {
+        if incoming.view != "transcript" {
             let _ = fs::remove_file(self.view_content_path(id, &incoming.view));
         }
 

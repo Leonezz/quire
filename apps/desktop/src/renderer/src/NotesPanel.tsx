@@ -5,7 +5,6 @@ import type { TextAnnotationPlacement } from "@read/reader";
 import type { Annotation, MaterialRecord, MaterialViewId } from "../../shared/contracts";
 import { annotationKey, annotationsMarkdown, citationFor, useNoteEdits } from "./annotations";
 import { annotationView, viewLabel } from "./materialViews";
-import { showsViewTags } from "./mirroredAnnotations";
 
 export type NoteDraft = { id: string; value: string };
 /** Where the reader placed a note in the body it shows: "stale" only approximately, "unplaced" nowhere. */
@@ -118,12 +117,10 @@ export function groupByView(material: Pick<MaterialRecord, "views" | "primaryVie
  * The Notes inspector: one card per highlight, notes edited inline, citations copied per note or all at once; grouped by view
  * when notes span several. Notes the reader could not place in this version are listed last, under a line that says so.
  */
-export function NotesPanel({ material, view, mirroredViews = [], annotations: saved, error, activeId, draft, onDraftChange, onJump, onUpdateNote, onDelete, sectionFor, placementOf, onPlayTime }: {
+export function NotesPanel({ material, view, annotations: saved, error, activeId, draft, onDraftChange, onJump, onUpdateNote, onDelete, sectionFor, placementOf, onPlayTime }: {
   material: MaterialRecord;
   /** The view being read: its group comes with no explanation, another view's jump switches there first. */
   view: MaterialViewId;
-  /** Views whose notes the reader shows in place (a PDF's notes in its text view and back): their jumps stay here. */
-  mirroredViews?: readonly MaterialViewId[] | undefined;
   annotations: readonly Annotation[];
   error: string | undefined;
   activeId: string | undefined;
@@ -146,11 +143,10 @@ export function NotesPanel({ material, view, mirroredViews = [], annotations: sa
   const groups = groupByView(material, placed);
   // Headers whenever a note is anchored in another view than the one being read (jumping to it switches), or notes span views.
   const grouped = groups.length > 1 || groups.some((group) => group.view !== view);
-  const tagged = showsViewTags(material.views);
-  const inPlace = (group: MaterialViewId) => group === view || mirroredViews.includes(group);
+  const inPlace = (group: MaterialViewId) => group === view;
   const card = (annotation: Annotation) => (
     <NoteCard key={annotation.id} material={material} annotation={annotation} active={activeId === annotation.id} failed={edits.has(annotationKey(annotation)) && !edits.get(annotationKey(annotation))?.saving} draft={draft} onDraftChange={onDraftChange} onJump={onJump} onUpdateNote={onUpdateNote} onDelete={onDelete} section={sectionFor(annotation)}
-      viewTag={tagged ? viewLabel(annotationView(annotation, material.primaryView)) : undefined} placement={placementOf?.(annotation)} onPlayTime={onPlayTime} />
+      viewTag={undefined} placement={placementOf?.(annotation)} onPlayTime={onPlayTime} />
   );
   return (
     <InspectorSection title={annotations.length ? `${annotations.length} ${annotations.length === 1 ? "note" : "notes"}` : "Notes"}>
