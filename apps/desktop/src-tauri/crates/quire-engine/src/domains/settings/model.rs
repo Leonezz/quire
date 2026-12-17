@@ -11,8 +11,6 @@ pub struct Settings {
     pub agent_sandbox_mode: String,
     pub data_directory: String,
     pub check_updates_automatically: bool,
-    pub reflow_judge: String,
-    pub typesafe_api_key_set: bool,
     pub asr_provider: String,
     pub asr_base_url: String,
     pub asr_model: String,

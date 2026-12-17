@@ -286,8 +286,6 @@ describe("Interactive ASR transcription & Agent transcript cleanup", () => {
       agentReasoningEffort: "",
       dataDirectory: "/data",
       checkUpdatesAutomatically: false,
-      reflowJudge: "rules",
-      typesafeApiKeySet: false,
       asrProvider: "openai_compatible",
       asrBaseUrl: "",
       asrModel: "",

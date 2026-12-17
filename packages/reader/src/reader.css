@@ -348,6 +348,19 @@
   font-size:1.03em;
 }
 
+.reader-body .reader-math-display .katex-display {
+  margin:0;
+}
+
+.reader-body .reader-math-display .katex-display > .katex {
+  font-size:1.06em;
+}
+
+.reader-body .reader-math-display .katex-tag {
+  color:var(--label-2);
+  font-size:0.9em;
+}
+
 .reader-body .reader-footnote-reference {
   margin-inline-start:0.06em;
   font-size:0.72em;

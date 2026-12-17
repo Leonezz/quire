@@ -4,12 +4,10 @@ pub const MATERIAL_VIEW_IDS: &[&str] = &[
     "web",
     "pdf",
     "markdown",
-    "text",
     "artifact",
     "transcript",
     "shownotes",
 ];
-pub const TEXT_VIEW_MEDIA_TYPE: &str = "text/x-quire-reflow";
 pub const TRANSCRIPT_VIEW_MEDIA_TYPE: &str = "text/x-quire-transcript";
 pub const SHOWNOTES_VIEW_MEDIA_TYPE: &str = "text/x-quire-shownotes";
 pub const ARTIFACT_TYPES: &[&str] = &["markdown", "code", "html", "svg", "react", "mermaid"];
@@ -23,7 +21,6 @@ pub fn view_label(id: &str) -> &'static str {
     match id {
         "pdf" => "PDF",
         "markdown" => "Markdown",
-        "text" => "Text",
         "artifact" => "Artifact",
         "transcript" => "Transcript",
         "shownotes" => "Show notes",
@@ -458,15 +455,6 @@ pub struct StorageUsage {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct TextViewAnchor {
-    pub page: u32,
-    pub rect: [f64; 4],
-    pub start: u32,
-    pub end: u32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
 pub struct TranscriptSubSpan {
     pub start: u32,
     pub end: u32,
@@ -486,30 +474,6 @@ pub struct TranscriptAnchor {
     pub speaker: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub segments: Option<Vec<TranscriptSubSpan>>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct TextViewJudged {
-    pub provider: String,
-    pub asked: u32,
-    pub changed: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct TextViewReport {
-    pub pages: u32,
-    pub columns: u32,
-    pub furniture_lines: u32,
-    pub headings: u32,
-    pub paragraphs: u32,
-    pub figures: u32,
-    pub degraded_pages: Vec<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub judged: Option<TextViewJudged>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -538,11 +502,7 @@ pub struct MaterialViewContent {
     pub quality: ContentNormalizationQuality,
     pub problems: Vec<NormalizationProblem>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub anchors: Option<Vec<TextViewAnchor>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub time_anchors: Option<Vec<TranscriptAnchor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub artifact_body: Option<ArtifactBody>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub report: Option<TextViewReport>,
 }

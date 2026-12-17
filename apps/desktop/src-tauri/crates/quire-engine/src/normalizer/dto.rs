@@ -1,6 +1,6 @@
 use crate::domains::feeds::model::ItemInput;
 use crate::domains::materials::model::{
-    ContentNormalizationQuality, ExtractionInfo, MaterialMeta, MaterialViewContent, MediaChapter,
+    ContentNormalizationQuality, ExtractionInfo, MaterialMeta, MediaChapter,
     NormalizationProblem, ReaderPayload, TranscriptAnchor,
 };
 use serde::{Deserialize, Serialize};
@@ -148,20 +148,6 @@ pub struct PdfInspection {
     pub author: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sample_text: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CroppedFigure {
-    pub index: u32,
-    pub png_base64: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BuiltTextView {
-    pub content: MaterialViewContent,
-    pub figures: Vec<CroppedFigure>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

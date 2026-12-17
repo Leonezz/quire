@@ -220,7 +220,7 @@ mod tests {
     use crate::domains::feeds::model::ItemContent;
     use crate::domains::mail::parse::sender_key_of;
     use crate::normalizer::{
-        BuiltTextView, CompiledReact, ExtractMetaInput, ExtractedPageMeta, NormalizeEmailInput,
+        CompiledReact, ExtractMetaInput, ExtractedPageMeta, NormalizeEmailInput,
         NormalizeTranscriptInput, NormalizedHtml, NormalizedMarkdown, NormalizedTranscriptResult,
         ParsedFeedResult, PdfInspection,
     };
@@ -254,16 +254,6 @@ mod tests {
             Box::pin(async { Err(EngineError::msg("no")) })
         }
         fn inspect_pdf<'a>(&'a self, _: &'a [u8]) -> BoxFuture<'a, EngineResult<PdfInspection>> {
-            Box::pin(async { Err(EngineError::msg("no")) })
-        }
-        fn build_text_view<'a>(
-            &'a self,
-            _: &'a [u8],
-            _: &'a str,
-            _: &'a str,
-            _: &'a str,
-            _: Option<String>,
-        ) -> BoxFuture<'a, EngineResult<BuiltTextView>> {
             Box::pin(async { Err(EngineError::msg("no")) })
         }
         fn parse_feed<'a>(
@@ -485,16 +475,6 @@ mod tests {
             })
         }
         fn inspect_pdf<'a>(&'a self, _: &'a [u8]) -> BoxFuture<'a, EngineResult<PdfInspection>> {
-            Box::pin(async { Err(EngineError::msg("unused")) })
-        }
-        fn build_text_view<'a>(
-            &'a self,
-            _: &'a [u8],
-            _: &'a str,
-            _: &'a str,
-            _: &'a str,
-            _: Option<String>,
-        ) -> BoxFuture<'a, EngineResult<BuiltTextView>> {
             Box::pin(async { Err(EngineError::msg("unused")) })
         }
         fn parse_feed<'a>(

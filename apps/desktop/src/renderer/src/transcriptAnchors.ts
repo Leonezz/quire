@@ -1,6 +1,39 @@
-import { encodeTextQuoteV2Locator } from "@read/reader";
+import { decodeTextQuoteLocator, encodeTextQuoteV2Locator } from "@read/reader";
 import type { MaterialViewContent, TranscriptAnchor } from "../../shared/contracts";
-import { locateQuote, type TextQuote } from "./textViewAnchors";
+
+export interface TextQuote { locator: string; quote: string }
+
+function canonical(plain: string): { text: string; offsets: number[] } {
+  const offsets: number[] = [];
+  let text = "";
+  for (let offset = 0; offset < plain.length; offset += 1) {
+    const character = plain[offset] ?? "";
+    if (/\s/.test(character)) continue;
+    text += character;
+    offsets.push(offset);
+  }
+  return { text, offsets };
+}
+
+export function locateQuote(plain: string, capture: TextQuote): { start: number; end: number } | undefined {
+  const target = stripSpace(capture.quote);
+  if (!target) return undefined;
+  const { text, offsets } = canonical(plain);
+  const matches = allIndexesOf(text, target);
+  if (matches.length === 0) return undefined;
+  const hint = decodeTextQuoteLocator(capture.locator);
+  const prefix = hint ? stripSpace(hint.prefix) : "";
+  const suffix = hint ? stripSpace(hint.suffix) : "";
+  const inContext = matches.filter((start) => {
+    const before = text.slice(Math.max(0, start - prefix.length), start);
+    const after = text.slice(start + target.length, start + target.length + suffix.length);
+    return (!prefix || prefix.endsWith(before)) && (!suffix || suffix.startsWith(after));
+  });
+  const start = (matches.length === 1 ? matches[0] : inContext[0] ?? matches[0])!;
+  const first = offsets[start]!;
+  const last = offsets[start + target.length - 1]!;
+  return { start: first, end: last + 1 };
+}
 
 export type TranscriptViewSource = Pick<MaterialViewContent, "plain" | "timeAnchors">;
 

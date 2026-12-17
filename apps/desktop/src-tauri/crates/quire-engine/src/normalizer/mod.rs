@@ -100,15 +100,6 @@ pub trait Normalizer: Send + Sync {
 
     fn inspect_pdf<'a>(&'a self, bytes: &'a [u8]) -> BoxFuture<'a, EngineResult<PdfInspection>>;
 
-    fn build_text_view<'a>(
-        &'a self,
-        bytes: &'a [u8],
-        material_id: &'a str,
-        title: &'a str,
-        judge: &'a str,
-        typesafe_api_key: Option<String>,
-    ) -> BoxFuture<'a, EngineResult<BuiltTextView>>;
-
     fn parse_feed<'a>(
         &'a self,
         bytes: &'a [u8],
@@ -394,24 +385,6 @@ impl Normalizer for RpcNormalizerBridge {
             "bytesBase64": base64::engine::general_purpose::STANDARD.encode(bytes),
         });
         Box::pin(async move { self.call("inspectPdf", payload, 60).await })
-    }
-
-    fn build_text_view<'a>(
-        &'a self,
-        bytes: &'a [u8],
-        material_id: &'a str,
-        title: &'a str,
-        judge: &'a str,
-        typesafe_api_key: Option<String>,
-    ) -> BoxFuture<'a, EngineResult<BuiltTextView>> {
-        let payload = serde_json::json!({
-            "bytesBase64": base64::engine::general_purpose::STANDARD.encode(bytes),
-            "materialId": material_id,
-            "title": title,
-            "judge": judge,
-            "typesafeApiKey": typesafe_api_key,
-        });
-        Box::pin(async move { self.call("buildTextView", payload, 180).await })
     }
 
     fn parse_feed<'a>(

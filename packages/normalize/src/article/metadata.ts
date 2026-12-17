@@ -327,8 +327,12 @@ export function bylineFromMarkup(document: DocumentLike): string | undefined {
 function latexmlAuthors(document: DocumentLike) {
   const names = Array.from(document.querySelectorAll(".ltx_authors .ltx_personname")).flatMap(
     (element) => {
+      const clean = element.cloneNode(true) as Element;
+      clean
+        .querySelectorAll(".ltx_note, .ltx_tag, .ltx_author_notes, .ltx_role_affiliation, sup")
+        .forEach((n) => n.remove());
       const lines: string[] = [];
-      for (const node of Array.from(element.childNodes)) {
+      for (const node of Array.from(clean.childNodes)) {
         if (node.nodeType === 1 && (node as Element).tagName.toLowerCase() === "br") break;
         lines.push(node.textContent ?? "");
       }

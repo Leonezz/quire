@@ -14,9 +14,8 @@ import type { ReaderProps } from "./ReaderView";
 import { SelectionToolbar, type SelectionCapture } from "./SelectionToolbar";
 import type { AgentContext, Annotation } from "../../shared/contracts";
 import { read } from "./api";
-import { mirroredViews, resolveViewAnnotations } from "./mirroredAnnotations";
+import { resolveViewAnnotations } from "./mirroredAnnotations";
 import { useReadingPrefs } from "./readingPrefs";
-import { useTextViewContent } from "./useTextViewContent";
 import { reportQuoteJump } from "./quoteJump";
 import { revealPdfQuote } from "./pdfQuoteSearch";
 import { qualityLabel } from "./qualityLabel";
@@ -42,11 +41,8 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
   const tagsOpen = tags.open;
   const sizes = useSplitSizes("reader");
   const { annotations, error: annotationsError, add, updateNote, remove } = useAnnotations(material.id);
-  // This view's notes are regions on these pages, and so are the text view's once its anchors are loaded; the Notes panel still lists every view's.
   const primaryView = material.primaryView;
-  const textView = useTextViewContent(material);
-  const textContent = textView.status === "ready" ? textView.content : undefined;
-  const viewAnnotations = useMemo(() => resolveViewAnnotations(annotations, view, primaryView, textContent), [annotations, view, primaryView, textContent]);
+  const viewAnnotations = useMemo(() => resolveViewAnnotations(annotations, view, primaryView), [annotations, view, primaryView]);
   const shownAnnotation = useCallback((annotation: Annotation) => viewAnnotations.find((entry) => entry.id === annotation.id), [viewAnnotations]);
   const [noteDraft, setNoteDraft] = useState<NoteDraft | null>(null);
   const [activeAnnotation, setActiveAnnotation] = useState<string | undefined>(undefined);
@@ -178,7 +174,7 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
   const overlayPanel = panelOpen && bodyWidth < OVERLAY_PANEL_BREAKPOINT;
   const inspectorNode = panelOpen ? (
     <ReaderInspector material={material} views={views} panel={panel} onClose={() => setPanel(null)} subject={material.title} agentContext={agentContext} onClearSelection={() => setAsked(null)} onReport={reportFromChrome}
-      annotations={annotations} annotationsError={annotationsError} mirroredViews={mirroredViews(view, textContent)} activeAnnotation={activeAnnotation} noteDraft={noteDraft} onNoteDraftChange={setNoteDraft}
+      annotations={annotations} annotationsError={annotationsError} activeAnnotation={activeAnnotation} noteDraft={noteDraft} onNoteDraftChange={setNoteDraft}
       onJump={(annotation) => { const shown = shownAnnotation(annotation); if (shown) jumpTo(shown); else onJumpAcross(annotation); }} onUpdateNote={updateNote} onDeleteAnnotation={(id) => void remove(id)} sectionFor={sectionFor}
       onMaterialSaved={onMaterialSaved} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onOpenSettings={onOpenSettings} />
   ) : null;
@@ -223,9 +219,7 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
         ) : (
           <div className="grid place-items-center text-[13px] text-label-3">Opening…</div>
         )}
-        {textView.status === "error" ? (
-          <div role="alert" className="t-toast absolute bottom-3 left-1/2 max-w-[min(640px,90%)] -translate-x-1/2 truncate rounded-pill bg-red-soft px-3.5 py-1.5 text-[12.5px] text-red-text shadow-float">Notes from the Text view cannot be shown — {textView.message}</div>
-        ) : jumpError ? (
+        {jumpError ? (
           <div role="alert" className="t-toast absolute bottom-3 left-1/2 max-w-[min(640px,90%)] -translate-x-1/2 truncate rounded-pill bg-red-soft px-3.5 py-1.5 text-[12.5px] text-red-text shadow-float">{jumpError}</div>
         ) : null}
       </main>

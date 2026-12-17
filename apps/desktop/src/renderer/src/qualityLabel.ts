@@ -5,13 +5,12 @@ import { fileFormat } from "./format";
 export interface QualityBadge { text: string; low: boolean }
 
 /**
- * The pill for one view of a material: the PDF's text layer, the text view's reflow report, the agent's own
+ * The pill for one view of a material: the PDF's text layer, the agent's own
  * writing, or the web extraction's quality. The feedback sheet reuses it as the "quality" line of a report.
  */
-export function qualityLabel(material: Pick<MaterialRecord, "origin" | "media" | "mediaType" | "extraction">, content: Pick<MaterialViewContent, "quality" | "view" | "report" | "pdf">): QualityBadge {
+export function qualityLabel(material: Pick<MaterialRecord, "origin" | "media" | "mediaType" | "extraction">, content: Pick<MaterialViewContent, "quality" | "view" | "pdf">): QualityBadge {
   const q = content.quality;
   if (content.view === "pdf") return content.pdf?.textLayer === "absent" ? { text: "scanned PDF", low: true } : { text: "PDF", low: false };
-  if (content.view === "text") return { text: "reflowed from PDF", low: (content.report?.degradedPages.length ?? 0) > 0 };
   if (content.view === "shownotes") {
     return material.media?.transcriptOrigin === "absent"
       ? { text: "show notes only", low: false }

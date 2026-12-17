@@ -358,8 +358,6 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
         agentReasoningEffort: "" as const,
         dataDirectory: "/data",
         checkUpdatesAutomatically: false,
-        reflowJudge: "rules" as const,
-        typesafeApiKeySet: false,
         youtubeConnected: true,
       };
     });

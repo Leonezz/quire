@@ -47,8 +47,7 @@ import { createLogger } from "./logger";
 import { VIDEO_DOCK_SLOT_ID } from "./YoutubeBridgeHost";
 
 const videoStageLog = createLogger("reader-video");
-import { mirroredViews, resolveViewAnnotations } from "./mirroredAnnotations";
-import { TextViewBanner } from "./TextViewBanner";
+import { resolveViewAnnotations } from "./mirroredAnnotations";
 import { activeParagraphForTime, timeRangeForQuote } from "./transcriptAnchors";
 import type { MaterialViewController } from "./useMaterialView";
 import { flashQuoteRange, reportQuoteJump, resolveQuoteRange, scrollQuoteIntoView, type MaterialQuoteJump } from "./quoteJump";
@@ -175,14 +174,11 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     }
   }, [material.id, view]);
   const { annotations, error: annotationsError, add, updateNote, remove } = useAnnotations(material.id);
-  // This view's notes are anchored in this body, and — when this is the text view — the PDF's notes carried over
-  // through the anchors; the Notes panel still lists every view's.
   const primaryView = material.primaryView;
-  const textContent = content.view === "text" ? content : undefined;
   const transcriptContent = content.view === "transcript" ? content : undefined;
   const viewAnnotations = useMemo(
-    () => resolveViewAnnotations(annotations, view, primaryView, textContent, transcriptContent),
-    [annotations, view, primaryView, textContent, transcriptContent],
+    () => resolveViewAnnotations(annotations, view, primaryView, transcriptContent),
+    [annotations, view, primaryView, transcriptContent],
   );
   const shownAnnotation = useCallback((annotation: Annotation) => viewAnnotations.find((entry) => entry.id === annotation.id), [viewAnnotations]);
   const playback = useMediaPlayback();
@@ -1148,7 +1144,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const inspectorNode = panelOpen ? (
     <ReaderInspector material={material} views={views} panel={panel} onClose={() => setPanel(null)} subject={material.title} agentContext={agentContext} onClearSelection={() => setAsked(null)}
       agentSessionId={rebuildSession} onAgentSessionChange={setPanelSession} onReport={reportFromChrome} onRebuild={onRebuild} onRevertRebuild={onRevertRebuild} rebuild={rebuild} rebuildError={rebuildError}
-      annotations={annotations} annotationsError={annotationsError} mirroredViews={mirroredViews(view, textContent)} activeAnnotation={activeAnnotation} noteDraft={noteDraft} onNoteDraftChange={setNoteDraft}
+      annotations={annotations} annotationsError={annotationsError} activeAnnotation={activeAnnotation} noteDraft={noteDraft} onNoteDraftChange={setNoteDraft}
       onJump={(annotation) => { const shown = shownAnnotation(annotation); if (shown) jumpTo(shown); else onJumpAcross(annotation); }} onUpdateNote={updateNote} onDeleteAnnotation={(id) => void remove(id)}
       sectionFor={(annotation) => sectionOf(placedRange(annotation))} placementOf={(annotation) => placements.get(annotation.id)?.status}
       onPlayTime={hasMedia ? seekAndPlay : undefined}
@@ -1205,9 +1201,8 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
               onReturnInline={returnVideoInline}
             />
           ) : null}
-          banner={content.view === "text" && content.report
-            ? <TextViewBanner report={content.report} equationsAsImages={content.problems.some((p) => p.code === "TEXT_VIEW_EQUATION_AS_IMAGE")} onOpenPdf={() => views.select("pdf")} />
-            : <>
+          banner={
+              <>
                 <ArtifactVersionBar versions={artifactVersions} />
                 {transcription.job ? (
                   <div role="status" className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-card bg-fill px-3.5 py-2.5 text-[12.5px] text-label-2">

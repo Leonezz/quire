@@ -12,7 +12,7 @@ use crate::domains::settings::{SecretEncryptor, SettingsStore};
 use crate::error::{EngineError, EngineResult};
 use crate::infra::db::Db;
 use crate::normalizer::{
-    AppliedAgentExtraction, BuiltTextView, CompiledReact, ExtractMetaInput, ExtractedPageMeta,
+    AppliedAgentExtraction, CompiledReact, ExtractMetaInput, ExtractedPageMeta,
     NormalizeTranscriptInput, NormalizedHtml, NormalizedMarkdown, NormalizedTranscriptResult,
     Normalizer, ParsedFeedResult, PdfInspection, SiblingCaptureInput,
 };
@@ -229,16 +229,6 @@ impl Normalizer for MockExtractionNormalizer {
         Box::pin(async { Err(EngineError::msg("unused")) })
     }
     fn inspect_pdf<'a>(&'a self, _: &'a [u8]) -> BoxFuture<'a, EngineResult<PdfInspection>> {
-        Box::pin(async { Err(EngineError::msg("unused")) })
-    }
-    fn build_text_view<'a>(
-        &'a self,
-        _: &'a [u8],
-        _: &'a str,
-        _: &'a str,
-        _: &'a str,
-        _: Option<String>,
-    ) -> BoxFuture<'a, EngineResult<BuiltTextView>> {
         Box::pin(async { Err(EngineError::msg("unused")) })
     }
     fn parse_feed<'a>(

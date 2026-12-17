@@ -71,8 +71,8 @@ describe("article bylines", () => {
     expect(article.byline).toBe("Philip Walton");
   });
 
-  it("reads the authors of an arXiv HTML paper (LaTeXML)", () => {
-    const author = (name: string) => `<span class="ltx_creator ltx_role_author"><span class="ltx_personname">${name} </span><span class="ltx_author_notes"><span class="ltx_contact ltx_role_affiliation"><span class="ltx_contact_name">Affiliation: </span>StepFun</span></span></span><span class="ltx_author_before"> </span>`;
+  it("reads the authors of an arXiv HTML paper (LaTeXML) without footnotemark noise", () => {
+    const author = (name: string) => `<span class="ltx_creator ltx_role_author"><span class="ltx_personname">${name}<span class="ltx_note ltx_role_footnotemark"><sup class="ltx_note_mark">1</sup>footnotemark: 1</span> </span><span class="ltx_author_notes"><span class="ltx_contact ltx_role_affiliation"><span class="ltx_contact_name">Affiliation: </span>StepFun</span></span></span><span class="ltx_author_before"> </span>`;
     const article = normalize(
       `<html><head><title>onPanda</title></head><body><article class="ltx_document"><h1 class="ltx_title ltx_title_document">onPanda</h1><div class="ltx_authors">${["Lei Yang", "Mengyin Liu", "Jia Wang"].map(author).join("")}</div>${prose(12)}</article></body></html>`,
       "https://arxiv.org/html/2609.24983v1",

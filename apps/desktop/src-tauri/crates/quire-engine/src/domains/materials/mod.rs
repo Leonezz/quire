@@ -32,7 +32,7 @@ pub use library::{delete_materials, query_library, search_hits, storage_usage};
 pub use meta_store::{normalize_tags, validate_and_merge_meta, MetaStore, VALID_MATERIAL_KINDS};
 pub use model::{
     is_material_view_id, view_label, ARTIFACT_TYPES, MATERIAL_VIEW_IDS, MAX_ARTIFACT_SOURCE,
-    SHOWNOTES_VIEW_MEDIA_TYPE, TEXT_VIEW_MEDIA_TYPE, TRANSCRIPT_VIEW_MEDIA_TYPE,
+    SHOWNOTES_VIEW_MEDIA_TYPE, TRANSCRIPT_VIEW_MEDIA_TYPE,
 };
 pub use recipe_store::{LearnedRecipeRecord, RecipeStore};
 pub use store::MaterialStore;
