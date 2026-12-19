@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
 import { CompactNavCluster } from "./AppToolbar";
+import { OverlayDrawer, SidebarDrawer } from "./ContentPane";
 import { LayoutContext, MEDIUM_MIN, WIDE_MIN, layoutModeOf, useWindowLayoutMode } from "./useLayoutMode";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -63,5 +65,62 @@ describe("CompactNavCluster", () => {
     expect(toggleSidebar).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Back to Videos (⌘[)" }));
     expect(showList).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Modal drawers (OverlayDrawer & SidebarDrawer)", () => {
+  it("moves focus inside on open, traps Tab, dismisses on Escape (even from inputs), and restores focus on close", () => {
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      const [sidebarOpen, setSidebarOpen] = useState(false);
+      return (
+        <div>
+          <button type="button" onClick={() => setOpen(true)}>Open panel</button>
+          <button type="button" onClick={() => setSidebarOpen(true)}>Open sidebar</button>
+          {open ? (
+            <OverlayDrawer label="Inspector" onClose={() => setOpen(false)}>
+              <input aria-label="Filter notes" />
+              <button type="button" onClick={() => setOpen(false)}>Close panel</button>
+            </OverlayDrawer>
+          ) : null}
+          {sidebarOpen ? (
+            <SidebarDrawer onClose={() => setSidebarOpen(false)}>
+              <button type="button">Inbox</button>
+              <button type="button" onClick={() => setSidebarOpen(false)}>Hide</button>
+            </SidebarDrawer>
+          ) : null}
+        </div>
+      );
+    }
+
+    render(<Harness />);
+    const trigger = screen.getByRole("button", { name: "Open panel" });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const input = screen.getByRole("textbox", { name: "Filter notes" });
+    const closeBtn = screen.getByRole("button", { name: "Close panel" });
+    expect(document.activeElement).toBe(input);
+
+    // Shift+Tab from first control wraps to last control inside the drawer
+    fireEvent.keyDown(input, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(closeBtn);
+
+    // Tab from last control wraps back to first control
+    fireEvent.keyDown(closeBtn, { key: "Tab" });
+    expect(document.activeElement).toBe(input);
+
+    // When SidebarDrawer opens on top, Escape closes only the topmost drawer first
+    fireEvent.click(screen.getByRole("button", { name: "Open sidebar" }));
+    expect(screen.getByRole("dialog", { name: "Sidebar" })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Sidebar" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Inspector" })).toBeTruthy();
+
+    // Escape from inside the drawer's input closes OverlayDrawer and restores focus to trigger
+    input.focus();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Inspector" })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 });

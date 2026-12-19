@@ -52,9 +52,10 @@ export function CitationPill({ id, label, unverified = false, className, ...prop
     <AriaButton
       {...props}
       aria-label={`Open ${label ?? `material ${id}`}${unverified ? " (unverified citation)" : ""}`}
+      aria-description={unverified ? UNVERIFIED_CITATION_TITLE : undefined}
       data-unverified={unverified || undefined}
       className={composeRenderProps(className, (cls) => cx(
-        "mx-0.5 inline-flex h-[18px] max-w-[220px] cursor-default items-center gap-1 rounded-pill px-1.5 align-[2px] text-[11px] font-medium leading-none outline-none transition-[background-color,transform] duration-100",
+        "mx-0.5 inline-flex min-h-[1.125rem] max-w-[220px] cursor-default items-center gap-1 rounded-pill px-1.5 py-0.5 align-[2px] text-[11px] font-medium leading-none outline-none transition-[background-color,transform] duration-100",
         unverified
           ? "bg-transparent text-label-3 outline-dashed outline-1 -outline-offset-1 outline-label-4 data-[hovered]:bg-fill data-[hovered]:text-label-2 data-[focus-visible]:outline-none"
           : "bg-accent-soft text-accent-text data-[hovered]:bg-accent data-[hovered]:text-on-accent",

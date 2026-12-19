@@ -13,7 +13,7 @@ function load(): RebuiltState {
   const raw = localStorage.getItem(REBUILT_KEY);
   if (!raw) return { artifacts: [], rebuiltAs: {} };
   try { return JSON.parse(raw) as RebuiltState; }
-  catch (error) { throw new Error(`Preview rebuild state unreadable (${(error as Error).message}); clear localStorage key ${REBUILT_KEY}.`); }
+  catch (error) { throw new Error(`Preview rebuild state unreadable (${(error as Error).message}); clear localStorage key ${REBUILT_KEY}.`, { cause: error }); }
 }
 function save(state: RebuiltState) { localStorage.setItem(REBUILT_KEY, JSON.stringify(state)); }
 

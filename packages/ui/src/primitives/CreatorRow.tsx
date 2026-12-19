@@ -32,7 +32,7 @@ const iconButton = "grid size-7 shrink-0 cursor-default place-items-center round
 export function CreatorRow({ index, count, role, roles, name, onRoleChange, onNameChange, onNameCommit, onMoveUp, onMoveDown, onRemove, placeholder = "Family, Given", isDisabled = false, autoFocus = false, className }: CreatorRowProps) {
   const who = name.trim() || `creator ${index + 1}`;
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); return; }
     if (event.altKey && event.key === "ArrowUp" && index > 0) { event.preventDefault(); onMoveUp(); return; }
     if (event.altKey && event.key === "ArrowDown" && index < count - 1) { event.preventDefault(); onMoveDown(); }

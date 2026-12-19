@@ -24,7 +24,7 @@ function readAll(): RenderingFeedback[] {
   const raw = localStorage.getItem(PREVIEW_FEEDBACK_KEY);
   if (!raw) return [];
   try { return JSON.parse(raw) as RenderingFeedback[]; }
-  catch (error) { throw new Error(`Preview feedback unreadable (${(error as Error).message}); clear localStorage key ${PREVIEW_FEEDBACK_KEY}.`); }
+  catch (error) { throw new Error(`Preview feedback unreadable (${(error as Error).message}); clear localStorage key ${PREVIEW_FEEDBACK_KEY}.`, { cause: error }); }
 }
 
 /** The prefilled issue, as the desktop app builds it: the record's facts, never the capture. */
@@ -124,7 +124,7 @@ export function createPreviewFeedback({ getMaterial }: { getMaterial: (id: strin
     },
     onFeedbackProgress: (listener) => { progressListeners.add(listener); return () => { progressListeners.delete(listener); }; },
     feedbackCopyScreenshot: async (id) => { requireRecord(id); throw new Error("This preview report has no screenshot to copy."); },
-    feedbackList: async () => [...readAll()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    feedbackList: async () => readAll().toSorted((a, b) => b.createdAt.localeCompare(a.createdAt)),
     feedbackDelete: async (id) => { requireRecord(id); write(readAll().filter((entry) => entry.id !== id)); },
     feedbackOpenIssue: async (id) => { window.open(issueUrlOf(requireRecord(id)), "_blank", "noopener"); },
     feedbackSetIssueUrl: async (id, issueUrl) => {

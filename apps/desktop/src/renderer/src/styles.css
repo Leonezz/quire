@@ -8,7 +8,7 @@
 html, body, #root { height: 100%; margin: 0; }
 /* Transparent page: the sidebar column lets the window's vibrancy through. The browser preview paints a flat ground instead. */
 html[data-preview] { background: var(--ground-flat); }
-body { background: transparent; color: var(--label); font: 400 14px/20px var(--font); -webkit-font-smoothing: antialiased; overflow: hidden; }
+body { background: transparent; color: var(--label); font: var(--t-body); -webkit-font-smoothing: antialiased; overflow: hidden; }
 /* The render harness (?render=<id>, RenderHarness.tsx): the page itself grows and scrolls with the article, so a capture can clip it. */
 html[data-render], html[data-render] body, html[data-render] #root { height: auto; }
 html[data-render] body { overflow: visible; }
@@ -18,18 +18,19 @@ html[data-render] body { overflow: visible; }
 [role="separator"][data-separator] { -webkit-app-region: no-drag; }
 
 /* Find-in-page marks (CSS Custom Highlight API). */
-::highlight(read-find) { background: rgba(255, 213, 74, .5); }
-::highlight(read-find-current) { background: var(--orange); color: #fff; }
+::highlight(read-find) { background: var(--mark-soft); }
+::highlight(read-find-current) { background: var(--orange); color: var(--on-accent); }
 /* The passage a citation jumped to, marked for a moment (see quoteJump.ts). */
 ::highlight(read-jump) { background: color-mix(in srgb, var(--accent) 32%, transparent); }
-.reader-body { text-align: var(--reading-align, start); }
+.reader-body { text-align: var(--reading-align, start); hyphens: var(--reading-hyphens, manual); }
 /* Transcript speaker turn header (CSS ::before keeps DOM text selection, copy and Find clean) and active spoken paragraph rule. */
 .reader-body p[data-speaker] { margin-top: 1.55em; }
 .reader-body p[data-speaker]::before {
   content: attr(data-speaker);
+  content: attr(data-speaker) / attr(data-speaker-alt);
   display: block;
   margin-bottom: 0.25em;
-  font: 600 12px/18px var(--font);
+  font: 600 0.75rem/1.5 var(--font);
   letter-spacing: 0.01em;
   color: var(--label-2);
 }
@@ -80,14 +81,46 @@ html[data-render] body { overflow: visible; }
 .drawer-right-in { animation: drawer-right-in var(--duration-fast, 200ms) var(--ease-smooth-out, ease-out) both; }
 @media (prefers-reduced-motion: reduce) { .drawer-backdrop-in, .drawer-left-in, .drawer-right-in { animation: none; } }
 
-/* Scrollbars: the reader's position lives in the contents rail and the progress line, so its
-   viewport hides the native bar; lists get a thin overlay thumb with no track or border. */
-.reader-viewport, .pdf-canvas-viewer__page-scroll { scrollbar-width: none; }
-.reader-viewport::-webkit-scrollbar, .pdf-canvas-viewer__page-scroll::-webkit-scrollbar { display: none; }
-[role="grid"], .list-scroll { scrollbar-width: thin; scrollbar-color: var(--label-4) transparent; }
-[role="grid"]::-webkit-scrollbar, .list-scroll::-webkit-scrollbar { width: 8px; }
-[role="grid"]::-webkit-scrollbar-track, .list-scroll::-webkit-scrollbar-track { background: transparent; }
-[role="grid"]::-webkit-scrollbar-thumb, .list-scroll::-webkit-scrollbar-thumb { background: var(--label-4); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+/* Scrollbars: standard CSS scrollbar-width/scrollbar-color with ≥3:1 contrast thumb (WCAG 1.4.11);
+   legacy WebKit pseudo-elements are isolated inside @supports not (scrollbar-color: auto) so standard
+   and vendor rules never clash. */
+.reader-viewport,
+.pdf-canvas-viewer__page-scroll,
+[role="grid"],
+.list-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+@supports not (scrollbar-color: auto) {
+  .reader-viewport,
+  .pdf-canvas-viewer__page-scroll,
+  [role="grid"],
+  .list-scroll {
+    scrollbar-width: auto;
+  }
+  .reader-viewport::-webkit-scrollbar,
+  .pdf-canvas-viewer__page-scroll::-webkit-scrollbar,
+  [role="grid"]::-webkit-scrollbar,
+  .list-scroll::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .reader-viewport::-webkit-scrollbar-track,
+  .pdf-canvas-viewer__page-scroll::-webkit-scrollbar-track,
+  [role="grid"]::-webkit-scrollbar-track,
+  .list-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .reader-viewport::-webkit-scrollbar-thumb,
+  .pdf-canvas-viewer__page-scroll::-webkit-scrollbar-thumb,
+  [role="grid"]::-webkit-scrollbar-thumb,
+  .list-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 8px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+}
 
 /* Frameless floating PiP hides native WebKit shadow-DOM media chrome (including start-playback circle when controls=false). */
 video[data-custom-chrome="true"]::-webkit-media-controls,

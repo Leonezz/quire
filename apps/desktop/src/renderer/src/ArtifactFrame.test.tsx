@@ -39,6 +39,7 @@ describe("ArtifactFrame", () => {
     send({ quire: 1, type: "open-link", url: "https://example.org/a" });
     send({ quire: 1, type: "open-link", url: "javascript:alert(1)" });
     send({ quire: 1, type: "open-link", url: "file:///etc/passwd" });
+    send({ quire: 1, type: "open-link", url: "https://user:secret@example.org/a" });
     // Another window (not this frame) cannot speak for the artifact.
     send({ quire: 1, type: "open-link", url: "https://evil.example" }, window);
     expect(onOpenMaterial).toHaveBeenCalledTimes(1);

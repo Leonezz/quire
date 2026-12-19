@@ -49,7 +49,7 @@ function load(): PreviewState {
   const raw = localStorage.getItem(STORAGE_KEY);
   if (raw) {
     try { return JSON.parse(raw) as PreviewState; }
-    catch (error) { throw new Error(`Preview M1 state unreadable (${(error as Error).message}); clear localStorage key ${STORAGE_KEY}.`); }
+    catch (error) { throw new Error(`Preview M1 state unreadable (${(error as Error).message}); clear localStorage key ${STORAGE_KEY}.`, { cause: error }); }
   }
   const fresh = seed(Date.now());
   save(fresh);

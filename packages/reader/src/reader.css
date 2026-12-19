@@ -1,7 +1,7 @@
 /* @read/reader — document typography and the surface's own parts.
    Scope: .reader-body wraps a ReaderDocumentSurface. Tokens come from @read/ui.
    Type follows the design's reading scale: 18px/1.65 SF Pro, 680px measure. */
-.reader-body { max-width: var(--measure, 680px); margin: 0 auto; color: var(--label); font: var(--t-reading, 400 18px/1.65 var(--font)); letter-spacing: -.003em; overflow-wrap: anywhere; }
+.reader-body { max-width: var(--measure, 680px); margin: 0 auto; color: var(--label); font: var(--t-reading, 400 1.125rem/1.65 var(--font)); letter-spacing: -.003em; overflow-wrap: anywhere; }
 .reader-body.is-serif { font-family: var(--font-serif); font-size: 19px; }
 .reader-body:is(:lang(zh), :lang(ja)) {
   line-height: var(--reading-cjk-leading, 1.78);
@@ -174,10 +174,6 @@
 
 .reader-body .reader-code-token {
   color:inherit;
-}
-/* Shiki puts the light color inline and the dark color on each token. */
-:root[data-theme="dark"] .reader-body .reader-code-token {
-  color:var(--shiki-dark, inherit) !important;
 }
 
 .reader-body blockquote {
@@ -458,10 +454,10 @@
 .reader-body [data-reader-load-remote-image] {
   margin-top:9px;
   padding:5px 9px;
-  border:1px solid color-mix(in srgb, var(--reader-foreground) 14%, transparent);
+  border:1px solid color-mix(in srgb, var(--label) 14%, transparent);
   border-radius:999px;
-  color:var(--reader-foreground);
-  background:color-mix(in srgb, var(--reader-background) 90%, var(--reader-foreground) 10%);
+  color:var(--label);
+  background:color-mix(in srgb, var(--content) 90%, var(--label) 10%);
   font:600 11px/1.4 var(--font-sans, "Geist Variable", ui-sans-serif, system-ui, sans-serif);
   cursor:pointer;
 }
@@ -513,24 +509,6 @@
   }
 }
 
-@media (prefers-color-scheme:dark) {
-  .article-reader-surface[data-reader-theme="system"] {
-    --article-reader-background: var(--content);
-    --article-reader-surface: var(--content);
-    --article-reader-ink: var(--reader-foreground, var(--label));
-    --article-reader-heading: var(--label);
-    --article-reader-muted: var(--reader-muted, var(--label-2));
-    --article-reader-line: var(--separator);
-    --article-reader-accent: var(--reader-link, var(--accent-text));
-    --article-reader-code: var(--content-2);
-  }
-
-  :root:not([data-theme]) .reader-body .reader-code-token,
-  .article-reader-surface[data-reader-theme="system"] .reader-code-token {
-    color:var(--shiki-dark, inherit) !important;
-  }
-}
-
 @media (forced-colors:active) {
   .reader-body [data-reader-navigation-focus="true"] {
     outline-color:Highlight;
@@ -540,14 +518,6 @@
 }
 
 @media (prefers-reduced-motion:reduce) {
-  .article-reader-surface *,
-  .article-reader-surface *::before,
-  .article-reader-surface *::after {
-    scroll-behavior:auto !important;
-  }
-  .article-reader-reading-context {
-    animation:none;
-  }
   .reader-body [data-reader-navigation-focus="true"] {
     animation:none;
   }

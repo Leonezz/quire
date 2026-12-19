@@ -781,7 +781,7 @@ function contentCandidates(entry: XmlNode, dialect: "atom" | "rss", producer: Pr
 
 function rankedCandidates(values: Candidate[]) {
   const rank: Record<Candidate["role"], number> = { full: 4, ambiguous: 3, summary: 2, external: 1 };
-  return [...values].sort((left, right) => rank[right.role] - rank[left.role]);
+  return values.toSorted((left, right) => rank[right.role] - rank[left.role]);
 }
 
 function serializedBytes(value: unknown) {

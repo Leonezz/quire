@@ -1,4 +1,5 @@
 import { ChevronRight } from "lucide-react";
+import { safeExternalUrl } from "@read/reader";
 import { Button, Icon } from "@read/ui";
 import type { MaterialRecord } from "../../shared/contracts";
 import { ArtifactLineage, hostLabel } from "./ArtifactLineage";
@@ -40,7 +41,7 @@ export function InfoFacts({ material, views, onOpenLink, onOpenMaterial, onRepor
       <summary className="mb-2 inline-flex cursor-default list-none items-center gap-1 rounded-pill py-0.5 pr-2 text-[11px] font-semibold uppercase tracking-[.07em] text-label-3 outline-none hover:text-label-2 focus-visible:ring-[3px] focus-visible:ring-accent-ring [&::-webkit-details-marker]:hidden"><Icon of={ChevronRight} size="sm" className="t-acc-chevron group-open:rotate-90" />About</summary>
       <dl className="m-0 grid gap-1.5">
         {material.origin === "agent" ? null : (
-          <Fact label="Source">{material.origin === "file" ? hostLabel(material) : <a href={url} className="text-accent-text no-underline hover:underline" onClick={(event) => { event.preventDefault(); onOpenLink(url); }}>{url}</a>}</Fact>
+          <Fact label="Source">{material.origin === "file" ? hostLabel(material) : (() => { const safe = safeExternalUrl(url); return safe ? <a href={safe} target="_blank" rel="noreferrer noopener" className="text-accent-text no-underline hover:underline" onClick={(event) => { event.preventDefault(); onOpenLink(safe); }}>{url}</a> : url; })()}</Fact>
         )}
         <Fact label="Origin">{originLabel[material.origin]}</Fact>
         <Fact label="Fetched">{new Date(material.fetchedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</Fact>

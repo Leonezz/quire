@@ -47,3 +47,9 @@ Status: accepted · 2026-09-16
 - 所有可交互元素必须来自 `@read/ui`；业务代码不直接引用 `react-aria-components`。这样交互修复只发生在一个地方。
 - 每个 primitive 有 Storybook 故事与至少一个键盘交互测试；a11y 检查阻断（对比度 4.5:1）。
 - 令牌只在 `packages/ui/src/tokens.css` 定义，Tailwind 通过 `@theme inline` 引用；组件里不出现裸色值。
+
+## 浏览器与 WebView 支持基线（Baseline Policy）
+
+- **桌面端渲染引擎**：Tauri 2 `WKWebView`，`tauri.conf.json` 固定 `macOS.minimumSystemVersion: "14.5"`（Safari / WebKit 17.5+ 基线），确保原生支持 **CSS Custom Highlight API**（`CSS.highlights` + `::highlight()`）、**`light-dark()`**、**`color-scheme`**、**`scrollbar-color` / `scrollbar-width`**（Safari 18.2+ 原生生效，17.5–18.1 通过 `@supports not (scrollbar-color: auto)` 回退 `::-webkit-scrollbar`）以及 CSS Generated Content `content: ... / <alt>`。
+- **浏览器预览与测试目标**：Baseline Widely Available 现代常青浏览器（Safari 17.5+、Chrome/Edge 125+、Firefox 128+）；TypeScript 编译目标保持 `ES2023` + `DOM`。
+- **渐进增强约定**：超出 WebKit 17.5 基线的较新特性（如 `field-sizing: content`，Safari 26.2+）必须通过 `@supports` 或 `CSS.supports()` 做无损渐进增强并保留回退路径。

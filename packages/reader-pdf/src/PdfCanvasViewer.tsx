@@ -1730,12 +1730,12 @@ export const PdfCanvasViewer = forwardRef<
             />
           ) : null}
           <div
-            aria-modal={sidebarUsesOverlay ? true : undefined}
+            aria-modal={sidebarUsesOverlay && visibleSidebarOpen ? true : undefined}
             aria-label="PDF navigation sidebar"
             className="pdf-canvas-viewer__sidebar"
             id="pdf-navigation-sidebar"
             ref={sidebarRef}
-            role={sidebarUsesOverlay ? "dialog" : "complementary"}
+            role={sidebarUsesOverlay && visibleSidebarOpen ? "dialog" : "complementary"}
           >
             <h2
               className="pdf-canvas-viewer__sidebar-heading"
@@ -1799,6 +1799,7 @@ export const PdfCanvasViewer = forwardRef<
           <div
             aria-label="PDF pages"
             className="pdf-canvas-viewer__page-scroll"
+            inert={sidebarUsesOverlay && visibleSidebarOpen ? true : undefined}
             onKeyDown={(event) => {
               if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key))
                 onReadingIntent?.();

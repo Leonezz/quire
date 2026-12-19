@@ -116,7 +116,13 @@ describe("AgentComposer", () => {
     expect(props.onEffortChange).toHaveBeenCalledWith("max");
 
     fireEvent.click(screen.getByRole("button", { name: "Choose model (GPT-6.1 Sol)" }));
-    fireEvent.click(screen.getByRole("option", { name: "GPT-6 Luna" }));
+    const listbox = screen.getByRole("listbox", { name: "Model" });
+    expect(document.activeElement).toBe(screen.getByRole("option", { name: "Default (GPT-6.1 Sol)" }));
+    const lunaOption = screen.getByRole("option", { name: "GPT-6 Luna" });
+    fireEvent.keyDown(listbox, { key: "ArrowDown" });
+    fireEvent.keyDown(listbox, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(lunaOption);
+    fireEvent.click(lunaOption);
     expect(props.onModelChange).toHaveBeenCalledWith("gpt-6-luna");
     // GPT-6 Luna does not support "ultra", so switching to it resets effort to model default.
     expect(props.onEffortChange).toHaveBeenCalledWith("");

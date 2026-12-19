@@ -94,7 +94,7 @@ export function FeedbackSection({ onOpenLink }: { onOpenLink: (url: string) => v
       read.feedbackList()
         .then((list) => {
           if (cancelled) return;
-          setReports([...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+          setReports(list.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt)));
           setLoadError(undefined);
         })
         .catch((cause: unknown) => {

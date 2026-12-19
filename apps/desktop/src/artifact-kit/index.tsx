@@ -1,4 +1,4 @@
-import { createElement, useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { createElement, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 // Quire's kit for React artifacts, imported as `import { Page, Lead, Stat, … } from "quire"`. It runs
 // inside the artifact sandbox (built into out/artifact-runtime/quire.js, sharing the artifact's React)
@@ -164,7 +164,7 @@ export function DataTable<Row extends Record<string, unknown>>({ columns, rows, 
   const sorted = useMemo(() => {
     if (!sort) return rows;
     const factor = sort.direction === "ascending" ? 1 : -1;
-    return [...rows].sort((a, b) => factor * compare(a[sort.key], b[sort.key]));
+    return rows.toSorted((a, b) => factor * compare(a[sort.key], b[sort.key]));
   }, [rows, sort]);
   const alignOf = (column: Column<Row>) => column.align ?? (rows.length > 0 && rows.every((row) => typeof row[column.key] === "number") ? "right" : "left");
   const toggle = (key: string) => setSort((now) => (now?.key === key ? (now.direction === "descending" ? { key, direction: "ascending" } : undefined) : { key, direction: "descending" }));
@@ -199,17 +199,58 @@ export function DataTable<Row extends Record<string, unknown>>({ columns, rows, 
 }
 
 /** Views of the same thing, one at a time. */
-export function Tabs({ tabs, initial = 0 }: { tabs: { label: ReactNode; content: ReactNode }[]; initial?: number }) {
+export function Tabs({ tabs, initial = 0, label = "Views" }: { tabs: { label: ReactNode; content: ReactNode }[]; initial?: number; label?: string }) {
   const [selected, setSelected] = useState(initial);
   const base = useId();
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const move = (next: number) => {
+    if (!tabs.length) return;
+    const clamped = (next + tabs.length) % tabs.length;
+    setSelected(clamped);
+    tabRefs.current[clamped]?.focus();
+  };
   return (
     <div>
-      <div className="q-tabs-list" role="tablist">
+      <div
+        className="q-tabs-list"
+        role="tablist"
+        aria-label={label}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowRight") { event.preventDefault(); move(selected + 1); }
+          else if (event.key === "ArrowLeft") { event.preventDefault(); move(selected - 1); }
+          else if (event.key === "Home") { event.preventDefault(); move(0); }
+          else if (event.key === "End") { event.preventDefault(); move(tabs.length - 1); }
+        }}
+      >
         {tabs.map((tab, index) => (
-          <button key={index} type="button" role="tab" id={`${base}-tab-${index}`} aria-controls={`${base}-panel-${index}`} aria-selected={index === selected} className="q-tab" onClick={() => setSelected(index)}>{tab.label}</button>
+          <button
+            key={index}
+            ref={(el) => { tabRefs.current[index] = el; }}
+            type="button"
+            role="tab"
+            id={`${base}-tab-${index}`}
+            aria-controls={`${base}-panel-${index}`}
+            aria-selected={index === selected}
+            tabIndex={index === selected ? 0 : -1}
+            className="q-tab"
+            onClick={() => setSelected(index)}
+          >
+            {tab.label}
+          </button>
         ))}
       </div>
-      <div role="tabpanel" id={`${base}-panel-${selected}`} aria-labelledby={`${base}-tab-${selected}`}>{tabs[selected]?.content}</div>
+      {tabs.map((tab, index) => (
+        <div
+          key={index}
+          role="tabpanel"
+          id={`${base}-panel-${index}`}
+          aria-labelledby={`${base}-tab-${index}`}
+          tabIndex={0}
+          hidden={index === selected ? undefined : true}
+        >
+          {tab.content}
+        </div>
+      ))}
     </div>
   );
 }

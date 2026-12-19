@@ -38,6 +38,10 @@
   --color-tint-note: var(--tint-note);
   --color-tint-code: var(--tint-code);
   --color-tint-web: var(--tint-web);
+  --color-overlay-scrim: var(--overlay-scrim);
+  --color-media-stage: var(--media-stage);
+  --color-media-stage-bar: var(--media-stage-bar);
+  --color-media-pip-bar: var(--media-pip-bar);
   --radius-control: var(--r-control);
   --radius-pill: var(--r-pill);
   --radius-card: var(--r-card);
@@ -85,7 +89,6 @@ svg.lucide > * { vector-effect: non-scaling-stroke; }
   transition:
     transform var(--dropdown-open-dur) var(--ease-smooth-out),
     opacity   var(--dropdown-open-dur) var(--ease-smooth-out);
-  will-change: transform, opacity;
   &[data-entering] { transform: scale(var(--dropdown-pre-scale)); opacity: 0; }
   &[data-exiting] {
     transform: scale(var(--dropdown-closing-scale));
@@ -103,7 +106,6 @@ svg.lucide > * { vector-effect: non-scaling-stroke; }
   transition:
     transform var(--modal-open-dur) var(--ease-smooth-out),
     opacity   var(--modal-open-dur) var(--ease-smooth-out);
-  will-change: transform, opacity;
   &[data-entering] { transform: scale(var(--modal-scale)); opacity: 0; }
   &[data-exiting] {
     transform: scale(var(--modal-scale));
@@ -174,7 +176,6 @@ svg.lucide > * { vector-effect: non-scaling-stroke; }
 }
 @utility t-toggle-thumb {
   translate: 0 0;
-  will-change: translate;
   :where([data-on="true"]) > & { translate: var(--toggle-travel) 0; }
   :where([data-init][data-on="true"]) > & { animation: t-toggle-on var(--toggle-dur) var(--toggle-ease) both; }
   :where([data-init][data-on="false"]) > & { animation: t-toggle-off var(--toggle-dur) var(--toggle-ease) both; }
@@ -199,12 +200,11 @@ svg.lucide > * { vector-effect: non-scaling-stroke; }
   transition:
     transform var(--tabs-dur) var(--ease-smooth-out),
     width     var(--tabs-dur) var(--ease-smooth-out);
-  will-change: transform, width;
   @media (prefers-reduced-motion: reduce) { transition: none !important; }
 }
 
 /* Shimmer text (15) / thinking states (28): a highlight sweeps the glyphs of a status that is still working. The text
-   is repeated in [data-text] so the sweep can be clipped to it; --shimmer-base and --shimmer-highlight tint it. */
+   is repeated in [data-text] so the sweep can be clipped to it; empty alt text (` / ""`) stops screen readers from announcing it twice. */
 @keyframes t-shimmer { from { background-position: 100% 0; } to { background-position: 0% 0; } }
 @utility t-shimmer {
   position: relative;
@@ -212,6 +212,7 @@ svg.lucide > * { vector-effect: non-scaling-stroke; }
   color: var(--shimmer-base, var(--label-3));
   &::before {
     content: attr(data-text);
+    content: attr(data-text) / "";
     position: absolute;
     inset: 0;
     pointer-events: none;

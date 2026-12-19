@@ -54,14 +54,22 @@ function clientIp(req: Request) {
   return req.headers.get("cf-connecting-ip") ?? "local";
 }
 
+const LANDING_HEADERS: Record<string, string> = {
+  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "X-Frame-Options": "DENY",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "Cache-Control": "no-store",
+};
+
 function landingPage(target: string, ok: boolean): string {
   const esc = target.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   const title = ok ? "Signed in to Quire" : "Sign-in was cancelled";
   const body = ok ? "Returning to Quire…" : "Return to Quire to try again.";
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
 <title>${title}</title><meta http-equiv="refresh" content="0;url=${esc}">
-<style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;color:#222}
-main{text-align:center}a{display:inline-block;margin-top:12px;padding:8px 16px;border-radius:8px;background:#222;color:#fff;text-decoration:none}</style>
+<style>:root{color-scheme:light dark}body{margin:0;font:0.9375rem/1.5 -apple-system,system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;background:light-dark(#fff,#141518);color:light-dark(#222,#f2f3f7)}
+main{text-align:center;padding:24px}a{display:inline-block;margin-top:12px;padding:8px 16px;border-radius:8px;background:light-dark(#222,#f2f3f7);color:light-dark(#fff,#141518);text-decoration:none}</style>
 </head><body><main><h1>${title}</h1><p>${body}</p><a href="${esc}">Open Quire</a><p><small>You can close this tab afterwards.</small></p></main></body></html>`;
 }
 
@@ -128,7 +136,7 @@ export const authRoutes = new Hono<AppEnv>()
     const ghError = c.req.query("error");
     const code = c.req.query("code");
     if (ghError || !code) {
-      return c.html(landingPage(callbackTarget(pending.redirect, { error: ghError ?? "access_denied", state: pending.app_state }), false));
+      return c.html(landingPage(callbackTarget(pending.redirect, { error: ghError ?? "access_denied", state: pending.app_state }), false), 200, LANDING_HEADERS);
     }
 
     const { github } = c.var.deps;
@@ -141,7 +149,7 @@ export const authRoutes = new Hono<AppEnv>()
       // The GitHub token is dropped here; Quire never stores or reuses it.
     } catch (e) {
       console.error("github sign-in failed", e);
-      return c.html(landingPage(callbackTarget(pending.redirect, { error: "github_failed", state: pending.app_state }), false));
+      return c.html(landingPage(callbackTarget(pending.redirect, { error: "github_failed", state: pending.app_state }), false), 200, LANDING_HEADERS);
     }
 
     const existing = await c.env.DB.prepare("SELECT id FROM users WHERE github_id = ?").bind(ghUser.id).first<{ id: string }>();
@@ -166,7 +174,7 @@ export const authRoutes = new Hono<AppEnv>()
       .bind(await sha256Hex(loginCode), userId, pending.app_code_challenge, iso(addMs(now, LOGIN_CODE_TTL)))
       .run();
 
-    return c.html(landingPage(callbackTarget(pending.redirect, { code: loginCode, state: pending.app_state }), true));
+    return c.html(landingPage(callbackTarget(pending.redirect, { code: loginCode, state: pending.app_state }), true), 200, LANDING_HEADERS);
   })
 
   .post("/exchange", async (c) => {

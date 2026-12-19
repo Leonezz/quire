@@ -149,9 +149,11 @@ export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLi
         if (wanted !== undefined) {
           if (p.getAttribute("data-speaker") !== wanted) {
             p.setAttribute("data-speaker", wanted);
+            p.setAttribute("data-speaker-alt", `${wanted}: `);
           }
         } else if (p.hasAttribute("data-speaker")) {
           p.removeAttribute("data-speaker");
+          p.removeAttribute("data-speaker-alt");
         }
       });
 

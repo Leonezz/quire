@@ -124,6 +124,7 @@ function highlight(code: string, language: string | null) {
       const instance = await highlighter();
       if (normalized !== "text") await ensureLanguage(normalized);
       const result = instance.codeToTokens(code, {
+        defaultColor: "light-dark()",
         lang: normalized,
         themes: {
           dark: "github-dark-default",

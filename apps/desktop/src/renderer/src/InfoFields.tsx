@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Button, TextField } from "@read/ui";
 import { MATERIAL_KIND_FIELDS, type MaterialKind } from "../../shared/contracts";
 import { dateFieldValue, fieldLabel } from "./materialMeta";
+import { isImeComposing } from "./format";
 import type { MaterialMetaEditor, MetaField } from "./useMaterialMeta";
 
 /** A text-valued field of the model (everything but the lists and the kind). */
@@ -36,6 +37,7 @@ export function MetaTextField({ editor, field, multiline = false, label, trailin
     void editor.save({ [field]: value });
   };
   const onKeyDown = (event: React.KeyboardEvent) => {
+    if (isImeComposing(event)) return;
     if (event.key === "Enter" && !(multiline && event.shiftKey)) { event.preventDefault(); (event.target as HTMLElement).blur(); }
     if (event.key === "Escape") { event.stopPropagation(); setDraft(current); }
   };

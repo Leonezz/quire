@@ -104,7 +104,7 @@ export function textRangeForOccurrence(
   }
   const matchEnd = matchStart + needle.length;
   const first = segments.find((segment) => segment.end > matchStart);
-  const last = [...segments].reverse().find((segment) => segment.start < matchEnd);
+  const last = segments.findLast((segment) => segment.start < matchEnd);
   if (!first || !last) return undefined;
   const range = root.ownerDocument.createRange();
   range.setStart(first.node, Math.max(0, matchStart - first.start));

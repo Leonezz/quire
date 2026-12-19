@@ -36,6 +36,20 @@ describe("AgentMarkdown", () => {
     expect(h.onOpenLink).toHaveBeenCalledWith("https://example.org/spec");
   });
 
+  it("blocks unsafe protocols and credentialed URLs from rendering as navigable links", () => {
+    const h = handlers();
+    render(
+      <AgentMarkdown
+        text={"Unsafe [xss](javascript:alert(1)), [local](file:///etc/passwd), and [creds](https://user:secret@example.org/p)."}
+        {...h}
+      />,
+    );
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.getByText("xss").tagName).toBe("SPAN");
+    expect(screen.getByText("local").tagName).toBe("SPAN");
+    expect(screen.getByText("creds").tagName).toBe("SPAN");
+  });
+
   it("marks a citation verified only when the turn's sources name it", () => {
     const h = handlers();
     render(<AgentMarkdown text={`Real [${REAL}] and fake [${FAKE}].`} {...h} sources={[REAL]} />);

@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react";
+import { safeExternalUrl } from "@read/reader";
 import { CitationPill } from "@read/ui";
 import { CITATION_RUN_SOURCE, QUOTE_MIN, citationIds, quoteBefore } from "./citations";
 
@@ -119,8 +120,26 @@ export function renderInline(text: string, handlers: InlineHandlers): ReactNode[
     } else if (BARE_CITATION.test(token)) {
       nodes.push(token);
     } else if (link?.[1] && link[2]) {
-      const url = link[2];
-      nodes.push(<a key={key} href={url} className="text-accent-text underline decoration-accent-text/40 underline-offset-2" onClick={(event) => { event.preventDefault(); handlers.onOpenLink(url); }}>{renderInline(link[1], handlers)}</a>);
+      const safe = safeExternalUrl(link[2]);
+      if (safe) {
+        nodes.push(
+          <a
+            key={key}
+            href={safe}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="text-accent-text underline decoration-accent-text/40 underline-offset-2"
+            onClick={(event) => {
+              event.preventDefault();
+              handlers.onOpenLink(safe);
+            }}
+          >
+            {renderInline(link[1], handlers)}
+          </a>,
+        );
+      } else {
+        nodes.push(<span key={key}>{renderInline(link[1], handlers)}</span>);
+      }
     } else if (token.startsWith("**")) {
       nodes.push(<strong key={key} className="font-semibold">{renderInline(token.slice(2, -2), handlers)}</strong>);
     } else if (token.startsWith("`")) {

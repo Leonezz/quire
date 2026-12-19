@@ -14,7 +14,7 @@ export function Sheet({ className, children, size = "md", ...props }: ModalOverl
       {...props}
       isDismissable
       className={composeRenderProps(className, (cls) => cx(
-        "fixed inset-0 z-40 grid justify-center bg-[rgba(15,17,21,.26)] backdrop-blur-[6px] t-scrim",
+        "fixed inset-0 z-40 grid justify-center bg-overlay-scrim backdrop-blur-[6px] t-scrim",
         isWindow ? "place-items-center p-6" : "place-items-start pt-16",
         cls,
       ))}

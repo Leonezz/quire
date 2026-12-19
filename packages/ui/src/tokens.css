@@ -1,64 +1,83 @@
 /* @read/ui tokens — the single source of colour, type and shape.
-   Mirrors design/reading-first/apple.css (tokens section). Light in :root,
-   dark under prefers-color-scheme and [data-theme="dark"]. */
+   Mirrors design/reading-first/apple.css (tokens section). Uses CSS color-scheme
+   and light-dark() so native browser UI and all tokens switch in lockstep. */
 
 /* ============================================================ tokens */
 :root {
-  --label:            #0f1115;
-  --label-2:          rgba(28, 32, 40, .78);   /* ≈7.6:1 on white */
-  --label-3:          rgba(28, 32, 40, .68);   /* ≥4.6:1 on white and on the accent wash at 10.5px */
-  --label-4:          rgba(28, 32, 40, .20);
-  --separator:        rgba(28, 32, 40, .12);
-  --separator-soft:   rgba(28, 32, 40, .07);
-  --ground:           linear-gradient(160deg, #f4f5f9 0%, #eceef4 55%, #e9ebf2 100%);
-  --ground-flat:      #eef0f5;
-  --glass:            rgba(255, 255, 255, .58);
-  --glass-strong:     rgba(255, 255, 255, .78);
-  --glass-edge:       rgba(255, 255, 255, .62);
-  --glass-shadow:     0 1px 2px rgba(15, 17, 21, .03), 0 8px 24px rgba(15, 17, 21, .05);
-  --content:          #ffffff;
-  --content-2:        #f7f8fb;
-  --fill:             rgba(28, 32, 40, .06);
-  --fill-2:           rgba(28, 32, 40, .10);
-  --accent:           #3467e0;
-  --accent-2:         #5b86ea;
-  --accent-text:      #2653c4;
-  --accent-soft:      rgba(52, 103, 224, .09);
-  --accent-ring:      rgba(47, 107, 255, .30);
+  color-scheme: light dark;
+
+  --label:            light-dark(#0f1115, #f2f3f7);
+  --label-2:          light-dark(rgba(28, 32, 40, .78), rgba(226, 229, 236, .78));   /* ≈7.6:1 on white */
+  --label-3:          light-dark(rgba(28, 32, 40, .68), rgba(226, 229, 236, .68));   /* ≥4.6:1 on white and on the accent wash at 10.5px */
+  --label-4:          light-dark(rgba(28, 32, 40, .20), rgba(226, 229, 236, .20));
+  --scrollbar-thumb:  light-dark(rgba(28, 32, 40, .50), rgba(226, 229, 236, .48));   /* ≥3:1 non-text contrast (WCAG 1.4.11) */
+  --overlay-scrim:    light-dark(rgba(15, 17, 21, .26), rgba(0, 0, 0, .48));
+  --separator:        light-dark(rgba(28, 32, 40, .12), rgba(226, 229, 236, .14));
+  --separator-soft:   light-dark(rgba(28, 32, 40, .07), rgba(226, 229, 236, .08));
+  --ground:           linear-gradient(160deg, light-dark(#f4f5f9, #15171c) 0%, light-dark(#eceef4, #101216) 55%, light-dark(#e9ebf2, #0d0f13) 100%);
+  --ground-flat:      light-dark(#eef0f5, #101216);
+  --glass:            light-dark(rgba(255, 255, 255, .58), rgba(34, 37, 44, .55));
+  --glass-strong:     light-dark(rgba(255, 255, 255, .78), rgba(38, 41, 49, .78));
+  --glass-edge:       light-dark(rgba(255, 255, 255, .62), rgba(255, 255, 255, .10));
+  --glass-shadow:     0 1px 2px light-dark(rgba(15, 17, 21, .03), rgba(0, 0, 0, .30)), 0 8px 24px light-dark(rgba(15, 17, 21, .05), rgba(0, 0, 0, .35));
+  --content:          light-dark(#ffffff, #191b20);
+  --content-2:        light-dark(#f7f8fb, #1f2228);
+  --fill:             light-dark(rgba(28, 32, 40, .06), rgba(226, 229, 236, .08));
+  --fill-2:           light-dark(rgba(28, 32, 40, .10), rgba(226, 229, 236, .13));
+  --accent:           light-dark(#3467e0, #4f7fff);
+  --accent-2:         light-dark(#5b86ea, #7aa0ff);
+  --accent-text:      light-dark(#2653c4, #8fb0ff);
+  --accent-soft:      light-dark(rgba(52, 103, 224, .09), rgba(79, 127, 255, .18));
+  --accent-ring:      light-dark(rgba(47, 107, 255, .30), rgba(79, 127, 255, .40));
   --on-accent:        #ffffff;
   --mark:             #ffd54a;
-  --mark-soft:        rgba(255, 213, 74, .45);
-  --orange:           #ff8f1f;   --orange-soft: rgba(255, 143, 31, .14);  --orange-text: #a75600;
-  --red:              #ff4d4a;   --red-soft: rgba(255, 77, 74, .12);   --red-text: #c9302c;
-  --green:            #22c46a;
-  --purple:           #8a5cf6;   --purple-soft: rgba(138, 92, 246, .12);  --purple-text: #6b40e0;
-  --tint-paper: #6e6cff; --tint-feed: #ff9b3d; --tint-note: #ffc933; --tint-code: #8f96a3; --tint-web: #35b6ea;
+  --mark-soft:        light-dark(rgba(255, 213, 74, .45), rgba(255, 213, 74, .32));
+  --orange:           light-dark(#ff8f1f, #ff9f3d);
+  --orange-soft:      light-dark(rgba(255, 143, 31, .14), rgba(255, 159, 61, .18));
+  --orange-text:      light-dark(#a75600, #ffb466);
+  --red:              light-dark(#ff4d4a, #ff5f5c);
+  --red-soft:         light-dark(rgba(255, 77, 74, .12), rgba(255, 95, 92, .18));
+  --red-text:         light-dark(#c9302c, #ff8a87);
+  --green:            light-dark(#22c46a, #34d476);
+  --purple:           light-dark(#8a5cf6, #a583ff);
+  --purple-soft:      light-dark(rgba(138, 92, 246, .12), rgba(165, 131, 255, .16));
+  --purple-text:      light-dark(#6b40e0, #c4adff);
+  --tint-paper:       light-dark(#6e6cff, #8785ff);
+  --tint-feed:        light-dark(#ff9b3d, #ffab5c);
+  --tint-note:        light-dark(#ffc933, #ffd24d);
+  --tint-code:        light-dark(#8f96a3, #9aa1ad);
+  --tint-web:         light-dark(#35b6ea, #5fc8f2);
+  --media-stage:      #0b0c0f;
+  --media-stage-bar:  #12141a;
+  --media-pip-bar:    #161820;
+
+  accent-color: var(--accent);
 
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
   --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", sans-serif;
   --font-serif: ui-serif, "New York", "Iowan Old Style", Georgia, serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-  --t-caption2: 500 10.5px/14px var(--font);
-  --t-caption:  400 11.5px/15px var(--font);
-  --t-footnote: 400 12.5px/17px var(--font);
-  --t-subhead:  400 13px/18.5px var(--font);
-  --t-body:     400 14px/20px var(--font);
-  --t-body-em:  600 14px/20px var(--font);
-  --t-callout:  400 15px/21px var(--font);
-  --t-headline: 600 16px/21px var(--font);
-  --t-title3:   600 18px/23px var(--font-display);
-  --t-title2:   700 24px/29px var(--font-display);
-  --t-title1:   700 30px/35px var(--font-display);
-  --t-reading:  400 18px/1.65 var(--font);
+  --t-caption2: 500 0.6875rem/1.35 var(--font);
+  --t-caption:  400 0.71875rem/1.35 var(--font);
+  --t-footnote: 400 0.78125rem/1.36 var(--font);
+  --t-subhead:  400 0.8125rem/1.42 var(--font);
+  --t-body:     400 0.875rem/1.43 var(--font);
+  --t-body-em:  600 0.875rem/1.43 var(--font);
+  --t-callout:  400 0.9375rem/1.4 var(--font);
+  --t-headline: 600 1rem/1.32 var(--font);
+  --t-title3:   600 1.125rem/1.28 var(--font-display);
+  --t-title2:   700 1.5rem/1.21 var(--font-display);
+  --t-title1:   700 1.875rem/1.17 var(--font-display);
+  --t-reading:  400 1.125rem/1.65 var(--font);
 
   --r-control: 10px;
   --r-pill:    999px;
   --r-card:    14px;
   --r-panel:   18px;
   --r-window:  22px;
-  --shadow-float: 0 2px 6px rgba(15,17,21,.05), 0 16px 40px rgba(15,17,21,.09);
-  --shadow-window: 0 30px 80px rgba(15,17,21,.22), 0 0 0 .5px rgba(15,17,21,.12);
+  --shadow-float: 0 2px 6px light-dark(rgba(15, 17, 21, .05), rgba(0, 0, 0, .35)), 0 16px 40px light-dark(rgba(15, 17, 21, .09), rgba(0, 0, 0, .50));
+  --shadow-window: 0 30px 80px light-dark(rgba(15, 17, 21, .22), rgba(0, 0, 0, .60)), 0 0 0 .5px light-dark(rgba(15, 17, 21, .12), rgba(255, 255, 255, .10));
   --sidebar-w: 220px;
   --list-w:    360px;
   --inspector-w: 360px;
@@ -147,31 +166,18 @@
   --tt-delay: var(--duration-micro);
   --tt-scale: var(--scale-small);
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --label: #f2f3f7; --label-2: rgba(226,229,236,.78); --label-3: rgba(226,229,236,.68); --label-4: rgba(226,229,236,.20);
-    --separator: rgba(226,229,236,.14); --separator-soft: rgba(226,229,236,.08);
-    --ground: linear-gradient(160deg, #15171c 0%, #101216 55%, #0d0f13 100%); --ground-flat: #101216;
-    --glass: rgba(34, 37, 44, .55); --glass-strong: rgba(38, 41, 49, .78); --glass-edge: rgba(255,255,255,.10);
-    --glass-shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.35);
-    --content: #191b20; --content-2: #1f2228;
-    --fill: rgba(226,229,236,.08); --fill-2: rgba(226,229,236,.13);
-    --accent: #4f7fff; --accent-2: #7aa0ff; --accent-text: #8fb0ff; --accent-soft: rgba(79,127,255,.18); --accent-ring: rgba(79,127,255,.4);
-    --mark: #ffd54a; --mark-soft: rgba(255,213,74,.32);
-    --orange: #ff9f3d; --orange-soft: rgba(255,159,61,.18); --orange-text: #ffb466;
-    --red: #ff5f5c; --red-soft: rgba(255,95,92,.18); --red-text: #ff8a87; --green: #34d476;
-    --purple: #a583ff; --purple-soft: rgba(165,131,255,.16); --purple-text: #c4adff;
-    --tint-paper: #8785ff; --tint-feed: #ffab5c; --tint-note: #ffd24d; --tint-code: #9aa1ad; --tint-web: #5fc8f2;
-    --shadow-float: 0 2px 6px rgba(0,0,0,.35), 0 18px 48px rgba(0,0,0,.5);
-    --shadow-window: 0 30px 80px rgba(0,0,0,.6), 0 0 0 .5px rgba(255,255,255,.1);
-  }
+:root[data-theme="light"], [data-theme="light"] {
+  color-scheme: light;
+  accent-color: var(--accent);
 }
-/* Paper: a warm reading surface; chrome stays light so the theme is about the page, not the app. */
+/* Paper: a warm reading surface; color-scheme: light keeps semantic tokens (--red-text, --orange-text, shadows) on their light values even when the OS is dark. */
 :root[data-theme="sepia"], [data-theme="sepia"] {
+  color-scheme: light;
   --label:            #2b2118;
   --label-2:          rgba(60, 44, 30, .80);
   --label-3:          rgba(60, 44, 30, .70);
   --label-4:          rgba(60, 44, 30, .22);
+  --scrollbar-thumb:  rgba(60, 44, 30, .52);
   --separator:        rgba(60, 44, 30, .14);
   --separator-soft:   rgba(60, 44, 30, .08);
   --ground:           linear-gradient(160deg, #efe6d6 0%, #e9dfcc 55%, #e4d9c4 100%);
@@ -190,22 +196,10 @@
   --accent-ring:      rgba(138, 90, 30, .32);
   --mark:             #e9c34a;
   --mark-soft:        rgba(233, 195, 74, .42);
+  accent-color: var(--accent);
 }
 :root[data-theme="dark"], [data-theme="dark"] {
-  --label: #f2f3f7; --label-2: rgba(226,229,236,.78); --label-3: rgba(226,229,236,.68); --label-4: rgba(226,229,236,.20);
-  --separator: rgba(226,229,236,.14); --separator-soft: rgba(226,229,236,.08);
-  --ground: linear-gradient(160deg, #15171c 0%, #101216 55%, #0d0f13 100%); --ground-flat: #101216;
-  --glass: rgba(34, 37, 44, .55); --glass-strong: rgba(38, 41, 49, .78); --glass-edge: rgba(255,255,255,.10);
-  --glass-shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.35);
-  --content: #191b20; --content-2: #1f2228;
-  --fill: rgba(226,229,236,.08); --fill-2: rgba(226,229,236,.13);
-  --accent: #4f7fff; --accent-2: #7aa0ff; --accent-text: #8fb0ff; --accent-soft: rgba(79,127,255,.18); --accent-ring: rgba(79,127,255,.4);
-  --mark: #ffd54a; --mark-soft: rgba(255,213,74,.32);
-  --orange: #ff9f3d; --orange-soft: rgba(255,159,61,.18); --orange-text: #ffb466;
-  --red: #ff5f5c; --red-soft: rgba(255,95,92,.18); --red-text: #ff8a87; --green: #34d476;
-  --purple: #a583ff; --purple-soft: rgba(165,131,255,.16); --purple-text: #c4adff;
-  --tint-paper: #8785ff; --tint-feed: #ffab5c; --tint-note: #ffd24d; --tint-code: #9aa1ad; --tint-web: #5fc8f2;
-  --shadow-float: 0 2px 6px rgba(0,0,0,.35), 0 18px 48px rgba(0,0,0,.5);
-  --shadow-window: 0 30px 80px rgba(0,0,0,.6), 0 0 0 .5px rgba(255,255,255,.1);
+  color-scheme: dark;
+  accent-color: var(--accent);
 }
 
