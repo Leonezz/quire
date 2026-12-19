@@ -276,6 +276,7 @@ impl ItemStore {
         &self,
         id: &str,
         link: &str,
+        title: Option<&str>,
         reading_minutes: u32,
         gist: &str,
         content: &ItemContent,
@@ -291,17 +292,19 @@ impl ItemStore {
             .filter(|s| s != "{}");
 
         self.db.transaction(|conn| {
-            let existing_meta: Option<String> = items::table
+            let (existing_title, existing_meta): (String, Option<String>) = items::table
                 .find(id)
-                .select(items::meta)
-                .first::<Option<String>>(conn)
+                .select((items::title, items::meta))
+                .first::<(String, Option<String>)>(conn)
                 .optional()?
                 .ok_or_else(|| EngineError::code("ITEM_NOT_FOUND"))?;
+            let next_title = title.filter(|t| !t.trim().is_empty()).unwrap_or(&existing_title);
             let next_meta = meta_json.or(existing_meta);
 
             diesel::update(items::table.find(id))
                 .set((
                     items::link.eq(link),
+                    items::title.eq(next_title),
                     items::reading_minutes.eq(reading_minutes as i64),
                     items::gist.eq(gist),
                     items::content_reader_schema.eq(reader_schema),

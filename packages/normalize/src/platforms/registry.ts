@@ -1,4 +1,9 @@
-import { applyEmailPlatformAdapter, EMAIL_PLATFORM_ADAPTERS } from "./email";
+import {
+  applyEmailLayers,
+  applyEmailPlatformAdapter,
+  EMAIL_ESP_CLEANERS,
+  EMAIL_PLATFORM_ADAPTERS,
+} from "./email";
 import { compileDeclarativeRecipe } from "./recipe-compiler";
 import type {
   ArticlePlatformApplication,
@@ -12,11 +17,12 @@ export type {
   ArticlePlatformContext,
   ArticlePlatformExtractor,
   DeclarativePlatformRecipe,
+  EmailEspCleaner,
   EmailPlatformAdapter,
   EmailPlatformContext,
   EmailPlatformResult,
 } from "./types";
-export { applyEmailPlatformAdapter, EMAIL_PLATFORM_ADAPTERS };
+export { applyEmailLayers, applyEmailPlatformAdapter, EMAIL_ESP_CLEANERS, EMAIL_PLATFORM_ADAPTERS };
 export { compileDeclarativeRecipe, WEB_PLATFORM_EXTRACTORS };
 
 export function articlePlatformRule(

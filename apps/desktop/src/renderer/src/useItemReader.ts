@@ -142,12 +142,14 @@ export function useItemReader({ orderedIds, selectedId, onSelect, refresh, leave
   }, [orderedIds, selectedId, select]);
 
   // The selected row stays in view; after ↓ / ↑ from outside the grid it also takes focus so the grid continues from it.
+  // Skip while reading so opening an item does not scroll or focus the neighbour it moved selection onto.
   useEffect(() => {
+    if (reading) return;
     const row = listRef.current?.querySelector<HTMLElement>('[role="row"][aria-selected="true"]');
     if (!row) return;
     row.scrollIntoView({ block: "nearest" });
     if (focusPending.current) { focusPending.current = false; row.focus(); }
-  }, [selectedId, orderedIds]);
+  }, [selectedId, orderedIds, reading]);
 
   // Escape while focus is on a row: the grid consumes it before the reader's own listener, so it is
   // taken in the capture phase here. From anywhere else the reader handles it (inspector first, then back).

@@ -59,16 +59,33 @@ export interface EmailPlatformContext {
   document: Document;
   rawHtml: string;
   baseUrl?: string;
+  title?: string;
 }
 
 export interface EmailPlatformResult {
   key: string;
   rulesApplied: string[];
   webUrl?: string;
+  title?: string;
 }
 
+/**
+ * A template or producer contract (Substack, Cooperpress, This Week in Rust, …): it knows where the
+ * authored body is, so a match makes the extraction deterministic (`email.platform.<key>@n`).
+ */
 export interface EmailPlatformAdapter {
   readonly key: string;
   match(ctx: EmailPlatformContext): boolean;
   transform(ctx: EmailPlatformContext): EmailPlatformResult;
+}
+
+/**
+ * Delivery-service (ESP) chrome cleanup that runs before the template/producer layer. An ESP such as
+ * Mailchimp sends arbitrary templates, so cleaning its chrome is not an extraction contract
+ * (`email.esp.<key>@n` never counts as `platform_adapter`).
+ */
+export interface EmailEspCleaner {
+  readonly key: string;
+  match(ctx: EmailPlatformContext): boolean;
+  clean(ctx: EmailPlatformContext): EmailPlatformResult;
 }

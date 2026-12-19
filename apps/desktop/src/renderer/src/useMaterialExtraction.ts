@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { MaterialRecord } from "../../shared/contracts";
 import { agentStore, useAgentRun, useAgentStatus } from "./agentStore";
@@ -12,6 +12,32 @@ type RebuildPhase =
   | { kind: "idle" }
   | { kind: "starting" }
   | { kind: "failed"; error?: string | undefined };
+
+/**
+ * Whether a captured page/newsletter has no deterministic contract yet (`generic_fallback` or
+ * `degraded_plaintext`), or matched a single-sample `provisional` learned recipe that sibling articles
+ * on the same domain can now cross-validate.
+ */
+export function needsAgentExtraction(material: MaterialRecord): boolean {
+  return (
+    material.capture !== undefined &&
+    material.rebuiltAs === undefined &&
+    material.origin !== "agent" &&
+    (material.quality.safety === "degraded_plaintext" ||
+      material.extraction?.origin === "generic_fallback" ||
+      (material.extraction?.origin === "learned_recipe" && material.extraction?.provisional === true))
+  );
+}
+
+function extractionChanged(before: MaterialRecord, after: MaterialRecord): boolean {
+  return (
+    before.extraction?.origin !== after.extraction?.origin ||
+    before.extraction?.key !== after.extraction?.key ||
+    before.extraction?.provisional !== after.extraction?.provisional ||
+    before.quality.safety !== after.quality.safety ||
+    before.title !== after.title
+  );
+}
 
 export interface UseMaterialExtractionOptions {
   material: MaterialRecord;
@@ -93,22 +119,16 @@ export function useMaterialExtraction({
     [material.id, onRevealAgentPanel, panelSession],
   );
 
-  // Contract-only routing: when a captured page/newsletter has no deterministic contract yet
-  // (`generic_fallback` or `degraded_plaintext`), OR matched a single-sample `provisional` learned recipe
-  // that can now be cross-validated against sibling articles on the same domain, run one silent background
-  // extraction/verification pass without stealing focus.
+  // Deterministic first, agent last: a stale record (extracted by an older build) is first re-run
+  // through the current built-in contracts and learned recipes from its stored capture. Only when the
+  // refreshed record still has no contract (or only a provisional rule) does one silent background
+  // agent extraction/verification pass run, without stealing focus.
+  const currentMaterialId = useRef(material.id);
+  currentMaterialId.current = material.id;
   useEffect(() => {
-    const needsContractOrVerification =
-      material.capture !== undefined &&
-      material.rebuiltAs === undefined &&
-      material.origin !== "agent" &&
-      (material.quality.safety === "degraded_plaintext" ||
-        material.extraction?.origin === "generic_fallback" ||
-        (material.extraction?.origin === "learned_recipe" &&
-          material.extraction?.provisional === true));
     const agentSignedIn = Boolean(agentStatus?.available && agentStatus.account);
     if (
-      !needsContractOrVerification ||
+      !needsAgentExtraction(material) ||
       !agentSignedIn ||
       rebuild !== "idle" ||
       autoExtractedMaterials.has(material.id)
@@ -116,7 +136,20 @@ export function useMaterialExtraction({
       return;
     }
     autoExtractedMaterials.add(material.id);
-    void startRebuild({ background: true });
+    const id = material.id;
+    void (async () => {
+      let current = material;
+      try {
+        const refreshed = await read.refreshMaterialExtraction(id);
+        if (extractionChanged(material, refreshed)) onMaterialSaved(refreshed);
+        current = refreshed;
+      } catch {
+        // Keep the record as it was; the agent pass below still applies.
+      }
+      if (currentMaterialId.current !== id || !needsAgentExtraction(current)) return;
+      void startRebuild({ background: true });
+    })();
+    // Fires once per material id (autoExtractedMaterials); `onMaterialSaved` is read at call time.
   }, [
     agentStatus?.account,
     agentStatus?.available,

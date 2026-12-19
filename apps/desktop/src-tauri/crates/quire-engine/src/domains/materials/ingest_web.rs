@@ -737,9 +737,20 @@ impl MaterialStore {
             "text/markdown" | "text/plain" | "text/x-markdown"
         ) {
             let content = String::from_utf8_lossy(bytes).to_string();
-            let title = MD_HEADING_TITLE_RE
-                .captures(&content)
-                .and_then(|c| c.get(1).map(|m| m.as_str().trim().to_string()))
+            // The document's leading `# H1` is its title (metadata), never a second heading in the body.
+            let md_parts = self
+                .normalizer
+                .normalize_markdown_document(&content, final_url)
+                .await
+                .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
+            let title = md_parts
+                .title
+                .clone()
+                .or_else(|| {
+                    MD_HEADING_TITLE_RE
+                        .captures(&content)
+                        .and_then(|c| c.get(1).map(|m| m.as_str().trim().to_string()))
+                })
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| {
                     Url::parse(final_url)
@@ -747,11 +758,6 @@ impl MaterialStore {
                         .and_then(|u| u.path_segments()?.next_back().map(String::from))
                         .unwrap_or_else(|| final_url.to_string())
                 });
-            let md_parts = self
-                .normalizer
-                .normalize_markdown(&content, final_url)
-                .await
-                .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
             let mut rec = StoredRecord {
                 id: id.to_string(),
                 url: requested_url.to_string(),

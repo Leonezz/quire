@@ -20,12 +20,20 @@ export function pickRepresentations(materialization: ContentMaterialization): Pi
   return { ...(reader ? { reader } : {}), ...(markdown ? { markdown } : {}), ...(plain ? { plain } : {}) };
 }
 
-/** Reader representations, markdown and quality for Markdown content; shared by files, feeds and agent artifacts. */
-export function markdownParts(content: string, baseUri: string): Pick<MaterialRecord, "reader" | "markdown" | "readingMinutes" | "quality" | "problems"> {
-  const { representations } = createMarkdownRepresentations({ baseUri, content, maxDepth: NORMALIZE_BUDGET.maxDepth, maxNodes: NORMALIZE_BUDGET.maxNodes, maxOutputBytes: NORMALIZE_BUDGET.maxOutputBytes, outputBudgetErrorCode: "MARKDOWN_TOO_LARGE" });
+/**
+ * Reader representations, markdown and quality for Markdown content; shared by files, feeds and agent artifacts.
+ * With `extractLeadingTitle`, a leading plain-text `# H1` becomes `title` and stays out of the reader document.
+ */
+export function markdownParts(
+  content: string,
+  baseUri: string,
+  options: { extractLeadingTitle?: boolean } = {},
+): Pick<MaterialRecord, "reader" | "markdown" | "readingMinutes" | "quality" | "problems"> & { title?: string } {
+  const { representations, title } = createMarkdownRepresentations({ baseUri, content, maxDepth: NORMALIZE_BUDGET.maxDepth, maxNodes: NORMALIZE_BUDGET.maxNodes, maxOutputBytes: NORMALIZE_BUDGET.maxOutputBytes, outputBudgetErrorCode: "MARKDOWN_TOO_LARGE", ...(options.extractLeadingTitle ? { extractLeadingTitle: true } : {}) });
   const reader = readerOf((schema) => representations.find((r) => r.schema === schema)?.content);
   return {
     ...(reader ? { reader } : {}),
+    ...(title ? { title } : {}),
     markdown: content, readingMinutes: readingMinutes(content),
     quality: { completeness: "declared_full", conformance: "conformant", identityConfidence: "derived", safety: "safe", warnings: [] },
     problems: [],

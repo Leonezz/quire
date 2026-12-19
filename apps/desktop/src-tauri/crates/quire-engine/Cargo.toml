@@ -1,6 +1,6 @@
 [package]
 name = "quire-engine"
-version = "0.2.0-alpha.22"
+version = "0.2.0-alpha.23"
 description = "Core domain engine and infrastructure for Quire"
 authors = ["Leonezz"]
 edition = "2021"

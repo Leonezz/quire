@@ -98,6 +98,16 @@ pub trait Normalizer: Send + Sync {
         self.normalize_markdown(content, base_uri)
     }
 
+    /// A Markdown *document* (a fetched or opened `.md`): its leading plain-text `# H1` is the title,
+    /// returned as `title` and kept out of the reader document so the body never repeats it.
+    fn normalize_markdown_document<'a>(
+        &'a self,
+        content: &'a str,
+        base_uri: &'a str,
+    ) -> BoxFuture<'a, EngineResult<NormalizedMarkdown>> {
+        self.normalize_markdown(content, base_uri)
+    }
+
     fn inspect_pdf<'a>(&'a self, bytes: &'a [u8]) -> BoxFuture<'a, EngineResult<PdfInspection>>;
 
     fn parse_feed<'a>(
@@ -376,6 +386,19 @@ impl Normalizer for RpcNormalizerBridge {
             "content": content,
             "baseUri": base_uri,
             "showNotes": true,
+        });
+        Box::pin(async move { self.call("normalizeMarkdown", payload, 20).await })
+    }
+
+    fn normalize_markdown_document<'a>(
+        &'a self,
+        content: &'a str,
+        base_uri: &'a str,
+    ) -> BoxFuture<'a, EngineResult<NormalizedMarkdown>> {
+        let payload = serde_json::json!({
+            "content": content,
+            "baseUri": base_uri,
+            "extractTitle": true,
         });
         Box::pin(async move { self.call("normalizeMarkdown", payload, 20).await })
     }

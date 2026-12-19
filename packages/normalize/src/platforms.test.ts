@@ -400,6 +400,182 @@ describe("Platform-first Email Newsletter extractors", () => {
     expect(gfm).not.toContain("JavaScript Weekly Masthead");
   });
 
+  it("layers ConvertKit ESP cleanup under the shared This Week In React producer and specializes the title", () => {
+    const ckLink = (dest: string) => {
+      const encoded = Buffer.from(dest, "utf8").toString("base64url");
+      return `https://76518bdd.click.convertkit-mail4.com/5quw58342qc/g3hnhwu6/${encoded}`;
+    };
+    const html = `<!doctype html><html><body>
+      <div class="message-content">
+        <p style="text-align:center"><a href="${ckLink("https://thisweekinreact.com/newsletter")}" class="ck-link"><span>🌐 Read Online </span></a></p>
+        <p>Hi everyone, <a href="${ckLink("https://x.com/sebastienlorber")}" class="ck-link">Seb</a> and <a href="${ckLink("https://x.com/jaworek3211")}" class="ck-link">Jan</a> here!</p>
+        <p>${"To close the year, we give you a sneak peek of what is coming in React and React Native across the ecosystem. ".repeat(3)}</p>
+        <h2><strong>💸 </strong><u><strong>Sponsor</strong></u></h2>
+        <p><a href="${ckLink("https://coderabbit.link/ad-twir-001")}" class="ck-link">Fewer findings. Only real risks.</a></p>
+        <p>CodeRabbit Security continuously reviews your codebase.</p>
+        <h2><strong>⚛️ </strong><strong>React</strong></h2>
+        <ul><li><a href="${ckLink("https://github.com/react/react/pull/38728")}" class="ck-link">Concurrent Stores PR</a> — exploring a built-in external store API.</li></ul>
+        <h2><strong>💸 </strong><u><strong>Sponsor</strong></u></h2>
+        <p>Codemagic OTA hotfixes.</p>
+        <h2><strong>📱 </strong><strong>React Native</strong></h2>
+        <ul><li>ExecuTorch 1.0 reached general availability.</li></ul>
+        <div class="footer-social"><table><tr><td>
+          <a href="${ckLink("https://x.com/sebastienlorber")}"><img src="https://thisweekinreact.com/social/x.png" alt="X / Twitter link" width="48" height="48"></a>
+        </td></tr></table></div>
+        <div class="footer"><table><tr><td>
+          <a href="https://76518bdd.unsubscribe.convertkit-mail4.com/5quw58342qc">Unsubscribe</a> |
+          <a href="https://preferences.convertkit-mail4.com/5quw58342qc">Email Preferences</a> |
+          <a href="${ckLink("https://thisweekinreact.com/sponsor")}">Advertise</a>
+        </td></tr></table></div>
+      </div>
+      <img src="https://76518bdd.open.convertkit-mail4.com/5quw58342qc" alt="">
+    </body></html>`;
+
+    const res = normalizeEmail({
+      html,
+      title: "⚛️ This Week In React #310: Concurrent Stores, cache(), Suspense, Next.js | ExecuTorch, RN Web | Node.js, Temporal",
+      baseUrl: "https://76518bdd.click.convertkit-mail4.com/5quw58342qc/g3hnhwu6/aHR0cHM6Ly90aGlzd2Vla2lucmVhY3QuY29tL25ld3NsZXR0ZXI=",
+      budget: EMAIL_BUDGET,
+    });
+
+    expect(res.title).toBe("This Week In React #310");
+    expect(res.webUrl).toBe("https://thisweekinreact.com/newsletter/310");
+    expect(res.rulesApplied.find((rule) => rule.startsWith("email.platform."))).toBe("email.platform.this-week-in-react@1");
+    expect(res.rulesApplied).toContain("email.esp.convertkit@1");
+    const gfm = res.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(gfm).toContain("# This Week In React #310");
+    expect(gfm).toContain("https://github.com/react/react/pull/38728");
+    expect(gfm).toContain("https://x.com/sebastienlorber");
+    expect(gfm).toContain("ExecuTorch 1.0");
+    expect(gfm).not.toContain("convertkit-mail4.com");
+    expect(gfm).not.toContain("Read Online");
+    expect(gfm).not.toContain("Sponsor");
+    expect(gfm).not.toContain("CodeRabbit");
+    expect(gfm).not.toContain("Codemagic");
+    expect(gfm).not.toContain("Unsubscribe");
+    expect(gfm).not.toContain("social/x.png");
+    expect(gfm).not.toContain("Advertise");
+  });
+
+  it("cleans ConvertKit chrome from an unknown newsletter without claiming an extraction contract", () => {
+    const dest = Buffer.from("https://example.org/deep-dive", "utf8").toString("base64url");
+    const html = `<html><body>
+      <p><a href="https://abc.click.convertkit-mail4.com/tok/id/${dest}" class="ck-link">Read the post</a></p>
+      <p>${"An independent newsletter delivered via ConvertKit with thoughtful commentary. ".repeat(5)}</p>
+      <div><a href="https://abc.unsubscribe.convertkit-mail4.com/tok">Unsubscribe</a></div>
+    </body></html>`;
+
+    const res = normalizeEmail({ html, title: "Independent Note", budget: EMAIL_BUDGET });
+    expect(res.rulesApplied).toContain("email.esp.convertkit@1");
+    expect(res.rulesApplied.some((rule) => rule.startsWith("email.platform."))).toBe(false);
+    const gfm = res.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(gfm).toContain("https://example.org/deep-dive");
+    expect(gfm).not.toContain("convertkit-mail4.com");
+    expect(gfm).not.toContain("Unsubscribe");
+  });
+
+  it("extracts This Week In React web archive issues with specialized title and stripped sponsor sections", () => {
+    const html = `<!doctype html><html><head>
+      <title>This Week In React #260: TanStack, Actions | Vercel v0 | This Week In React</title>
+      <meta property="og:title" content="This Week In React #260: TanStack, Actions | Vercel v0 | This Week In React">
+      <meta property="article:published_time" content="2025-11-26T00:00:00.000Z">
+    </head><body>
+      <article>
+        <header><h1>This Week In React #260: TanStack, Actions | Vercel v0</h1><time datetime="2025-11-26T00:00:00.000Z">Nov 26, 2025</time></header>
+        <div class="markdown">
+          <p>${"Hi everyone! Here is what happened across React and React Native this week. ".repeat(3)}</p>
+          <h2>💸 Sponsor</h2>
+          <p>Sponsored ad blurb for a cloud product.</p>
+          <h2>⚛️ React</h2>
+          <p>TanStack released a new version with full Actions support.</p>
+        </div>
+      </article>
+    </body></html>`;
+
+    const outcome = normalizeArticleCapture(
+      captureHtml(html, "https://thisweekinreact.com/newsletter/260"),
+    );
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.article.title).toBe("This Week In React #260");
+    expect(outcome.article.byline).toBe("Sébastien Lorber");
+    expect(outcome.article.materialization.provenance.rulesApplied).toContain(
+      "article.site-adapter.this-week-in-react@1",
+    );
+    const gfm = outcome.article.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(gfm).toContain("TanStack released");
+    expect(gfm).not.toContain("Sponsor");
+    expect(gfm).not.toContain("Sponsored ad blurb");
+  });
+
+  it("layers the Mailchimp ESP cleanup under the shared This Week in Rust producer contract", () => {
+    const prose = "Hello and welcome to another issue of This Week in Rust, a weekly summary of the progress of the Rust community. ";
+    const html = `<!doctype html><html><head><style>.x{}</style></head><body>
+      <table class="body"><tr><td class="container">
+        <table class="row"><tr><td class="row-header-01">
+          <span>Email isn't displaying correctly?<br></span>
+          <a href="https://this-week-in-rust.org/blog/2026/12/16/this-week-in-rust-682/">Read this e-mail on the Web</a>
+        </td></tr></table>
+        <table class="row"><tr><td class="row-header-02"><span class="wrapper-header-01">This Week in Rust</span><span class="wrapper-header-02">issue 682 — 16 DEC 2026</span></td></tr>
+          <tr><td class="rust-container"><table class="rust-row"><tr><td>
+            <p>${prose.repeat(3)}</p>
+            <h2 id="updates"><a class="toclink" href="#updates">Updates from Rust Community</a></h2>
+            <ul><li><a href="https://blog.rust-lang.org/2026/12/11/announcing">Announcing Rust 1.99</a></li></ul>
+            <p><small><a href="https://www.reddit.com/r/rust/comments/x/this_week_in_rust_682/">Discuss on r/rust</a></small></p>
+          </td></tr></table></td></tr>
+          <tr class="footer"><td class="wrapper last"><table><tr><td class="center"><small>
+            mastodon: <a href="https://mastodon.social/@thisweekinrust">@thisweekinrust</a><br>
+            <a href="https://this-week-in-rust.us11.list-manage.com/unsubscribe?u=1&amp;id=2">Unsubscribe</a> |
+            <a href="https://this-week-in-rust.us11.list-manage.com/profile?u=1&amp;id=2">Change email address</a> |
+            <a href="https://this-week-in-rust.org/blog/2026/12/16/this-week-in-rust-682/">Read this issue on the Web</a>
+          </small></td></tr></table></td></tr>
+        </table>
+      </td></tr></table>
+      <div style="display:none;"><img src="https://us.list-manage.com/track?e=1" height="1" width="1"></div>
+    </body></html>`;
+
+    const res = normalizeEmail({
+      html,
+      title: "This Week in Rust #682",
+      baseUrl: "quire-mail://rust-lang.org/rCgcR6FJjd8pQjrM",
+      budget: EMAIL_BUDGET,
+    });
+
+    expect(res.webUrl).toBe("https://this-week-in-rust.org/blog/2026/12/16/this-week-in-rust-682/");
+    // The producer contract leads provenance; the ESP layer is recorded but is not a contract.
+    expect(res.rulesApplied.find((rule) => rule.startsWith("email.platform."))).toBe("email.platform.this-week-in-rust@1");
+    expect(res.rulesApplied).toContain("email.esp.mailchimp@1");
+    const gfm = res.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(gfm).toContain("## Updates from Rust Community");
+    expect(gfm).not.toContain("](#updates)");
+    expect(gfm).toContain("[Announcing Rust 1.99]");
+    expect(gfm).toContain("Discuss on r/rust");
+    expect(gfm).not.toContain("displaying correctly");
+    expect(gfm).not.toContain("issue 682 — 16 DEC");
+    expect(gfm).not.toContain("Unsubscribe");
+    expect(gfm).not.toContain("mastodon:");
+  });
+
+  it("cleans Mailchimp chrome from an unknown template without claiming an extraction contract", () => {
+    const html = `<html><body>
+      <table><tr><td>
+        <h2>Field notes</h2>
+        <p>${"A long editorial paragraph from an independent sender that uses its own Mailchimp template. ".repeat(4)}</p>
+      </td></tr>
+      <tr><td><p>You are receiving this because you signed up. <a href="https://example.us5.list-manage.com/unsubscribe?u=a&amp;id=b">Unsubscribe</a> · <a href="https://example.us5.list-manage.com/profile?u=a&amp;id=b">Update preferences</a></p></td></tr>
+      </table>
+    </body></html>`;
+
+    const res = normalizeEmail({ html, title: "Weekly digest", budget: EMAIL_BUDGET });
+
+    expect(res.rulesApplied).toContain("email.esp.mailchimp@1");
+    expect(res.rulesApplied.some((rule) => rule.startsWith("email.platform."))).toBe(false);
+    const gfm = res.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(gfm).toContain("## Field notes");
+    expect(gfm).toContain("independent sender");
+    expect(gfm).not.toContain("Unsubscribe");
+  });
+
   it("extracts Substack and Beehiiv HTML emails while stripping ESP utility chrome", () => {
     const beehiivHtml = `<html><body>
       <table><tr><td><a href="https://www.theembeddedrustacean.com/p/issue-42">Read Online</a> | <a href="https://www.theembeddedrustacean.com/subscribe">Sign Up</a></td></tr></table>

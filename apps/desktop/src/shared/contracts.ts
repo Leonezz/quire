@@ -879,6 +879,12 @@ export interface ReadApiViews {
   setPrimaryView: (id: string, view: MaterialViewId) => Promise<MaterialRecord>;
   /** Restores a material's pre-agent extraction from `<id>.prev.json`. */
   revertMaterialExtraction: (id: string) => Promise<MaterialRecord>;
+  /**
+   * Re-runs the current deterministic pipeline over a stale material's stored capture and keeps the
+   * result only when it is strictly better (e.g. a built-in contract now matches). Returns the record
+   * as it stands afterwards; agent-made extractions are left alone.
+   */
+  refreshMaterialExtraction: (id: string) => Promise<MaterialRecord>;
 }
 
 // ---------------------------------------------------------------------------

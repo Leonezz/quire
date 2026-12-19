@@ -53,6 +53,79 @@ pub fn view_id_for_media_type(media_type: &str) -> &'static str {
     }
 }
 
+/// Plain text of reader-v2 phrasing when it holds only text-like nodes (no link, image or break);
+/// `None` as soon as anything else appears.
+fn plain_phrasing_text(nodes: &[serde_json::Value], out: &mut String) -> Option<()> {
+    for node in nodes {
+        match node.get("type").and_then(|t| t.as_str())? {
+            "text" | "inlineCode" => out.push_str(node.get("value").and_then(|v| v.as_str())?),
+            "emphasis" | "strong" | "delete" => {
+                plain_phrasing_text(node.get("children")?.as_array()?, out)?
+            }
+            _ => return None,
+        }
+    }
+    Some(())
+}
+
+fn squeeze_ws(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Markdown documents stored before the title became metadata still begin their reader document with
+/// the `# H1` the title was read from. Lift that heading out on read so every Markdown record meets the
+/// same invariant (the body never repeats the title). Exact: only a plain-text H1 equal to the stored
+/// title, never one that a local link targets.
+pub fn lift_legacy_markdown_title(record: &mut StoredRecord) {
+    if view_id_for_media_type(&record.media_type) != "markdown"
+        || record.origin == "agent"
+        || record.artifact.is_some()
+    {
+        return;
+    }
+    let title = squeeze_ws(&record.title);
+    if title.is_empty() {
+        return;
+    }
+    let Some(reader) = record.reader.as_mut() else {
+        return;
+    };
+    if reader.schema != "reader.document.v2" {
+        return;
+    }
+    let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(&reader.payload) else {
+        return;
+    };
+    let Some(children) = doc.get_mut("children").and_then(|c| c.as_array_mut()) else {
+        return;
+    };
+    let Some(first) = children.first() else {
+        return;
+    };
+    let is_h1 = first.get("type").and_then(|t| t.as_str()) == Some("heading")
+        && first.get("depth").and_then(|d| d.as_u64()) == Some(1);
+    if !is_h1 {
+        return;
+    }
+    let mut text = String::new();
+    let plain = first
+        .get("children")
+        .and_then(|c| c.as_array())
+        .and_then(|c| plain_phrasing_text(c, &mut text));
+    if plain.is_none() || squeeze_ws(&text) != title {
+        return;
+    }
+    if let Some(anchor) = first.get("anchor").and_then(|a| a.as_str()) {
+        if reader.payload.contains(&format!("\"targetAnchor\":\"{anchor}\"")) {
+            return;
+        }
+    }
+    children.remove(0);
+    if let Ok(payload) = serde_json::to_string(&doc) {
+        reader.payload = payload;
+    }
+}
+
 pub fn is_html_media(media_type: &str) -> bool {
     media_type == "text/html" || media_type == "application/xhtml+xml"
 }
@@ -839,6 +912,59 @@ pub(super) fn is_legacy_collapsed_shownotes(record: &StoredRecord) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn markdown_record(title: &str, origin: &str, children: serde_json::Value) -> StoredRecord {
+        let payload = serde_json::json!({ "type": "root", "losses": [], "children": children });
+        serde_json::from_value(serde_json::json!({
+            "id": "0123456789abcdef", "origin": origin, "mediaType": "text/markdown",
+            "url": "https://github.com/ruanyf/weekly/blob/master/docs/issue-350.md",
+            "finalUrl": "https://raw.githubusercontent.com/ruanyf/weekly/master/docs/issue-350.md",
+            "title": title, "readingMinutes": 1, "fetchedAt": "2026-12-12T00:00:00Z",
+            "reader": { "schema": "reader.document.v2", "payload": payload.to_string() }
+        }))
+        .unwrap()
+    }
+
+    fn first_child_type(rec: &StoredRecord) -> Option<String> {
+        let doc: serde_json::Value =
+            serde_json::from_str(&rec.reader.as_ref().unwrap().payload).unwrap();
+        doc["children"][0]["type"].as_str().map(String::from)
+    }
+
+    #[test]
+    fn lifts_the_legacy_markdown_title_heading_out_of_the_reader_document() {
+        let title = "科技爱好者周刊（第 350 期）：Java 三十周年";
+        let heading = serde_json::json!({ "type": "heading", "depth": 1, "children": [{ "type": "text", "value": title }] });
+        let para = serde_json::json!({ "type": "paragraph", "children": [{ "type": "text", "value": "Body" }] });
+
+        let mut rec = markdown_record(title, "feed", serde_json::json!([heading, para]));
+        lift_legacy_markdown_title(&mut rec);
+        assert_eq!(first_child_type(&rec).as_deref(), Some("paragraph"));
+
+        // Idempotent on a record that already meets the invariant.
+        lift_legacy_markdown_title(&mut rec);
+        assert_eq!(first_child_type(&rec).as_deref(), Some("paragraph"));
+
+        // A different heading, a linked heading, a targeted anchor or an agent note are kept.
+        let mut other = markdown_record("Edited", "web", serde_json::json!([heading, para]));
+        lift_legacy_markdown_title(&mut other);
+        assert_eq!(first_child_type(&other).as_deref(), Some("heading"));
+
+        let linked = serde_json::json!({ "type": "heading", "depth": 1, "children": [{ "type": "link", "url": "https://x.example/", "title": null, "children": [{ "type": "text", "value": title }] }] });
+        let mut rec = markdown_record(title, "web", serde_json::json!([linked, para]));
+        lift_legacy_markdown_title(&mut rec);
+        assert_eq!(first_child_type(&rec).as_deref(), Some("heading"));
+
+        let anchored = serde_json::json!({ "type": "heading", "depth": 1, "anchor": "top", "children": [{ "type": "text", "value": title }] });
+        let back = serde_json::json!({ "type": "paragraph", "children": [{ "type": "link", "url": "https://x.example/#top", "title": null, "targetAnchor": "top", "children": [{ "type": "text", "value": "Top" }] }] });
+        let mut rec = markdown_record(title, "file", serde_json::json!([anchored, back]));
+        lift_legacy_markdown_title(&mut rec);
+        assert_eq!(first_child_type(&rec).as_deref(), Some("heading"));
+
+        let mut note = markdown_record(title, "agent", serde_json::json!([heading, para]));
+        lift_legacy_markdown_title(&mut note);
+        assert_eq!(first_child_type(&note).as_deref(), Some("heading"));
+    }
 
     #[test]
     fn local_imports_hide_internal_urls_and_decode_only_filename_titles() {

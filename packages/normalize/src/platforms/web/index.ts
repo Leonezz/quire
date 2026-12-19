@@ -44,6 +44,7 @@ import { simonWillisonAdapter } from "./sites/simonwillison";
 import { siversAdapter } from "./sites/sivers";
 import { stripeBlogAdapter } from "./sites/stripe-blog";
 import { tailscaleBlogAdapter } from "./sites/tailscale-blog";
+import { thisWeekInReactWebAdapter } from "./sites/this-week-in-react";
 import { thisWeekInRustAdapter } from "./sites/this-week-in-rust";
 import { typechoKexueAdapter } from "./sites/typecho-kexue";
 
@@ -58,6 +59,7 @@ export const WEB_PLATFORM_EXTRACTORS: readonly ArticlePlatformExtractor[] = [
   typechoKexueAdapter,
   cooperpressWebAdapter,
   thisWeekInRustAdapter,
+  thisWeekInReactWebAdapter,
   cloudflareBlogAdapter,
   openaiAdapter,
   anthropicAdapter,

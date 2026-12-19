@@ -65,6 +65,8 @@ pub struct NormalizedEmail {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plain: Option<String>,
     pub reading_minutes: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lang: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -130,6 +132,10 @@ pub struct AppliedAgentExtraction {
 pub struct NormalizedMarkdown {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reader: Option<ReaderPayload>,
+    /// The document's leading plain-text `# H1`, lifted out of `reader` (only for
+    /// [`Normalizer::normalize_markdown_document`](super::Normalizer::normalize_markdown_document)).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub markdown: Option<String>,
     pub reading_minutes: u32,

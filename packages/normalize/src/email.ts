@@ -8,7 +8,7 @@ import {
 } from "./image-geometry";
 import { unwrapLayoutTables } from "./layout-tables";
 import type { ContentMaterialization, ContentRepresentation, NormalizationProblem } from "./model";
-import { applyEmailPlatformAdapter } from "./platforms/registry";
+import { applyEmailLayers } from "./platforms/registry";
 import { createRepresentations, sha256Identity } from "./representations";
 
 export interface EmailNormalizeBudget {
@@ -28,6 +28,7 @@ export interface EmailNormalizeInput {
 
 export interface EmailNormalizeResult {
   materialization: ContentMaterialization;
+  title?: string;
   webUrl?: string;
   lang?: string;
   rulesApplied: string[];
@@ -38,7 +39,7 @@ const ZERO_WIDTH_RE = /[\u200B\u200C\u200D\uFEFF\u034F\u2060]+/gu;
 const HTML_COMMENTS_RE = /<!--[\s\S]*?-->/g;
 
 const WEB_VERSION_LABEL_RE =
-  /^(?:view\s+(?:this\s+(?:email|post)\s+)?(?:it\s+)?(?:in|on)\s+(?:your\s+|a\s+)?(?:web\s+)?browser|read\s+(?:it\s+|this\s+)?on\s+(?:the\s+)?web|view\s+online|read\s+(?:it\s+)?online|view\s+on\s+(?:the\s+)?web|web\s+version|open\s+in\s+browser|在浏览器中?(?:查看|打开|阅读)|网页版|在线阅读)$/iu;
+  /^(?:[\p{Emoji_Presentation}\p{Extended_Pictographic}\p{So}\s]+)?(?:view\s+(?:this\s+(?:email|post)\s+)?(?:it\s+)?(?:in|on)\s+(?:your\s+|a\s+)?(?:web\s+)?browser|read\s+(?:it\s+|this\s+(?:e-?mail\s+|issue\s+|post\s+|newsletter\s+)?)?on\s+(?:the\s+)?web|view\s+online|read\s+(?:it\s+)?online|view\s+on\s+(?:the\s+)?web|web\s+version|open\s+in\s+browser|在浏览器中?(?:查看|打开|阅读)|网页版|在线阅读)$/iu;
 
 const HIDDEN_STYLE_RE =
   /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:\s*all|opacity\s*:\s*0(?:\s|;|$|!)|(?:max-)?height\s*:\s*0(?:px)?(?:\s|;|$|!)|(?:font-size|line-height)\s*:\s*0(?:px)?(?:\s|;|$|!))/iu;
@@ -91,9 +92,11 @@ export function preprocessEmailHtml(
   rawHtml: string,
   baseUrl?: string,
   learnedRecipes?: readonly SerializableExtractionRecipe[],
+  title?: string,
 ): {
   cleanedHtml: string;
   plainFallback: string;
+  title?: string;
   webUrl?: string;
   lang?: string;
   rulesApplied: string[];
@@ -189,23 +192,27 @@ export function preprocessEmailHtml(
   }
   if (removedTracking > 0) rulesApplied.push("email.strip-tracking@1");
 
-  // Apply dedicated ESP / newsletter platform adapter before generic layout-table unwrapping.
-  const platformResult = applyEmailPlatformAdapter({
+  // Email layers before generic layout-table unwrapping: ESP chrome cleanup, then the template/producer contract.
+  const layers = applyEmailLayers({
     body,
     document,
     rawHtml,
     ...(baseUrl ? { baseUrl } : {}),
+    ...(title ? { title } : {}),
   });
   if (styleBlocks.length > 0) {
     // Re-apply after `stripOutlookClassPrefixes` so unprefixed `.logo` selectors also resolve on forwarded mail.
     bakeStylesheetImageWidthCaps(body, styleBlocks);
   }
-  if (platformResult) {
-    rulesApplied.push(...platformResult.rulesApplied);
-    if (!webUrl && platformResult.webUrl) {
-      webUrl = platformResult.webUrl;
-    }
-  } else if (learnedRecipes?.length) {
+  rulesApplied.push(...layers.rulesApplied);
+  if (
+    layers.webUrl &&
+    (!webUrl || layers.platform?.webUrl || /convertkit-mail\d*\.com/iu.test(webUrl))
+  ) {
+    // A producer contract or unwrapped ESP link beats a generic (possibly tracked) "view in browser" href.
+    webUrl = layers.webUrl;
+  }
+  if (!layers.platform && learnedRecipes?.length) {
     const safeUrl = safeHttpBase(baseUrl) ?? "https://mail.local/";
     for (let i = 0; i < learnedRecipes.length; i += 1) {
       const compiled = compileSerializableRecipe(learnedRecipes[i]!, learnedRecipes[i]!.key ?? `learned-${i}`);
@@ -254,6 +261,7 @@ export function preprocessEmailHtml(
   return {
     cleanedHtml,
     plainFallback,
+    ...(layers.title ? { title: layers.title } : {}),
     ...(webUrl ? { webUrl } : {}),
     ...(lang ? { lang } : {}),
     rulesApplied,
@@ -294,7 +302,8 @@ export function normalizeEmail(input: EmailNormalizeInput): EmailNormalizeResult
   const problems: NormalizationProblem[] = [];
 
   if (input.html && input.html.trim().length > 0) {
-    const pre = preprocessEmailHtml(input.html, input.baseUrl, input.learnedRecipes);
+    const pre = preprocessEmailHtml(input.html, input.baseUrl, input.learnedRecipes, title);
+    const effectiveTitle = pre.title ?? title;
     const effectiveBase = safeHttpBase(pre.webUrl) ?? safeHttpBase(input.baseUrl);
     if (pre.cleanedHtml.length > 0) {
       try {
@@ -307,13 +316,14 @@ export function normalizeEmail(input: EmailNormalizeInput): EmailNormalizeResult
           mediaType: "text/html",
           outputBudgetErrorCode: "EMAIL_OUTPUT_BUDGET_EXCEEDED",
           producerKey: "email",
-          title,
+          title: effectiveTitle,
         });
         const sel = built.representations.find((r) => r.schema === "selection.text.v1")?.content.trim() ?? "";
         if (sel.length > 0 || built.representations.some((r) => r.schema === "reader.document.v2")) {
           const mergedRules = [...pre.rulesApplied, ...built.rulesApplied.filter((r) => !pre.rulesApplied.includes(r))];
           return {
             materialization: buildMaterialization(input.html, "text/html", built.representations, mergedRules, built.problems),
+            ...(pre.title ? { title: pre.title } : {}),
             ...(pre.webUrl ? { webUrl: pre.webUrl } : {}),
             ...(pre.lang ? { lang: pre.lang } : {}),
             rulesApplied: mergedRules,
@@ -335,7 +345,7 @@ export function normalizeEmail(input: EmailNormalizeInput): EmailNormalizeResult
       mediaType: "text/plain",
       outputBudgetErrorCode: "EMAIL_OUTPUT_BUDGET_EXCEEDED",
       producerKey: "email",
-      title,
+      title: effectiveTitle,
     });
     return {
       materialization: buildMaterialization(
@@ -346,6 +356,7 @@ export function normalizeEmail(input: EmailNormalizeInput): EmailNormalizeResult
         problems,
         problems.length > 0 ? "degraded_plaintext" : "safe",
       ),
+      ...(pre.title ? { title: pre.title } : {}),
       ...(pre.webUrl ? { webUrl: pre.webUrl } : {}),
       ...(pre.lang ? { lang: pre.lang } : {}),
       rulesApplied: [...pre.rulesApplied, ...textBuilt.rulesApplied],

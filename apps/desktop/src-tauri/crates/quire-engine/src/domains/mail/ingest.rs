@@ -10,7 +10,6 @@ use super::store::{MailMessageStore, NewMailMessage};
 use crate::domains::feeds::model::{ItemInput, ItemSignals, SourceRecord};
 use crate::domains::feeds::{item_id_for, ItemStore, SourceHealthUpdate, SourceStore};
 use crate::domains::materials::model::{Creator, MaterialMeta};
-use crate::domains::materials::RecipeStore;
 use crate::error::{EngineError, EngineResult};
 use crate::infra::db::Db;
 use crate::infra::time::now_iso;
@@ -108,24 +107,24 @@ impl MailIngest<'_> {
         let fallback_url = format!("quire-mail://{}/{}", domain_of(&m.from), m.id);
         let base_url = initial_web.as_deref().unwrap_or(&fallback_url);
 
-        let sender_domain = domain_of(&m.from);
-        let learned_rows = RecipeStore::list_for_scope_on(self.db, "email_sender", &sender_domain)
-            .unwrap_or_default();
+        let domains = super::archive::email_recipe_domains(
+            Some(parsed.from_address.as_deref().unwrap_or(&m.from)),
+            initial_web.as_deref(),
+        );
+        let learned_rows = super::archive::email_recipe_rows(self.db, &domains);
         let learned_vals = (!learned_rows.is_empty())
             .then(|| learned_rows.iter().map(|r| r.recipe.clone()).collect());
-        let issue =
+        let mut issue =
             normalize_parsed_mail(self.normalizer, &parsed, &title, base_url, learned_vals).await;
-        if let Some(ref ext) = issue.extraction {
-            if ext.origin == "learned_recipe" {
-                if let Some(ref hit_id) = ext.key {
-                    let _ = RecipeStore::record_hit_on(self.db, hit_id);
-                }
-            } else if ext.origin == "generic_fallback" && !learned_rows.is_empty() {
-                let _ = RecipeStore::record_miss_all_on(self.db, "email_sender", &sender_domain);
-            }
-        }
+        super::archive::record_email_recipe_outcome(
+            self.db,
+            &domains,
+            &learned_rows,
+            issue.extraction.as_mut(),
+        );
         let web = issue.web_url.or(initial_web);
         let url = web.clone().unwrap_or(fallback_url);
+        let title = issue.title.unwrap_or(title);
         let published_at = parsed.date.clone().unwrap_or_else(|| m.received_at.clone());
         let author = parsed.from_name.clone().filter(|n| n != &publication);
 
@@ -466,6 +465,7 @@ mod tests {
                     markdown: Some("Hello reader, this is the issue.".into()),
                     plain: Some("Hello reader, this is the issue.".into()),
                     reading_minutes: 2,
+                    title: None,
                     lang: Some("en".into()),
                     web_url: Some("https://stratechery.com/2026/x".into()),
                     quality: crate::domains::materials::model::ContentNormalizationQuality::default(),
@@ -521,6 +521,7 @@ mod tests {
             .update_content(
                 &item.id,
                 "quire-mail://stratechery.com/m1",
+                None,
                 1,
                 "",
                 &ItemContent {
@@ -535,7 +536,7 @@ mod tests {
         assert_eq!(broken.link, "quire-mail://stratechery.com/m1");
         assert!(items.content(&item.id).unwrap().unwrap().reader.is_none());
 
-        let (healed_content, healed_link, healed_meta, _) =
+        let (healed_content, healed_link, _healed_title, healed_meta, _) =
             heal_email_item(&broken, &items, &StubEmailNormalizer)
                 .await
                 .expect("should heal from archived .eml.gz");

@@ -9,7 +9,14 @@ import { flush, mockRead } from "./testApi";
 const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi").mockRead> }));
 vi.mock("./api", () => ({ get read() { return api.read; }, isPreview: true }));
 
-vi.mock("./MaterialReader", () => ({ MaterialReader: ({ id }: { id: string }) => <div>Reading {id}</div> }));
+vi.mock("./MaterialReader", () => ({
+  MaterialReader: ({ id, onBack }: { id: string; onBack: () => void }) => (
+    <div>
+      <div>Reading {id}</div>
+      <button type="button" onClick={onBack}>Back</button>
+    </div>
+  ),
+}));
 
 import { InboxView } from "./InboxView";
 
@@ -128,6 +135,42 @@ describe("InboxView", () => {
     expect(decideItem).toHaveBeenCalledTimes(2);
     expect(decideItem).toHaveBeenLastCalledWith("b", "queue");
     expect(selectedRow()?.textContent).toContain("Quoting The New York Times");
+  });
+
+  it("clears the Inbox highlight while reading an item that left the list, lets the reader click the neighbour, and lands on the neighbour on close", async () => {
+    const decided = new Set<string>();
+    const alpha = item("a", "Alpha");
+    const bravo = item("b", "Bravo");
+    const charlie = item("c", "Charlie");
+    api.read = mockRead({
+      readItem: async (id: string) => {
+        decided.add(id);
+        return { ok: true, material: { id: `mat-${id}` } as MaterialRecord };
+      },
+    });
+    render(<Inbox decided={decided} initial={[alpha, bravo, charlie]} />);
+    expect(selectedRow()?.textContent).toContain("Alpha");
+
+    // Opening Alpha removes it from the Inbox: while reading mat-a, no row in the left list should be highlighted.
+    await act(async () => { fireEvent.keyDown(document.body, { key: "Enter" }); await flush(); });
+    expect(screen.getByText("Reading mat-a")).toBeTruthy();
+    expect(selectedRow()).toBeUndefined();
+
+    // Closing the reader lands selection on the next unread item (Bravo).
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Back" })); await flush(); });
+    expect(selectedRow()?.textContent).toContain("Bravo");
+
+    // Opening Bravo leaves only Charlie in the list with no highlight.
+    // Because nothing is selected in the GridList, clicking Charlie opens it directly (React Aria onAction) instead of being blocked by a stale neighbour selection.
+    await act(async () => { fireEvent.keyDown(document.body, { key: "Enter" }); await flush(); });
+    expect(screen.getByText("Reading mat-b")).toBeTruthy();
+    expect(selectedRow()).toBeUndefined();
+
+    const charlieRow = screen.getAllByRole("row").find((row) => row.textContent?.includes("Charlie"));
+    expect(charlieRow).toBeTruthy();
+    await act(async () => { fireEvent.click(charlieRow!); await flush(); });
+    expect(screen.getByText("Reading mat-c")).toBeTruthy();
+    expect(screen.queryByRole("row")).toBeNull();
   });
 
   it("marks email newsletter items with an Email badge in the list and email · newsletter in the preview", () => {
