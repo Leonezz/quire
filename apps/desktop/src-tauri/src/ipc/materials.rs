@@ -73,7 +73,7 @@ pub async fn material_get(
         if is_empty_body {
             if let Ok(Some(item)) = state.items.by_material_id(&cid) {
                 if item.source_kind == EMAIL_KIND {
-                    if let Some((healed, link, healed_meta, healed_extraction)) =
+                    if let Some((healed, link, healed_title, healed_meta, healed_extraction)) =
                         heal_email_item(&item, &state.items, state.store.normalizer()).await
                     {
                         let byline = healed_meta
@@ -89,7 +89,7 @@ pub async fn material_get(
                             existing_id: Some(cid),
                             is_email: true,
                             url: link,
-                            title: item.title,
+                            title: healed_title.unwrap_or(item.title),
                             byline,
                             published_at: Some(item.published_at),
                             lang: item.signals.lang,
@@ -428,5 +428,21 @@ pub async fn material_revert_extraction(
     }
     let updated = state.store.revert_material_extraction(&id).await?;
     state.publisher.library_changed();
+    Ok(updated)
+}
+
+#[tauri::command]
+pub async fn material_refresh_extraction(
+    state: State<'_, AppState>,
+    id: String,
+) -> EngineResult<MaterialRecord> {
+    if !valid_hex_16(&id) {
+        return Err(EngineError::code("IPC_INVALID_ID"));
+    }
+    let before = state.store.get(&id)?.and_then(|m| m.extraction);
+    let updated = state.store.refresh_material_extraction(&id).await?;
+    if updated.extraction != before {
+        state.publisher.library_changed();
+    }
     Ok(updated)
 }

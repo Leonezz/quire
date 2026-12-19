@@ -6,6 +6,7 @@ use crate::normalizer::{NormalizeEmailInput, Normalizer};
 pub(super) struct NormalizedIssue {
     pub content: ItemContent,
     pub reading_minutes: u32,
+    pub title: Option<String>,
     pub lang: Option<String>,
     pub web_url: Option<String>,
     pub gist: String,
@@ -28,7 +29,7 @@ pub(super) async fn normalize_parsed_mail(
         .trim()
         .to_string();
 
-    let (content, raw_minutes, lang, web_url, extraction) =
+    let (content, raw_minutes, normalized_title, lang, web_url, extraction) =
         if parsed.html.is_some() || parsed.text.is_some() {
             match normalizer
                 .normalize_email(NormalizeEmailInput {
@@ -59,6 +60,7 @@ pub(super) async fn normalize_parsed_mail(
                             plain,
                         },
                         n.reading_minutes,
+                        n.title.filter(|t| !t.trim().is_empty()),
                         n.lang,
                         n.web_url,
                         n.extraction,
@@ -77,6 +79,7 @@ pub(super) async fn normalize_parsed_mail(
                         None,
                         None,
                         None,
+                        None,
                     )
                 }
             }
@@ -88,6 +91,7 @@ pub(super) async fn normalize_parsed_mail(
                     plain: Some(String::new()),
                 },
                 0,
+                None,
                 None,
                 None,
                 None,
@@ -108,6 +112,7 @@ pub(super) async fn normalize_parsed_mail(
         gist: collapse(plain_for_gist, 280),
         content,
         reading_minutes,
+        title: normalized_title,
         lang,
         web_url,
         extraction,

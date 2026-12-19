@@ -68,6 +68,7 @@ async fn materialize_email_item(
         Err(err) => return OpenUrlResult::failure("ITEM_READ_FAILED", err.to_string()),
     };
     let mut current_url = item.link.clone();
+    let mut current_title = item.title.clone();
     let mut current_meta = meta;
     let capture_html = crate::domains::mail::read_archived_email_html(&item.id, items);
     let mut current_extraction = None;
@@ -75,11 +76,14 @@ async fn materialize_email_item(
     let needs_heal =
         capture_html.is_some() || current_content.as_ref().is_none_or(|c| c.reader.is_none());
     if needs_heal {
-        if let Some((healed, link, healed_meta, healed_extraction)) =
+        if let Some((healed, link, healed_title, healed_meta, healed_extraction)) =
             heal_email_item(item, items, store.normalizer()).await
         {
             current_content = Some(healed);
             current_url = link;
+            if let Some(title) = healed_title {
+                current_title = title;
+            }
             if healed_meta.is_some() {
                 current_meta = healed_meta;
             }
@@ -113,7 +117,7 @@ async fn materialize_email_item(
         existing_id: item.material_id.clone(),
         is_email: true,
         url: current_url,
-        title: item.title.clone(),
+        title: current_title,
         byline,
         published_at: Some(item.published_at.clone()),
         lang: item.signals.lang.clone(),

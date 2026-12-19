@@ -1,4 +1,7 @@
-use super::model::{ExtractionInfo, MaterialRecord};
+use super::model::{
+    ContentNormalizationQuality, ExtractionInfo, MaterialRecord, NormalizationProblem,
+    ReaderPayload,
+};
 use super::recipe_store::RecipeStore;
 use super::store::MaterialStore;
 use super::stored::StoredRecord;
@@ -361,130 +364,182 @@ impl MaterialStore {
         Ok((decorated, saved_rule_scope, report))
     }
 
+    /// Re-runs the deterministic pipeline (built-in platform contracts and, when `with_learned`, the
+    /// domain's learned recipes) over the stored raw capture. `None` when there is no capture or the
+    /// normalizer produced nothing readable.
+    async fn renormalize_capture(
+        &self,
+        stored: &StoredRecord,
+        with_learned: bool,
+    ) -> EngineResult<Option<Renormalized>> {
+        let Some(bytes) = self.capture_bytes(&stored.id)? else {
+            return Ok(None);
+        };
+        let scope_kind = scope_kind_for(stored);
+        let learned_rows = if with_learned {
+            normalized_domain_of(&stored.final_url)
+                .and_then(|domain| self.meta.recipes().list_for_scope(scope_kind, &domain).ok())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let learned_values: Vec<serde_json::Value> =
+            learned_rows.iter().map(|r| r.recipe.clone()).collect();
+        let provisional_of = |ext: &mut ExtractionInfo| {
+            ext.has_previous = false;
+            ext.provisional = ext.origin == "learned_recipe"
+                && ext
+                    .key
+                    .as_ref()
+                    .and_then(|key| learned_rows.iter().find(|r| &r.id == key))
+                    .is_some_and(|row| row.is_provisional());
+        };
+
+        if scope_kind == "email_sender" {
+            let title = if is_degraded_title(&stored.title, &stored.final_url) {
+                stored
+                    .item_meta
+                    .as_ref()
+                    .and_then(|m| m.title.clone())
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or_else(|| stored.title.clone())
+            } else {
+                stored.title.clone()
+            };
+            let Ok(normalized) = self
+                .normalizer
+                .normalize_email(NormalizeEmailInput {
+                    html: Some(String::from_utf8_lossy(&bytes).into_owned()),
+                    text: None,
+                    title: title.clone(),
+                    base_url: Some(stored.final_url.clone()),
+                    learned_recipes: (!learned_values.is_empty()).then_some(learned_values),
+                })
+                .await
+            else {
+                return Ok(None);
+            };
+            let readable = normalized.reader.is_some()
+                || normalized
+                    .markdown
+                    .as_deref()
+                    .is_some_and(|m| !m.trim().is_empty());
+            if !readable {
+                return Ok(None);
+            }
+            let normalized_title = normalized.title.filter(|t| !t.trim().is_empty()).unwrap_or(title);
+            return Ok(Some(Renormalized {
+                title: Some(normalized_title),
+                force_title: true,
+                web_url: normalized.web_url,
+                byline: None,
+                published_at: None,
+                dir: None,
+                replace_attribution: false,
+                lang: normalized.lang,
+                reader: normalized.reader,
+                markdown: normalized.markdown,
+                plain: normalized.plain,
+                reading_minutes: normalized.reading_minutes,
+                quality: normalized.quality,
+                problems: normalized.problems,
+                extraction: normalized.extraction.map(|mut ext| {
+                    provisional_of(&mut ext);
+                    ext
+                }),
+            }));
+        }
+
+        let media_type = stored
+            .capture
+            .as_ref()
+            .map(|c| c.media_type.clone())
+            .unwrap_or_else(|| "text/html".into());
+        let Ok(normalized) = self
+            .normalizer
+            .normalize_html_with_recipes(
+                &bytes,
+                &media_type,
+                &stored.final_url,
+                &stored.origin,
+                &stored.fetched_at,
+                stored.item_meta.as_ref(),
+                &learned_values,
+            )
+            .await
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Renormalized {
+            title: Some(normalized.title).filter(|t| !t.trim().is_empty()),
+            force_title: false,
+            web_url: None,
+            byline: normalized.byline,
+            published_at: normalized.published_at,
+            dir: normalized.dir,
+            replace_attribution: true,
+            lang: normalized.lang,
+            reader: normalized.reader,
+            markdown: normalized.markdown,
+            plain: normalized.plain,
+            reading_minutes: normalized.reading_minutes,
+            quality: normalized.quality,
+            problems: normalized.problems,
+            extraction: normalized.extraction.map(|mut ext| {
+                provisional_of(&mut ext);
+                ext
+            }),
+        }))
+    }
+
+    /// Brings a stale material up to the current deterministic pipeline before anyone reaches for the
+    /// agent: a record extracted by an older build (degraded, generic, or a provisional rule) is
+    /// re-normalized from its stored capture and saved only when the result is strictly better.
+    /// Agent-made extractions and rebuilt materials are never touched.
+    pub async fn refresh_material_extraction(&self, id: &str) -> EngineResult<MaterialRecord> {
+        let mut stored = self.require_stored(id)?;
+        let agent_made = stored.origin == "agent"
+            || stored.rebuilt_as.is_some()
+            || stored
+                .extraction
+                .as_ref()
+                .is_some_and(|e| e.origin.starts_with("agent_"));
+        if agent_made {
+            return self.decorate(&stored);
+        }
+        let Some(candidate) = self.renormalize_capture(&stored, true).await? else {
+            return self.decorate(&stored);
+        };
+        let before = extraction_rank(stored.extraction.as_ref(), &stored.quality);
+        let after = extraction_rank(candidate.extraction.as_ref(), &candidate.quality);
+        if after <= before {
+            return self.decorate(&stored);
+        }
+        apply_renormalized(&mut stored, candidate);
+        let saved = self.save_stored(stored)?;
+        self.decorate(&saved)
+    }
+
     /// Resets a material to the current built-in deterministic extractor by re-normalizing its stored
     /// raw HTML capture (falling back to `<id>.prev.json` only when no raw capture is stored on disk).
     pub async fn revert_material_extraction(&self, id: &str) -> EngineResult<MaterialRecord> {
         let mut stored = self.require_stored(id)?;
         let prev_path = self.prev_snapshot_path(id);
 
-        if let Some(bytes) = self.capture_bytes(id)? {
-            let is_mail = scope_kind_for(&stored) == "email_sender";
-            if is_mail {
-                let clean_title = if is_degraded_title(&stored.title, &stored.final_url) {
-                    stored
-                        .item_meta
-                        .as_ref()
-                        .and_then(|m| m.title.clone())
-                        .filter(|t| !t.trim().is_empty())
-                        .unwrap_or_else(|| stored.title.clone())
-                } else {
-                    stored.title.clone()
-                };
-                if let Ok(normalized) = self
-                    .normalizer
-                    .normalize_email(NormalizeEmailInput {
-                        html: Some(String::from_utf8_lossy(&bytes).into_owned()),
-                        text: None,
-                        title: clean_title.clone(),
-                        base_url: Some(stored.final_url.clone()),
-                        learned_recipes: None,
-                    })
-                    .await
-                {
-                    if normalized.reader.is_some()
-                        || normalized
-                            .markdown
-                            .as_deref()
-                            .is_some_and(|m| !m.trim().is_empty())
-                    {
-                        if normalized
-                            .extraction
-                            .as_ref()
-                            .is_some_and(|e| e.origin == "platform_adapter")
-                        {
-                            if let Some(domain) = normalized_domain_of(&stored.final_url) {
-                                let _ = self.meta.recipes().delete_for_domain(&domain);
-                            }
-                        }
-                        stored.title = clean_title;
-                        if let Some(ref mut ext_meta) = stored.extracted {
-                            ext_meta.title = Some(stored.title.clone());
-                        }
-                        stored.reader = normalized.reader;
-                        stored.markdown = normalized.markdown;
-                        stored.plain = normalized.plain;
-                        stored.reading_minutes = normalized.reading_minutes.max(1);
-                        if let Some(lang) = normalized.lang {
-                            stored.lang = Some(lang);
-                        }
-                        stored.quality = normalized.quality;
-                        stored.problems = normalized.problems;
-                        stored.extraction = normalized.extraction.map(|mut ext| {
-                            ext.has_previous = false;
-                            ext.provisional = false;
-                            ext
-                        });
-                        let saved = self.save_stored(stored)?;
-                        let _ = fs::remove_file(&prev_path);
-                        return self.decorate(&saved);
-                    }
-                }
-            } else {
-                let media_type = stored
-                    .capture
-                    .as_ref()
-                    .map(|c| c.media_type.clone())
-                    .unwrap_or_else(|| "text/html".into());
-                if let Ok(normalized) = self
-                    .normalizer
-                    .normalize_html(
-                        &bytes,
-                        &media_type,
-                        &stored.final_url,
-                        &stored.origin,
-                        &stored.fetched_at,
-                        stored.item_meta.as_ref(),
-                    )
-                    .await
-                {
-                    if normalized
-                        .extraction
-                        .as_ref()
-                        .is_some_and(|e| e.origin == "platform_adapter")
-                    {
-                        if let Some(domain) = normalized_domain_of(&stored.final_url) {
-                            let _ = self.meta.recipes().delete_for_domain(&domain);
-                        }
-                    }
-                    if !normalized.title.trim().is_empty()
-                        && (!is_degraded_title(&normalized.title, &stored.final_url)
-                            || is_degraded_title(&stored.title, &stored.final_url))
-                    {
-                        stored.title = normalized.title;
-                        if let Some(ref mut ext_meta) = stored.extracted {
-                            ext_meta.title = Some(stored.title.clone());
-                        }
-                    }
-                    stored.byline = normalized.byline;
-                    stored.published_at = normalized.published_at;
-                    stored.lang = normalized.lang;
-                    stored.dir = normalized.dir;
-                    stored.reader = normalized.reader;
-                    stored.markdown = normalized.markdown;
-                    stored.plain = normalized.plain;
-                    stored.reading_minutes = normalized.reading_minutes.max(1);
-                    stored.quality = normalized.quality;
-                    stored.problems = normalized.problems;
-                    stored.extraction = normalized.extraction.map(|mut ext| {
-                        ext.has_previous = false;
-                        ext.provisional = false;
-                        ext
-                    });
-                    let saved = self.save_stored(stored)?;
-                    let _ = fs::remove_file(&prev_path);
-                    return self.decorate(&saved);
+        if let Some(candidate) = self.renormalize_capture(&stored, false).await? {
+            if candidate
+                .extraction
+                .as_ref()
+                .is_some_and(|e| e.origin == "platform_adapter")
+            {
+                if let Some(domain) = normalized_domain_of(&stored.final_url) {
+                    let _ = self.meta.recipes().delete_for_domain(&domain);
                 }
             }
+            apply_renormalized(&mut stored, candidate);
+            let saved = self.save_stored(stored)?;
+            let _ = fs::remove_file(&prev_path);
+            return self.decorate(&saved);
         }
 
         let Some(bytes) = self.read_optional(&prev_path)? else {
@@ -499,5 +554,129 @@ impl MaterialStore {
         let saved = self.save_stored(previous)?;
         let _ = fs::remove_file(&prev_path);
         self.decorate(&saved)
+    }
+}
+
+/// A deterministic re-normalization of a stored capture, ready to apply onto its record.
+struct Renormalized {
+    title: Option<String>,
+    /// Email: the producer-normalized or subject-derived title always wins. Web: only replace a degraded title.
+    force_title: bool,
+    /// Email: clean canonical web URL extracted from the body (replaces `quire-mail://` or tracking links).
+    web_url: Option<String>,
+    byline: Option<String>,
+    published_at: Option<String>,
+    dir: Option<String>,
+    /// Web pages re-derive byline/date/direction from the page; emails keep the MIME headers' values.
+    replace_attribution: bool,
+    lang: Option<String>,
+    reader: Option<ReaderPayload>,
+    markdown: Option<String>,
+    plain: Option<String>,
+    reading_minutes: u32,
+    quality: ContentNormalizationQuality,
+    problems: Vec<NormalizationProblem>,
+    extraction: Option<ExtractionInfo>,
+}
+
+fn apply_renormalized(stored: &mut StoredRecord, r: Renormalized) {
+    if let Some(title) = r.title {
+        let replace = r.force_title
+            || !is_degraded_title(&title, &stored.final_url)
+            || is_degraded_title(&stored.title, &stored.final_url);
+        if replace {
+            stored.title = title;
+            if let Some(ref mut ext_meta) = stored.extracted {
+                ext_meta.title = Some(stored.title.clone());
+            }
+            if r.force_title {
+                if let Some(ref mut item_meta) = stored.item_meta {
+                    item_meta.title = Some(stored.title.clone());
+                }
+            }
+        }
+    }
+    if let Some(clean_url) = r.web_url {
+        let lower_current = stored.final_url.to_ascii_lowercase();
+        let is_tracking_or_mail = lower_current.starts_with("quire-mail://")
+            || lower_current.contains("convertkit-mail");
+        if is_tracking_or_mail && clean_url != stored.final_url {
+            let old_url = stored.final_url.clone();
+            let aliases = stored.aliases.get_or_insert_with(Vec::new);
+            if !aliases.iter().any(|a| a == &old_url) {
+                aliases.push(old_url);
+            }
+            stored.final_url = clean_url.clone();
+            if let Some(ref mut ext_meta) = stored.extracted {
+                ext_meta.url = Some(clean_url.clone());
+            }
+            if let Some(ref mut item_meta) = stored.item_meta {
+                item_meta.url = Some(clean_url);
+            }
+        }
+    }
+    if r.replace_attribution {
+        stored.byline = r.byline;
+        stored.published_at = r.published_at;
+        stored.dir = r.dir;
+        stored.lang = r.lang;
+    } else if let Some(lang) = r.lang {
+        stored.lang = Some(lang);
+    }
+    stored.reader = r.reader;
+    stored.markdown = r.markdown;
+    stored.plain = r.plain;
+    stored.reading_minutes = r.reading_minutes.max(1);
+    stored.quality = r.quality;
+    stored.problems = r.problems;
+    stored.extraction = r.extraction;
+}
+
+/// How much of the reading is guaranteed by a deterministic contract: degraded < generic <
+/// provisional learned rule < verified learned rule < built-in platform contract.
+fn extraction_rank(ext: Option<&ExtractionInfo>, quality: &ContentNormalizationQuality) -> u8 {
+    if quality.safety == "degraded_plaintext" {
+        return 0;
+    }
+    match ext {
+        Some(e) if e.origin == "platform_adapter" => 4,
+        Some(e) if e.origin == "learned_recipe" && !e.provisional => 3,
+        Some(e) if e.origin == "learned_recipe" => 2,
+        _ => 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ext(origin: &str, provisional: bool) -> ExtractionInfo {
+        ExtractionInfo {
+            origin: origin.into(),
+            key: None,
+            updated_at: None,
+            has_previous: false,
+            provisional,
+        }
+    }
+
+    #[test]
+    fn ranks_deterministic_contracts_above_generic_and_degraded_extractions() {
+        let safe = ContentNormalizationQuality::default();
+        let degraded = ContentNormalizationQuality {
+            safety: "degraded_plaintext".into(),
+            ..ContentNormalizationQuality::default()
+        };
+        let platform = extraction_rank(Some(&ext("platform_adapter", false)), &safe);
+        let verified = extraction_rank(Some(&ext("learned_recipe", false)), &safe);
+        let provisional = extraction_rank(Some(&ext("learned_recipe", true)), &safe);
+        let generic = extraction_rank(Some(&ext("generic_fallback", false)), &safe);
+        let legacy = extraction_rank(None, &safe);
+        let broken = extraction_rank(None, &degraded);
+        assert!(platform > verified && verified > provisional && provisional > generic);
+        assert_eq!(generic, legacy);
+        assert!(generic > broken);
+        // A degraded result never outranks anything, whatever it claims.
+        assert_eq!(extraction_rank(Some(&ext("platform_adapter", false)), &degraded), broken);
     }
 }

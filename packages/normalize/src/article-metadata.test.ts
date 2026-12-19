@@ -104,5 +104,9 @@ describe("article titles", () => {
       "https://this-week-in-rust.org/blog/2026/10/14/this-week-in-rust-673/",
     );
     expect(article.title).toBe("This Week in Rust 673");
+    const gfm = article.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    // The shared TWiR producer unwraps the heading self-links (`a.toclink`).
+    expect(gfm).toContain("## Updates from Rust Community");
+    expect(gfm).not.toContain("](#updates)");
   });
 });

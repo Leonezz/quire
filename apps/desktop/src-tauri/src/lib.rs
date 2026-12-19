@@ -247,6 +247,7 @@ fn run_normal(mut preopened: PreopenedCore, context: tauri::Context) {
             ipc::materials::artifact_restore,
             ipc::materials::material_set_primary_view,
             ipc::materials::material_revert_extraction,
+            ipc::materials::material_refresh_extraction,
             ipc::system::update_state,
             ipc::system::update_check,
             ipc::system::update_install,

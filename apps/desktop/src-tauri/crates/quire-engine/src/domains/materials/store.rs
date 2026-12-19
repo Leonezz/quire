@@ -136,12 +136,13 @@ impl MaterialStore {
         let Some(bytes) = self.read_optional(&self.dir().join(format!("{id}.json")))? else {
             return Ok(None);
         };
-        let record: StoredRecord = serde_json::from_slice(&bytes)?;
+        let mut record: StoredRecord = serde_json::from_slice(&bytes)?;
         if record.id != id {
             return Err(EngineError::validation(format!(
                 "Mismatched material id in {id}.json"
             )));
         }
+        super::stored::lift_legacy_markdown_title(&mut record);
         Ok(Some(record))
     }
 

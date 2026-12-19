@@ -1,9 +1,11 @@
 //! Pure MIME parsing, subject/text cleaning, and newsletter source-locator helpers.
 
+use base64::Engine;
 use crate::domains::feeds::model::SourceRecord;
 use mail_parser::MessageParser;
 use regex::Regex;
 use std::sync::LazyLock;
+use url::Url;
 
 pub const EMAIL_KIND: &str = "email";
 
@@ -11,8 +13,10 @@ static VIEW_ANCHOR_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?is)<a\b[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>"#).unwrap()
 });
 static VIEW_LABEL_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)view\s+(this\s+(email|post)\s+)?(it\s+)?(in|on)\s+(your\s+|a\s+)?(web\s+)?browser|read\s+(it\s+|this\s+)?on\s+(the\s+)?web|view\s+online|read\s+(it\s+)?online|view\s+on\s+(the\s+)?web|web\s+version|open\s+in\s+browser|在浏览器(中)?(查看|打开|阅读)|网页版|在线阅读").unwrap()
+    Regex::new(r"(?i)view\s+(this\s+(email|post)\s+)?(it\s+)?(in|on)\s+(your\s+|a\s+)?(web\s+)?browser|read\s+(it\s+|this\s+(e-?mail\s+|issue\s+|post\s+|newsletter\s+)?)?on\s+(the\s+)?web|view\s+online|read\s+(it\s+)?online|view\s+on\s+(the\s+)?web|web\s+version|open\s+in\s+browser|在浏览器(中)?(查看|打开|阅读)|网页版|在线阅读").unwrap()
 });
+static CONVERTKIT_CLICK_HOST_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^(?:[^.]+\.)?click\.convertkit-mail\d*\.com$").unwrap());
 static STYLE_SCRIPT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)<(style|script|head)\b.*?</(style|script|head)>").unwrap()
 });
@@ -31,10 +35,35 @@ pub fn sender_key_of(source: &SourceRecord) -> Option<&str> {
     }
 }
 
+/// Decodes a ConvertKit click-tracking URL (`https://<id>.click.convertkit-mail4.com/.../<base64url>`)
+/// back to its real `http(s)` destination URL.
+pub fn unwrap_convertkit_click_url(href: &str) -> Option<String> {
+    let parsed = Url::parse(href.trim()).ok()?;
+    let host = parsed.host_str()?;
+    if !CONVERTKIT_CLICK_HOST_RE.is_match(host) {
+        return None;
+    }
+    let encoded = parsed.path_segments()?.rfind(|s| !s.is_empty())?;
+    let trimmed = encoded.trim_end_matches('=');
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(trimmed)
+        .ok()?;
+    let decoded = String::from_utf8(bytes).ok()?;
+    let target = Url::parse(decoded.trim()).ok()?;
+    if !matches!(target.scheme(), "http" | "https")
+        || !target.username().is_empty()
+        || target.password().is_some()
+    {
+        return None;
+    }
+    Some(target.to_string())
+}
+
 /// "View in browser" style link, used as the item link so "Open original" works.
 pub fn find_web_version(html: &str) -> Option<String> {
     for cap in VIEW_ANCHOR_RE.captures_iter(html) {
-        let href = cap.get(1)?.as_str().replace("&amp;", "&");
+        let raw_href = cap.get(1)?.as_str().replace("&amp;", "&");
+        let href = unwrap_convertkit_click_url(&raw_href).unwrap_or(raw_href);
         let text = ANY_TAG_RE.replace_all(cap.get(2)?.as_str(), " ");
         if VIEW_LABEL_RE.is_match(&text) && href.starts_with("https://") {
             return Some(href);
@@ -96,6 +125,8 @@ pub struct ParsedMail {
     pub text: Option<String>,
     pub date: Option<String>,
     pub from_name: Option<String>,
+    /// The `From:` address, whose domain keys the sender's learned extraction rules.
+    pub from_address: Option<String>,
 }
 
 pub fn parse_mail(raw: &[u8]) -> ParsedMail {
@@ -105,6 +136,7 @@ pub fn parse_mail(raw: &[u8]) -> ParsedMail {
             text: Some(String::from_utf8_lossy(raw).into_owned()),
             date: None,
             from_name: None,
+            from_address: None,
         };
     };
     let html = msg
@@ -122,11 +154,18 @@ pub fn parse_mail(raw: &[u8]) -> ParsedMail {
         .and_then(|a| a.name())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    let from_address = msg
+        .from()
+        .and_then(|a| a.first())
+        .and_then(|a| a.address())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| s.contains('@'));
     ParsedMail {
         html,
         text,
         date,
         from_name,
+        from_address,
     }
 }
 
@@ -163,6 +202,11 @@ mod tests {
             find_web_version(r#"<a href="http://e.example/w">View online</a>"#),
             None,
             "plain http is not trusted as the original"
+        );
+        let ck_html = r#"<a href="https://76518bdd.click.convertkit-mail4.com/5quw/g3hn/aHR0cHM6Ly90aGlzd2Vla2lucmVhY3QuY29tL25ld3NsZXR0ZXI=" class="ck-link"><span>🌐 Read Online </span></a>"#;
+        assert_eq!(
+            find_web_version(ck_html).as_deref(),
+            Some("https://thisweekinreact.com/newsletter")
         );
     }
 

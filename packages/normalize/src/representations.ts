@@ -61,7 +61,28 @@ export type MarkdownRepresentationInput = {
   maxNodes: number;
   maxOutputBytes: number;
   outputBudgetErrorCode: string;
+  /**
+   * Treat a leading plain-text `# H1` as the document's title: it is returned as `title` and left out
+   * of the reader document, so the reader never shows the title twice (once as metadata, once as body).
+   */
+  extractLeadingTitle?: boolean;
 };
+
+/** Phrasing a title heading may hold; a linked or illustrated heading is content, not a bare title. */
+const TITLE_PHRASING_TYPES = new Set(["delete", "emphasis", "inlineCode", "strong", "text"]);
+
+function isPlainPhrasing(nodes: readonly MdNode[]): boolean {
+  return nodes.every((node) => TITLE_PHRASING_TYPES.has(node.type) && isPlainPhrasing(node.children ?? []));
+}
+
+/** The leading `# H1` of a Markdown document when it is a bare title (no link, image or HTML). */
+function leadingTitleHeading(root: MdNode): MdNode | undefined {
+  const first = root.children?.[0];
+  if (first?.type !== "heading" || first.depth !== 1) return undefined;
+  const children = first.children ?? [];
+  if (children.length === 0 || !isPlainPhrasing(children)) return undefined;
+  return toString(first as never).trim() ? first : undefined;
+}
 
 /** Tags whose drop loses something the page showed: a player, a demo, a plugin. */
 const EMBED_LOSS_TAGS = new Set(["audio", "embed", "iframe", "object", "video"]);
@@ -371,9 +392,15 @@ export function createMarkdownRepresentations(input: MarkdownRepresentationInput
   });
   if (!tree || tree.type !== "root") throw new Error("SOURCE_SAFE_REPRESENTATION_MISSING");
   const rulesApplied = ["generic.safe-url-policy", "scholarly.markdown-to-reader-v2@1"];
+  const titleHeading = input.extractLeadingTitle ? leadingTitleHeading(tree) : undefined;
+  const title = titleHeading ? toString(titleHeading as never).replace(/\s+/gu, " ").trim() : undefined;
+  const readerTree: MdNode = titleHeading
+    ? { ...tree, children: (tree.children ?? []).slice(1) }
+    : tree;
+  if (titleHeading) rulesApplied.push("markdown.leading-title-as-metadata@1");
   const readerV2Result = readerDocumentV2FromHtml({
     baseUri: input.baseUri,
-    html: `<article>${markdownNodeHtml(tree)}</article>`,
+    html: `<article>${markdownNodeHtml(readerTree)}</article>`,
     maxDepth: input.maxDepth,
     maxNodes: input.maxNodes,
     maxOutputBytes: input.maxOutputBytes,
@@ -398,7 +425,7 @@ export function createMarkdownRepresentations(input: MarkdownRepresentationInput
     { content: selectionContent, contentIdentity: sha256Identity(selectionContent), purpose: "selection", schema: "selection.text.v1" },
   ];
   jsonByteLengthWithin(representations, input.maxOutputBytes, input.outputBudgetErrorCode);
-  return { representations, rulesApplied };
+  return { representations, rulesApplied, ...(title ? { title } : {}) };
 }
 
 function sanitizeNode(node: MdNode, input: {

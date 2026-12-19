@@ -3,6 +3,40 @@ import { describe, expect, it } from "vitest";
 import { createMarkdownRepresentations, createRepresentations } from "./representations";
 
 describe("scholarly Markdown representations", () => {
+  const markdownDocument = (content: string, extractLeadingTitle = true) =>
+    createMarkdownRepresentations({
+      baseUri: "https://raw.githubusercontent.com/ruanyf/weekly/master/docs/issue-350.md",
+      content,
+      extractLeadingTitle,
+      maxDepth: 100,
+      maxNodes: 10_000,
+      maxOutputBytes: 1024 * 1024,
+      outputBudgetErrorCode: "SOURCE_REPRESENTATION_BUDGET_EXCEEDED",
+    });
+  const readerChildren = (result: ReturnType<typeof markdownDocument>) =>
+    (JSON.parse(result.representations.find((r) => r.schema === "reader.document.v2")!.content) as {
+      children: { type: string; depth?: number }[];
+    }).children;
+
+  it("lifts a document's leading plain-text H1 into the title and out of the reader body", () => {
+    const result = markdownDocument("# 科技爱好者周刊（第 350 期）：Java 三十周年\n\n这里记录每周值得分享的科技内容。\n\n## 封面图\n\nBody.");
+    expect(result.title).toBe("科技爱好者周刊（第 350 期）：Java 三十周年");
+    expect(result.rulesApplied).toContain("markdown.leading-title-as-metadata@1");
+    const children = readerChildren(result);
+    expect(children[0]?.type).toBe("paragraph");
+    expect(children.filter((c) => c.type === "heading" && c.depth === 1)).toHaveLength(0);
+    // The agent still sees the whole document, title included.
+    expect(result.representations.find((r) => r.schema === "agent.gfm.v1")!.content).toMatch(/^# 科技爱好者周刊/u);
+  });
+
+  it("keeps a linked or non-leading H1 as content, and leaves documents alone unless asked", () => {
+    expect(markdownDocument("# [Charts](https://example.org/charts)\n\nBody.").title).toBeUndefined();
+    expect(markdownDocument("Intro paragraph.\n\n# Chapter\n\nBody.").title).toBeUndefined();
+    const untouched = markdownDocument("# Title\n\nBody.", false);
+    expect(untouched.title).toBeUndefined();
+    expect(readerChildren(untouched)[0]?.type).toBe("heading");
+  });
+
   it("preserves headings, code, links, images, and TeX as structured reader nodes", () => {
     const result = createMarkdownRepresentations({
       baseUri: "https://example.test/paper/",

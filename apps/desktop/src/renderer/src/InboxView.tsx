@@ -49,6 +49,8 @@ export function InboxView({ items, selectedId, onSelect, refresh, onOpenLink, on
   const orderedIds = useMemo(() => groups.flatMap((group) => group.items.map((item) => item.id)), [groups]);
   const current = items.find((item) => item.id === selectedId);
   const { reading, failure, decisionError, busy, kept, dismissed, undoDismiss, listRef, select, readNow, keep, decide, closeReader } = useItemReader({ orderedIds, selectedId, onSelect, refresh, leavesOnRead: !sourceView, leavesOnKeep: !sourceView, shortcuts: current?.queuedAt ? queuedShortcuts : shortcuts });
+  const readingLeftList = Boolean(reading && !items.some((item) => item.id === reading.itemId));
+  const displayedSelection = readingLeftList ? undefined : selectedId;
   const keptLine = kept ? <KeptNoticeLine title={kept.title} onOpen={() => onOpenMaterial(kept.materialId)} /> : undefined;
 
   return (
@@ -61,8 +63,8 @@ export function InboxView({ items, selectedId, onSelect, refresh, onOpenLink, on
       ) : null}>
         {error ? <div className="p-3"><InlineError title="Some items could not be loaded." message={error} /></div> : null}
         {items.length ? (
-          <ItemList aria-label={sourceView ? "Source articles" : "Inbox"} items={groups} disallowTypeAhead selectionMode="single" selectionBehavior="replace" disallowEmptySelection selectedKeys={selectedId ? new Set([selectedId]) : new Set()}
-            onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; if (key !== undefined && String(key) !== selectedId) { select(String(key)); if (mode === "compact") showContent(); } }}
+          <ItemList aria-label={sourceView ? "Source articles" : "Inbox"} items={groups} disallowTypeAhead selectionMode="single" selectionBehavior="replace" disallowEmptySelection={!readingLeftList} selectedKeys={displayedSelection ? new Set([displayedSelection]) : new Set()}
+            onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; if (key !== undefined && (readingLeftList || String(key) !== selectedId)) { select(String(key)); if (mode === "compact") showContent(); } }}
             onAction={(key) => { if (mode === "compact") showContent(); void readNow(String(key)); }} className="flex-1">
             {(group) => (
               <ItemSection id={group.id} title={group.title} items={group.items}>

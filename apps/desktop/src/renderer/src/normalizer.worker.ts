@@ -176,6 +176,7 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
     return {
       ...parts,
       readingMinutes: readingMinutes(parts.plain ?? parts.markdown ?? ""),
+      ...(outcome.title ? { title: outcome.title } : {}),
       ...(outcome.lang ? { lang: outcome.lang } : {}),
       ...(outcome.webUrl ? { webUrl: outcome.webUrl } : {}),
       quality: outcome.materialization.quality,
@@ -291,10 +292,12 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
     const isShowNotes = Boolean(payload.showNotes);
     const content = isShowNotes ? formatShowNotesMarkdown(raw) : raw;
     const baseUri = String(payload.baseUri ?? "https://file.local/");
-    const parts = markdownParts(content, baseUri);
+    const extractTitle = !isShowNotes && Boolean(payload.extractTitle);
+    const parts = markdownParts(content, baseUri, { extractLeadingTitle: extractTitle });
     const chapters = isShowNotes ? extractDescriptionChapters(content) : undefined;
     return {
       ...(parts.reader ? { reader: parts.reader } : {}),
+      ...(parts.title ? { title: parts.title } : {}),
       markdown: content,
       readingMinutes: parts.readingMinutes,
       ...(chapters?.length ? { chapters } : {}),

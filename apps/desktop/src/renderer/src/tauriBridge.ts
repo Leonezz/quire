@@ -192,6 +192,7 @@ if (isTauriRuntime() && !window.read) {
     restoreArtifactVersion: (id, version) => call("artifact_restore", { id, version }),
     setPrimaryView: (id, view) => call("material_set_primary_view", { id, view }),
     revertMaterialExtraction: (id) => call("material_revert_extraction", { id }),
+    refreshMaterialExtraction: (id) => call("material_refresh_extraction", { id }),
 
     // Updates
     getUpdateState: () => call("update_state"),

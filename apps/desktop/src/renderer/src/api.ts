@@ -151,6 +151,8 @@ const browserPreview: ReadApi = {
     return requirePreviewMaterial(id);
   },
   revertMaterialExtraction: async () => { throw new Error("Reverting agent extraction requires the desktop app."); },
+  // The preview keeps no raw captures, so there is nothing to re-extract.
+  refreshMaterialExtraction: async (id) => requirePreviewMaterial(id),
   getMediaState: async (materialId) => {
     try {
       const raw = localStorage.getItem(PREVIEW_MEDIA_STATE_PREFIX + materialId);
