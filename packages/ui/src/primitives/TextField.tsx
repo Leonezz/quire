@@ -20,16 +20,18 @@ export function TextField({ label, placeholder, description, errorMessage, multi
   const inputRef = useShake<HTMLInputElement & HTMLTextAreaElement>(errorMessage);
   const maxHeight = maxRows * 19 + 16;
 
-  // WebKit / WKWebView does not support CSS `field-sizing: content`, so grow multiline textareas explicitly.
+  const supportsFieldSizing = typeof CSS !== "undefined" && Boolean(CSS.supports?.("field-sizing", "content"));
+
+  // Progressive enhancement: use native CSS `field-sizing: content` where supported, falling back to scrollHeight measurement on older WebKit / jsdom.
   useLayoutEffect(() => {
-    if (!multiline) return;
+    if (!multiline || supportsFieldSizing) return;
     const node = inputRef.current;
     if (!node) return;
     node.style.height = "auto";
     const next = Math.min(node.scrollHeight, maxHeight);
     if (next > 0) node.style.height = `${next}px`;
     node.style.overflowY = node.scrollHeight > maxHeight ? "auto" : "hidden";
-  }, [multiline, maxHeight, props.value, props.defaultValue, inputRef]);
+  }, [multiline, maxHeight, supportsFieldSizing, props.value, props.defaultValue, inputRef]);
 
   return (
     <AriaTextField {...props} className={composeRenderProps(className, (cls) => cx("group flex flex-col gap-1.5", cls))}>
@@ -39,7 +41,7 @@ export function TextField({ label, placeholder, description, errorMessage, multi
           {...(placeholder !== undefined ? { placeholder } : {})}
           ref={inputRef}
           rows={1}
-          className={cx(inputClass, "list-scroll t-shake min-h-9 resize-none overflow-y-hidden py-2 text-[13.5px] leading-[19px]")}
+          className={cx(inputClass, "list-scroll t-shake min-h-9 resize-none py-2 text-[13.5px] leading-[19px] [field-sizing:content]", supportsFieldSizing ? "overflow-y-auto" : "overflow-y-hidden")}
           style={{ maxHeight: `${maxHeight}px` }}
         />
       ) : (

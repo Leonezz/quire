@@ -1,7 +1,7 @@
 import { Bookmark } from "lucide-react";
 import { Button, Icon, Kbd, formatMediaClock, type ButtonVariant } from "@read/ui";
 import type { ItemRecord } from "../../shared/contracts";
-import { dayLabel, durationLabel, timeOf } from "./format";
+import { dayLabel, durationLabel, safeExternalUrl, timeOf } from "./format";
 
 export interface PreviewAction { label: string; kbd: string; onPress: () => void; variant?: ButtonVariant; icon?: React.ReactNode }
 
@@ -11,7 +11,7 @@ export function InlineError({ title, message, link, onOpenLink }: { title: strin
     <div role="alert" className="grid gap-1.5 rounded-card bg-red-soft p-4 text-[13px] text-label-2">
       <strong className="text-[14px] text-label">{title}</strong>
       <span>{message}</span>
-      {link && onOpenLink ? <a href={link} className="text-accent-text" onClick={(event) => { event.preventDefault(); onOpenLink(link); }}>Open the original ↗</a> : null}
+      {(() => { const safe = safeExternalUrl(link); return safe && onOpenLink ? <a href={safe} target="_blank" rel="noreferrer noopener" className="text-accent-text" onClick={(event) => { event.preventDefault(); onOpenLink(safe); }}>Open the original ↗</a> : null; })()}
     </div>
   );
 }
@@ -90,7 +90,7 @@ export function ItemPreview({ item, actions, busy, failure, error, kept, onOpenL
             </ol>
           </div>
         ) : null}
-        <a href={item.link} className="text-[13px] text-accent-text" onClick={(event) => { event.preventDefault(); onOpenLink(item.link); }}>Open the original ↗</a>
+        {(() => { const safe = safeExternalUrl(item.link); return safe ? <a href={safe} target="_blank" rel="noreferrer noopener" className="text-[13px] text-accent-text" onClick={(event) => { event.preventDefault(); onOpenLink(safe); }}>Open the original ↗</a> : null; })()}
       </div>
     </div>
   );

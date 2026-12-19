@@ -23,7 +23,7 @@ function readState(): ViewsState {
   const raw = localStorage.getItem(VIEWS_KEY);
   if (!raw) return {};
   try { return JSON.parse(raw) as ViewsState; }
-  catch (error) { throw new Error(`Preview view state unreadable (${(error as Error).message}); clear localStorage key ${VIEWS_KEY}.`); }
+  catch (error) { throw new Error(`Preview view state unreadable (${(error as Error).message}); clear localStorage key ${VIEWS_KEY}.`, { cause: error }); }
 }
 function writeState(id: string, patch: (stored: StoredViews) => StoredViews) {
   const state = readState();

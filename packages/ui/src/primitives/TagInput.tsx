@@ -69,7 +69,7 @@ export function TagInput({ label, value, onChange, suggestions = [], placeholder
   const removeAt = (index: number) => { commit(value.filter((_, at) => at !== index)); inputRef.current?.focus(); };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" || event.key === ",") { event.preventDefault(); add(draft); return; }
     if (event.key === "Escape" && draft) { event.stopPropagation(); setDraft(""); return; }
     if (event.key === "Backspace" && draft === "" && value.length > 0) { event.preventDefault(); removeAt(value.length - 1); return; }

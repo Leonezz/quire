@@ -189,7 +189,7 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
       <ReaderToolbar title={material.title} subtitle={subtitle} badge={badge} onReport={reportFromChrome} tocPinned={tocPinned} tocDisabled={outline.length === 0} onTocChange={setTocPinned} panel={panel} onPanelChange={setPanel} prefs={prefs} onPrefsChange={setPrefs} trailing={trailing} views={viewSwitch} tags={tags} />
 
       <div ref={bodyAreaRef} className="relative h-full min-h-0 overflow-hidden">
-      <SplitGroup id="reader" aria-label="Reader and panel" className="h-full">
+      <SplitGroup id="reader" aria-label="Reader and panel" className="h-full" inert={overlayPanel ? true : undefined}>
       <SplitPanel id="page" minSize={PAGE_MIN}>
       <main ref={mainRef} key={material.id} className="@container/page reader-enter relative grid h-full min-h-0 grid-rows-[2px_minmax(0,1fr)] overflow-hidden bg-content">
         <div className="bg-separator-soft"><i className="block h-full bg-accent opacity-80" style={{ width: `${progress}%` }} /></div>

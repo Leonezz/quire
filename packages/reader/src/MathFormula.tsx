@@ -10,6 +10,81 @@ const MAX_MATH_CHARACTERS = 10_000;
 // Ignore subpixel rounding, but allow scrolling even for a short clipped suffix.
 const MATH_OVERFLOW_TOLERANCE_PX = 1;
 
+let katexLoaderPromise: Promise<typeof import("katex")["default"]> | undefined;
+
+function loadKatex() {
+  if (!katexLoaderPromise) {
+    katexLoaderPromise = Promise.all([
+      import("katex"),
+      import("katex/dist/katex.min.css"),
+    ])
+      .then(([module]) => module.default)
+      .catch((error: unknown) => {
+        katexLoaderPromise = undefined;
+        throw error;
+      });
+  }
+  return katexLoaderPromise;
+}
+
+const windowResizeCallbacks = new Set<() => void>();
+let windowResizeAttached = false;
+const elementResizeCallbacks = new Map<Element, Set<() => void>>();
+let sharedFormulaResizeObserver: ResizeObserver | undefined;
+
+function handleSharedWindowResize() {
+  for (const cb of windowResizeCallbacks) cb();
+}
+
+function observeFormulaOverflow(elements: readonly Element[], measure: () => void): () => void {
+  windowResizeCallbacks.add(measure);
+  if (!windowResizeAttached && typeof window !== "undefined") {
+    window.addEventListener("resize", handleSharedWindowResize);
+    windowResizeAttached = true;
+  }
+
+  if (typeof ResizeObserver !== "undefined") {
+    sharedFormulaResizeObserver ??= new ResizeObserver((entries) => {
+      const due = new Set<() => void>();
+      for (const entry of entries) {
+        const listeners = elementResizeCallbacks.get(entry.target);
+        if (listeners) for (const cb of listeners) due.add(cb);
+      }
+      for (const cb of due) cb();
+    });
+    for (const el of elements) {
+      let set = elementResizeCallbacks.get(el);
+      if (!set) {
+        set = new Set();
+        elementResizeCallbacks.set(el, set);
+        sharedFormulaResizeObserver.observe(el);
+      }
+      set.add(measure);
+    }
+  }
+
+  return () => {
+    windowResizeCallbacks.delete(measure);
+    if (windowResizeCallbacks.size === 0 && windowResizeAttached && typeof window !== "undefined") {
+      window.removeEventListener("resize", handleSharedWindowResize);
+      windowResizeAttached = false;
+    }
+    for (const el of elements) {
+      const set = elementResizeCallbacks.get(el);
+      if (!set) continue;
+      set.delete(measure);
+      if (set.size === 0) {
+        elementResizeCallbacks.delete(el);
+        sharedFormulaResizeObserver?.unobserve(el);
+      }
+    }
+    if (elementResizeCallbacks.size === 0 && sharedFormulaResizeObserver) {
+      sharedFormulaResizeObserver.disconnect();
+      sharedFormulaResizeObserver = undefined;
+    }
+  };
+}
+
 /**
  * Some long-running RSS publishers emit MathJax-era macro declarations such
  * as `\newcommand{tr}{...}`. The first argument is not valid LaTeX (it should
@@ -161,10 +236,10 @@ export function MathFormula({
     if (!container) return;
     let active = true;
 
-    void Promise.all([import("katex"), import("katex/dist/katex.min.css")])
-      .then(([module]) => {
+    void loadKatex()
+      .then((katex) => {
         if (!active || containerRef.current !== container) return;
-        module.default.render(texSourceForKatex(value), container, {
+        katex.render(texSourceForKatex(value), container, {
           displayMode: display,
           maxExpand: 1_000,
           maxSize: 50,
@@ -205,19 +280,13 @@ export function MathFormula({
 
     measure();
     queueMicrotask(measure);
-    window.addEventListener("resize", measure);
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? undefined
-        : new ResizeObserver(measure);
-    observer?.observe(formula);
-    if (containerRef.current) observer?.observe(containerRef.current);
+    const targets = containerRef.current ? [formula, containerRef.current] : [formula];
+    const unobserve = observeFormulaOverflow(targets, measure);
     void document.fonts?.ready.then(measure);
 
     return () => {
       active = false;
-      window.removeEventListener("resize", measure);
-      observer?.disconnect();
+      unobserve();
     };
   }, [contentIsRendered, display, renderKey]);
 

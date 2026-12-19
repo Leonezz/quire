@@ -21,7 +21,7 @@ import {
 import { ColumnSeparator, OverlayDrawer, PAGE_MIN, PANEL_DEFAULT, PANEL_MAX, PANEL_MIN } from "./ContentPane";
 import { OVERLAY_PANEL_BREAKPOINT, useElementWidth } from "./useLayoutMode";
 import { ReaderToolbar } from "./ReaderToolbar";
-import { installTextAnnotationHighlights, renderedTextQuoteSelection, resolveTextQuoteAnchor, resolveTextQuoteRange, textAnnotationHighlightStyles, useDocumentReadingPosition, type TextAnnotationPlacement } from "@read/reader";
+import { installTextAnnotationHighlights, renderedTextQuoteSelection, resolveTextQuoteAnchor, resolveTextQuoteRange, safeExternalUrl, textAnnotationHighlightStyles, useDocumentReadingPosition, type TextAnnotationPlacement } from "@read/reader";
 import { ANNOTATION_COLORS, citationFor, useAnnotations } from "./annotations";
 import type { NoteDraft } from "./NotesPanel";
 import { ReaderInspector, type ReaderPanel } from "./ReaderInspector";
@@ -1168,7 +1168,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       <ReaderToolbar title={material.title} subtitle={subtitle} badge={quality} onReport={reportFromChrome} onRebuild={onRebuild} onRevertRebuild={onRevertRebuild} tocPinned={tocPinned} onTocChange={setTocPinned} panel={panel} onPanelChange={setPanel} prefs={prefs} onPrefsChange={setPrefs} trailing={trailing} views={viewSwitch} tags={tags} />
 
       <div ref={bodyAreaRef} className="relative h-full min-h-0 overflow-hidden">
-      <SplitGroup id="reader" aria-label="Reader and panel" className="h-full">
+      <SplitGroup id="reader" aria-label="Reader and panel" className="h-full" inert={overlaySidePanels && (panelOpen || videoSplitOpen) ? true : undefined}>
       <SplitPanel id="page" minSize={PAGE_MIN}>
       <main key={material.id} className="@container/page reader-enter relative grid h-full min-h-0 grid-rows-[2px_minmax(0,1fr)] overflow-hidden bg-content">
         <div className="bg-separator-soft">{prefs.focus ? null : <i className="block h-full bg-accent opacity-80" style={{ width: `${progress}%` }} />}</div>
@@ -1187,7 +1187,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
         ) : null}
         <ReaderArticle material={material} content={artifactVersions.content} prefs={prefs} resolveImage={resolveImage} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} viewportRef={viewportRef} bodyRef={bodyRef} onShowSources={() => setPanel("info")} onFixArtifact={material.origin === "agent" ? fixArtifact : undefined}
           activeParagraphIndex={activeParagraphIndex} onSeekTime={hasMedia ? seekAndPlay : undefined} onSelectKeyframeTime={isVideo ? openVideoAt : undefined}
-          bylineExtra={material.origin === "agent" || material.origin === "file" ? null : <a href={material.finalUrl} onClick={(event) => { event.preventDefault(); onOpenLink(material.finalUrl); }}>Open original ↗</a>}
+          bylineExtra={material.origin === "agent" || material.origin === "file" ? null : (() => { const safe = safeExternalUrl(material.finalUrl); return safe ? <a href={safe} target="_blank" rel="noreferrer noopener" onClick={(event) => { event.preventDefault(); onOpenLink(safe); }}>Open original ↗</a> : null; })()}
           hero={showInlineHero ? (
             <VideoInlineHero
               slotRef={inlineHeroRef}
@@ -1350,7 +1350,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       ) : null}
       </SplitGroup>
       {overlaySidePanels && videoSplitOpen && !panelOpen ? (
-        <OverlayDrawer onClose={closeSplitVideo} label="Video">{videoSplitNode}</OverlayDrawer>
+        <OverlayDrawer onClose={closeSplitVideo} label="Video" allowsNativeVideo>{videoSplitNode}</OverlayDrawer>
       ) : null}
       {overlaySidePanels && panelOpen ? (
         <OverlayDrawer onClose={() => setPanel(null)} label="Inspector">{inspectorNode}</OverlayDrawer>

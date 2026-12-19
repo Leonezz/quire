@@ -44,6 +44,7 @@ import { AccountSection } from "./AccountSection";
 import { FeedbackSection } from "./FeedbackSection";
 import { agentStore, needsSignIn, useAgentStatus } from "./agentStore";
 import { read } from "./api";
+import { isImeComposing } from "./format";
 import { bytesLabel } from "./InfoFacts";
 import { KEYBOARD_MAP } from "./keyboardMap";
 import { DEFAULT_PREFS, useReadingPrefs } from "./readingPrefs";
@@ -321,7 +322,7 @@ export function SettingsSheet({
   };
   const savedNote = (field: Field) => (saved === field && !errors[field] ? "Saved." : undefined);
   const enterSaves = (field: "codexPath" | "agentModel" | "asrBaseUrl" | "asrModel") => (event: React.KeyboardEvent) => {
-    if (event.key === "Enter") {
+    if (!isImeComposing(event) && event.key === "Enter") {
       event.preventDefault();
       void save(field, drafts[field]);
     }
@@ -763,7 +764,7 @@ export function SettingsSheet({
                             onChange={(value) => { setDrafts((current) => ({ ...current, asrApiKey: value })); setAsrTest(undefined); }}
                             onBlur={storeAsrKey}
                             onKeyDown={(event) => {
-                              if (event.key === "Enter") {
+                              if (!isImeComposing(event) && event.key === "Enter") {
                                 event.preventDefault();
                                 storeAsrKey();
                               }

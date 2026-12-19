@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { cx } from "../cx";
 
 export interface TocEntry {
@@ -45,6 +45,7 @@ function baseTick(entry: TocEntry) {
  * keyboard focus does the same for the focused entry. Pinning shows every label.
  */
 export function TocRail({ entries, activeId, onSelect, pinned = false, resting = "ticks", className, ...props }: TocRailProps) {
+  const railId = useId();
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
   // A hidden rail: the pointer is over the rail or its hot zone (`pointerIn`); the ticks stay a moment after it left.
@@ -124,11 +125,13 @@ export function TocRail({ entries, activeId, onSelect, pinned = false, resting =
           const grow = magnified ? MAGNIFY[distance] ?? 0 : 0;
           const width = pinned ? (active ? 14 : 8) : baseTick(entry) + grow;
           const showLabel = pinned || (magnified && distance === 0);
+          const summaryTooltipId = !pinned && showLabel && entry.summary ? `${railId}-summary-${index}` : undefined;
           return (
-            <li key={entry.id} onPointerEnter={() => { if (!pinned) setHoverIndex(index); }} className={cx("relative flex justify-end", pinned ? (hasSummaries ? "items-stretch" : "h-6 items-center") : "items-center")} style={pinned ? undefined : { height: `${ROW}px` }}>
+            <li key={entry.id} onPointerEnter={() => { if (!pinned) setHoverIndex(index); }} className={cx("relative flex justify-end", pinned ? (hasSummaries ? "items-stretch" : "min-h-6 items-center") : "items-center")} style={pinned ? undefined : { height: `${ROW}px` }}>
               <button
                 type="button"
                 aria-label={entry.label}
+                aria-describedby={summaryTooltipId}
                 aria-current={active ? "location" : undefined}
                 onClick={() => onSelect(entry.id)}
                 onFocus={() => setFocusIndex(index)}
@@ -172,7 +175,7 @@ export function TocRail({ entries, activeId, onSelect, pinned = false, resting =
               {!pinned && showLabel ? (
                 entry.summary ? (
                   <span
-                    role="presentation"
+                    role="tooltip"
                     className={cx(
                       "glass-strong t-tt pointer-events-none absolute right-full top-1/2 mr-3 w-[288px] -translate-y-1/2 rounded-[14px] px-3.5 py-2.5 text-left",
                       labelTravels && "[--tt-delay:0ms]",
@@ -181,7 +184,7 @@ export function TocRail({ entries, activeId, onSelect, pinned = false, resting =
                     <span className="block truncate text-[13px] font-medium leading-[18px] text-label">
                       {entry.label}
                     </span>
-                    <span className="mt-1 line-clamp-3 whitespace-pre-line text-[12px] leading-[17px] text-label-2">
+                    <span id={summaryTooltipId} className="mt-1 line-clamp-3 whitespace-pre-line text-[12px] leading-[17px] text-label-2">
                       {entry.summary}
                     </span>
                   </span>

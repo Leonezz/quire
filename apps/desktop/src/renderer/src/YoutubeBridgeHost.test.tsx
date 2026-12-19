@@ -140,7 +140,15 @@ describe("YoutubeBridgeHost native child Webview lifecycle", () => {
 
     // Slot starts at y=30 (partially scrolled under the 52px ReaderToolbar): bounds MUST clamp to y=52!
     let slotTop = 30;
-    function Harness({ activeReaderId, modalOpen = false }: { activeReaderId: string; modalOpen?: boolean }) {
+    function Harness({
+      activeReaderId,
+      modalOpen = false,
+      drawerKind,
+    }: {
+      activeReaderId: string;
+      modalOpen?: boolean;
+      drawerKind?: "" | "video-stage";
+    }) {
       return (
         <div>
           <div
@@ -168,6 +176,7 @@ describe("YoutubeBridgeHost native child Webview lifecycle", () => {
             )}
           </div>
           {modalOpen ? <div className="t-scrim" role="dialog" /> : null}
+          {drawerKind !== undefined ? <div data-drawer={drawerKind} role="dialog" /> : null}
           <YoutubeBridgeHost />
         </div>
       );
@@ -266,6 +275,21 @@ describe("YoutubeBridgeHost native child Webview lifecycle", () => {
       await flush();
     });
     expect(syncCalls.some((c) => c.videoId === VIDEO_ID && c.visible === true && c.bounds?.y === 80)).toBe(true);
+
+    // Responsive `[data-drawer]` overlays also hide the native WKWebView, except `data-drawer="video-stage"`
+    syncCalls.length = 0;
+    rerender(<Harness activeReaderId={VID_MAT_ID} drawerKind="" />);
+    await act(async () => {
+      await flush();
+    });
+    expect(syncCalls.some((c) => c.videoId === VIDEO_ID && c.visible === false)).toBe(true);
+
+    syncCalls.length = 0;
+    rerender(<Harness activeReaderId={VID_MAT_ID} drawerKind="video-stage" />);
+    await act(async () => {
+      await flush();
+    });
+    expect(syncCalls.some((c) => c.videoId === VIDEO_ID && c.visible === true)).toBe(true);
 
     // Switching to another article hides the visual stage while keeping background audio alive
     syncCalls.length = 0;

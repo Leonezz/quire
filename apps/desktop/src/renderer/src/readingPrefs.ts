@@ -43,9 +43,10 @@ const fonts = { sans: "var(--font)", serif: "var(--font-serif)", mono: "var(--mo
 export function prefsStyle(prefs: ReadingPrefs): Record<string, string> {
   return {
     "--measure": `${measures[prefs.measure]}px`,
-    "--t-reading": `400 ${prefs.size}px/${leadings[prefs.lineHeight]} ${fonts[prefs.font]}`,
+    "--t-reading": `400 ${prefs.size / 16}rem/${leadings[prefs.lineHeight]} ${fonts[prefs.font]}`,
     "--reading-cjk-leading": String(cjkLeadings[prefs.lineHeight]),
     "--reading-align": prefs.justify ? "justify" : "start",
+    "--reading-hyphens": prefs.justify ? "auto" : "manual",
     // Headings follow the body typeface; SF keeps its own display cut.
     ...(prefs.font === "sans" ? {} : { "--font-display": fonts[prefs.font] }),
   };

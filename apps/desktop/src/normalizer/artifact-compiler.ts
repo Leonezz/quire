@@ -26,7 +26,7 @@ export function compileReact(source: string): CompiledReact {
   try {
     code = transform(source, { transforms: ["jsx", "typescript", "imports"], production: true, jsxPragma: "React.createElement", jsxFragmentPragma: "React.Fragment", filePath: "artifact.tsx" }).code;
   } catch (error) {
-    throw new Error(`The component does not compile: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`The component does not compile: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
   const files = new Set<RuntimeFile>(["react"]);
   for (const match of code.matchAll(/\brequire\((['"])([^'"]+)\1\)/g)) {

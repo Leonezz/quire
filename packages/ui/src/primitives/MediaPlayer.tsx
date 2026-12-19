@@ -457,7 +457,7 @@ export function VideoDockFrame({
             <Icon of={X} size="sm" />
           </Button>
         </div>
-        <div className="mx-auto aspect-video max-h-[240px] w-full max-w-[426px] overflow-hidden rounded-control bg-[#0b0c0f] shadow-sm">
+        <div className="mx-auto aspect-video max-h-[240px] w-full max-w-[426px] overflow-hidden rounded-control bg-media-stage shadow-sm">
           {children}
         </div>
       </div>
@@ -516,7 +516,7 @@ export function VideoInlineHero({
       )}
     >
       {state === "cover" ? (
-        <div className="group relative flex h-full w-full items-center justify-center bg-[#0b0c0f] shadow-sm">
+        <div className="group relative flex h-full w-full items-center justify-center bg-media-stage shadow-sm">
           {posterSrc ? (
             <img
               src={posterSrc}
@@ -590,7 +590,7 @@ export function VideoInlineHero({
           </div>
         </div>
       ) : (
-        <div className="h-full w-full rounded-card bg-[#0b0c0f]" />
+        <div className="h-full w-full rounded-card bg-media-stage" />
       )}
     </div>
   );
@@ -663,7 +663,7 @@ export function VideoSplitStage({
       <div className="shrink-0 p-3.5 pb-2.5">
         <div
           id={anchorId}
-          className="aspect-video w-full overflow-hidden rounded-card bg-[#0b0c0f] shadow-sm"
+          className="aspect-video w-full overflow-hidden rounded-card bg-media-stage shadow-sm"
         />
       </div>
 
@@ -729,15 +729,15 @@ export interface VideoStageChromeProps {
   onClose: () => void;
 }
 
-const RESIZE_HANDLES: ReadonlyArray<{ handle: VideoResizeHandle; label: string; className: string }> = [
-  { handle: "n", label: "Resize top edge", className: "inset-x-3 top-0 h-1.5 cursor-ns-resize" },
-  { handle: "s", label: "Resize bottom edge", className: "inset-x-3 bottom-0 h-1.5 cursor-ns-resize" },
-  { handle: "w", label: "Resize left edge", className: "inset-y-3 left-0 w-1.5 cursor-ew-resize" },
-  { handle: "e", label: "Resize right edge", className: "inset-y-3 right-0 w-1.5 cursor-ew-resize" },
-  { handle: "nw", label: "Resize top-left corner", className: "left-0 top-0 size-3 cursor-nwse-resize" },
-  { handle: "ne", label: "Resize top-right corner", className: "right-0 top-0 size-3 cursor-nesw-resize" },
-  { handle: "sw", label: "Resize bottom-left corner", className: "bottom-0 left-0 size-3 cursor-nesw-resize" },
-  { handle: "se", label: "Resize bottom-right corner", className: "bottom-0 right-0 size-3 cursor-nwse-resize" },
+const RESIZE_HANDLES: ReadonlyArray<{ handle: VideoResizeHandle; className: string }> = [
+  { handle: "n", className: "inset-x-3 top-0 h-1.5 cursor-ns-resize" },
+  { handle: "s", className: "inset-x-3 bottom-0 h-1.5 cursor-ns-resize" },
+  { handle: "w", className: "inset-y-3 left-0 w-1.5 cursor-ew-resize" },
+  { handle: "e", className: "inset-y-3 right-0 w-1.5 cursor-ew-resize" },
+  { handle: "nw", className: "left-0 top-0 size-3 cursor-nwse-resize" },
+  { handle: "ne", className: "right-0 top-0 size-3 cursor-nesw-resize" },
+  { handle: "sw", className: "bottom-0 left-0 size-3 cursor-nesw-resize" },
+  { handle: "se", className: "bottom-0 right-0 size-3 cursor-nwse-resize" },
 ];
 
 /**
@@ -776,7 +776,7 @@ export function VideoStageChrome({
       aria-hidden={isHidden ? "true" : undefined}
       data-stage-mode={mode}
       className={cx(
-        "group/vstage absolute flex flex-col overflow-hidden rounded-card bg-[#111318]",
+        "group/vstage absolute flex flex-col overflow-hidden rounded-card bg-media-stage",
         isHidden && "pointer-events-none -left-[9999px] top-0 h-[200px] w-[356px] opacity-0",
         isPip && "z-30 p-[3px] shadow-window ring-1 ring-white/14 select-none",
         (isInline || mode === "split") && "z-[12] shadow-sm",
@@ -786,7 +786,7 @@ export function VideoStageChrome({
       {isInline ? (
         <div
           key="inline-header"
-          className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-white/8 bg-[#12141a] px-2.5 text-[11.5px] text-white/75 select-none"
+          className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-white/8 bg-media-stage-bar px-2.5 text-[11.5px] text-white/75 select-none"
         >
           <span className="min-w-0 truncate font-medium">{title ?? "Video"}</span>
           <div className="flex shrink-0 items-center gap-0.5">
@@ -822,7 +822,7 @@ export function VideoStageChrome({
           data-pip-drag-surface=""
           onPointerDown={onPipDragStart}
           onDoubleClick={onTogglePipZoom}
-          className="flex h-7 shrink-0 cursor-grab items-center justify-between gap-1.5 rounded-t-[10px] bg-[#161820] px-2 active:cursor-grabbing"
+          className="flex h-7 shrink-0 cursor-grab items-center justify-between gap-1.5 rounded-t-[10px] bg-media-pip-bar px-2 active:cursor-grabbing"
         >
           <span className="min-w-0 flex-1 truncate pl-0.5 text-[11.5px] font-medium text-white/85">
             {title ?? "Video"}
@@ -879,17 +879,17 @@ export function VideoStageChrome({
         ref={slotRef}
         id={slotId}
         className={cx(
-          "relative min-h-0 w-full flex-1 bg-[#000]",
+          "relative min-h-0 w-full flex-1 bg-media-stage",
           isPip && "overflow-hidden rounded-b-[10px]",
         )}
       />
 
       {isPip
-        ? RESIZE_HANDLES.map(({ handle, label, className: handleCls }) => (
+        ? RESIZE_HANDLES.map(({ handle, className: handleCls }) => (
             <div
               key={handle}
               data-pip-resize={handle}
-              aria-label={label}
+              aria-hidden="true"
               onPointerDown={(e) => {
                 e.stopPropagation();
                 onPipResizeStart?.(handle, e);

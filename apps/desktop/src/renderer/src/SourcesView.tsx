@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
+import { safeExternalUrl } from "@read/reader";
 import { Button, ConfirmSheet, ItemList, ItemRow } from "@read/ui";
 import type { SenderRecord, SourceRecord } from "../../shared/contracts";
 import { accountErrorOf } from "./accountErrors";
@@ -164,8 +165,8 @@ export function SourcesView({ sources, selectedId, onSelect, refresh, onOpenLink
                 </div>
                 {actionError ? <div className="mb-4 max-w-[560px]"><InlineError title="That did not go through." message={actionError} /></div> : null}
                 <dl className="m-0 grid max-w-[560px] gap-2">
-                  <Detail label={current.kind === "email" ? "Sender" : "Locator"}>{current.kind !== "arxiv" && current.kind !== "email" ? <a href={current.locator} className="text-accent-text" onClick={(event) => { event.preventDefault(); onOpenLink(current.locator); }}>{current.locator}</a> : sourceLocatorLabel(current)}</Detail>
-                  {current.siteUrl ? <Detail label="Site"><a href={current.siteUrl} className="text-accent-text" onClick={(event) => { event.preventDefault(); onOpenLink(current.siteUrl!); }}>{current.siteUrl}</a></Detail> : null}
+                  <Detail label={current.kind === "email" ? "Sender" : "Locator"}>{current.kind !== "arxiv" && current.kind !== "email" ? (() => { const safe = safeExternalUrl(current.locator); return safe ? <a href={safe} target="_blank" rel="noreferrer noopener" className="text-accent-text" onClick={(event) => { event.preventDefault(); onOpenLink(safe); }}>{current.locator}</a> : current.locator; })() : sourceLocatorLabel(current)}</Detail>
+                  {current.siteUrl ? <Detail label="Site">{(() => { const safe = safeExternalUrl(current.siteUrl); return safe ? <a href={safe} target="_blank" rel="noreferrer noopener" className="text-accent-text" onClick={(event) => { event.preventDefault(); onOpenLink(safe); }}>{current.siteUrl}</a> : current.siteUrl; })()}</Detail> : null}
                   <Detail label="Rate">{weeklyRateLabel(current.weeklyRate)}</Detail>
                   <Detail label="Items">{current.itemCount} received · {current.keptCount} kept</Detail>
                   {current.kind !== "email" ? (

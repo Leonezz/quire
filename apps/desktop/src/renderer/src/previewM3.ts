@@ -44,7 +44,7 @@ function readJson<T>(key: string, fallback: T): T {
   const raw = localStorage.getItem(key);
   if (!raw) return fallback;
   try { return JSON.parse(raw) as T; }
-  catch (error) { throw new Error(`Preview state unreadable (${(error as Error).message}); clear localStorage key ${key}.`); }
+  catch (error) { throw new Error(`Preview state unreadable (${(error as Error).message}); clear localStorage key ${key}.`, { cause: error }); }
 }
 function writeJson(key: string, value: unknown) { localStorage.setItem(key, JSON.stringify(value)); }
 

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Search as SearchIcon, X } from "lucide-react";
-import { Icon, ToolbarButton } from "@read/ui";
+import { Button, Icon } from "@read/ui";
 import { findArticleText, highlightArticleMatches, indexArticleText } from "@read/reader";
+import { isImeComposing } from "./format";
 
 export const FIND_HIGHLIGHT = "read-find";
 
@@ -37,6 +38,7 @@ export function FindBar({ root, onClose, generation }: { root: HTMLElement | nul
         value={query}
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {
+          if (isImeComposing(event)) return;
           if (event.key === "Enter") { event.preventDefault(); step(event.shiftKey ? -1 : 1); }
           if (event.key === "Escape") { event.preventDefault(); onClose(); }
         }}
@@ -45,9 +47,9 @@ export function FindBar({ root, onClose, generation }: { root: HTMLElement | nul
         className="w-[200px] bg-transparent text-[14px] text-label outline-none placeholder:text-label-3"
       />
       <small className="mr-1 min-w-[48px] text-right text-[11.5px] tabular-nums text-label-3">{count}</small>
-      <ToolbarButton aria-label="Previous" isDisabled={!ranges.length} onChange={() => step(-1)}><ChevronUp /></ToolbarButton>
-      <ToolbarButton aria-label="Next" isDisabled={!ranges.length} onChange={() => step(1)}><ChevronDown /></ToolbarButton>
-      <ToolbarButton aria-label="Close" onChange={onClose}><X /></ToolbarButton>
+      <Button variant="quiet" size="sm" aria-label="Previous" isDisabled={!ranges.length} onPress={() => step(-1)}><ChevronUp /></Button>
+      <Button variant="quiet" size="sm" aria-label="Next" isDisabled={!ranges.length} onPress={() => step(1)}><ChevronDown /></Button>
+      <Button variant="quiet" size="sm" aria-label="Close" onPress={onClose}><X /></Button>
     </div>
   );
 }

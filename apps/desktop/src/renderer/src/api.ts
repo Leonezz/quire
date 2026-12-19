@@ -47,7 +47,7 @@ async function corpusMaterial(id: string): Promise<MaterialRecord | undefined> {
 
 function previewAnnotations(materialId: string): Annotation[] {
   try { return JSON.parse(localStorage.getItem(`read:preview-annotations:${materialId}`) ?? "[]") as Annotation[]; }
-  catch (error) { throw new Error(`Preview annotations unreadable: ${(error as Error).message}`); }
+  catch (error) { throw new Error(`Preview annotations unreadable: ${(error as Error).message}`, { cause: error }); }
 }
 function writePreviewAnnotations(materialId: string, annotations: Annotation[]) {
   localStorage.setItem(`read:preview-annotations:${materialId}`, JSON.stringify(annotations));

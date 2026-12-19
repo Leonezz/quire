@@ -3,6 +3,7 @@ import { Copy, ExternalLink, FolderOpen } from "lucide-react";
 import { Button, Icon, SheetDialog, SheetFooter, TextField } from "@read/ui";
 import type { RenderingFeedback, RenderingFeedbackPackage } from "../../shared/contracts";
 import { read } from "./api";
+import { isImeComposing } from "./format";
 
 // The report panel once the main process has packaged the report: one sentence on how to finish filing it,
 // the ways to redo each automatic step, the warnings of the capture, and where to paste the issue link back.
@@ -32,7 +33,7 @@ function IssueLinkField({ id }: { id: string }) {
   };
   return (
     <TextField label="Paste the issue link (optional)" placeholder="https://github.com/…/issues/123" value={issueUrl} onChange={setIssueUrl}
-      onBlur={() => void store()} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void store(); } }}
+      onBlur={() => void store()} onKeyDown={(event) => { if (!isImeComposing(event) && event.key === "Enter") { event.preventDefault(); void store(); } }}
       errorMessage={error} description={saved ? "Saved on the report." : undefined} />
   );
 }

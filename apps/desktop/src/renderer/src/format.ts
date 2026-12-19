@@ -144,12 +144,45 @@ export function truncate(text: string, max = 40): string {
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
 }
 
+const MAX_EXTERNAL_URL_LENGTH = 8_192;
+const UNSAFE_URL_CHARACTERS = /[\u0000-\u001f\u007f]/;
+const ALLOWED_EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+
+/** Normalizes allowed external URLs (`http:`, `https:`, `mailto:`) and rejects credential-bearing or unsafe schemes. */
+export function safeExternalUrl(value: string | undefined): string | undefined {
+  if (!value || value.length > MAX_EXTERNAL_URL_LENGTH || UNSAFE_URL_CHARACTERS.test(value)) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(value);
+    if (!ALLOWED_EXTERNAL_PROTOCOLS.has(parsed.protocol) || parsed.username || parsed.password) {
+      return undefined;
+    }
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Safari/WKWebView can fire composition-confirming Enter after compositionend with keyCode 229 (WebKit bug 165004). */
+export function isImeComposing(event: {
+  isComposing?: boolean | undefined;
+  keyCode?: number | undefined;
+  nativeEvent?: { isComposing?: boolean | undefined; keyCode?: number | undefined } | undefined;
+}): boolean {
+  return Boolean(
+    event.isComposing ||
+      event.nativeEvent?.isComposing ||
+      event.keyCode === 229 ||
+      event.nativeEvent?.keyCode === 229,
+  );
+}
+
 // Autocomplete forwards key events to its listbox while the input still has focus.
 // Scope shortcuts by the active overlay, including synthetic events from its controls.
 export function blocksBackgroundShortcut(event: KeyboardEvent): boolean {
-  if (event.defaultPrevented || event.isComposing) return true;
-  if (document.querySelector('[role="menu"], [role="alertdialog"], [role="dialog"]:not([data-drawer])')) return true;
-  return event.key !== "Escape" && document.querySelector("[data-drawer]") !== null;
+  if (event.defaultPrevented || isImeComposing(event)) return true;
+  return document.querySelector('[role="menu"], [role="alertdialog"], [role="dialog"]') !== null;
 }
 
 export function isTypingTarget(target: EventTarget | null): boolean {

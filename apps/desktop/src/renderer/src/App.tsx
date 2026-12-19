@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Ellipsis } from "lucide-react";
+import { safeExternalUrl } from "@read/reader";
 import { Button, ConfirmSheet, Menu, MenuItem, MenuTrigger, Panel, Sheet, SheetDialog, SheetFooter, SplitGroup, SplitPanel, SplitSeparator, TextField, useSplitPanelRef, useSplitSizes, type Selection } from "@read/ui";
 import type { AgentContext, ItemRecord, TagCount } from "../../shared/contracts";
 import { AddSheet } from "./AddSheet";
@@ -7,7 +8,7 @@ import { AgentPanel } from "./AgentPanel";
 import { AgentView } from "./AgentView";
 import { AppSidebar, inboxTotal } from "./AppSidebar";
 import { ListToolbar, ShellActions } from "./AppToolbar";
-import type { ShellSlots } from "./ContentPane";
+import { SidebarDrawer, type ShellSlots } from "./ContentPane";
 import { HighlightsView } from "./HighlightsView";
 import { useReadingProgress } from "./readingProgress";
 import { InboxView } from "./InboxView";
@@ -256,7 +257,7 @@ export function App() {
       setCompactPane("content");
     } catch (cause: unknown) { setRouteError(cause instanceof Error ? cause.message : "Could not open that item."); }
   };
-  const openLink = (url: string) => { window.open(url, "_blank", "noopener"); };
+  const openLink = (url: string) => { const safe = safeExternalUrl(url); if (safe) window.open(safe, "_blank", "noopener,noreferrer"); };
 
   const libraryScope = scope.kind === "library" || scope.kind === "tag";
   const source = scope.kind === "source" ? lists.sources.find((entry) => entry.id === scope.id) : undefined;
@@ -360,7 +361,7 @@ export function App() {
     <LayoutContext.Provider value={layoutContext}>
     {/* The panel library owns the panes' inline styles (no class hook), so the slide is a CSS rule keyed on this attribute. */}
     <div className="relative h-full" data-sidebar-sliding={sidebarSliding ? "true" : undefined} data-layout-mode={layoutMode}>
-    <SplitGroup id="shell" aria-label="Window" className="h-full">
+    <SplitGroup id="shell" aria-label="Window" className="h-full" inert={layoutMode !== "wide" && sidebarDrawerOpen ? true : undefined}>
       {/* A collapsible panel mounted below its minimum starts collapsed: that is how the hidden sidebar comes back hidden. */}
       <SplitPanel id="sidebar" panelRef={sidebarRef} defaultSize={inlineSidebarCollapsed ? 0 : sidebarWidth} minSize={SIDEBAR_MIN} maxSize={320} collapsible collapsedSize={0} className="overflow-hidden"
         onResize={(size, id, previous) => {
@@ -386,76 +387,73 @@ export function App() {
           </SplitGroup>
         </div>
       </SplitPanel>
-      <AddSheet open={addOpen} busy={add.busy} error={add.error} onClose={add.close} onSubmit={add.url} onFile={add.file} onSubscribed={(result) => void subscribed(result)} />
-      {historyItem ? <HistoryPreview item={historyItem} onClose={() => setHistoryItem(undefined)} onOpen={showMaterial} onRefresh={async () => { await Promise.all([lists.refresh(), library.refresh()]); }} /> : null}
-      {routeError ? <div role="alert" className="absolute inset-x-0 bottom-4 z-40 mx-auto flex w-fit items-center gap-3 rounded-card bg-content p-3 shadow-float">{routeError}<Button size="sm" onPress={() => setRouteError(undefined)}>Dismiss</Button></div> : null}
-      <SearchPalette open={searchOpen} onOpenChange={setSearchOpen} onOpenMaterial={showMaterial} onOpenItem={(id) => void openItemHit(id)} />
-      <SettingsSheet open={settings.open} section={settings.section} onClose={() => setSettings({ open: false })} onOpenLink={openLink} />
-      <Sheet isOpen={Boolean(renamingTag)} onOpenChange={(next) => { if (!next && !renamingTag?.busy) setRenamingTag(undefined); }}>
-        <SheetDialog title="Rename tag">
-          <form className="flex flex-col gap-3" onSubmit={(event) => {
-            event.preventDefault();
-            if (!renamingTag || renamingTag.busy) return;
-            const to = renamingTag.draft.trim();
-            if (!to) { setRenamingTag({ ...renamingTag, error: "Tag name cannot be empty." }); return; }
-            if (to.length > 40) { setRenamingTag({ ...renamingTag, error: "Tag name must be at most 40 characters." }); return; }
-            if (to === renamingTag.from) { setRenamingTag(undefined); return; }
-            const from = renamingTag.from;
-            setRenamingTag({ ...renamingTag, busy: true, error: undefined });
-            void read.renameTag(from, to).then(async () => {
-              if (scope.kind === "tag" && scope.id.toLowerCase() === from.toLowerCase()) setScope({ kind: "tag", id: to });
-              await library.refresh();
-              setRenamingTag(undefined);
-            }).catch((cause: unknown) => {
-              setRenamingTag((cur) => cur ? { ...cur, busy: false, error: cause instanceof Error ? cause.message : "Could not rename tag." } : cur);
-            });
-          }}>
-            <TextField
-              label="Tag name"
-              autoFocus
-              value={renamingTag?.draft ?? ""}
-              onChange={(value) => setRenamingTag((cur) => cur ? { ...cur, draft: value, error: undefined } : cur)}
-              description="If another tag already has this name, the two tags will be merged."
-              errorMessage={renamingTag?.error}
-              isDisabled={renamingTag?.busy}
-            />
-            <SheetFooter>
-              <Button variant="quiet" onPress={() => setRenamingTag(undefined)} isDisabled={renamingTag?.busy}>Cancel</Button>
-              <Button type="submit" variant="primary" isDisabled={renamingTag?.busy}>{renamingTag?.busy ? "Renaming…" : "Rename"}</Button>
-            </SheetFooter>
-          </form>
-        </SheetDialog>
-      </Sheet>
-      <ConfirmSheet
-        isOpen={Boolean(deletingTag)}
-        title={`Delete tag "${deletingTag?.entry.tag ?? ""}"?`}
-        message={`Remove "${deletingTag?.entry.tag ?? ""}" from ${deletingTag?.entry.count ?? 0} ${deletingTag?.entry.count === 1 ? "material" : "materials"}? The materials stay in your library.`}
-        confirmLabel="Delete tag"
-        busyLabel="Deleting…"
-        busy={deletingTag?.busy}
-        error={deletingTag?.error}
-        onConfirm={() => {
-          if (!deletingTag || deletingTag.busy) return;
-          const target = deletingTag.entry.tag;
-          setDeletingTag({ ...deletingTag, busy: true, error: undefined });
-          void read.deleteTag(target).then(async () => {
-            if (scope.kind === "tag" && scope.id.toLowerCase() === target.toLowerCase()) chooseScope({ kind: "library", id: "all" });
-            await library.refresh();
-            setDeletingTag(undefined);
-          }).catch((cause: unknown) => {
-            setDeletingTag((cur) => cur ? { ...cur, busy: false, error: cause instanceof Error ? cause.message : "Could not delete tag." } : cur);
-          });
-        }}
-        onCancel={() => setDeletingTag(undefined)}
-      />
     </SplitGroup>
+    <AddSheet open={addOpen} busy={add.busy} error={add.error} onClose={add.close} onSubmit={add.url} onFile={add.file} onSubscribed={(result) => void subscribed(result)} />
+    {historyItem ? <HistoryPreview item={historyItem} onClose={() => setHistoryItem(undefined)} onOpen={showMaterial} onRefresh={async () => { await Promise.all([lists.refresh(), library.refresh()]); }} /> : null}
+    {routeError ? <div role="alert" className="absolute inset-x-0 bottom-4 z-40 mx-auto flex w-fit items-center gap-3 rounded-card bg-content p-3 shadow-float">{routeError}<Button size="sm" onPress={() => setRouteError(undefined)}>Dismiss</Button></div> : null}
+    <SearchPalette open={searchOpen} onOpenChange={setSearchOpen} onOpenMaterial={showMaterial} onOpenItem={(id) => void openItemHit(id)} />
+    <SettingsSheet open={settings.open} section={settings.section} onClose={() => setSettings({ open: false })} onOpenLink={openLink} />
+    <Sheet isOpen={Boolean(renamingTag)} onOpenChange={(next) => { if (!next && !renamingTag?.busy) setRenamingTag(undefined); }}>
+      <SheetDialog title="Rename tag">
+        <form className="flex flex-col gap-3" onSubmit={(event) => {
+          event.preventDefault();
+          if (!renamingTag || renamingTag.busy) return;
+          const to = renamingTag.draft.trim();
+          if (!to) { setRenamingTag({ ...renamingTag, error: "Tag name cannot be empty." }); return; }
+          if (to.length > 40) { setRenamingTag({ ...renamingTag, error: "Tag name must be at most 40 characters." }); return; }
+          if (to === renamingTag.from) { setRenamingTag(undefined); return; }
+          const from = renamingTag.from;
+          setRenamingTag({ ...renamingTag, busy: true, error: undefined });
+          void read.renameTag(from, to).then(async () => {
+            if (scope.kind === "tag" && scope.id.toLowerCase() === from.toLowerCase()) setScope({ kind: "tag", id: to });
+            await library.refresh();
+            setRenamingTag(undefined);
+          }).catch((cause: unknown) => {
+            setRenamingTag((cur) => cur ? { ...cur, busy: false, error: cause instanceof Error ? cause.message : "Could not rename tag." } : cur);
+          });
+        }}>
+          <TextField
+            label="Tag name"
+            autoFocus
+            value={renamingTag?.draft ?? ""}
+            onChange={(value) => setRenamingTag((cur) => cur ? { ...cur, draft: value, error: undefined } : cur)}
+            description="If another tag already has this name, the two tags will be merged."
+            errorMessage={renamingTag?.error}
+            isDisabled={renamingTag?.busy}
+          />
+          <SheetFooter>
+            <Button variant="quiet" onPress={() => setRenamingTag(undefined)} isDisabled={renamingTag?.busy}>Cancel</Button>
+            <Button type="submit" variant="primary" isDisabled={renamingTag?.busy}>{renamingTag?.busy ? "Renaming…" : "Rename"}</Button>
+          </SheetFooter>
+        </form>
+      </SheetDialog>
+    </Sheet>
+    <ConfirmSheet
+      isOpen={Boolean(deletingTag)}
+      title={`Delete tag "${deletingTag?.entry.tag ?? ""}"?`}
+      message={`Remove "${deletingTag?.entry.tag ?? ""}" from ${deletingTag?.entry.count ?? 0} ${deletingTag?.entry.count === 1 ? "material" : "materials"}? The materials stay in your library.`}
+      confirmLabel="Delete tag"
+      busyLabel="Deleting…"
+      busy={deletingTag?.busy}
+      error={deletingTag?.error}
+      onConfirm={() => {
+        if (!deletingTag || deletingTag.busy) return;
+        const target = deletingTag.entry.tag;
+        setDeletingTag({ ...deletingTag, busy: true, error: undefined });
+        void read.deleteTag(target).then(async () => {
+          if (scope.kind === "tag" && scope.id.toLowerCase() === target.toLowerCase()) chooseScope({ kind: "library", id: "all" });
+          await library.refresh();
+          setDeletingTag(undefined);
+        }).catch((cause: unknown) => {
+          setDeletingTag((cur) => cur ? { ...cur, busy: false, error: cause instanceof Error ? cause.message : "Could not delete tag." } : cur);
+        });
+      }}
+      onCancel={() => setDeletingTag(undefined)}
+    />
     {layoutMode !== "wide" && sidebarDrawerOpen ? (
-      <div className="fixed inset-0 z-40 flex" role="dialog" data-drawer="" aria-modal="true" aria-label="Sidebar">
-        <div className="drawer-backdrop-in absolute inset-0 bg-black/20 backdrop-blur-[1px]" onClick={() => setSidebarDrawerOpen(false)} />
-        <div className="drawer-left-in relative z-10 h-full w-[240px] max-w-[82vw] border-r border-separator bg-content shadow-window">
-          <AppSidebar scope={scope} onScope={chooseScope} inbox={lists.inbox} queueCount={lists.queue.length} conversationCount={agentSessions.sessions.length} runningCount={agentRunning} tags={library.tags} sources={lists.sources} onHide={() => setSidebarDrawerOpen(false)} onOpenSettings={(section) => { setSidebarDrawerOpen(false); openSettings(section); }} onOpenMaterial={(id) => { setSidebarDrawerOpen(false); showMaterial(id); }} onRenameTag={(tag) => { setSidebarDrawerOpen(false); openRenameTag(tag); }} onDeleteTag={(entry) => { setSidebarDrawerOpen(false); openDeleteTag(entry); }} />
-        </div>
-      </div>
+      <SidebarDrawer onClose={() => setSidebarDrawerOpen(false)}>
+        <AppSidebar scope={scope} onScope={chooseScope} inbox={lists.inbox} queueCount={lists.queue.length} conversationCount={agentSessions.sessions.length} runningCount={agentRunning} tags={library.tags} sources={lists.sources} onHide={() => setSidebarDrawerOpen(false)} onOpenSettings={(section) => { setSidebarDrawerOpen(false); openSettings(section); }} onOpenMaterial={(id) => { setSidebarDrawerOpen(false); showMaterial(id); }} onRenameTag={(tag) => { setSidebarDrawerOpen(false); openRenameTag(tag); }} onDeleteTag={(entry) => { setSidebarDrawerOpen(false); openDeleteTag(entry); }} />
+      </SidebarDrawer>
     ) : null}
     <YoutubeBridgeHost />
     </div>

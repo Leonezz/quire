@@ -62,7 +62,7 @@ describe("RenderHarness", () => {
     render(<RenderHarness id="0123456789abcdef" />);
     await waitFor(() => expect(html.dataset.renderReady).toBe("1"));
     const viewport = document.querySelector<HTMLElement>(".reader-viewport")!;
-    expect(viewport.style.getPropertyValue("--t-reading")).toBe("400 18px/1.65 var(--font)");
+    expect(viewport.style.getPropertyValue("--t-reading")).toBe("400 1.125rem/1.65 var(--font)");
     expect(viewport.style.getPropertyValue("--measure")).toBe("680px");
     expect(document.querySelector<HTMLElement>(".reader-body")!.style.textAlign).toBe("start");
     expect(html.dataset.theme).toBe("light");

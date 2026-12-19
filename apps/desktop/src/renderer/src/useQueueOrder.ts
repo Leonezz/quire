@@ -15,7 +15,7 @@ export function reorderIds(ids: readonly string[], moved: readonly string[], tar
 /** `items` in the order `ids` gives; anything `ids` does not name keeps its place at the end. */
 export function orderBy(items: readonly ItemRecord[], ids: readonly string[]): ItemRecord[] {
   const rank = new Map(ids.map((id, index) => [id, index]));
-  return [...items].sort((a, b) => (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER));
+  return items.toSorted((a, b) => (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER));
 }
 
 export type Reorder = (moved: string[], target: string, position: "before" | "after") => void;

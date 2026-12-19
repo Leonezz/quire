@@ -56,7 +56,7 @@
       "../out/artifact-runtime/*": "artifact-runtime/"
     },
     "macOS": {
-      "minimumSystemVersion": "14.0"
+      "minimumSystemVersion": "14.5"
     }
   }
 }

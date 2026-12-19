@@ -18,7 +18,7 @@ function load(): AgentSession[] {
   const raw = localStorage.getItem(SESSIONS_KEY);
   if (!raw) return [];
   try { return JSON.parse(raw) as AgentSession[]; }
-  catch (error) { throw new Error(`Preview agent sessions unreadable (${(error as Error).message}); clear localStorage key ${SESSIONS_KEY}.`); }
+  catch (error) { throw new Error(`Preview agent sessions unreadable (${(error as Error).message}); clear localStorage key ${SESSIONS_KEY}.`, { cause: error }); }
 }
 function save(sessions: AgentSession[]) { localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions)); }
 const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -35,7 +35,7 @@ function summaryOf({ turns: _turns, threadId: _thread, ...summary }: AgentSessio
 const byUpdated = (a: AgentSession, b: AgentSession) => b.updatedAt.localeCompare(a.updatedAt);
 
 /** Most recently updated first. */
-export function listSessions(): AgentSessionSummary[] { return [...load()].sort(byUpdated).map(summaryOf); }
+export function listSessions(): AgentSessionSummary[] { return load().toSorted(byUpdated).map(summaryOf); }
 export function getSession(id: string): AgentSession | undefined { return load().find((session) => session.id === id); }
 
 export function createSession(context: AgentContext, title: string): AgentSession {

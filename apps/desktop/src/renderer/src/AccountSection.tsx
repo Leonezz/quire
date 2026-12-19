@@ -4,6 +4,7 @@ import { Button, Chip, ConfirmSheet, Icon, Switch, TextField } from "@read/ui";
 import type { AccountStatus, AddressRecord, AddressesResponse, DeviceRecord } from "../../shared/contracts";
 import { accountErrorOf } from "./accountErrors";
 import { read } from "./api";
+import { isImeComposing } from "./format";
 import { SettingsFieldRow, SettingsGroup, SettingsRow, StatusBadge } from "./SettingsLayout";
 import { useResolvedImage } from "./useResolvedImage";
 
@@ -149,7 +150,7 @@ function MailAddresses({ onError }: { onError: (message: string | undefined) => 
             value={tag}
             onChange={setTag}
             className="[&_input]:font-mono [&_input]:text-[13px]"
-            onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addAlias(); } }}
+            onKeyDown={(event) => { if (!isImeComposing(event) && event.key === "Enter") { event.preventDefault(); void addAlias(); } }}
           />
           <Button isDisabled={busy !== undefined || !tag.trim()} onPress={() => void addAlias()}>
             {busy === "alias" ? "Adding…" : "Add alias"}

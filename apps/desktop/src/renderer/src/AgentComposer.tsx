@@ -128,7 +128,9 @@ export function AgentComposer({
   const [dragEffortIndex, setDragEffortIndex] = useState<number | null>(null);
   const draggingEffortRef = useRef(false);
   const sliderTrackRef = useRef<HTMLDivElement>(null);
+  const modelListboxRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const supportsFieldSizing = typeof CSS !== "undefined" && Boolean(CSS.supports?.("field-sizing", "content"));
   const picker = useReferencePicker(references, draft, setDraft, textareaRef);
   const hasReferences = !!references?.ids.length;
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -137,23 +139,33 @@ export function AgentComposer({
   const readyToSend = !disabled && !picker.visible && !references?.missing && (draft.trim().length > 0 || attachments.length > 0 || hasReferences);
 
   const resize = useCallback(() => {
+    if (supportsFieldSizing) return;
     const node = textareaRef.current;
     if (!node) return;
     node.style.height = "auto";
     const next = Math.min(node.scrollHeight, MAX_COMPOSER_HEIGHT);
     if (next > 0) node.style.height = `${next}px`;
     node.style.overflowY = node.scrollHeight > MAX_COMPOSER_HEIGHT ? "auto" : "hidden";
-  }, []);
+  }, [supportsFieldSizing]);
 
   useLayoutEffect(resize, [draft, resize]);
 
   useEffect(() => {
+    if (pickerView !== "model") return;
+    const box = modelListboxRef.current;
+    if (box && !box.contains(document.activeElement)) {
+      box.querySelector<HTMLElement>('[role="option"][tabindex="0"]')?.focus({ preventScroll: true });
+    }
+  }, [pickerView]);
+
+  useEffect(() => {
+    if (supportsFieldSizing) return;
     const node = textareaRef.current;
     if (!node || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(resize);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [resize]);
+  }, [resize, supportsFieldSizing]);
 
   const addFiles = useCallback(async (fileList: FileList | File[]) => {
     const files = Array.from(fileList);
@@ -421,7 +433,8 @@ export function AgentComposer({
             else if (event.key === "Backspace" && draft === "" && hasReferences && !event.repeat) { event.preventDefault(); references.remove(references.ids.at(-1)!); }
           }}
           className={[
-            "list-scroll block w-full resize-none overflow-y-hidden border-0 bg-transparent px-3.5 pb-1 text-label outline-none placeholder:text-label-3 disabled:cursor-default",
+            "list-scroll block w-full resize-none border-0 bg-transparent px-3.5 pb-1 text-label outline-none [field-sizing:content] placeholder:text-label-3 disabled:cursor-default",
+            supportsFieldSizing ? "overflow-y-auto" : "overflow-y-hidden",
             spacious ? "min-h-[76px] text-[15px] leading-[22px]" : "min-h-[54px] text-[14px] leading-[21px]",
             armedTask !== "ask" || attachments.length > 0 || hasReferences ? "pt-2" : "pt-3",
           ].join(" ")}
@@ -487,15 +500,43 @@ export function AgentComposer({
                         </button>
                         <span className="ml-auto pr-1 text-[10.5px] font-semibold uppercase tracking-[.06em] text-label-3">Model</span>
                       </div>
-                      <div role="listbox" aria-label="Model" className="list-scroll grid max-h-[210px] gap-0.5 overflow-y-auto">
-                        {modelOptions.map((opt) => {
+                      <div
+                        ref={modelListboxRef}
+                        role="listbox"
+                        aria-label="Model"
+                        onKeyDown={(event) => {
+                          const options = Array.from(modelListboxRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? []);
+                          if (!options.length) return;
+                          const current = options.indexOf(document.activeElement as HTMLButtonElement);
+                          if (event.key === "Escape") {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setPickerView("effort");
+                            return;
+                          }
+                          let next = -1;
+                          if (event.key === "ArrowDown") next = current < 0 ? 0 : (current + 1) % options.length;
+                          else if (event.key === "ArrowUp") next = current <= 0 ? options.length - 1 : current - 1;
+                          else if (event.key === "Home") next = 0;
+                          else if (event.key === "End") next = options.length - 1;
+                          if (next >= 0) {
+                            event.preventDefault();
+                            options[next]?.focus();
+                          }
+                        }}
+                        className="list-scroll grid max-h-[210px] gap-0.5 overflow-y-auto"
+                      >
+                        {modelOptions.map((opt, index) => {
                           const selected = opt.id === model;
+                          const hasSelected = modelOptions.some((entry) => entry.id === model);
+                          const focusable = selected || (!hasSelected && index === 0);
                           return (
                             <button
                               key={opt.id || "__default__"}
                               type="button"
                               role="option"
                               aria-selected={selected}
+                              tabIndex={focusable ? 0 : -1}
                               onClick={() => selectModel(opt.id)}
                               className={[
                                 "flex w-full cursor-default items-center gap-2 rounded-control px-2 py-1.5 text-left text-[12.5px] outline-none transition-colors duration-100",

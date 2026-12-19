@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Sparkles } from "lucide-react";
+import { safeExternalUrl } from "@read/reader";
 import { Button } from "@read/ui";
 import type { MaterialRecord, MaterialViewContent } from "../../shared/contracts";
 import { ArtifactSources, useArtifactCitations } from "./ArtifactCitations";
@@ -14,7 +15,6 @@ import { ArtifactSources, useArtifactCitations } from "./ArtifactCitations";
 const MIN_HEIGHT = 160;
 const MAX_HEIGHT = 40_000;
 const MATERIAL_ID = /^[a-f0-9]{16}$/;
-const EXTERNAL = /^(https?:|mailto:)/;
 
 type OpenMaterial = (id: string, quote?: string) => void;
 
@@ -66,7 +66,10 @@ export function ArtifactFrame({ id, version, title, onOpenLink, onOpenMaterial, 
       else if (message.type === "open-material" && typeof message.id === "string" && MATERIAL_ID.test(message.id)) {
         const quote = typeof message.quote === "string" && message.quote.trim() ? message.quote.trim().slice(0, 2000) : undefined;
         if (quote) handlers.current.onOpenMaterial(message.id, quote); else handlers.current.onOpenMaterial(message.id);
-      } else if (message.type === "open-link" && typeof message.url === "string" && EXTERNAL.test(message.url)) handlers.current.onOpenLink(message.url);
+      } else if (message.type === "open-link" && typeof message.url === "string") {
+        const safe = safeExternalUrl(message.url);
+        if (safe) handlers.current.onOpenLink(safe);
+      }
       else if (message.type === "error" && typeof message.message === "string" && message.message.trim()) handlers.current.onError?.(message.message.trim().slice(0, 4000));
     };
     window.addEventListener("message", onMessage);

@@ -31,25 +31,40 @@ function useGlide(listRef: React.RefObject<HTMLDivElement | null>) {
     const list = listRef.current;
     if (!list || typeof MutationObserver === "undefined" || typeof ResizeObserver === "undefined") return;
     const rows = () => [...list.querySelectorAll<HTMLElement>('[role="row"][data-key]')];
-    const measure = () => {
+    const measure = (currentRows = rows()) => {
       const top = list.getBoundingClientRect().top - list.scrollTop;
-      return new Map(rows().map((row) => [row.dataset.key!, row.getBoundingClientRect().top - top]));
+      return new Map(currentRows.map((row) => [row.dataset.key!, row.getBoundingClientRect().top - top]));
     };
     let before = measure();
-    const glide = () => {
-      const after = measure();
-      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        for (const row of rows()) {
+    const glide = (records: MutationRecord[]) => {
+      const structural = records.some(
+        (record) => !(record.target instanceof Element) || record.target.closest('[role="row"]') === null,
+      );
+      if (!structural) return;
+      const currentRows = rows();
+      const after = measure(currentRows);
+      if (!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+        const moved: Array<{ row: HTMLElement; delta: number }> = [];
+        for (const row of currentRows) {
           const was = before.get(row.dataset.key!);
           const now = after.get(row.dataset.key!);
           if (was === undefined || now === undefined || Math.abs(was - now) < 1) continue;
-          row.classList.remove("t-glide");
-          row.style.transform = `translateY(${was - now}px)`;
-          void row.offsetHeight;
-          // The glide's transition stands in for the row's own only while it runs.
-          row.classList.add("t-glide");
-          row.style.transform = "";
-          row.addEventListener("transitionend", () => row.classList.remove("t-glide"), { once: true });
+          moved.push({ row, delta: was - now });
+        }
+        if (moved.length > 0) {
+          // Batch FLIP writes: apply all inverted transforms, commit one reflow, then transition to identity.
+          for (const { row, delta } of moved) {
+            row.classList.remove("t-glide");
+            row.style.transform = `translateY(${delta}px)`;
+          }
+          void list.offsetHeight;
+          for (const { row } of moved) {
+            row.classList.add("t-glide");
+            row.style.transform = "";
+            const cleanup = () => row.classList.remove("t-glide");
+            row.addEventListener("transitionend", cleanup, { once: true });
+            row.addEventListener("transitioncancel", cleanup, { once: true });
+          }
         }
       }
       before = after;
@@ -140,7 +155,7 @@ export function ItemRow({ title, source, origin, originTone = "neutral", time, g
       textValue={title}
       className={composeRenderProps(className, (cls) => cx(
         "group relative grid w-full min-w-0 max-w-full shrink-0 grid-cols-[16px_minmax(0,1fr)] gap-x-2.5 rounded-xl py-[11px] pl-2.5 pr-3 text-left outline-none transition-colors duration-100",
-        "data-[hovered]:bg-fill data-[selected]:bg-accent-soft data-[selected]:shadow-[inset_0_0_0_1px_rgba(52,103,224,.18)]",
+        "data-[hovered]:bg-fill data-[selected]:bg-accent-soft data-[selected]:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--accent)_22%,transparent)]",
         "data-[focus-visible]:ring-[3px] data-[focus-visible]:ring-accent-ring data-[dragging]:opacity-60",
         cls,
       ))}

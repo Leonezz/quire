@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { Cite, DataTable, Figure, Stat } from "./index";
+import { Cite, DataTable, Figure, Stat, Tabs } from "./index";
 
 afterEach(cleanup);
 
@@ -34,5 +34,29 @@ describe("artifact kit", () => {
     expect(firstColumn()).toEqual(["More k", "Chunking", "Reranker"]);
     fireEvent.click(screen.getByRole("button", { name: /Gain/ }));
     expect(firstColumn()).toEqual(["Chunking", "Reranker", "More k"]);
+  });
+
+  it("supports roving tabindex, arrow/home/end keyboard navigation, and persistent tabpanels in Tabs", () => {
+    render(<Tabs label="Metrics" tabs={[{ label: "Overview", content: "Panel A" }, { label: "Latency", content: "Panel B" }, { label: "Throughput", content: "Panel C" }]} />);
+    const tablist = screen.getByRole("tablist", { name: "Metrics" });
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual(["0", "-1", "-1"]);
+    expect(screen.getByRole("tabpanel").textContent).toBe("Panel A");
+    // All aria-controls targets exist in the DOM (inactive panels are hidden, not unmounted)
+    for (const tab of tabs) {
+      expect(document.getElementById(tab.getAttribute("aria-controls")!)).toBeTruthy();
+    }
+
+    fireEvent.keyDown(tablist, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(tabs[1]);
+    expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual(["-1", "0", "-1"]);
+    expect(screen.getByRole("tabpanel").textContent).toBe("Panel B");
+
+    fireEvent.keyDown(tablist, { key: "End" });
+    expect(document.activeElement).toBe(tabs[2]);
+    expect(screen.getByRole("tabpanel").textContent).toBe("Panel C");
+
+    fireEvent.keyDown(tablist, { key: "Home" });
+    expect(document.activeElement).toBe(tabs[0]);
   });
 });

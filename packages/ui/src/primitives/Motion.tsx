@@ -31,13 +31,25 @@ export function useShake<T extends HTMLElement>(error: string | undefined): RefO
   useLayoutEffect(() => {
     const el = ref.current;
     if (!error || !el) return;
+    if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      el.classList.remove("is-shaking");
+      return;
+    }
     // Remove, reflow, re-add: the reflow is what lets the same animation replay on a second error.
     el.classList.remove("is-shaking");
     void el.offsetWidth;
     el.classList.add("is-shaking");
+    if (typeof el.getAnimations === "function" && el.getAnimations().length === 0) {
+      el.classList.remove("is-shaking");
+      return;
+    }
     const done = () => el.classList.remove("is-shaking");
     el.addEventListener("animationend", done, { once: true });
-    return () => el.removeEventListener("animationend", done);
+    el.addEventListener("animationcancel", done, { once: true });
+    return () => {
+      el.removeEventListener("animationend", done);
+      el.removeEventListener("animationcancel", done);
+    };
   }, [error]);
   return ref;
 }

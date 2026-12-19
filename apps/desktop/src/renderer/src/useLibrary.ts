@@ -97,8 +97,8 @@ export function useLibrary(focus: LibraryFocus): Library {
       if (filter.kind === "all" && !filter.tag && !filter.query) await importPlaybackPositions(list, read);
       if (generation.current !== mine) return;
       const cut = list.filter((material) => inCut(material, current.focus.cut));
-      setMaterials(current.sort === "oldest" ? [...cut].reverse() : cut);
-      setTags([...tagList].sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag)));
+      setMaterials(current.sort === "oldest" ? cut.toReversed() : cut);
+      setTags(tagList.toSorted((a, b) => b.count - a.count || a.tag.localeCompare(b.tag)));
       setError(undefined);
     } catch (cause: unknown) {
       if (generation.current === mine) setError(cause instanceof Error ? cause.message : "Could not load the library.");

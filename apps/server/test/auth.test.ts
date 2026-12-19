@@ -82,8 +82,13 @@ describe("GitHub sign-in", () => {
     );
     const gh = new URL(start.headers.get("location")!);
     const cb = await w.request(`/v1/auth/github/callback?error=access_denied&state=${gh.searchParams.get("state")}`);
+    expect(cb.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    expect(cb.headers.get("x-frame-options")).toBe("DENY");
+    expect(cb.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(cb.headers.get("referrer-policy")).toBe("no-referrer");
     const html = await cb.text();
     expect(html).toContain("quire://auth/callback?error=access_denied");
+    expect(html).toContain('<meta name="color-scheme" content="light dark">');
   });
 });
 

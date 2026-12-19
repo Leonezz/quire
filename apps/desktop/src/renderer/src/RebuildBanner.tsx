@@ -1,4 +1,5 @@
 import { ArrowRight, Flag, RotateCcw, Sparkles } from "lucide-react";
+import { safeExternalUrl } from "@read/reader";
 import { Button, Icon, ShimmerText } from "@read/ui";
 import type { MaterialRecord } from "../../shared/contracts";
 
@@ -58,7 +59,8 @@ export function RebuildAction({ material, onRebuild, onRevertRebuild, rebuild, r
 export function QualityBanner({ material, low, onOpenLink, onOpenMaterial, onReport, onRebuild, onRevertRebuild, rebuild, rebuildError }: RebuildProps & { material: MaterialRecord; low: boolean; onOpenLink: (url: string) => void; onOpenMaterial: (id: string) => void; onReport: () => void }) {
   const plain = material.quality.safety === "degraded_plaintext";
   if (!plain && !low) return null;
-  const original = <a href={material.finalUrl} onClick={(event) => { event.preventDefault(); onOpenLink(material.finalUrl); }}>Open the original ↗</a>;
+  const safeOriginalUrl = safeExternalUrl(material.finalUrl);
+  const original = safeOriginalUrl ? <a href={safeOriginalUrl} target="_blank" rel="noreferrer noopener" onClick={(event) => { event.preventDefault(); onOpenLink(safeOriginalUrl); }}>Open the original ↗</a> : null;
   const actions = (
     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5">
       <RebuildAction material={material} onRebuild={onRebuild} onRevertRebuild={onRevertRebuild} rebuild={rebuild} rebuildError={rebuildError} onOpenMaterial={onOpenMaterial} />

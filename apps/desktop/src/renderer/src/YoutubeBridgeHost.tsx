@@ -13,7 +13,11 @@ const MIN_VISIBLE_PX = 24;
 
 function hasActiveModalScrim(): boolean {
   if (typeof document === "undefined") return false;
-  return document.querySelector(".t-scrim") !== null;
+  return (
+    document.querySelector(
+      '.t-scrim, [data-drawer]:not([data-drawer="video-stage"]), dialog[open]',
+    ) !== null
+  );
 }
 
 function measureClampedSlotBounds(slotEl: HTMLElement | null): {
@@ -102,7 +106,7 @@ export function YoutubeBridgeHost() {
     playback.provider !== "youtube" &&
     Boolean(playback.materialId);
 
-  // Watch `document.body` for React Aria `.t-scrim` modals (`SettingsSheet`, `AddSheet`, `SearchPalette`, `FeedbackSheet`, `ConfirmSheet`)
+  // Watch `document.body` for React Aria `.t-scrim` modals, responsive `[data-drawer]` overlays, and native `<dialog open>`.
   useEffect(() => {
     if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
     const check = () => {
@@ -111,7 +115,12 @@ export function YoutubeBridgeHost() {
     };
     check();
     const obs = new MutationObserver(check);
-    obs.observe(document.body, { childList: true, subtree: true });
+    obs.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["class", "open", "data-drawer"],
+    });
     return () => obs.disconnect();
   }, []);
 

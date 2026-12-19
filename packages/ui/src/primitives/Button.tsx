@@ -18,11 +18,11 @@ const variants: Record<ButtonVariant, string> = {
   quiet: "bg-transparent text-label-2 data-[hovered]:bg-fill data-[hovered]:text-label",
 };
 const sizes: Record<ButtonSize, string> = {
-  md: "h-8 px-3.5 text-[13.5px] leading-[18px]",
-  sm: "h-7 px-[11px] text-[12.5px] leading-[16px]",
+  md: "min-h-8 px-3.5 py-1 text-[13.5px] leading-[18px]",
+  sm: "min-h-7 px-[11px] py-1 text-[12.5px] leading-[16px]",
 };
 // A glyph alone: a square with no padding of its own (a caller's px-0 would lose to px-[11px]), at least 28px to hit.
-const iconOnlySizes: Record<ButtonSize, string> = { md: "h-8 min-w-8 px-0", sm: "h-7 min-w-7 px-0" };
+const iconOnlySizes: Record<ButtonSize, string> = { md: "min-h-8 min-w-8 px-0", sm: "min-h-7 min-w-7 px-0" };
 // The icon slot: a raw glyph beside text follows the button's size; a glyph alone is always md; an explicit <Icon size> wins.
 const iconSlot = { md: "[&>svg:not(.icon)]:size-icon-md [&>svg:not(.icon)]:shrink-0", sm: "[&>svg:not(.icon)]:size-icon-sm [&>svg:not(.icon)]:shrink-0" } as const;
 
