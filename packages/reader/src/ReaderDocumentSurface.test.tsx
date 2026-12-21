@@ -2591,4 +2591,61 @@ describe("ReaderDocumentSurface", () => {
     });
     container.remove();
   });
+
+  it("does not re-parse a JSON payload when re-rendered with identical schema and payload", async () => {
+    const container = document.createElement("div");
+    document.body.replaceChildren(container);
+    const root = createRoot(container);
+    const fallback = { content: "fallback", format: "plain" as const };
+    const payload = JSON.stringify({
+      type: "root",
+      losses: [],
+      children: [
+        {
+          type: "paragraph",
+          children: [{ type: "text", value: "Memoized content." }],
+        },
+      ],
+    });
+    const parseSpy = vi.spyOn(JSON, "parse");
+
+    await act(async () => {
+      root.render(
+        <ReaderDocumentSurface
+          fallback={fallback}
+          payload={payload}
+          schema="reader.document.v2"
+        />,
+      );
+    });
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      root.render(
+        <ReaderDocumentSurface
+          fallback={fallback}
+          payload={payload}
+          schema="reader.document.v2"
+        />,
+      );
+    });
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      root.render(
+        <ReaderDocumentSurface
+          fallback={{ content: "new fallback", format: "plain" }}
+          payload={payload}
+          schema="reader.document.v2"
+        />,
+      );
+    });
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+
+    parseSpy.mockRestore();
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
 import {
   formatShowNotesMarkdown,
@@ -108,7 +108,7 @@ function offsetTopWithin(el: HTMLElement, ancestor: HTMLElement): number {
  * The article column as a reader sees it: host, title, byline and the document surface, laid out with the reading prefs.
  * ReaderView wraps it with the reader's chrome; RenderHarness.tsx renders it alone for the eval capture, so the two never drift.
  */
-export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLink, onOpenMaterial, scrolls = true, viewportRef, bodyRef, onShowSources, bylineExtra, hero, banner, onFixArtifact, activeParagraphIndex, onSeekTime, onSelectKeyframeTime }: ReaderArticleProps) {
+export const ReaderArticle = memo(function ReaderArticle({ material, content, prefs, resolveImage, onOpenLink, onOpenMaterial, scrolls = true, viewportRef, bodyRef, onShowSources, bylineExtra, hero, banner, onFixArtifact, activeParagraphIndex, onSeekTime, onSelectKeyframeTime }: ReaderArticleProps) {
   const articleRef = useRef<HTMLElement | null>(null);
   const setBodyRefs = useCallback((node: HTMLElement | null) => {
     articleRef.current = node;
@@ -336,4 +336,4 @@ export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLi
       {content.artifactBody ? <ArtifactCanvas material={material} artifact={content.artifactBody} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial ?? ignoreMaterial} onFix={onFixArtifact} /> : null}
     </div>
   );
-}
+});

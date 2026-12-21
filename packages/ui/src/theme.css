@@ -140,8 +140,8 @@ svg.lucide > * { vector-effect: non-scaling-stroke; }
   @media (prefers-reduced-motion: reduce) { animation: none; }
 }
 
-/* Panel reveal (07): the side panel slides in from its edge with a cross-blur. */
-@keyframes panel-slide { from { opacity: 0; transform: translateX(12px); filter: blur(var(--panel-blur)); } to { opacity: 1; transform: none; filter: none; } }
+/* Panel reveal (07): the side panel slides in from its edge on the compositor thread. */
+@keyframes panel-slide { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
 @utility panel-slide {
   animation: panel-slide var(--panel-open-dur) var(--ease-smooth-out) both;
   @media (prefers-reduced-motion: reduce) { animation: none; }
@@ -295,7 +295,7 @@ svg.lucide > * { vector-effect: non-scaling-stroke; }
   & > * { animation: t-skel-pulse var(--pulse-dur) var(--ease-in-out) infinite; }
   @media (prefers-reduced-motion: reduce) { & > * { animation: none; } }
 }
-@keyframes t-reveal { from { opacity: 0; filter: blur(var(--reveal-blur)); } to { opacity: 1; filter: none; } }
+@keyframes t-reveal { from { opacity: 0; } to { opacity: 1; } }
 @utility t-reveal {
   animation: t-reveal var(--reveal-dur) var(--ease-in-out) both;
   @media (prefers-reduced-motion: reduce) { animation: none; }

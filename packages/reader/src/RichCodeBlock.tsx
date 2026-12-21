@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 
 const MAX_HIGHLIGHT_CHARACTERS = 80_000;
 const MAX_HIGHLIGHT_CACHE_ENTRIES = 48;
@@ -142,7 +142,7 @@ function highlight(code: string, language: string | null) {
   return pending;
 }
 
-export function RichCodeBlock({
+export const RichCodeBlock = memo(function RichCodeBlock({
   language,
   meta,
   value,
@@ -194,4 +194,4 @@ export function RichCodeBlock({
       </code>
     </pre>
   );
-}
+});

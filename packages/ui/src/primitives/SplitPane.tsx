@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { Group, Panel, Separator, usePanelRef, type GroupProps, type PanelImperativeHandle, type PanelProps, type SeparatorProps } from "react-resizable-panels";
 import { cx } from "../cx";
 
@@ -6,11 +6,19 @@ export type { PanelImperativeHandle as SplitPanelHandle };
 export { usePanelRef as useSplitPanelRef };
 
 const STORAGE_PREFIX = "read:layout:";
+const SAVE_DEBOUNCE_MS = 150;
 
 type Sizes = Record<string, number>;
+type ResizeHandler = (
+  size: { inPixels: number },
+  id: string | number | undefined,
+  previous: { inPixels: number } | undefined,
+) => void;
 
-/** The saved pixel sizes of a group's panels, or {} when storage is empty, unreadable or unavailable. */
-export function loadSplitSizes(group: string): Sizes {
+const pendingWrites = new Map<string, { sizes: Sizes; timer: ReturnType<typeof setTimeout> }>();
+let flushListenersAttached = false;
+
+function readStoredSplitSizes(group: string): Sizes {
   try {
     const raw = localStorage.getItem(`${STORAGE_PREFIX}${group}`);
     if (!raw) return {};
@@ -23,8 +31,42 @@ export function loadSplitSizes(group: string): Sizes {
   }
 }
 
-function saveSplitSize(group: string, panel: string, size: number): void {
-  try { localStorage.setItem(`${STORAGE_PREFIX}${group}`, JSON.stringify({ ...loadSplitSizes(group), [panel]: size })); } catch { /* same as above */ }
+function flushPendingSplitSizes(): void {
+  for (const [group, entry] of pendingWrites) {
+    clearTimeout(entry.timer);
+    try { localStorage.setItem(`${STORAGE_PREFIX}${group}`, JSON.stringify(entry.sizes)); } catch { /* same as above */ }
+  }
+  pendingWrites.clear();
+}
+
+function ensureFlushListeners(): void {
+  if (flushListenersAttached || typeof window === "undefined") return;
+  flushListenersAttached = true;
+  window.addEventListener("pagehide", flushPendingSplitSizes);
+  window.addEventListener("beforeunload", flushPendingSplitSizes);
+}
+
+/** The saved pixel sizes of a group's panels (including any pending debounced update), or {} when storage is empty, unreadable or unavailable. */
+export function loadSplitSizes(group: string): Sizes {
+  const stored = readStoredSplitSizes(group);
+  const pending = pendingWrites.get(group);
+  return pending ? { ...stored, ...pending.sizes } : stored;
+}
+
+function scheduleSaveSplitSize(group: string, panel: string, size: number): void {
+  ensureFlushListeners();
+  const existing = pendingWrites.get(group);
+  const baseSizes = existing ? existing.sizes : readStoredSplitSizes(group);
+  if (!existing && baseSizes[panel] === size) return;
+  const sizes: Sizes = { ...baseSizes, [panel]: size };
+  if (existing) clearTimeout(existing.timer);
+  const timer = setTimeout(() => {
+    const current = pendingWrites.get(group);
+    if (!current) return;
+    pendingWrites.delete(group);
+    try { localStorage.setItem(`${STORAGE_PREFIX}${group}`, JSON.stringify(current.sizes)); } catch { /* same as above */ }
+  }, SAVE_DEBOUNCE_MS);
+  pendingWrites.set(group, { sizes, timer });
 }
 
 /**
@@ -35,9 +77,20 @@ function saveSplitSize(group: string, panel: string, size: number): void {
 export function useSplitSizes(group: string) {
   const saved = useMemo(() => loadSplitSizes(group), [group]);
   const sizeOf = useCallback((panel: string, fallback: number) => saved[panel] ?? fallback, [saved]);
+  const handlersRef = useRef<{ group: string; map: Map<string, ResizeHandler> }>({ group, map: new Map() });
+  if (handlersRef.current.group !== group) {
+    handlersRef.current = { group, map: new Map() };
+  }
   // The mount report (no previous size) is the default or a measurement in progress, never something to remember.
-  const onResize = useCallback((panel: string) => (size: { inPixels: number }, _id: string | number | undefined, previous: { inPixels: number } | undefined) => {
-    if (previous !== undefined && size.inPixels > 0) saveSplitSize(group, panel, Math.round(size.inPixels));
+  const onResize = useCallback((panel: string): ResizeHandler => {
+    let handler = handlersRef.current.map.get(panel);
+    if (!handler) {
+      handler = (size, _id, previous) => {
+        if (previous !== undefined && size.inPixels > 0) scheduleSaveSplitSize(group, panel, Math.round(size.inPixels));
+      };
+      handlersRef.current.map.set(panel, handler);
+    }
+    return handler;
   }, [group]);
   return { sizeOf, onResize };
 }
