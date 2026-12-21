@@ -1,4 +1,7 @@
 import { parseHTML } from "linkedom";
+import { installReadableStreamAsyncIterator } from "../../shared/readableStreamPolyfill";
+
+installReadableStreamAsyncIterator();
 
 type LinkedomParseResult = ReturnType<typeof parseHTML>;
 

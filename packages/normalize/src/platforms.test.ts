@@ -894,4 +894,104 @@ describe("Platform-first Email Newsletter extractors", () => {
     expect(figures.some((f) => f.caption.some((c) => c.value?.includes("(a)")))).toBe(true);
     expect(figures.some((f) => f.caption.some((c) => c.value?.includes("(b)")))).toBe(true);
   });
+
+  it("keeps inline math inline in arXiv LaTeXML algorithms, table cells, and footnotes", () => {
+    const html = `<!doctype html><html><head><title>Inline Math</title></head><body>
+      <article class="ltx_document">
+        <h1 class="ltx_title ltx_title_document">Inline Math in Flow Containers</h1>
+        <section class="ltx_section">
+          <h2>Method</h2>
+          <p class="ltx_p">We follow Algorithm <a href="#alg1">1</a> across multiple teachers<span class="ltx_note ltx_role_footnote"><sup class="ltx_note_mark">1</sup><span class="ltx_note_outer"><span class="ltx_note_content"><sup class="ltx_note_mark">1</sup>For <math display="inline"><semantics><annotation encoding="application/x-tex">d_k = 64</annotation></semantics></math> we scale.</span></span></span> and evaluate carefully on every benchmark.</p>
+          <figure id="alg1" class="ltx_float">
+            <div class="ltx_listing">
+              <div class="ltx_listingline">1: Student <math display="inline"><semantics><annotation encoding="application/x-tex">\\theta</annotation></semantics></math>, <math display="inline"><semantics><annotation encoding="application/x-tex">n</annotation></semantics></math> frozen teachers</div>
+            </div>
+          </figure>
+          <figure class="ltx_table">
+            <table class="ltx_tabular">
+              <thead><tr><th>AJB (<math display="inline"><semantics><annotation encoding="application/x-tex">K{=}4</annotation></semantics></math>)</th></tr></thead>
+              <tbody><tr><td><math display="inline"><semantics><annotation encoding="application/x-tex">10^{-4}</annotation></semantics></math></td></tr></tbody>
+            </table>
+          </figure>
+        </section>
+      </article>
+    </body></html>`;
+
+    const out = normalizeArticleCapture(captureHtml(html, "https://arxiv.org/html/2612.10977v1"));
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+
+    const doc = JSON.parse(
+      out.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content,
+    ) as Record<string, unknown>;
+
+    const allMaths: Array<{ display: boolean; value: string }> = [];
+    const tableCells: Array<Record<string, unknown>> = [];
+    let algSection: Record<string, unknown> | undefined;
+    let footnote: Record<string, unknown> | undefined;
+
+    const walk = (node: unknown) => {
+      if (!node || typeof node !== "object") return;
+      const n = node as Record<string, unknown>;
+      if (n.type === "math") allMaths.push({ display: Boolean(n.display), value: String(n.value) });
+      if (n.type === "tableCell") tableCells.push(n);
+      if (n.type === "section" && n.anchor === "alg1") algSection = n;
+      if (n.type === "footnoteDefinition") footnote = n;
+      for (const key of ["children", "head", "bodies", "foot"]) {
+        const value = n[key];
+        if (Array.isArray(value)) value.forEach(walk);
+        else if (value) walk(value);
+      }
+    };
+    walk(doc);
+
+    expect(allMaths.filter((m) => m.display)).toHaveLength(0);
+    expect(allMaths.map((m) => m.value)).toEqual(
+      expect.arrayContaining(["d_k = 64", "\\theta", "n", "K{=}4", "10^{-4}"]),
+    );
+
+    expect(algSection?.children).toEqual([
+      {
+        type: "paragraph",
+        children: [
+          { type: "text", value: "1: Student " },
+          { display: false, format: "tex", label: null, type: "math", value: "\\theta" },
+          { type: "text", value: ", " },
+          { display: false, format: "tex", label: null, type: "math", value: "n" },
+          { type: "text", value: " frozen teachers" },
+        ],
+      },
+    ]);
+
+    expect(tableCells).toHaveLength(2);
+    expect(tableCells[0]?.children).toEqual([
+      {
+        type: "paragraph",
+        children: [
+          { type: "text", value: "AJB (" },
+          { display: false, format: "tex", label: null, type: "math", value: "K{=}4" },
+          { type: "text", value: ")" },
+        ],
+      },
+    ]);
+    expect(tableCells[1]?.children).toEqual([
+      {
+        type: "paragraph",
+        children: [
+          { display: false, format: "tex", label: null, type: "math", value: "10^{-4}" },
+        ],
+      },
+    ]);
+
+    expect(footnote?.children).toEqual([
+      {
+        type: "paragraph",
+        children: [
+          { type: "text", value: "For " },
+          { display: false, format: "tex", label: null, type: "math", value: "d_k = 64" },
+          { type: "text", value: " we scale." },
+        ],
+      },
+    ]);
+  });
 });

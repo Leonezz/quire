@@ -609,6 +609,108 @@ describe("ContentNormalizationModule", () => {
     expect(math?.type === "math" ? math.value : "").toContain("<none>");
   });
 
+  it("keeps inline and default-display <math> inline inside non-<p> flow containers", () => {
+    const result = readerDocumentV2FromHtml({
+      html: `
+        <div>1: Student <math display="inline"><semantics><annotation encoding="application/x-tex">\\theta</annotation></semantics></math>, bare <math><semantics><annotation encoding="application/x-tex">n</annotation></semantics></math> teachers</div>
+        <div><math display="block"><semantics><annotation encoding="application/x-tex">E = mc^2</annotation></semantics></math></div>
+        <ul><li>Step <math display="inline"><semantics><annotation encoding="application/x-tex">k=1</annotation></semantics></math> done.</li></ul>
+        <table>
+          <thead><tr><th>AJB (<math display="inline"><semantics><annotation encoding="application/x-tex">K=4</annotation></semantics></math>)</th></tr></thead>
+          <tbody><tr><td>Value <math display="inline"><semantics><annotation encoding="application/x-tex">10^{-4}</annotation></semantics></math> ok</td></tr></tbody>
+        </table>
+      `,
+      maxDepth: 40,
+      maxNodes: 10_000,
+      maxOutputBytes: 2 * 1024 * 1024,
+      outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
+    });
+
+    const [divInline, divBlock, list, table] = result.document.children;
+    expect(divInline).toEqual({
+      children: [
+        { type: "text", value: "1: Student " },
+        { display: false, format: "tex", label: null, type: "math", value: "\\theta" },
+        { type: "text", value: ", bare " },
+        { display: false, format: "tex", label: null, type: "math", value: "n" },
+        { type: "text", value: " teachers" },
+      ],
+      type: "paragraph",
+    });
+    expect(divBlock).toEqual({
+      display: true,
+      format: "tex",
+      label: null,
+      type: "math",
+      value: "E = mc^2",
+    });
+    expect(list).toMatchObject({
+      type: "list",
+      children: [
+        {
+          type: "listItem",
+          children: [
+            {
+              type: "paragraph",
+              children: [
+                { type: "text", value: "Step " },
+                { display: false, format: "tex", label: null, type: "math", value: "k=1" },
+                { type: "text", value: " done." },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(table).toMatchObject({
+      type: "table",
+      head: {
+        children: [
+          {
+            children: [
+              {
+                header: true,
+                children: [
+                  {
+                    type: "paragraph",
+                    children: [
+                      { type: "text", value: "AJB (" },
+                      { display: false, format: "tex", label: null, type: "math", value: "K=4" },
+                      { type: "text", value: ")" },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      bodies: [
+        {
+          children: [
+            {
+              children: [
+                {
+                  header: false,
+                  children: [
+                    {
+                      type: "paragraph",
+                      children: [
+                        { type: "text", value: "Value " },
+                        { display: false, format: "tex", label: null, type: "math", value: "10^{-4}" },
+                        { type: "text", value: " ok" },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  });
+
   it("maps a direct doc-noteref anchor to a navigable footnote reference", () => {
     const result = readerDocumentV2FromHtml({
       html: `<p>Prior work<a role="doc-noteref" href="#fn1">1</a>.</p><section role="doc-endnotes"><ol><li id="fn1"><p>Prior work details.</p></li></ol></section>`,
