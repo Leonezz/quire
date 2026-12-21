@@ -779,6 +779,7 @@ function mathFromElement(
   return {
     display:
       displayHint ||
+      propertyString(element, "display") === "block" ||
       hasClass(element, "display") ||
       hasClass(element, "katex-display"),
     format: "tex",
@@ -1720,7 +1721,10 @@ function flowFromElement(
   if (element.tagName === "table")
     return tableFromElement(element, path, context);
   if (element.tagName === "hr") return { type: "thematicBreak" };
-  if (element.tagName === "math" || isDisplayMathElement(element)) {
+  if (
+    isDisplayMathElement(element) ||
+    (element.tagName === "math" && propertyString(element, "display") === "block")
+  ) {
     return mathFromElement(element, true, context);
   }
   if (BLOCK_TAGS.has(element.tagName)) {

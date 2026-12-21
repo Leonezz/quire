@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { installReadableStreamAsyncIterator } from "../shared/readableStreamPolyfill";
 import { inspectPdf, largestTextRun } from "./pdf";
 
 const upright = (str: string, height: number) => ({ str, height, transform: [height, 0, 0, height, 72, 700] });
@@ -50,5 +51,32 @@ describe("inspectPdf", () => {
   it("rejects bytes that only claim to be a PDF", async () => {
     const invalid = new TextEncoder().encode("%PDF-1.7 nothing here");
     await expect(inspectPdf(invalid)).rejects.toMatchObject({ code: "PDF_INVALID" });
+  });
+
+  it("extracts text when ReadableStream lacks native Symbol.asyncIterator (WebKit < 27)", async () => {
+    const proto = ReadableStream.prototype as unknown as Record<PropertyKey, unknown>;
+    const asyncIterDesc = Object.getOwnPropertyDescriptor(proto, Symbol.asyncIterator);
+    const valuesDesc = Object.getOwnPropertyDescriptor(proto, "values");
+    try {
+      delete proto[Symbol.asyncIterator];
+      delete proto.values;
+      expect(typeof proto[Symbol.asyncIterator]).toBe("undefined");
+
+      installReadableStreamAsyncIterator();
+      expect(typeof proto[Symbol.asyncIterator]).toBe("function");
+
+      const inspection = await inspectPdf(new Uint8Array(await fixture()));
+      expect(inspection).toMatchObject({
+        pages: 2,
+        title: "Attention is not all you need",
+        textLayer: "available",
+      });
+      expect(inspection.sampleText).toContain("Second page");
+    } finally {
+      if (valuesDesc) Object.defineProperty(proto, "values", valuesDesc);
+      else delete proto.values;
+      if (asyncIterDesc) Object.defineProperty(proto, Symbol.asyncIterator, asyncIterDesc);
+      else delete proto[Symbol.asyncIterator];
+    }
   });
 });

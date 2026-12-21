@@ -1,3 +1,4 @@
+import { installReadableStreamAsyncIterator } from "../../shared/readableStreamPolyfill";
 import "./tauriBridge";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -9,6 +10,7 @@ import { NewerSchemaRecovery, parseNewerSchemaQuery } from "./NewerSchemaRecover
 import { RenderHarness, RenderQueryError } from "./RenderHarness";
 import { parseRenderQuery } from "./renderReadiness";
 
+installReadableStreamAsyncIterator();
 installRendererDiagnostics();
 if (isPreview) document.documentElement.dataset.preview = "";
 

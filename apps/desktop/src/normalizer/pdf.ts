@@ -1,3 +1,5 @@
+import { installReadableStreamAsyncIterator } from "../shared/readableStreamPolyfill";
+
 class WorkerCanvasFactory {
   create(width: number, height: number) {
     const canvas = new OffscreenCanvas(width, height);
@@ -44,6 +46,7 @@ export function setPdfWorkerSrc(src: string): void {
 // Loaded once, on first use. Browser / Worker hosts pass `setPdfWorkerSrc(...)`;
 // Node / Vitest uses pdfjs's fake-worker fallback with standard fonts from node_modules.
 function loadPdfjs(): Promise<PdfjsModule> {
+  installReadableStreamAsyncIterator();
   pdfjsModule ??= (async () => {
     const mod = await import("pdfjs-dist/legacy/build/pdf.mjs");
     if (configuredWorkerSrc && !mod.GlobalWorkerOptions.workerSrc) {
