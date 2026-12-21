@@ -115,6 +115,20 @@ export type ReaderV2ListItem = {
   type: "listItem";
 };
 
+export type ReaderV2AlgorithmLine = {
+  children: ReaderV2PhrasingNode[];
+  indent: number;
+  number: string | null;
+  type: "algorithmLine";
+};
+
+export type ReaderV2Algorithm = {
+  anchor?: string | null;
+  caption: ReaderV2PhrasingNode[];
+  children: ReaderV2AlgorithmLine[];
+  type: "algorithm";
+};
+
 export type ReaderV2Code = {
   lang: string | null;
   meta: string | null;
@@ -165,6 +179,7 @@ export type ReaderV2FootnoteDefinition = {
 };
 
 export type ReaderV2FlowNode =
+  | ReaderV2Algorithm
   | ReaderV2Blockquote
   | ReaderV2Code
   | ReaderV2Figure
@@ -217,7 +232,7 @@ function isAllowedUrl(value: string, purpose: "image" | "link") {
 
 const titleSchema = z.string().nullable();
 const nonEmptyString = z.string().min(1);
-type ReaderV2AnyNode = ReaderV2FlowNode | ReaderV2ListItem | ReaderV2PhrasingNode | ReaderV2TableCell | ReaderV2TableRow | ReaderV2TableSection;
+type ReaderV2AnyNode = ReaderV2AlgorithmLine | ReaderV2FlowNode | ReaderV2ListItem | ReaderV2PhrasingNode | ReaderV2TableCell | ReaderV2TableRow | ReaderV2TableSection;
 const readerV2NodeSchema: z.ZodType<unknown> = z.lazy(() =>
   z.discriminatedUnion("type", [
     z.object({ type: z.literal("text"), value: z.string() }).strict(),
@@ -275,6 +290,18 @@ const readerV2NodeSchema: z.ZodType<unknown> = z.lazy(() =>
       type: z.literal("list"),
     }).strict(),
     z.object({ anchor: nonEmptyString.optional(), children: z.array(readerV2NodeSchema), spread: z.boolean(), type: z.literal("listItem") }).strict(),
+    z.object({
+      children: z.array(readerV2NodeSchema),
+      indent: z.number().int().min(0).max(16),
+      number: titleSchema,
+      type: z.literal("algorithmLine"),
+    }).strict(),
+    z.object({
+      anchor: nonEmptyString.nullable().optional(),
+      caption: z.array(readerV2NodeSchema),
+      children: z.array(readerV2NodeSchema).min(1),
+      type: z.literal("algorithm"),
+    }).strict(),
     z.object({ lang: titleSchema, meta: titleSchema, type: z.literal("code"), value: z.string() }).strict(),
     z.object({
       caption: z.array(readerV2NodeSchema),
@@ -314,7 +341,7 @@ function isPhrasing(node: ReaderV2AnyNode) {
 }
 
 function isFlow(node: ReaderV2AnyNode): node is ReaderV2FlowNode {
-  return ["blockquote", "code", "figure", "footnoteDefinition", "heading", "list", "paragraph", "section", "table", "thematicBreak"].includes(node.type) || (node.type === "math" && node.display);
+  return ["algorithm", "blockquote", "code", "figure", "footnoteDefinition", "heading", "list", "paragraph", "section", "table", "thematicBreak"].includes(node.type) || (node.type === "math" && node.display);
 }
 
 function phrasingChildrenAreValid(children: readonly ReaderV2AnyNode[], insideLink: boolean) {
@@ -351,6 +378,12 @@ function nodeHasValidGrammar(node: ReaderV2AnyNode, insideLink: boolean): boolea
     case "section":
     case "tableCell":
       return flowChildrenAreValid(node.children);
+    case "algorithm":
+      return phrasingChildrenAreValid(node.caption, false) &&
+        node.children.length > 0 &&
+        node.children.every((child) => child.type === "algorithmLine" && nodeHasValidGrammar(child, false));
+    case "algorithmLine":
+      return phrasingChildrenAreValid(node.children, false);
     case "list":
       return node.children.every((child) => child.type === "listItem" && nodeHasValidGrammar(child, false));
     case "figure":
@@ -394,6 +427,8 @@ function resolveReferences(children: ReaderV2FlowNode[]) {
       if (node.type === "figure") {
         visit(node.caption);
         visit(node.credit);
+      } else if (node.type === "algorithm") {
+        visit(node.caption);
       } else if (node.type === "table") {
         visit(node.caption);
         if (node.head) visit(node.head.children);

@@ -902,9 +902,12 @@ describe("Platform-first Email Newsletter extractors", () => {
         <section class="ltx_section">
           <h2>Method</h2>
           <p class="ltx_p">We follow Algorithm <a href="#alg1">1</a> across multiple teachers<span class="ltx_note ltx_role_footnote"><sup class="ltx_note_mark">1</sup><span class="ltx_note_outer"><span class="ltx_note_content"><sup class="ltx_note_mark">1</sup>For <math display="inline"><semantics><annotation encoding="application/x-tex">d_k = 64</annotation></semantics></math> we scale.</span></span></span> and evaluate carefully on every benchmark.</p>
-          <figure id="alg1" class="ltx_float">
+          <figure id="alg1" class="ltx_float ltx_float_algorithm">
+            <figcaption class="ltx_caption"><span class="ltx_tag ltx_tag_float"><span class="ltx_text ltx_font_bold">Algorithm 1</span> </span> Training loop</figcaption>
             <div class="ltx_listing">
-              <div class="ltx_listingline">1: Student <math display="inline"><semantics><annotation encoding="application/x-tex">\\theta</annotation></semantics></math>, <math display="inline"><semantics><annotation encoding="application/x-tex">n</annotation></semantics></math> frozen teachers</div>
+              <div class="ltx_listingline"><span class="ltx_tag ltx_tag_listingline">1:</span><span class="ltx_text ltx_font_bold">while</span> training <span class="ltx_text ltx_font_bold">do</span></div>
+              <div class="ltx_listingline"><span class="ltx_tag ltx_tag_listingline">2:</span><span class="ltx_text">\u2003\u2002</span><span class="ltx_text ltx_font_bold">for</span> <math display="inline"><semantics><annotation encoding="application/x-tex">n</annotation></semantics></math> teachers <span class="ltx_text ltx_font_bold">do</span></div>
+              <div class="ltx_listingline"><span class="ltx_tag ltx_tag_listingline">3:</span><span class="ltx_text">\u2003\u2003\u2003</span>Student <math display="inline"><semantics><annotation encoding="application/x-tex">\\theta</annotation></semantics></math></div>
             </div>
           </figure>
           <figure class="ltx_table">
@@ -927,7 +930,7 @@ describe("Platform-first Email Newsletter extractors", () => {
 
     const allMaths: Array<{ display: boolean; value: string }> = [];
     const tableCells: Array<Record<string, unknown>> = [];
-    let algSection: Record<string, unknown> | undefined;
+    let algorithm: Record<string, unknown> | undefined;
     let footnote: Record<string, unknown> | undefined;
 
     const walk = (node: unknown) => {
@@ -935,9 +938,9 @@ describe("Platform-first Email Newsletter extractors", () => {
       const n = node as Record<string, unknown>;
       if (n.type === "math") allMaths.push({ display: Boolean(n.display), value: String(n.value) });
       if (n.type === "tableCell") tableCells.push(n);
-      if (n.type === "section" && n.anchor === "alg1") algSection = n;
+      if (n.type === "algorithm" && n.anchor === "alg1") algorithm = n;
       if (n.type === "footnoteDefinition") footnote = n;
-      for (const key of ["children", "head", "bodies", "foot"]) {
+      for (const key of ["children", "caption", "head", "bodies", "foot"]) {
         const value = n[key];
         if (Array.isArray(value)) value.forEach(walk);
         else if (value) walk(value);
@@ -950,18 +953,47 @@ describe("Platform-first Email Newsletter extractors", () => {
       expect.arrayContaining(["d_k = 64", "\\theta", "n", "K{=}4", "10^{-4}"]),
     );
 
-    expect(algSection?.children).toEqual([
-      {
-        type: "paragraph",
-        children: [
-          { type: "text", value: "1: Student " },
-          { display: false, format: "tex", label: null, type: "math", value: "\\theta" },
-          { type: "text", value: ", " },
-          { display: false, format: "tex", label: null, type: "math", value: "n" },
-          { type: "text", value: " frozen teachers" },
-        ],
-      },
-    ]);
+    expect(algorithm).toEqual({
+      type: "algorithm",
+      anchor: "alg1",
+      caption: [
+        { type: "strong", children: [{ type: "text", value: "Algorithm 1" }] },
+        { type: "text", value: "  Training loop" },
+      ],
+      children: [
+        {
+          type: "algorithmLine",
+          number: "1:",
+          indent: 0,
+          children: [
+            { type: "strong", children: [{ type: "text", value: "while" }] },
+            { type: "text", value: " training " },
+            { type: "strong", children: [{ type: "text", value: "do" }] },
+          ],
+        },
+        {
+          type: "algorithmLine",
+          number: "2:",
+          indent: 1,
+          children: [
+            { type: "strong", children: [{ type: "text", value: "for" }] },
+            { type: "text", value: " " },
+            { display: false, format: "tex", label: null, type: "math", value: "n" },
+            { type: "text", value: " teachers " },
+            { type: "strong", children: [{ type: "text", value: "do" }] },
+          ],
+        },
+        {
+          type: "algorithmLine",
+          number: "3:",
+          indent: 2,
+          children: [
+            { type: "text", value: "Student " },
+            { display: false, format: "tex", label: null, type: "math", value: "\\theta" },
+          ],
+        },
+      ],
+    });
 
     expect(tableCells).toHaveLength(2);
     expect(tableCells[0]?.children).toEqual([
@@ -993,5 +1025,143 @@ describe("Platform-first Email Newsletter extractors", () => {
         ],
       },
     ]);
+  });
+
+  it("preserves resizebox tables, multi-subtable captions, booktabs headers, and highlights", () => {
+    const html = `<!doctype html><html><head><title>LaTeXML Tables</title></head><body>
+      <article class="ltx_document">
+        <h1 class="ltx_title ltx_title_document">Complex LaTeXML Tables</h1>
+        <section class="ltx_section">
+          <h2>Results</h2>
+          <p class="ltx_p">We summarize video transfer, additional applications, and ablation configurations in the tables below.</p>
+          <figure id="S4.T1" class="ltx_table">
+            <figcaption class="ltx_caption">Table 1: Scaled table.</figcaption>
+            <div class="ltx_inline-block ltx_transformed_outer">
+              <span class="ltx_transformed_inner" style="transform:scale(0.8);">
+                <table class="ltx_tabular">
+                  <thead><tr><th class="ltx_td ltx_align_left ltx_th_column">Model</th><th class="ltx_td ltx_align_right ltx_th_column">Score</th><th class="ltx_td ltx_align_right ltx_th_column">Alt</th></tr></thead>
+                  <tbody><tr><th class="ltx_td ltx_align_left ltx_th_row">HOPD</th><td class="ltx_td ltx_align_right"><span class="ltx_text ltx_font_bold">96.7</span></td><td class="ltx_td ltx_align_right"><span class="ltx_text ltx_underline">94.2</span></td></tr></tbody>
+                </table>
+              </span>
+            </div>
+          </figure>
+          <figure id="S4.T4" class="ltx_table">
+            <figcaption class="ltx_caption">Table 4: Additional applications.</figcaption>
+            <div class="ltx_flex_figure">
+              <div class="ltx_flex_cell">
+                <div class="ltx_block ltx_figure_panel">
+                  <p class="ltx_p">(a) RL</p>
+                  <table class="ltx_tabular">
+                    <thead><tr><th class="ltx_td ltx_align_left">Method</th><th class="ltx_td ltx_align_right">HPS</th></tr></thead>
+                    <tbody><tr><th class="ltx_td ltx_th_row">HOPD</th><td class="ltx_td ltx_align_right">0.48</td></tr></tbody>
+                  </table>
+                </div>
+              </div>
+              <div class="ltx_flex_cell">
+                <div class="ltx_block ltx_figure_panel">
+                  <p class="ltx_p">(b) Few-step distillation</p>
+                  <table class="ltx_tabular">
+                    <thead><tr><th class="ltx_td ltx_align_left">Method</th><th class="ltx_td ltx_align_right">NFE</th></tr></thead>
+                    <tbody><tr><th class="ltx_td ltx_th_row">HOPD</th><td class="ltx_td ltx_align_right">8</td></tr></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </figure>
+          <figure id="A1.T1" class="ltx_table">
+            <figcaption class="ltx_caption">Table S1: Single-row booktabs header.</figcaption>
+            <table class="ltx_tabular">
+              <tbody>
+                <tr><td class="ltx_td ltx_border_tt">Setting</td><td class="ltx_td ltx_align_right ltx_border_tt">Steps</td></tr>
+                <tr><td class="ltx_td ltx_border_t">Video</td><td class="ltx_td ltx_align_right ltx_border_t">800</td></tr>
+              </tbody>
+            </table>
+          </figure>
+          <figure id="A1.T2" class="ltx_table">
+            <figcaption class="ltx_caption">Table S2: Two-row booktabs header.</figcaption>
+            <table class="ltx_tabular">
+              <tbody>
+                <tr><th class="ltx_td ltx_th_row ltx_border_tt"></th><td class="ltx_td ltx_align_center ltx_border_tt" colspan="2">HPDv2</td></tr>
+                <tr><th class="ltx_td ltx_th_row">Method</th><td class="ltx_td ltx_align_right ltx_border_t">HPS</td><td class="ltx_td ltx_align_right ltx_border_t">IR</td></tr>
+                <tr><th class="ltx_td ltx_th_row ltx_border_t">HOPD</th><td class="ltx_td ltx_align_right ltx_border_t">0.48</td><td class="ltx_td ltx_align_right ltx_border_t">1.33</td></tr>
+              </tbody>
+            </table>
+          </figure>
+        </section>
+      </article>
+    </body></html>`;
+
+    const out = normalizeArticleCapture(captureHtml(html, "https://arxiv.org/html/2612.10977v1"));
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+
+    const doc = JSON.parse(
+      out.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content,
+    ) as { losses: Array<{ sourceTag: string }>; children: Array<Record<string, unknown>> };
+
+    expect(doc.losses.filter((l) => l.sourceTag === "table")).toEqual([]);
+
+    const tables: Array<Record<string, unknown>> = [];
+    const walk = (node: unknown) => {
+      if (!node || typeof node !== "object") return;
+      const n = node as Record<string, unknown>;
+      if (n.type === "table") tables.push(n);
+      if (Array.isArray(n.children)) n.children.forEach(walk);
+    };
+    walk(doc);
+
+    expect(tables).toHaveLength(5);
+
+    // Table 1 (resizebox wrapper unwrapped) keeps bold, underline, alignment, and row scope
+    const t1 = tables[0] as {
+      caption: Array<{ value?: string }>;
+      head: { children: Array<{ children: Array<{ scope: string | null; align: string | null }> }> };
+      bodies: Array<{ children: Array<{ children: Array<{ header: boolean; scope: string | null; align: string | null; children: Array<{ children: unknown[] }> }> }> }>;
+    };
+    expect(t1.caption[0]?.value).toBe("Table 1: Scaled table.");
+    expect(t1.head.children[0]?.children.map((c) => ({ scope: c.scope, align: c.align }))).toEqual([
+      { scope: "col", align: "left" },
+      { scope: "col", align: "right" },
+      { scope: "col", align: "right" },
+    ]);
+    const t1Row = t1.bodies[0]!.children[0]!.children;
+    expect(t1Row[0]).toMatchObject({ header: true, scope: "row", align: "left" });
+    expect(t1Row[1]?.children[0]?.children).toEqual([
+      { type: "strong", children: [{ type: "text", value: "96.7" }] },
+    ]);
+    expect(t1Row[2]?.children[0]?.children).toEqual([
+      { type: "insert", children: [{ type: "text", value: "94.2" }] },
+    ]);
+
+    // Table 4 keeps shared outer caption in a paragraph and assigns (a)/(b) captions to each subtable
+    const t4a = tables[1] as { caption: Array<{ value?: string }> };
+    const t4b = tables[2] as { caption: Array<{ value?: string }> };
+    expect(t4a.caption[0]?.value).toBe("(a) RL");
+    expect(t4b.caption[0]?.value).toBe("(b) Few-step distillation");
+    expect(JSON.stringify(doc)).toContain("Table 4: Additional applications.");
+
+    // A1.T1 promotes single booktabs header row
+    const s1 = tables[3] as {
+      head: { children: Array<{ children: Array<{ header: boolean; scope: string | null }> }> } | null;
+      bodies: Array<{ children: unknown[] }>;
+    };
+    expect(s1.head?.children).toHaveLength(1);
+    expect(s1.head?.children[0]?.children.map((c) => ({ header: c.header, scope: c.scope }))).toEqual([
+      { header: true, scope: "col" },
+      { header: true, scope: "col" },
+    ]);
+    expect(s1.bodies[0]?.children).toHaveLength(1);
+
+    // A1.T2 promotes two-row grouped booktabs header with colgroup scope and tbody row scope
+    const s2 = tables[4] as {
+      head: { children: Array<{ children: Array<{ header: boolean; scope: string | null; colSpan: number }> }> } | null;
+      bodies: Array<{ children: Array<{ children: Array<{ header: boolean; scope: string | null }> }> }>;
+    };
+    expect(s2.head?.children).toHaveLength(2);
+    expect(s2.head?.children[0]?.children.map((c) => ({ header: c.header, scope: c.scope, colSpan: c.colSpan }))).toEqual([
+      { header: true, scope: "col", colSpan: 1 },
+      { header: true, scope: "colgroup", colSpan: 2 },
+    ]);
+    expect(s2.bodies[0]?.children[0]?.children[0]).toMatchObject({ header: true, scope: "row" });
   });
 });

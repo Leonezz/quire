@@ -711,6 +711,93 @@ describe("ContentNormalizationModule", () => {
     });
   });
 
+  it("preserves tables wrapped inside inline containers without table losses", () => {
+    const result = readerDocumentV2FromHtml({
+      html: `<div><span><table><thead><tr><th>Model</th><th align="right">Score</th></tr></thead><tbody><tr><td>HOPD</td><td align="right">95.2</td></tr></tbody></table></span></div>`,
+      maxDepth: 40,
+      maxNodes: 10_000,
+      maxOutputBytes: 2 * 1024 * 1024,
+      outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
+    });
+
+    expect(result.document.losses.filter((l) => l.sourceTag === "table")).toEqual([]);
+    expect(result.document.children).toEqual([
+      expect.objectContaining({
+        type: "table",
+        head: expect.objectContaining({ type: "tableSection" }),
+        bodies: [expect.objectContaining({ type: "tableSection" })],
+      }),
+    ]);
+  });
+
+  it("parses, validates, links, and serializes data-reader-algorithm figures", () => {
+    const result = readerDocumentV2FromHtml({
+      baseUri: "https://example.test/paper",
+      html: `
+        <p>See <a href="#alg1">Algorithm 1</a>.</p>
+        <figure id="alg1" data-reader-algorithm="">
+          <figcaption><strong>Algorithm 1</strong> Demo</figcaption>
+          <div data-algorithm-line="" data-line="1:" data-indent="0"><strong>while</strong> active <strong>do</strong></div>
+          <div data-algorithm-line="" data-line="2:" data-indent="2">step <math display="inline"><semantics><annotation encoding="application/x-tex">x_t</annotation></semantics></math></div>
+        </figure>
+      `,
+      maxDepth: 40,
+      maxNodes: 10_000,
+      maxOutputBytes: 2 * 1024 * 1024,
+      outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
+    });
+
+    expect(readerDocumentV2Schema.safeParse(result.document).success).toBe(true);
+    const [intro, algorithm] = result.document.children;
+    expect(intro).toMatchObject({
+      type: "paragraph",
+      children: [
+        { type: "text", value: "See " },
+        expect.objectContaining({ type: "link", targetAnchor: "alg1" }),
+        { type: "text", value: "." },
+      ],
+    });
+    expect(algorithm).toEqual({
+      anchor: "alg1",
+      caption: [
+        { type: "strong", children: [{ type: "text", value: "Algorithm 1" }] },
+        { type: "text", value: " Demo" },
+      ],
+      children: [
+        {
+          type: "algorithmLine",
+          number: "1:",
+          indent: 0,
+          children: [
+            { type: "strong", children: [{ type: "text", value: "while" }] },
+            { type: "text", value: " active " },
+            { type: "strong", children: [{ type: "text", value: "do" }] },
+          ],
+        },
+        {
+          type: "algorithmLine",
+          number: "2:",
+          indent: 2,
+          children: [
+            { type: "text", value: "step " },
+            { display: false, format: "tex", label: null, type: "math", value: "x_t" },
+          ],
+        },
+      ],
+      type: "algorithm",
+    });
+
+    const gfm = readerDocumentV2ToGfm(result.document);
+    expect(gfm).toContain("> **Algorithm 1** Demo");
+    expect(gfm).toContain("> 1: **while** active **do**");
+    expect(gfm).toContain("> 2:     step $x_t$");
+
+    const plain = readerDocumentV2ToPlainText(result.document);
+    expect(plain).toContain("Algorithm 1 Demo");
+    expect(plain).toContain("1: while active do");
+    expect(plain).toContain("2:     step x_t");
+  });
+
   it("maps a direct doc-noteref anchor to a navigable footnote reference", () => {
     const result = readerDocumentV2FromHtml({
       html: `<p>Prior work<a role="doc-noteref" href="#fn1">1</a>.</p><section role="doc-endnotes"><ol><li id="fn1"><p>Prior work details.</p></li></ol></section>`,

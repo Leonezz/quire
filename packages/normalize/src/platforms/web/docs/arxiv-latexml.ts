@@ -292,6 +292,288 @@ function cleanListsAndBibliography(root: Element, doc: Document): void {
   }
 }
 
+function unwrapTransformedWrappers(root: Element): void {
+  const wrappers = Array.from(
+    root.querySelectorAll(".ltx_transformed_outer, .ltx_transformed_inner"),
+  ).reverse();
+  for (const wrapper of wrappers) {
+    const parent = wrapper.parentNode;
+    if (!parent) continue;
+    while (wrapper.firstChild) {
+      parent.insertBefore(wrapper.firstChild, wrapper);
+    }
+    wrapper.remove();
+  }
+}
+
+function normalizeInlineFormatting(root: Element, doc: Document): void {
+  const spans = Array.from(
+    root.querySelectorAll(
+      "span.ltx_font_bold, span.ltx_font_italic, span.ltx_emph, span.ltx_underline, span.ltx_font_typewriter",
+    ),
+  ).reverse();
+  for (const span of spans) {
+    if (!span.parentNode) continue;
+    if (span.closest("math, pre, code")) continue;
+    if (span.querySelector("div, p, table, figure, ul, ol, pre, blockquote, section, h1, h2, h3, h4, h5, h6")) {
+      continue;
+    }
+    const tags: string[] = [];
+    if (span.classList.contains("ltx_font_bold") && !span.closest("strong, b, h1, h2, h3, h4, h5, h6")) {
+      tags.push("strong");
+    }
+    if (
+      (span.classList.contains("ltx_font_italic") || span.classList.contains("ltx_emph")) &&
+      !span.closest("em, i")
+    ) {
+      tags.push("em");
+    }
+    if (span.classList.contains("ltx_underline") && !span.closest("ins, u")) {
+      tags.push("ins");
+    }
+    if (
+      span.classList.contains("ltx_font_typewriter") &&
+      !span.closest("code, pre") &&
+      span.children.length === 0
+    ) {
+      tags.push("code");
+    }
+    if (tags.length === 0) continue;
+
+    let outermost: Element | undefined;
+    let innermost: Element | undefined;
+    for (const tag of tags) {
+      const el = doc.createElement(tag);
+      if (!outermost) outermost = el;
+      if (innermost) innermost.appendChild(el);
+      innermost = el;
+    }
+    const id = span.getAttribute("id");
+    if (id) outermost!.setAttribute("id", id);
+    while (span.firstChild) {
+      innermost!.appendChild(span.firstChild);
+    }
+    span.replaceWith(outermost!);
+  }
+}
+
+const INDENT_SPACE_EM: Record<string, number> = {
+  "\u2003": 1.0,
+  "\u2002": 0.5,
+  "\u00A0": 0.5,
+  "\u2007": 0.5,
+  "\u2008": 0.5,
+  "\u2004": 0.333,
+  "\u2005": 0.25,
+  "\u2006": 0.167,
+  "\u2009": 0.2,
+  "\u200A": 0.1,
+  "\u3000": 1.0,
+  "\t": 2.0,
+};
+
+function consumeLeadingIndent(node: Node): { em: number; done: boolean } {
+  let em = 0;
+  for (const child of Array.from(node.childNodes)) {
+    if (child.nodeType === 3) {
+      const text = child.textContent ?? "";
+      let i = 0;
+      let sawTypographic = false;
+      while (i < text.length) {
+        const ch = text[i]!;
+        if (ch === " " || ch === "\n" || ch === "\r") {
+          i += 1;
+          continue;
+        }
+        const width = INDENT_SPACE_EM[ch];
+        if (width !== undefined) {
+          em += width;
+          sawTypographic = true;
+          i += 1;
+          continue;
+        }
+        if (sawTypographic) {
+          child.textContent = text.slice(i);
+        }
+        return { em, done: true };
+      }
+      if (sawTypographic) {
+        child.textContent = "";
+      }
+      continue;
+    }
+    if (child.nodeType !== 1) continue;
+    const el = child as Element;
+    if (el.tagName.toLowerCase() === "span") {
+      const sub = consumeLeadingIndent(el);
+      em += sub.em;
+      if (!el.textContent && el.children.length === 0) {
+        el.remove();
+      }
+      if (sub.done) return { em, done: true };
+      continue;
+    }
+    return { em, done: true };
+  }
+  return { em, done: false };
+}
+
+function cleanAlgorithms(root: Element, doc: Document): void {
+  const candidates: Element[] = [];
+  for (const fig of Array.from(root.querySelectorAll("figure.ltx_float_algorithm, figure.ltx_float"))) {
+    if (
+      fig.classList.contains("ltx_float_algorithm") ||
+      (fig.querySelector(".ltx_listingline") && !fig.querySelector("img, table.ltx_tabular"))
+    ) {
+      candidates.push(fig);
+    }
+  }
+  for (const listing of Array.from(root.querySelectorAll("div.ltx_listing"))) {
+    if (candidates.some((container) => container.contains(listing))) continue;
+    if (
+      listing.querySelectorAll(".ltx_listingline").length >= 2 &&
+      !listing.querySelector("img, table.ltx_tabular")
+    ) {
+      candidates.push(listing);
+    }
+  }
+
+  for (const container of candidates) {
+    if (!container.parentNode) continue;
+    const rawLines = Array.from(container.querySelectorAll(".ltx_listingline"));
+    if (rawLines.length === 0) continue;
+
+    const prepared = rawLines.map((line) => {
+      const clone = line.cloneNode(true) as Element;
+      const tagEl = clone.querySelector(":scope > .ltx_tag_listingline");
+      const number = squeeze(tagEl?.textContent);
+      tagEl?.remove();
+      const { em } = consumeLeadingIndent(clone);
+      return { clone, em, number };
+    });
+
+    const nonEmpty = prepared.filter((entry) => entry.number.length > 0 || squeeze(entry.clone.textContent).length > 0 || Boolean(entry.clone.querySelector("math, img")));
+    if (nonEmpty.length === 0) continue;
+
+    const ems = nonEmpty.map((entry) => entry.em);
+    const minEm = Math.min(...ems);
+    const deltas = ems.map((e) => Math.max(0, e - minEm));
+    const positiveDeltas = deltas.filter((d) => d >= 0.4);
+    const step = positiveDeltas.length > 0 ? Math.min(2.5, Math.max(0.8, Math.min(...positiveDeltas))) : 1.5;
+
+    const figure = doc.createElement("figure");
+    figure.setAttribute("data-reader-algorithm", "");
+    const id = container.getAttribute("id");
+    if (id) figure.setAttribute("id", id);
+
+    if (container.tagName.toLowerCase() === "figure") {
+      const captionEl = Array.from(container.children).find(
+        (c) => c.tagName.toLowerCase() === "figcaption",
+      );
+      if (captionEl && squeeze(captionEl.textContent)) {
+        const caption = doc.createElement("figcaption");
+        while (captionEl.firstChild) {
+          caption.appendChild(captionEl.firstChild);
+        }
+        figure.appendChild(caption);
+      }
+    }
+
+    nonEmpty.forEach((entry, idx) => {
+      const delta = deltas[idx]!;
+      const indent = delta < 0.4 ? 0 : Math.min(12, Math.max(1, Math.round(delta / step)));
+      const lineDiv = doc.createElement("div");
+      lineDiv.setAttribute("data-algorithm-line", "");
+      lineDiv.setAttribute("data-indent", String(indent));
+      if (entry.number) lineDiv.setAttribute("data-line", entry.number);
+      while (entry.clone.firstChild) {
+        lineDiv.appendChild(entry.clone.firstChild);
+      }
+      figure.appendChild(lineDiv);
+    });
+
+    container.replaceWith(figure);
+  }
+}
+
+function rowHasFullTopRule(tr: Element): boolean {
+  const cells = Array.from(tr.children).filter((c) => {
+    const tag = c.tagName.toLowerCase();
+    return tag === "td" || tag === "th";
+  });
+  return (
+    cells.length > 0 &&
+    cells.every(
+      (c) => c.classList.contains("ltx_border_t") || c.classList.contains("ltx_border_tt"),
+    )
+  );
+}
+
+function normalizeLatexmlTable(table: Element, doc: Document): void {
+  for (const cell of Array.from(table.querySelectorAll("td, th"))) {
+    if (!cell.hasAttribute("align")) {
+      if (cell.classList.contains("ltx_align_right")) cell.setAttribute("align", "right");
+      else if (cell.classList.contains("ltx_align_center")) cell.setAttribute("align", "center");
+      else if (cell.classList.contains("ltx_align_left")) cell.setAttribute("align", "left");
+    }
+  }
+
+  if (!table.querySelector(":scope > thead")) {
+    const firstBody = Array.from(table.children).find((c) => c.tagName.toLowerCase() === "tbody");
+    const rowHost = firstBody ?? table;
+    const rows = Array.from(rowHost.children).filter((c) => c.tagName.toLowerCase() === "tr");
+    if (rows.length >= 2 && rowHasFullTopRule(rows[0]!)) {
+      const limit = Math.min(3, rows.length - 1);
+      let splitAt = -1;
+      for (let k = 1; k <= limit; k += 1) {
+        if (rowHasFullTopRule(rows[k]!)) {
+          splitAt = k;
+          break;
+        }
+      }
+      if (splitAt > 0) {
+        const headerRows = rows.slice(0, splitAt);
+        const hasText = headerRows.some((tr) => squeeze(tr.textContent).length > 0);
+        if (hasText) {
+          const thead = doc.createElement("thead");
+          for (const tr of headerRows) {
+            for (const cell of Array.from(tr.children)) {
+              if (cell.tagName.toLowerCase() === "td") {
+                const th = doc.createElement("th");
+                for (const attr of ["id", "class", "align", "colspan", "rowspan"]) {
+                  const value = cell.getAttribute(attr);
+                  if (value !== null) th.setAttribute(attr, value);
+                }
+                while (cell.firstChild) th.appendChild(cell.firstChild);
+                cell.replaceWith(th);
+              }
+            }
+            thead.appendChild(tr);
+          }
+          if (firstBody) table.insertBefore(thead, firstBody);
+          else table.prepend(thead);
+        }
+      }
+    }
+  }
+
+  for (const th of Array.from(table.querySelectorAll(":scope > thead th"))) {
+    if (!th.hasAttribute("scope")) {
+      const colspan = Number(th.getAttribute("colspan")) || 1;
+      th.setAttribute("scope", colspan > 1 ? "colgroup" : "col");
+    }
+  }
+  for (const th of Array.from(table.querySelectorAll(":scope > tbody th"))) {
+    if (
+      th.classList.contains("ltx_th_row") &&
+      !th.classList.contains("ltx_th_column") &&
+      !th.hasAttribute("scope")
+    ) {
+      th.setAttribute("scope", "row");
+    }
+  }
+}
+
 function cleanFiguresAndTables(root: Element, doc: Document): void {
   // Unwrap multi-panel subfigures so each panel keeps its (a)/(b) figcaption intact.
   for (const fig of Array.from(root.querySelectorAll("figure.ltx_figure"))) {
@@ -339,20 +621,52 @@ function cleanFiguresAndTables(root: Element, doc: Document): void {
     }
   }
 
-  // Move caption inside <table> on LaTeXML figure.ltx_table wrappers.
+  for (const table of Array.from(root.querySelectorAll("table.ltx_tabular"))) {
+    normalizeLatexmlTable(table, doc);
+  }
+
+  // Handle LaTeXML figure.ltx_table wrappers (single caption -> <caption>, multi-table -> shared <p> + per-subtable captions).
   for (const figTable of Array.from(root.querySelectorAll("figure.ltx_table"))) {
-    const table = figTable.querySelector("table.ltx_tabular, table");
-    if (!table) continue;
+    const tables = Array.from(figTable.querySelectorAll("table.ltx_tabular, table")).filter(
+      (t) => !t.parentElement?.closest("table"),
+    );
+    if (tables.length === 0) continue;
     const captionEl = Array.from(figTable.children).find(
       (c) => c.tagName.toLowerCase() === "figcaption",
     );
-    if (captionEl && !table.querySelector(":scope > caption")) {
-      const caption = doc.createElement("caption");
-      while (captionEl.firstChild) {
-        caption.appendChild(captionEl.firstChild);
+    if (tables.length === 1) {
+      const table = tables[0]!;
+      if (captionEl && !table.querySelector(":scope > caption")) {
+        const caption = doc.createElement("caption");
+        while (captionEl.firstChild) {
+          caption.appendChild(captionEl.firstChild);
+        }
+        captionEl.remove();
+        table.prepend(caption);
       }
-      captionEl.remove();
-      table.prepend(caption);
+    } else {
+      if (captionEl) {
+        const p = doc.createElement("p");
+        while (captionEl.firstChild) {
+          p.appendChild(captionEl.firstChild);
+        }
+        captionEl.replaceWith(p);
+      }
+      for (const table of tables) {
+        if (table.querySelector(":scope > caption")) continue;
+        const prev = table.previousElementSibling;
+        if (prev && prev.tagName.toLowerCase() === "p") {
+          const len = squeeze(prev.textContent).length;
+          if (len >= 1 && len <= 120 && !prev.querySelector("table, img, figure")) {
+            const caption = doc.createElement("caption");
+            while (prev.firstChild) {
+              caption.appendChild(prev.firstChild);
+            }
+            prev.remove();
+            table.prepend(caption);
+          }
+        }
+      }
     }
     const section = doc.createElement("section");
     const id = figTable.getAttribute("id");
@@ -440,8 +754,11 @@ export const arxivLatexmlAdapter: ArticlePlatformExtractor = {
         unwrapEquationTables(root, doc);
         extractInlineFootnotes(root, doc);
         cleanListsAndBibliography(root, doc);
-        cleanFiguresAndTables(root, doc);
+        unwrapTransformedWrappers(root);
         mergeRuninHeadings(root, doc);
+        normalizeInlineFormatting(root, doc);
+        cleanAlgorithms(root, doc);
+        cleanFiguresAndTables(root, doc);
       },
       skipTailPrune: true,
     });

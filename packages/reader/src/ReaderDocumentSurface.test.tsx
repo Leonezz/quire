@@ -2508,4 +2508,87 @@ describe("ReaderDocumentSurface", () => {
     });
     container.remove();
   });
+
+  it("renders algorithm blocks with caption, line numbers, indentation, emphasis, inline math, and anchor links", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <ReaderDocumentSurface
+          fallback={{ content: "fallback", format: "plain" }}
+          payload={{
+            type: "root",
+            losses: [],
+            children: [
+              {
+                type: "paragraph",
+                children: [
+                  {
+                    type: "link",
+                    url: "https://arxiv.org/html/2612.10977v1#alg1",
+                    targetAnchor: "alg1",
+                    title: null,
+                    children: [{ type: "text", value: "Algorithm 1" }],
+                  },
+                ],
+              },
+              {
+                type: "algorithm",
+                anchor: "alg1",
+                caption: [
+                  { type: "strong", children: [{ type: "text", value: "Algorithm 1" }] },
+                  { type: "text", value: " HOPD training" },
+                ],
+                children: [
+                  {
+                    type: "algorithmLine",
+                    number: "1:",
+                    indent: 0,
+                    children: [
+                      { type: "strong", children: [{ type: "text", value: "while" }] },
+                      { type: "text", value: " training " },
+                      { type: "strong", children: [{ type: "text", value: "do" }] },
+                    ],
+                  },
+                  {
+                    type: "algorithmLine",
+                    number: "2:",
+                    indent: 2,
+                    children: [
+                      { type: "text", value: "Update " },
+                      { type: "math", display: false, format: "tex", label: "alg1.l2.m1", value: "\\theta" },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }}
+          schema="reader.document.v2"
+        />,
+      );
+    });
+
+    const algorithm = container.querySelector(".reader-algorithm");
+    expect(algorithm).not.toBeNull();
+    expect(algorithm?.getAttribute("data-reader-anchor")).toBe("alg1");
+    expect(container.querySelector(".reader-algorithm-caption")?.textContent).toBe("Algorithm 1 HOPD training");
+
+    const link = container.querySelector('a[data-reader-link-anchor="alg1"]');
+    expect(link?.getAttribute("href")).toBe(`#${algorithm?.getAttribute("id")}`);
+
+    const lines = [...container.querySelectorAll(".reader-algorithm-line")];
+    expect(lines).toHaveLength(2);
+    expect(lines[0]?.querySelector(".reader-algorithm-lineno")?.textContent).toBe("1:");
+    expect(lines[0]?.querySelector(".reader-algorithm-content strong")?.textContent).toBe("while");
+    expect(lines[1]?.querySelector(".reader-algorithm-lineno")?.textContent).toBe("2:");
+    expect((lines[1]?.querySelector(".reader-algorithm-content") as HTMLElement | null)?.style.getPropertyValue("--alg-indent")).toBe("2");
+    expect(lines[1]?.querySelector('[data-reader-math="inline"]')).not.toBeNull();
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
 });

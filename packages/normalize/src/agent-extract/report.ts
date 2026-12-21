@@ -349,6 +349,10 @@ export function summarizeReaderV2(
           walkPhrasing(b.children, role, position);
           break;
         }
+        case "algorithm":
+          walkPhrasing(b.caption, "inline", position);
+          for (const line of b.children) walkPhrasing(line.children, "inline", position);
+          break;
         case "code":
           counts.codeBlocks += 1;
           break;

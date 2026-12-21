@@ -3,6 +3,8 @@ import type { ReaderDocumentV2 } from "@read/normalize/contract/v2";
 export type {
   ReaderDocumentV2,
   ReaderV2Abbreviation,
+  ReaderV2Algorithm,
+  ReaderV2AlgorithmLine,
   ReaderV2Blockquote,
   ReaderV2CalloutKind,
   ReaderV2Code,

@@ -259,6 +259,20 @@ function flowNodeToGfm(node: ReaderV2FlowNode, inTableCell = false): string {
         .filter(Boolean);
       return items.join(node.spread ? "\n\n" : "\n");
     }
+    case "algorithm": {
+      const caption = phrasingListToGfm(node.caption, { atLineStart: false, inTableCell: false })
+        .replace(/\s*\n+\s*/gu, " ")
+        .trim();
+      const lines = node.children.map((line) => {
+        const text = phrasingListToGfm(line.children, { atLineStart: false, inTableCell: false })
+          .replace(/\s*\n+\s*/gu, " ")
+          .trim();
+        const pad = "  ".repeat(line.indent);
+        const prefix = line.number ? `${line.number} ` : "";
+        return `> ${prefix}${pad}${text}`.trimEnd();
+      });
+      return caption ? [`> ${caption}`, ">", ...lines].join("\n") : lines.join("\n");
+    }
     case "code": {
       const body = node.value.replace(/\n$/u, "");
       const fence = "`".repeat(Math.max(3, maxBacktickRun(body) + 1));
@@ -381,6 +395,16 @@ function flowNodeToPlain(node: ReaderV2FlowNode): string {
         .map((item) => flowListToPlain(item.children))
         .filter(Boolean)
         .join("\n");
+    case "algorithm": {
+      const caption = phrasingNodeListToPlain(node.caption).trim();
+      const lines = node.children.map((line) => {
+        const text = phrasingNodeListToPlain(line.children).trim();
+        const pad = "  ".repeat(line.indent);
+        const prefix = line.number ? `${line.number} ` : "";
+        return `${prefix}${pad}${text}`.trimEnd();
+      });
+      return [caption, ...lines].filter(Boolean).join("\n");
+    }
     case "code":
     case "math":
       return node.value.trim();

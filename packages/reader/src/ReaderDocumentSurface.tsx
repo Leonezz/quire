@@ -16,6 +16,7 @@ import { safeExternalUrl } from "./external-url";
 import { MathFormula } from "./MathFormula";
 import type {
   ReaderDocumentV2,
+  ReaderV2Algorithm,
   ReaderV2CalloutKind,
   ReaderV2FlowNode,
   ReaderV2FootnoteDefinition,
@@ -885,6 +886,10 @@ function footnoteIndexFor(
           visitPhrasing(node.caption);
           visitPhrasing(node.credit);
           break;
+        case "algorithm":
+          visitPhrasing(node.caption);
+          for (const line of node.children) visitPhrasing(line.children);
+          break;
         case "blockquote":
         case "section":
           visitFlow(node.children);
@@ -1019,6 +1024,11 @@ function readerV2FlowText(nodes: readonly ReaderV2FlowNode[]): string {
           return readerV2PhrasingText(node.children);
         case "figure":
           return readerV2PhrasingText(node.caption);
+        case "algorithm":
+          return [
+            readerV2PhrasingText(node.caption),
+            ...node.children.map((line) => readerV2PhrasingText(line.children)),
+          ].filter(Boolean).join(" ");
         case "blockquote":
         case "section":
         case "footnoteDefinition":
@@ -1035,6 +1045,44 @@ function readerV2FlowText(nodes: readonly ReaderV2FlowNode[]): string {
       }
     })
     .join(" ");
+}
+
+function ReaderV2AlgorithmView({ node }: { node: ReaderV2Algorithm }) {
+  const index = useContext(FootnoteIndexContext);
+  const hasNumbers = node.children.some((line) => Boolean(line.number));
+  return (
+    <figure
+      className="reader-algorithm"
+      data-reader-algorithm=""
+      {...readerAnchorProps(index.namespace, node.anchor)}
+    >
+      {node.caption.length > 0 ? (
+        <figcaption className="reader-algorithm-caption">
+          <ReaderV2Children children={node.caption} />
+        </figcaption>
+      ) : null}
+      <ol
+        className="reader-algorithm-lines"
+        data-numbered={hasNumbers ? "true" : undefined}
+      >
+        {node.children.map((line, lineIndex) => (
+          <li className="reader-algorithm-line" key={lineIndex}>
+            {hasNumbers ? (
+              <span aria-hidden={line.number ? undefined : "true"} className="reader-algorithm-lineno">
+                {line.number ?? ""}
+              </span>
+            ) : null}
+            <span
+              className="reader-algorithm-content"
+              style={line.indent > 0 ? ({ "--alg-indent": String(line.indent) } as React.CSSProperties) : undefined}
+            >
+              <ReaderV2Children children={line.children} />
+            </span>
+          </li>
+        ))}
+      </ol>
+    </figure>
+  );
 }
 
 function ReaderV2TableView({ node }: { node: ReaderV2Table }) {
@@ -1306,6 +1354,8 @@ function ReaderV2NodeView({
           ) : null}
         </figure>
       );
+    case "algorithm":
+      return <ReaderV2AlgorithmView node={node} />;
     case "table":
       return <ReaderV2TableView node={node} />;
     case "footnoteDefinition":

@@ -228,6 +228,16 @@
   color:var(--label);
   background:var(--content-2);
 }
+.reader-body tbody th {
+  font-weight:560;
+  vertical-align:top;
+  background:transparent;
+}
+.reader-body table:has(tr > :nth-child(6)) :is(th, td) {
+  min-width:0;
+  padding:7px 9px;
+  overflow-wrap:break-word;
+}
 .reader-body :is(th, td) .reader-math-display { display:inline-block; padding:0; margin:0; vertical-align:middle; }
 .reader-body th > .reader-math-display:first-child + p:last-child { display:inline; margin-inline-start:.2em; }
 
@@ -239,6 +249,54 @@
 .reader-body th > :last-child,
 .reader-body td > :last-child {
   margin-bottom:0;
+}
+
+.reader-body .reader-algorithm {
+  margin-block:1.6em;
+  border:1px solid var(--separator);
+  border-radius:10px;
+  background:var(--content);
+  overflow:hidden;
+}
+
+.reader-body .reader-algorithm-caption {
+  margin:0;
+  padding:10px 14px;
+  border-bottom:1px solid var(--separator);
+  background:var(--content-2);
+  color:var(--label);
+  font:500 max(13.5px, .82em)/1.45 var(--font);
+}
+
+.reader-body .reader-algorithm-lines {
+  list-style:none;
+  margin:0;
+  padding:10px 14px;
+  overflow-x:auto;
+  font:400 max(13.5px, .84em)/1.58 var(--font);
+}
+
+.reader-body .reader-algorithm-line {
+  display:flex;
+  align-items:baseline;
+  gap:10px;
+  margin:0;
+  padding:2px 0;
+}
+
+.reader-body .reader-algorithm-lineno {
+  flex:0 0 2.2em;
+  color:var(--label-3);
+  font:400 .86em/1.4 var(--mono);
+  font-variant-numeric:tabular-nums;
+  text-align:end;
+  user-select:none;
+}
+
+.reader-body .reader-algorithm-content {
+  flex:1 1 auto;
+  min-width:0;
+  padding-inline-start:calc(var(--alg-indent, 0) * 1.35em);
 }
 
 .reader-body .reader-figure {
@@ -269,6 +327,7 @@
 }
 
 .reader-body ins {
+  text-decoration-line:underline;
   text-decoration-color:color-mix(
     in srgb,
     var(--accent-text),
