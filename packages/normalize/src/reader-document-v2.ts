@@ -18,6 +18,7 @@ import {
   READER_V2_CALLOUT_KINDS,
   readerDocumentV2Schema,
   type ReaderDocumentV2,
+  type ReaderV2Algorithm,
   type ReaderV2CalloutKind,
   type ReaderV2FlowNode,
   type ReaderV2FootnoteDefinition,
@@ -72,6 +73,23 @@ const BLOCK_TAGS = new Set([
   "nav",
   "section",
   "summary",
+]);
+const FLOW_ELEMENT_TAGS = new Set([
+  ...BLOCK_TAGS,
+  "blockquote",
+  "figure",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "hr",
+  "ol",
+  "p",
+  "pre",
+  "table",
+  "ul",
 ]);
 const PHRASING_PARENT_TYPES = {
   b: "strong",
@@ -167,7 +185,8 @@ const sanitizerSchema: SanitizeOptions = {
     annotation: ["encoding"],
     blockquote: appendAttributes("blockquote", ["dataCallout"]),
     code: appendAttributes("code", ["className"]),
-    div: appendAttributes("div", ["className", "role"]),
+    div: appendAttributes("div", ["className", "dataAlgorithmLine", "dataIndent", "dataLine", "role"]),
+    figure: appendAttributes("figure", ["dataReaderAlgorithm"]),
     img: appendAttributes("img", [
       "alt",
       "dataDpr",
@@ -1424,11 +1443,65 @@ function tableFromElement(
   ];
 }
 
+function algorithmFromElement(
+  element: Element,
+  path: string,
+  context: Context,
+): ReaderV2Algorithm | undefined {
+  const captionElement = element.children.find(
+    (child): child is Element =>
+      isElement(child) && child.tagName === "figcaption",
+  );
+  const lineElements = descendants(
+    element,
+    (candidate) =>
+      candidate.tagName === "div" && hasProperty(candidate, "dataAlgorithmLine"),
+  );
+  const lines = lineElements.flatMap((line, index) => {
+    const rawIndent = Number(propertyString(line, "dataIndent"));
+    const indent =
+      Number.isInteger(rawIndent) && rawIndent >= 0
+        ? Math.min(rawIndent, 16)
+        : 0;
+    const number = boundedNullable(
+      context,
+      propertyString(line, "dataLine")?.trim() || null,
+    );
+    const children = compactPhrasing(
+      phrasingFromChildren(line.children, `${path}/line[${index}]`, context),
+      true,
+    );
+    if (children.length === 0 && number === null) return [];
+    return [{ children, indent, number, type: "algorithmLine" as const }];
+  });
+  if (lines.length === 0) return undefined;
+  const anchor = sourceAnchor(element, context);
+  return {
+    ...(anchor ? { anchor } : {}),
+    caption: captionElement
+      ? compactPhrasing(
+          phrasingFromChildren(
+            captionElement.children,
+            `${path}/figcaption`,
+            context,
+          ),
+          true,
+        )
+      : [],
+    children: lines,
+    type: "algorithm",
+  };
+}
+
 function figureFromElement(
   element: Element,
   path: string,
   context: Context,
 ): ReaderV2FlowNode[] {
+  if (hasProperty(element, "dataReaderAlgorithm")) {
+    const algorithm = algorithmFromElement(element, path, context);
+    if (algorithm) return [algorithm];
+  }
   const captionElement = element.children.find(
     (child): child is Element =>
       isElement(child) && child.tagName === "figcaption",
@@ -1697,11 +1770,11 @@ function flowFromElement(
       value: bounded(context, codeText(element).replace(/\n$/u, "")),
     };
   }
-  // Readability leaves <p> inside <font>/<span> on hand-written pages; an inline
-  // container holding blocks is flow, otherwise its paragraphs would fuse.
+  // Readability leaves <p> inside <font>/<span> on hand-written pages, and LaTeXML wraps
+  // scaled <table> elements in <span>; an inline container holding flow nodes is flow.
   if (
     INLINE_CONTAINER_TAGS.has(element.tagName) &&
-    element.children.some((child) => isElement(child) && (child.tagName === "p" || BLOCK_TAGS.has(child.tagName)))
+    containsFlowElement(element)
   ) {
     return flowFromChildren(element.children, path, context);
   }
@@ -1737,6 +1810,20 @@ function flowFromElement(
     return flowFromChildren(element.children, path, context);
   }
   return undefined;
+}
+
+function containsFlowElement(element: Element): boolean {
+  return element.children.some((child) => {
+    if (!isElement(child)) return false;
+    if (
+      FLOW_ELEMENT_TAGS.has(child.tagName) ||
+      isDisplayMathElement(child) ||
+      (child.tagName === "math" && propertyString(child, "display") === "block")
+    ) {
+      return true;
+    }
+    return INLINE_CONTAINER_TAGS.has(child.tagName) && containsFlowElement(child);
+  });
 }
 
 // Only elements that reach the flow path are checked: inline code inside a
@@ -1779,8 +1866,12 @@ function flowFromChildren(
       flush();
       const nodes = Array.isArray(flow) ? flow : [flow];
       // Figures can dissolve into several code and caption blocks. Keep their one shared target.
-      const anchor = child.tagName === "section" || /^h[1-6]$/u.test(child.tagName)
-        ? undefined : sourceAnchor(child, context);
+      const anchor =
+        child.tagName === "section" ||
+        /^h[1-6]$/u.test(child.tagName) ||
+        (nodes.length === 1 && nodes[0]?.type === "algorithm")
+          ? undefined
+          : sourceAnchor(child, context);
       if (anchor && nodes.length) result.push({ type: "section", anchor, children: nodes });
       else result.push(...nodes);
       return;
