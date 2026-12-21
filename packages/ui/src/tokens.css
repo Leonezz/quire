@@ -129,6 +129,7 @@
   --modal-close-dur: var(--duration-quick);
   --modal-scale: var(--scale-large);
   --panel-open-dur: var(--duration-slow);
+  --panel-close-dur: var(--duration-medium);
   --panel-blur: var(--blur-small);
   --stagger-dur: var(--duration-very-slow);
   --stagger-distance: var(--distance-medium);

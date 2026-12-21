@@ -56,11 +56,12 @@ describe("useItemReader", () => {
   });
 
   it("opens the reader on Read now and moves on when the item leaves the list", async () => {
-    api.read = mockRead({ readItem: vi.fn(async () => ({ ok: true as const, material: { id: "m1" } as never })) });
+    const material = { id: "m1", title: "One" } as MaterialRecord;
+    api.read = mockRead({ readItem: vi.fn(async () => ({ ok: true as const, material })) });
     const { result, onSelect } = setup("b");
     await act(async () => { await result.current.readNow("b"); });
     expect(api.read.readItem).toHaveBeenCalledWith("b", false);
-    expect(result.current.reading).toEqual({ itemId: "b", materialId: "m1" });
+    expect(result.current.reading).toEqual({ itemId: "b", materialId: "m1", material });
     expect(onSelect).toHaveBeenCalledWith("c");
   });
 
@@ -108,5 +109,39 @@ describe("useItemReader", () => {
     await act(async () => { await result.current.readNow("a"); });
     expect(result.current.failure).toEqual({ itemId: "a", message: "no engine", action: "read" });
     expect(result.current.reading).toBeUndefined();
+  });
+
+  it("exposes autoReading, lets closeReader suppress it, reopens via readNow without calling readItem, and clears suppression on select", async () => {
+    const readItem = vi.fn();
+    api.read = mockRead({ readItem });
+    const onSelect = vi.fn();
+    const refresh = vi.fn(async () => undefined);
+    const autoReading = { itemId: "a", materialId: "m-auto" };
+    const { result } = renderHook(() => useItemReader({
+      orderedIds: ["a", "b"],
+      selectedId: "a",
+      onSelect,
+      refresh,
+      leavesOnRead: false,
+      leavesOnKeep: false,
+      shortcuts: {},
+      autoReading,
+    }));
+
+    expect(result.current.reading).toEqual(autoReading);
+
+    act(() => { result.current.closeReader(); });
+    expect(result.current.reading).toBeUndefined();
+
+    await act(async () => { await result.current.readNow("a"); });
+    expect(result.current.reading).toEqual(autoReading);
+    expect(readItem).not.toHaveBeenCalled();
+
+    act(() => { result.current.closeReader(); });
+    expect(result.current.reading).toBeUndefined();
+
+    act(() => { result.current.select("b"); });
+    expect(onSelect).toHaveBeenCalledWith("b");
+    expect(result.current.reading).toEqual(autoReading);
   });
 });

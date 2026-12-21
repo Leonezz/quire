@@ -48,7 +48,13 @@ export function InboxView({ items, selectedId, onSelect, refresh, onOpenLink, on
   const groups = useMemo(() => groupByDay(items), [items]);
   const orderedIds = useMemo(() => groups.flatMap((group) => group.items.map((item) => item.id)), [groups]);
   const current = items.find((item) => item.id === selectedId);
-  const { reading, failure, decisionError, busy, kept, dismissed, undoDismiss, listRef, select, readNow, keep, decide, closeReader } = useItemReader({ orderedIds, selectedId, onSelect, refresh, leavesOnRead: !sourceView, leavesOnKeep: !sourceView, shortcuts: current?.queuedAt ? queuedShortcuts : shortcuts });
+  const autoReading = useMemo(
+    () => (sourceView && current?.materialId && current.openedAt
+      ? { itemId: current.id, materialId: current.materialId }
+      : undefined),
+    [sourceView, current?.id, current?.materialId, current?.openedAt],
+  );
+  const { reading, failure, decisionError, busy, kept, dismissed, undoDismiss, listRef, select, readNow, keep, decide, closeReader } = useItemReader({ orderedIds, selectedId, onSelect, refresh, leavesOnRead: !sourceView, leavesOnKeep: !sourceView, shortcuts: current?.queuedAt ? queuedShortcuts : shortcuts, autoReading });
   const readingLeftList = Boolean(reading && !items.some((item) => item.id === reading.itemId));
   const displayedSelection = readingLeftList ? undefined : selectedId;
   const keptLine = kept ? <KeptNoticeLine title={kept.title} onOpen={() => onOpenMaterial(kept.materialId)} /> : undefined;
@@ -65,7 +71,7 @@ export function InboxView({ items, selectedId, onSelect, refresh, onOpenLink, on
         {items.length ? (
           <ItemList aria-label={sourceView ? "Source articles" : "Inbox"} items={groups} disallowTypeAhead selectionMode="single" selectionBehavior="replace" disallowEmptySelection={!readingLeftList} selectedKeys={displayedSelection ? new Set([displayedSelection]) : new Set()}
             onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; if (key !== undefined && (readingLeftList || String(key) !== selectedId)) { select(String(key)); if (mode === "compact") showContent(); } }}
-            onAction={(key) => { if (mode === "compact") showContent(); void readNow(String(key)); }} className="flex-1">
+            onAction={(key) => { if (mode === "compact") showContent(); void readNow(String(key)); }} className="list-enter flex-1">
             {(group) => (
               <ItemSection id={group.id} title={group.title} items={group.items}>
                 {(item) => {
@@ -84,13 +90,13 @@ export function InboxView({ items, selectedId, onSelect, refresh, onOpenLink, on
       </ListColumn>
       <ContentColumn>
         {reading ? (
-          <ErrorBoundary key={reading.materialId} label="The reader" onReset={closeReader}><MaterialReader id={reading.materialId} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onBack={closeReader} trailing={shell.trailing} /></ErrorBoundary>
+          <ErrorBoundary key={reading.materialId} label="The reader" onReset={closeReader}><MaterialReader id={reading.materialId} initialMaterial={reading.material} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onBack={closeReader} trailing={shell.trailing} /></ErrorBoundary>
         ) : (
           <ContentPane toolbar={<ContentToolbar trailing={shell.trailing} />} panel={shell.agentPanel}>
             {current ? (
               <ItemPreview item={current} busy={busy !== undefined} failure={failure?.itemId === current.id ? failure : undefined} error={decisionError?.itemId === current.id ? decisionError.message : undefined} kept={keptLine} onOpenLink={onOpenLink}
                 actions={[
-                  { label: busy === "read" ? "Opening…" : "Read now", kbd: "↵", onPress: () => void readNow(current.id) },
+                  { label: busy === "read" ? "Opening…" : autoReading ? "Continue" : "Read now", kbd: "↵", onPress: () => void readNow(current.id) },
                   { label: busy === "keep" ? "Saving…" : "Save to Library", kbd: "k", icon: <Bookmark />, onPress: () => void keep(current.id) },
                   { label: current.queuedAt ? "Remove from Read Later" : "Read Later", kbd: "q", onPress: () => void decide(current.id, current.queuedAt ? "unqueue" : "queue") },
                   { label: "Dismiss", kbd: "e", variant: "quiet", onPress: () => void decide(current.id, "dismiss") },

@@ -118,7 +118,7 @@ export function SourcesView({ sources, selectedId, onSelect, refresh, onOpenLink
       <ListColumn family="sources" toolbar={shell.listToolbar}>
         {sources.length ? (
           <ItemList aria-label="Sources" items={sources} selectionMode="single" selectionBehavior="replace" disallowEmptySelection selectedKeys={selectedId ? new Set([selectedId]) : new Set()}
-            onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; if (key !== undefined) { onSelect(String(key)); if (mode === "compact") showContent(); } }} className="flex-1">
+            onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; if (key !== undefined) { onSelect(String(key)); if (mode === "compact") showContent(); } }} className="list-enter flex-1">
             {(source) => {
               const health = sourceHealth(source);
               return (

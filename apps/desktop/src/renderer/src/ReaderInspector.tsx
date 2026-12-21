@@ -52,14 +52,16 @@ export function ReaderInspector(props: ReaderInspectorProps) {
   const { material, views, panel, onClose, subject, agentContext, onClearSelection, annotations, annotationsError, activeAnnotation, noteDraft, onNoteDraftChange, onJump, onUpdateNote, onDeleteAnnotation, sectionFor, placementOf, onPlayTime, onMaterialSaved, onOpenLink, onOpenMaterial, onOpenSettings, agentSessionId, onAgentSessionChange, onReport, onRebuild, onRevertRebuild, rebuild = "idle", rebuildError } = props;
   return (
     <Panel title={PANEL_TITLES[panel]} onClose={onClose} className="h-full">
-      {panel === "info" ? <InfoPanel material={material} views={views} onSaved={onMaterialSaved} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onReport={onReport} onRebuild={onRebuild} onRevertRebuild={onRevertRebuild} rebuild={rebuild} rebuildError={rebuildError} /> : null}
-      {panel === "notes" ? (
-        <NotesPanel material={material} view={views.view} annotations={annotations} error={annotationsError} activeId={activeAnnotation} draft={noteDraft} onDraftChange={onNoteDraftChange}
-          onJump={onJump} onUpdateNote={onUpdateNote} onDelete={onDeleteAnnotation} sectionFor={sectionFor} placementOf={placementOf} onPlayTime={onPlayTime} />
-      ) : null}
-      {panel === "agent" ? (
-        <AgentPanel context={agentContext} subject={subject} sessionId={agentSessionId} onSessionChange={onAgentSessionChange} onOpenMaterial={onOpenMaterial} onOpenLink={onOpenLink} onClearSelection={onClearSelection} onOpenSettings={onOpenSettings} />
-      ) : null}
+      <div key={panel} className="reader-enter flex min-h-0 flex-1 flex-col gap-4">
+        {panel === "info" ? <InfoPanel material={material} views={views} onSaved={onMaterialSaved} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onReport={onReport} onRebuild={onRebuild} onRevertRebuild={onRevertRebuild} rebuild={rebuild} rebuildError={rebuildError} /> : null}
+        {panel === "notes" ? (
+          <NotesPanel material={material} view={views.view} annotations={annotations} error={annotationsError} activeId={activeAnnotation} draft={noteDraft} onDraftChange={onNoteDraftChange}
+            onJump={onJump} onUpdateNote={onUpdateNote} onDelete={onDeleteAnnotation} sectionFor={sectionFor} placementOf={placementOf} onPlayTime={onPlayTime} />
+        ) : null}
+        {panel === "agent" ? (
+          <AgentPanel context={agentContext} subject={subject} sessionId={agentSessionId} onSessionChange={onAgentSessionChange} onOpenMaterial={onOpenMaterial} onOpenLink={onOpenLink} onClearSelection={onClearSelection} onOpenSettings={onOpenSettings} />
+        ) : null}
+      </div>
     </Panel>
   );
 }

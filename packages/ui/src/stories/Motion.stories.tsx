@@ -3,6 +3,7 @@ import { expect, userEvent, waitFor, within } from "storybook/test";
 import { useState } from "react";
 import { Button } from "../primitives/Button";
 import { Checkbox } from "../primitives/Checkbox";
+import { Disclosure } from "../primitives/Disclosure";
 import { ItemList, ItemListSkeleton, ItemRow } from "../primitives/ItemList";
 import { Presence, ShimmerText } from "../primitives/Motion";
 import { TextField } from "../primitives/TextField";
@@ -52,6 +53,9 @@ function Frame() {
       </Segmented>
       <Switch isSelected={justify} onChange={setJustify}>Justify text</Switch>
       <Checkbox isSelected={capture} onChange={setCapture}>Keep the raw page capture</Checkbox>
+      <Disclosure summary="About" summaryClassName="inline-flex cursor-default items-center gap-1 rounded-pill border-0 bg-transparent py-0.5 pl-0 pr-2 text-[11px] font-semibold uppercase tracking-[.07em] text-label-3 outline-none transition-colors duration-(--duration-quick) ease-(--ease-smooth-out) hover:text-label-2 focus-visible:ring-[3px] focus-visible:ring-accent-ring">
+        <p className="m-0 pt-1 text-[13px] text-label-2">Expands smoothly via grid-template-rows in WKWebView and Chromium.</p>
+      </Disclosure>
       <DialogTrigger>
         <Button variant="quiet">Reading settings</Button>
         <Popover placement="bottom start" aria-label="Reading settings" className="w-[240px]">
@@ -79,6 +83,10 @@ export const Recipes: Story = {
     await expect(canvas.getByRole("radio", { name: "Wide" })).toBeChecked();
     await userEvent.click(canvas.getByRole("switch", { name: "Justify text" }));
     await expect(canvas.getByRole("switch", { name: "Justify text" })).toBeChecked();
+    const disclosure = canvas.getByRole("button", { name: "About" });
+    await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(disclosure);
+    await expect(disclosure).toHaveAttribute("aria-expanded", "true");
     await userEvent.click(canvas.getByRole("button", { name: "Open sheet" }));
     const body = within(document.body);
     await userEvent.click(await body.findByRole("button", { name: "Done" }));

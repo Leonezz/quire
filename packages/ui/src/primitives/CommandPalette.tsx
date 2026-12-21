@@ -55,7 +55,7 @@ export function CommandPalette({ isOpen, onOpenChange, placeholder, query, onQue
                 <ListBoxItem
                   id={item.id}
                   textValue={item.title}
-                  className="grid cursor-default grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2.5 rounded-xl px-3 py-2 outline-none data-[focused]:bg-accent-soft data-[hovered]:bg-fill"
+                  className="grid cursor-default grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2.5 rounded-xl px-3 py-2 outline-none transition-colors duration-(--duration-quick) ease-(--ease-smooth-out) data-[focused]:bg-accent-soft data-[hovered]:bg-fill"
                 >
                   <span className={cx("whitespace-nowrap rounded-pill px-[7px] py-px text-[10.5px] font-medium leading-[14px]", item.kind ? "bg-fill text-label-2" : "hidden")}>{item.kind}</span>
                   <span className="grid min-w-0">

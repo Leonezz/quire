@@ -20,6 +20,8 @@ const FINISHED_AT = 0.95;
 
 export interface MaterialReaderProps {
   id: string;
+  /** Optional record already fetched by the caller (e.g. `readItem`), shown immediately without an "Opening…" flash. */
+  initialMaterial?: MaterialRecord | undefined;
   onOpenLink: (url: string) => void;
   onOpenMaterial: (id: string, quote?: string) => void;
   /** A passage to reveal once the body is up (a citation's quote); the reader ignores one for another material. */
@@ -34,8 +36,11 @@ export interface MaterialReaderProps {
  * Loads a material by id and renders the reader for its chosen view inside a pane.
  * A metadata save from the Info panel replaces the record here, so the header, body and inspector show the new values at once.
  */
-export function MaterialReader({ id, onOpenLink, onOpenMaterial, jumpToQuote, onBack, onOpenSettings, trailing }: MaterialReaderProps) {
-  const [material, setMaterial] = useState<MaterialRecord | undefined>(undefined);
+export function MaterialReader({ id, initialMaterial, onOpenLink, onOpenMaterial, jumpToQuote, onBack, onOpenSettings, trailing }: MaterialReaderProps) {
+  const validInitial = initialMaterial?.id === id && Array.isArray(initialMaterial.views) ? initialMaterial : undefined;
+  const initialRef = useRef<MaterialRecord | undefined>(validInitial);
+  initialRef.current = validInitial;
+  const [material, setMaterial] = useState<MaterialRecord | undefined>(() => validInitial);
   const [error, setError] = useState<string | undefined>(undefined);
   const [eventError, setEventError] = useState<string | undefined>(undefined);
   useEffect(() => {
@@ -46,7 +51,8 @@ export function MaterialReader({ id, onOpenLink, onOpenMaterial, jumpToQuote, on
   }, []);
   useEffect(() => {
     let cancelled = false;
-    setMaterial(undefined); setError(undefined); setEventError(undefined);
+    const seeded = initialRef.current?.id === id && Array.isArray(initialRef.current.views) ? initialRef.current : undefined;
+    setMaterial(seeded); setError(undefined); setEventError(undefined);
     const load = () => read.getMaterial(id)
       .then((record) => { if (cancelled) return; if (record) setMaterial(record); else setError("This material is no longer in the library."); })
       .catch((cause: unknown) => { if (!cancelled) setError(cause instanceof Error ? cause.message : "Could not load the material."); });

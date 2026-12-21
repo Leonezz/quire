@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
-import { SplitGroup, SplitPanel, SplitSeparator, useSplitSizes } from "@read/ui";
+import { Presence, SplitGroup, SplitPanel, SplitSeparator, useSplitSizes } from "@read/ui";
 import { isImeComposing } from "./format";
 import { OVERLAY_PANEL_BREAKPOINT, useElementWidth, useLayout } from "./useLayoutMode";
 
@@ -209,7 +209,9 @@ export function ContentPane({ toolbar, panel, onClosePanel, children }: { toolba
             </>
           ) : null}
         </SplitGroup>
-        {panel && overlayPanel ? <OverlayDrawer onClose={onClosePanel} label="Agent">{panel}</OverlayDrawer> : null}
+        <Presence show={Boolean(panel && overlayPanel)}>
+          {panel && overlayPanel ? <OverlayDrawer onClose={onClosePanel} label="Agent">{panel}</OverlayDrawer> : null}
+        </Presence>
       </div>
     </div>
   );

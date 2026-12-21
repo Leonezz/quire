@@ -1,6 +1,5 @@
-import { ChevronRight } from "lucide-react";
 import { safeExternalUrl } from "@read/reader";
-import { Button, Icon } from "@read/ui";
+import { Button, Disclosure } from "@read/ui";
 import type { MaterialRecord } from "../../shared/contracts";
 import { ArtifactLineage, hostLabel } from "./ArtifactLineage";
 import { InfoViews } from "./InfoViews";
@@ -37,8 +36,10 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 export function InfoFacts({ material, views, onOpenLink, onOpenMaterial, onReport, onRebuild, onRevertRebuild, rebuild = "idle", rebuildError }: { material: MaterialRecord; views?: MaterialViewController | undefined; onOpenLink: (url: string) => void; onOpenMaterial: (id: string) => void; onReport?: (() => void) | undefined } & Partial<RebuildProps>) {
   const url = material.finalUrl || material.url;
   return (
-    <details className="t-acc group">
-      <summary className="mb-2 inline-flex cursor-default list-none items-center gap-1 rounded-pill py-0.5 pr-2 text-[11px] font-semibold uppercase tracking-[.07em] text-label-3 outline-none hover:text-label-2 focus-visible:ring-[3px] focus-visible:ring-accent-ring [&::-webkit-details-marker]:hidden"><Icon of={ChevronRight} size="sm" className="t-acc-chevron group-open:rotate-90" />About</summary>
+    <Disclosure
+      summary="About"
+      summaryClassName="mb-2 inline-flex cursor-default items-center gap-1 rounded-pill border-0 bg-transparent py-0.5 pl-0 pr-2 text-[11px] font-semibold uppercase tracking-[.07em] text-label-3 outline-none transition-colors duration-(--duration-quick) ease-(--ease-smooth-out) hover:text-label-2 focus-visible:ring-[3px] focus-visible:ring-accent-ring"
+    >
       <dl className="m-0 grid gap-1.5">
         {material.origin === "agent" ? null : (
           <Fact label="Source">{material.origin === "file" ? hostLabel(material) : (() => { const safe = safeExternalUrl(url); return safe ? <a href={safe} target="_blank" rel="noreferrer noopener" className="text-accent-text no-underline hover:underline" onClick={(event) => { event.preventDefault(); onOpenLink(safe); }}>{url}</a> : url; })()}</Fact>
@@ -61,6 +62,6 @@ export function InfoFacts({ material, views, onOpenLink, onOpenMaterial, onRepor
           <ArtifactLineage lineage={material.lineage} onOpenMaterial={onOpenMaterial} defaultOpen />
         </div>
       ) : null}
-    </details>
+    </Disclosure>
   );
 }

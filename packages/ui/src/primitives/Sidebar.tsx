@@ -1,19 +1,75 @@
-import type { Ref } from "react";
+import { useLayoutEffect, useRef, type Ref } from "react";
 import { Header, ListBox, ListBoxItem, ListBoxSection, composeRenderProps, type ListBoxItemProps, type ListBoxProps } from "react-aria-components";
 import { cx } from "../cx";
 
 /**
  * The scope list: one ListBox over every section, so ↑/↓ and typeahead cross section boundaries.
  * Single selection; section headers are not options. Transparent: the window's vibrancy shows through.
+ * One pill slides behind the selected row (outside React Aria's CollectionBuilder tree).
  */
 export function Sidebar<T extends object>({ className, ...props }: ListBoxProps<T>) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const pillRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current;
+    const list = listRef.current;
+    const pill = pillRef.current;
+    if (!wrap || !list || !pill) return;
+    let hasPlaced = false;
+    const place = (animate: boolean) => {
+      const selected = list.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
+      const rect = selected?.getBoundingClientRect();
+      if (!selected || !rect || rect.height <= 0) {
+        pill.style.opacity = "0";
+        delete wrap.dataset.pillReady;
+        hasPlaced = false;
+        return;
+      }
+      const wrapRect = wrap.getBoundingClientRect();
+      const top = rect.top - wrapRect.top;
+      const shouldAnimate = animate && hasPlaced;
+      wrap.dataset.pillReady = "true";
+      if (!shouldAnimate) pill.style.transition = "none";
+      pill.style.transform = `translateY(${top}px)`;
+      pill.style.height = `${rect.height}px`;
+      pill.style.opacity = "1";
+      if (!shouldAnimate) { void pill.offsetHeight; pill.style.transition = ""; }
+      hasPlaced = true;
+    };
+    place(false);
+    const onScroll = () => place(false);
+    list.addEventListener("scroll", onScroll, { passive: true });
+    const mutations = typeof MutationObserver !== "undefined"
+      ? new MutationObserver(() => place(true))
+      : undefined;
+    mutations?.observe(list, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-selected", "data-selected"] });
+    const sizes = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => place(false))
+      : undefined;
+    sizes?.observe(wrap);
+    return () => {
+      list.removeEventListener("scroll", onScroll);
+      mutations?.disconnect();
+      sizes?.disconnect();
+    };
+  }, []);
+  const staticClass = typeof className === "string" ? className : undefined;
+  const baseListClass = "relative z-[1] flex min-h-0 flex-1 flex-col gap-px overflow-y-auto overflow-x-hidden px-2.5 pb-2 outline-none";
+  const listClassName: ListBoxProps<T>["className"] = typeof className === "function"
+    ? (values) => cx(baseListClass, className(values))
+    : baseListClass;
   return (
-    <ListBox
-      {...props}
-      selectionMode="single"
-      disallowEmptySelection
-      className={composeRenderProps(className, (cls) => cx("flex min-h-0 flex-col gap-px overflow-y-auto overflow-x-hidden px-2.5 pb-2 outline-none", cls))}
-    />
+    <div ref={wrapRef} className={cx("group/sidebar relative flex min-h-0 flex-col overflow-hidden", staticClass)}>
+      <span ref={pillRef} aria-hidden="true" className="t-tabs-pill pointer-events-none absolute left-2.5 right-2.5 top-0 z-0 h-0 rounded-control bg-fill-2 opacity-0" />
+      <ListBox
+        {...props}
+        ref={listRef}
+        selectionMode="single"
+        disallowEmptySelection
+        className={listClassName}
+      />
+    </div>
   );
 }
 
@@ -52,8 +108,8 @@ export function SidebarItem({ icon, trailingIcon, label, count, busy = false, at
       {...props}
       textValue={label}
       className={composeRenderProps(className, (cls) => cx(
-        "group flex h-[28px] w-full items-center gap-2 rounded-control px-2.5 text-left outline-none transition-colors duration-100",
-        "data-[hovered]:bg-fill data-[selected]:bg-fill-2",
+        "group relative z-[1] flex h-[28px] w-full items-center gap-2 rounded-control px-2.5 text-left outline-none transition-colors duration-(--duration-quick) ease-(--ease-smooth-out)",
+        "data-[hovered]:bg-fill data-[selected]:bg-fill-2 group-data-[pill-ready=true]/sidebar:data-[selected]:bg-transparent",
         "data-[focus-visible]:ring-[3px] data-[focus-visible]:ring-accent-ring",
         cls,
       ))}

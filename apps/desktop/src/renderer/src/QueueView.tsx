@@ -55,7 +55,7 @@ export function QueueView({ items, selectedId, onSelect, refresh, onOpenLink, on
   return (
     <>
       <ListColumn family="items" toolbar={shell.listToolbar} listRef={listRef}>
-        <div className="list-scroll flex min-h-0 flex-1 flex-col overflow-y-auto py-2.5">
+        <div className="list-scroll list-enter flex min-h-0 flex-1 flex-col overflow-y-auto py-2.5">
           {error ? <div className="px-3 pb-2"><InlineError title="The lists could not be loaded." message={error} /></div> : null}
           {reorderError ? <div className="px-3 pb-2"><InlineError title="The order was not saved." message={reorderError} /></div> : null}
           {items.length ? (
@@ -71,7 +71,7 @@ export function QueueView({ items, selectedId, onSelect, refresh, onOpenLink, on
       </ListColumn>
       <ContentColumn>
         {reading ? (
-          <ErrorBoundary key={reading.materialId} label="The reader" onReset={closeReader}><MaterialReader id={reading.materialId} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onBack={closeReader} trailing={shell.trailing} /></ErrorBoundary>
+          <ErrorBoundary key={reading.materialId} label="The reader" onReset={closeReader}><MaterialReader id={reading.materialId} initialMaterial={reading.material} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onBack={closeReader} trailing={shell.trailing} /></ErrorBoundary>
         ) : (
           <ContentPane toolbar={<ContentToolbar trailing={shell.trailing} />} panel={shell.agentPanel}>
             {current ? (

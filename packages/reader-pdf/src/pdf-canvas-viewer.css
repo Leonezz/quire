@@ -84,9 +84,9 @@
   font: inherit;
   min-height: 30px;
   transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    color 140ms ease;
+    background-color var(--duration-quick, 150ms) var(--ease-smooth-out, ease-out),
+    border-color var(--duration-quick, 150ms) var(--ease-smooth-out, ease-out),
+    color var(--duration-quick, 150ms) var(--ease-smooth-out, ease-out);
 }
 
 .pdf-canvas-viewer__icon-button {
@@ -293,7 +293,7 @@
   content: "";
   inset: 0 4px;
   position: absolute;
-  transition: background-color 120ms ease;
+  transition: background-color var(--duration-quick, 150ms) var(--ease-smooth-out, ease-out);
 }
 
 .pdf-canvas-viewer__sidebar-resizer:hover::after,
@@ -383,6 +383,10 @@
   margin: 0 0 12px;
   padding: 6px;
   width: 100%;
+  transition:
+    background-color var(--duration-quick, 150ms) var(--ease-smooth-out, ease-out),
+    border-color var(--duration-quick, 150ms) var(--ease-smooth-out, ease-out),
+    color var(--duration-quick, 150ms) var(--ease-smooth-out, ease-out);
 }
 
 .pdf-canvas-viewer__thumbnail:hover {
@@ -473,8 +477,8 @@
   position: relative;
   scroll-margin-top: 24px;
   transition:
-    box-shadow 140ms ease,
-    outline-color 140ms ease;
+    box-shadow var(--duration-quick, 150ms) var(--ease-smooth-out, ease-out),
+    outline-color var(--duration-quick, 150ms) var(--ease-smooth-out, ease-out);
 }
 
 .pdf-canvas-viewer__page-placeholder {

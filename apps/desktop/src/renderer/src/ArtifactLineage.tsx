@@ -1,5 +1,4 @@
-import { ChevronRight } from "lucide-react";
-import { Icon } from "@read/ui";
+import { Disclosure } from "@read/ui";
 import type { MaterialRecord } from "../../shared/contracts";
 import { useMaterialTitles } from "./useMaterialTitles";
 
@@ -25,18 +24,22 @@ export function ArtifactLineage({ lineage, onOpenMaterial, defaultOpen = false }
   const { titles, error } = useMaterialTitles();
   if (lineage.length === 0) return null;
   return (
-    <details open={defaultOpen} className={`t-acc group text-[12.5px] text-label-2 ${defaultOpen ? "" : "mb-8 -mt-5"}`}>
-      <summary className="inline-flex cursor-default list-none items-center gap-1 rounded-pill py-0.5 pr-2 pl-1 text-accent-text outline-none hover:bg-accent-soft focus-visible:ring-[3px] focus-visible:ring-accent-ring [&::-webkit-details-marker]:hidden"><Icon of={ChevronRight} size="sm" className="t-acc-chevron group-open:rotate-90" />Sources</summary>
+    <Disclosure
+      defaultOpen={defaultOpen}
+      summary="Sources"
+      className={`text-[12.5px] text-label-2 ${defaultOpen ? "" : "mb-8 -mt-5"}`}
+      summaryClassName="inline-flex cursor-default items-center gap-1 rounded-pill border-0 bg-transparent py-0.5 pl-1 pr-2 text-accent-text outline-none transition-colors duration-(--duration-quick) ease-(--ease-smooth-out) hover:bg-accent-soft focus-visible:ring-[3px] focus-visible:ring-accent-ring"
+    >
       {error ? <p role="alert" className="t-text-in mt-1.5 text-red-text">{error}</p> : null}
       <ol className="mt-1.5 grid list-decimal gap-1 pl-6">
         {lineage.map((id) => (
           <li key={id}>
-            <button type="button" className="cursor-default border-0 bg-transparent p-0 text-left text-[12.5px] text-label hover:text-accent-text" onClick={() => onOpenMaterial(id)}>
+            <button type="button" className="cursor-default border-0 bg-transparent p-0 text-left text-[12.5px] text-label transition-colors duration-(--duration-quick) ease-(--ease-smooth-out) hover:text-accent-text" onClick={() => onOpenMaterial(id)}>
               {titles?.get(id) ?? (titles ? `Material ${id.slice(0, 8)} (no longer in the library)` : "…")}
             </button>
           </li>
         ))}
       </ol>
-    </details>
+    </Disclosure>
   );
 }

@@ -15,7 +15,8 @@ export interface Lists {
 
 /** Inbox, Queue and Sources, loaded together: on mount, when the engine reports a change, and after every decision. */
 export function useLists(sourceId: string | undefined): Lists {
-  const [history, setHistory] = useState<{ id: string; items: ItemRecord[]; error?: string }>();
+  const [historyBySource, setHistoryBySource] = useState<Record<string, { items: ItemRecord[]; error?: string }>>({});
+  const [refreshTick, setRefreshTick] = useState(0);
   const [inbox, setInbox] = useState<ItemRecord[]>([]);
   const [queue, setQueue] = useState<ItemRecord[]>([]);
   const [sources, setSources] = useState<SourceRecord[]>([]);
@@ -32,25 +33,34 @@ export function useLists(sourceId: string | undefined): Lists {
     if (nextSources.status === "fulfilled") setSources(nextSources.value);
     const failed = [nextInbox, nextQueue, nextSources].find((result) => result.status === "rejected");
     setError(failed ? (failed.reason instanceof Error ? failed.reason.message : "Could not load all lists.") : undefined);
+    setRefreshTick((n) => n + 1);
     setLoaded(true);
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => read.onSourcesChanged(() => { void refresh(); }), [refresh]);
 
-  // Every refresh replaces the Inbox snapshot. Keep history scoped to the active source.
+  // Cache each source's history so returning to it renders immediately while revalidating in the background.
   useEffect(() => {
-    if (!sourceId) { setHistory(undefined); return; }
+    if (!sourceId) return;
     let active = true;
     void read.listSourceItems(sourceId).then(
-      (items) => { if (active) setHistory({ id: sourceId, items }); },
+      (items) => { if (active) setHistoryBySource((prev) => ({ ...prev, [sourceId]: { items } })); },
       (cause: unknown) => {
-        if (active) setHistory({ id: sourceId, items: [], error: cause instanceof Error ? cause.message : "Could not load this source." });
+        if (active) {
+          setHistoryBySource((prev) => ({
+            ...prev,
+            [sourceId]: {
+              items: prev[sourceId]?.items ?? [],
+              error: cause instanceof Error ? cause.message : "Could not load this source.",
+            },
+          }));
+        }
       },
     );
     return () => { active = false; };
-  }, [sourceId, inbox]);
+  }, [sourceId, refreshTick]);
 
-  const current = history?.id === sourceId ? history : undefined;
+  const current = sourceId ? historyBySource[sourceId] : undefined;
   return { inbox, sourceItems: current?.items, queue, sources, loaded, error: error ?? current?.error, refresh };
 }
