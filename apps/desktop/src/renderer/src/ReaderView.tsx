@@ -1349,12 +1349,16 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
         </>
       ) : null}
       </SplitGroup>
-      {overlaySidePanels && videoSplitOpen && !panelOpen ? (
-        <OverlayDrawer onClose={closeSplitVideo} label="Video" allowsNativeVideo>{videoSplitNode}</OverlayDrawer>
-      ) : null}
-      {overlaySidePanels && panelOpen ? (
-        <OverlayDrawer onClose={() => setPanel(null)} label="Inspector">{inspectorNode}</OverlayDrawer>
-      ) : null}
+      <Presence show={overlaySidePanels && videoSplitOpen && !panelOpen}>
+        {overlaySidePanels && videoSplitOpen && !panelOpen ? (
+          <OverlayDrawer onClose={closeSplitVideo} label="Video" allowsNativeVideo>{videoSplitNode}</OverlayDrawer>
+        ) : null}
+      </Presence>
+      <Presence show={overlaySidePanels && panelOpen}>
+        {overlaySidePanels && panelOpen ? (
+          <OverlayDrawer onClose={() => setPanel(null)} label="Inspector">{inspectorNode}</OverlayDrawer>
+        ) : null}
+      </Presence>
       {isVideo ? (
         <VideoStageChrome
           containerRef={stageContainerRef}

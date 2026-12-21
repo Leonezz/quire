@@ -83,44 +83,54 @@ svg.lucide > * { vector-effect: non-scaling-stroke; }
    react-aria marks a surface [data-entering] for its first frame and [data-exiting] until its exit transition
    ends, so those two states are the recipes' closed rest states. Every recipe stands still for reduced motion. */
 
-/* Menu dropdown (05): an anchored surface grows from its trigger; the close is quicker and barely shrinks. */
+/* Menu dropdown (05): an anchored surface grows from its trigger with keyframes so WKWebView always plays entry. */
+@keyframes t-dropdown-in {
+  from { opacity: 0; transform: translateY(-4px) scale(var(--dropdown-pre-scale)); filter: blur(var(--blur-small)); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+@keyframes t-dropdown-in-up {
+  from { opacity: 0; transform: translateY(4px) scale(var(--dropdown-pre-scale)); filter: blur(var(--blur-small)); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+@keyframes t-dropdown-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: scale(var(--dropdown-closing-scale)); }
+}
 @utility t-dropdown {
   transform-origin: var(--trigger-anchor-point, top);
-  transition:
-    transform var(--dropdown-open-dur) var(--ease-smooth-out),
-    opacity   var(--dropdown-open-dur) var(--ease-smooth-out);
-  &[data-entering] { transform: scale(var(--dropdown-pre-scale)); opacity: 0; }
-  &[data-exiting] {
-    transform: scale(var(--dropdown-closing-scale));
-    opacity: 0;
-    transition:
-      transform var(--dropdown-close-dur) var(--ease-smooth-out),
-      opacity   var(--dropdown-close-dur) var(--ease-smooth-out);
+  &[data-entering] { animation: t-dropdown-in var(--dropdown-open-dur) var(--ease-smooth-out) both; }
+  &[data-entering][data-placement^="top"] { animation-name: t-dropdown-in-up; }
+  &[data-exiting] { animation: t-dropdown-out var(--dropdown-close-dur) var(--ease-smooth-out) both; }
+  @media (prefers-reduced-motion: reduce) {
+    &[data-entering], &[data-exiting] { animation: none !important; }
   }
-  @media (prefers-reduced-motion: reduce) { transition: none !important; }
 }
 
-/* Modal open / close (06): a centred sheet scales up from .96 and dips back on close; its scrim fades on the same clock. */
+/* Modal open / close (06): keyframes ensure WKWebView plays entry; close is quicker and quieter. */
+@keyframes t-modal-in {
+  from { opacity: 0; transform: translateY(var(--distance-base)) scale(var(--modal-scale)); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes t-modal-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(var(--distance-micro)) scale(var(--modal-scale)); }
+}
 @utility t-modal {
   transform-origin: center;
-  transition:
-    transform var(--modal-open-dur) var(--ease-smooth-out),
-    opacity   var(--modal-open-dur) var(--ease-smooth-out);
-  &[data-entering] { transform: scale(var(--modal-scale)); opacity: 0; }
-  &[data-exiting] {
-    transform: scale(var(--modal-scale));
-    opacity: 0;
-    transition:
-      transform var(--modal-close-dur) var(--ease-smooth-out),
-      opacity   var(--modal-close-dur) var(--ease-smooth-out);
+  &[data-entering] { animation: t-modal-in var(--modal-open-dur) var(--ease-smooth-out) both; }
+  &[data-exiting] { animation: t-modal-out var(--modal-close-dur) var(--ease-smooth-out) both; }
+  @media (prefers-reduced-motion: reduce) {
+    &[data-entering], &[data-exiting] { animation: none !important; }
   }
-  @media (prefers-reduced-motion: reduce) { transition: none !important; }
 }
+@keyframes t-scrim-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes t-scrim-out { from { opacity: 1; } to { opacity: 0; } }
 @utility t-scrim {
-  transition: opacity var(--modal-open-dur) var(--ease-smooth-out);
-  &[data-entering] { opacity: 0; }
-  &[data-exiting] { opacity: 0; transition: opacity var(--modal-close-dur) var(--ease-smooth-out); }
-  @media (prefers-reduced-motion: reduce) { transition: none !important; }
+  &[data-entering] { animation: t-scrim-in var(--modal-open-dur) var(--ease-smooth-out) both; }
+  &[data-exiting] { animation: t-scrim-out var(--modal-close-dur) var(--ease-smooth-out) both; }
+  @media (prefers-reduced-motion: reduce) {
+    &[data-entering], &[data-exiting] { animation: none !important; }
+  }
 }
 
 /* Texts reveal (18): an agent turn or a tool line rises into place through a soft blur. */
@@ -137,26 +147,35 @@ svg.lucide > * { vector-effect: non-scaling-stroke; }
   @media (prefers-reduced-motion: reduce) { animation: none; }
 }
 
-/* Accordion expand (21) on a native <details>: the body grows from 0 to its height and back, and cross-blurs in. */
+/* Accordion expand (21): grid-template-rows 0fr <-> 1fr animates cleanly in WKWebView and Chromium alike. */
 @utility t-acc {
-  interpolate-size: allow-keywords;
-  &::details-content {
-    block-size: 0;
-    overflow: clip;
-    opacity: 0;
-    filter: blur(var(--blur-small));
-    transition:
-      block-size var(--acc-dur) var(--ease-smooth-out),
-      opacity var(--acc-dur) var(--ease-smooth-out),
-      filter var(--acc-dur) var(--ease-smooth-out),
-      content-visibility var(--acc-dur) allow-discrete;
+  display: block;
+}
+@utility t-acc-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--acc-dur) var(--ease-smooth-out);
+  :where([data-open="true"]) > & { grid-template-rows: 1fr; }
+  @media (prefers-reduced-motion: reduce) { transition: none !important; }
+}
+@utility t-acc-panel-inner {
+  min-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  filter: blur(var(--blur-small));
+  transition:
+    opacity var(--acc-dur) var(--ease-smooth-out),
+    filter var(--acc-dur) var(--ease-smooth-out);
+  :where([data-open="true"]) > .t-acc-panel > & {
+    opacity: 1;
+    filter: none;
   }
-  &[open]::details-content { block-size: auto; opacity: 1; filter: none; }
-  @media (prefers-reduced-motion: reduce) { &::details-content { transition: none !important; } }
+  @media (prefers-reduced-motion: reduce) { transition: none !important; }
 }
 /* The disclosure chevron turns on the accordion's clock. */
 @utility t-acc-chevron {
-  transition: rotate var(--acc-dur) var(--ease-smooth-out);
+  transition: transform var(--acc-dur) var(--ease-smooth-out);
+  :where([data-open="true"]) > & { transform: rotate(90deg); }
   @media (prefers-reduced-motion: reduce) { transition: none !important; }
 }
 
@@ -195,11 +214,12 @@ svg.lucide > * { vector-effect: non-scaling-stroke; }
   @media (prefers-reduced-motion: reduce) { transition: none !important; }
 }
 
-/* Tabs sliding (16): the segmented control's pill moves between options; Segmented.tsx writes its place. */
+/* Tabs sliding (16): the segmented control's pill (or sidebar indicator) moves between options. */
 @utility t-tabs-pill {
   transition:
     transform var(--tabs-dur) var(--ease-smooth-out),
-    width     var(--tabs-dur) var(--ease-smooth-out);
+    width     var(--tabs-dur) var(--ease-smooth-out),
+    height    var(--tabs-dur) var(--ease-smooth-out);
   @media (prefers-reduced-motion: reduce) { transition: none !important; }
 }
 

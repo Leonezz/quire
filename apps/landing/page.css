@@ -93,6 +93,7 @@ nav a:hover, footer a:hover, .faq a { color: var(--rust); }
   border: 1px solid #302b214a;
   gap: 8px;
   font-size: 14px;
+  transition: background-color var(--duration-quick) var(--ease-smooth-out);
 }
 .nav-download:hover { background: #fff9; }
 
@@ -144,6 +145,7 @@ nav a:hover, footer a:hover, .faq a { color: var(--rust); }
   font-size: 17px;
   font-weight: 580;
   letter-spacing: -.023em;
+  transition: background-color var(--duration-quick) var(--ease-smooth-out), transform var(--duration-quick) var(--ease-smooth-out);
 }
 .cta svg { font-size: 20px; margin: -3px -2px 0 -2px; }
 .cta:hover { background: #3c3c33; transform: translateY(-2px); }
@@ -200,6 +202,7 @@ nav a:hover, footer a:hover, .faq a { color: var(--rust); }
   font-weight: 530;
   font-size: 19px;
   letter-spacing: -.03em;
+  transition: color var(--duration-quick) var(--ease-smooth-out);
 }
 summary::-webkit-details-marker { display: none; }
 .faq summary::after {

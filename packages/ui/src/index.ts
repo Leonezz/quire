@@ -45,6 +45,8 @@ export { ChoiceChips } from "./primitives/ChoiceChips";
 export type { ChoiceChipOption, ChoiceChipsProps } from "./primitives/ChoiceChips";
 export { ChoiceCardGroup, ChoiceCard } from "./primitives/ChoiceCards";
 export { Checkbox } from "./primitives/Checkbox";
+export { Disclosure } from "./primitives/Disclosure";
+export type { DisclosureProps } from "./primitives/Disclosure";
 export { Presence, ShimmerText, useShake } from "./primitives/Motion";
 export {
   CompanionPlayer,

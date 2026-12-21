@@ -71,7 +71,7 @@ export function InboxView({ items, selectedId, onSelect, refresh, onOpenLink, on
         {items.length ? (
           <ItemList aria-label={sourceView ? "Source articles" : "Inbox"} items={groups} disallowTypeAhead selectionMode="single" selectionBehavior="replace" disallowEmptySelection={!readingLeftList} selectedKeys={displayedSelection ? new Set([displayedSelection]) : new Set()}
             onSelectionChange={(keys) => { const key = keys === "all" ? undefined : [...keys][0]; if (key !== undefined && (readingLeftList || String(key) !== selectedId)) { select(String(key)); if (mode === "compact") showContent(); } }}
-            onAction={(key) => { if (mode === "compact") showContent(); void readNow(String(key)); }} className="flex-1">
+            onAction={(key) => { if (mode === "compact") showContent(); void readNow(String(key)); }} className="list-enter flex-1">
             {(group) => (
               <ItemSection id={group.id} title={group.title} items={group.items}>
                 {(item) => {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Ellipsis } from "lucide-react";
 import { safeExternalUrl } from "@read/reader";
-import { Button, ConfirmSheet, Menu, MenuItem, MenuTrigger, Panel, Sheet, SheetDialog, SheetFooter, SplitGroup, SplitPanel, SplitSeparator, TextField, useSplitPanelRef, useSplitSizes, type Selection } from "@read/ui";
+import { Button, ConfirmSheet, Menu, MenuItem, MenuTrigger, Panel, Presence, Sheet, SheetDialog, SheetFooter, SplitGroup, SplitPanel, SplitSeparator, TextField, useSplitPanelRef, useSplitSizes, type Selection } from "@read/ui";
 import type { AgentContext, ItemRecord, TagCount } from "../../shared/contracts";
 import { AddSheet } from "./AddSheet";
 import { AgentPanel } from "./AgentPanel";
@@ -472,11 +472,13 @@ export function App() {
       }}
       onCancel={() => setDeletingTag(undefined)}
     />
-    {layoutMode !== "wide" && sidebarDrawerOpen ? (
-      <SidebarDrawer onClose={() => setSidebarDrawerOpen(false)}>
-        <AppSidebar scope={scope} onScope={chooseScope} inbox={lists.inbox} queueCount={lists.queue.length} conversationCount={agentSessions.sessions.length} runningCount={agentRunning} tags={library.tags} sources={lists.sources} onHide={() => setSidebarDrawerOpen(false)} onOpenSettings={(section) => { setSidebarDrawerOpen(false); openSettings(section); }} onOpenMaterial={(id) => { setSidebarDrawerOpen(false); showMaterial(id); }} onRenameTag={(tag) => { setSidebarDrawerOpen(false); openRenameTag(tag); }} onDeleteTag={(entry) => { setSidebarDrawerOpen(false); openDeleteTag(entry); }} />
-      </SidebarDrawer>
-    ) : null}
+    <Presence show={layoutMode !== "wide" && sidebarDrawerOpen}>
+      {layoutMode !== "wide" && sidebarDrawerOpen ? (
+        <SidebarDrawer onClose={() => setSidebarDrawerOpen(false)}>
+          <AppSidebar scope={scope} onScope={chooseScope} inbox={lists.inbox} queueCount={lists.queue.length} conversationCount={agentSessions.sessions.length} runningCount={agentRunning} tags={library.tags} sources={lists.sources} onHide={() => setSidebarDrawerOpen(false)} onOpenSettings={(section) => { setSidebarDrawerOpen(false); openSettings(section); }} onOpenMaterial={(id) => { setSidebarDrawerOpen(false); showMaterial(id); }} onRenameTag={(tag) => { setSidebarDrawerOpen(false); openRenameTag(tag); }} onDeleteTag={(entry) => { setSidebarDrawerOpen(false); openDeleteTag(entry); }} />
+        </SidebarDrawer>
+      ) : null}
+    </Presence>
     <YoutubeBridgeHost />
     </div>
     </LayoutContext.Provider>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { SplitGroup, SplitPanel, TocRail, useSplitSizes } from "@read/ui";
+import { Presence, SplitGroup, SplitPanel, TocRail, useSplitSizes } from "@read/ui";
 import { ColumnSeparator, OverlayDrawer, PAGE_MIN, PANEL_DEFAULT, PANEL_MAX, PANEL_MIN } from "./ContentPane";
 import { OVERLAY_PANEL_BREAKPOINT, useElementWidth } from "./useLayoutMode";
 import { ReaderToolbar } from "./ReaderToolbar";
@@ -233,7 +233,9 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
         </>
       ) : null}
       </SplitGroup>
-      {overlayPanel ? <OverlayDrawer onClose={() => setPanel(null)} label="Inspector">{inspectorNode}</OverlayDrawer> : null}
+      <Presence show={overlayPanel}>
+        {overlayPanel ? <OverlayDrawer onClose={() => setPanel(null)} label="Inspector">{inspectorNode}</OverlayDrawer> : null}
+      </Presence>
       </div>
     </div>
   );

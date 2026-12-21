@@ -53,17 +53,19 @@ html[data-render] body { overflow: visible; }
 /* Motion: the transitions.dev tokens and recipes from @read/ui; nothing moves for reduced motion. A reader (or a
    preview) switches with a page fade, the side panel reveals itself (`panel-slide`, in @read/ui), and the selection
    toolbar opens like a dropdown from the selection. */
-@keyframes reader-enter { from { opacity: 0; } to { opacity: 1; } }
+@keyframes reader-enter { from { opacity: 0; transform: translateY(var(--distance-micro)); } to { opacity: 1; transform: none; } }
+@keyframes list-enter { from { opacity: 0; transform: translateY(var(--distance-micro)); } to { opacity: 1; transform: none; } }
 /* The bar is centred by its own `translate` (-translate-x-1/2), which composes with `transform`: the keyframes only nudge and scale. */
 @keyframes toolbar-pop { from { opacity: 0; transform: translateY(4px) scale(var(--dropdown-pre-scale)); } to { opacity: 1; transform: none; } }
 @keyframes toolbar-pop-below { from { opacity: 0; transform: translateY(-4px) scale(var(--dropdown-pre-scale)); } to { opacity: 1; transform: none; } }
 .reader-enter { animation: reader-enter var(--duration-fast) var(--ease-smooth-out); }
+.list-enter { animation: list-enter var(--duration-fast) var(--ease-smooth-out); }
 /* The sidebar toggle: react-resizable-panels jumps flex-grow; during the toggle that jump is eased like a resize. */
 [data-sidebar-sliding] #sidebar, [data-sidebar-sliding] #main { transition: flex-grow var(--duration-fast) var(--ease-smooth-out); }
 @media (prefers-reduced-motion: reduce) { [data-sidebar-sliding] #sidebar, [data-sidebar-sliding] #main { transition: none; } }
 .toolbar-pop { animation: toolbar-pop var(--dropdown-open-dur) var(--ease-smooth-out) both; }
 .toolbar-pop[data-side="below"] { animation-name: toolbar-pop-below; }
-@media (prefers-reduced-motion: reduce) { .reader-enter, .toolbar-pop { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .reader-enter, .list-enter, .toolbar-pop { animation: none; } }
 
 /* Adaptive layout: compact single-pane mode hides the inactive panel (never the outer SplitGroup, which also has id="content") without unmounting it so playback and scroll state survive window resizes. */
 [data-compact-pane="list"] [data-panel]#content,
@@ -72,14 +74,26 @@ html[data-render] body { overflow: visible; }
 [data-compact-pane="list"] [data-panel]#list,
 [data-compact-pane="content"] [data-panel]#content { flex: 1 1 100% !important; max-width: none !important; min-width: 0 !important; }
 
-/* Overlay drawers (sidebar in medium/compact mode, right-side inspector/video when content is narrow). */
+/* Overlay drawers (sidebar in medium/compact mode, right-side inspector/video when content is narrow).
+   Panel reveal asymmetry: 400ms open (--panel-open-dur), 350ms close (--panel-close-dur), smooth ease-out. */
 @keyframes drawer-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes drawer-left-in { from { transform: translateX(-100%); } to { transform: translateX(0); } }
-@keyframes drawer-right-in { from { transform: translateX(100%); } to { transform: translateX(0); } }
-.drawer-backdrop-in { animation: drawer-backdrop-in var(--duration-quick, 140ms) var(--ease-smooth-out, ease-out) both; }
-.drawer-left-in { animation: drawer-left-in var(--duration-fast, 200ms) var(--ease-smooth-out, ease-out) both; }
-.drawer-right-in { animation: drawer-right-in var(--duration-fast, 200ms) var(--ease-smooth-out, ease-out) both; }
-@media (prefers-reduced-motion: reduce) { .drawer-backdrop-in, .drawer-left-in, .drawer-right-in { animation: none; } }
+@keyframes drawer-backdrop-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes drawer-left-in { from { opacity: 0; transform: translateX(-100%); } to { opacity: 1; transform: translateX(0); } }
+@keyframes drawer-left-out { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(-100%); } }
+@keyframes drawer-right-in { from { opacity: 0; transform: translateX(100%); } to { opacity: 1; transform: translateX(0); } }
+@keyframes drawer-right-out { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(100%); } }
+.drawer-backdrop-in { animation: drawer-backdrop-in var(--panel-open-dur) var(--ease-smooth-out) both; }
+.drawer-left-in { animation: drawer-left-in var(--panel-open-dur) var(--ease-smooth-out) both; }
+.drawer-right-in { animation: drawer-right-in var(--panel-open-dur) var(--ease-smooth-out) both; }
+:where([data-exiting]) .drawer-backdrop-in { animation: drawer-backdrop-out var(--panel-close-dur) var(--ease-smooth-out) both; pointer-events: none; }
+:where([data-exiting]) .drawer-left-in { animation: drawer-left-out var(--panel-close-dur) var(--ease-smooth-out) both; pointer-events: none; }
+:where([data-exiting]) .drawer-right-in { animation: drawer-right-out var(--panel-close-dur) var(--ease-smooth-out) both; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .drawer-backdrop-in, .drawer-left-in, .drawer-right-in,
+  :where([data-exiting]) .drawer-backdrop-in,
+  :where([data-exiting]) .drawer-left-in,
+  :where([data-exiting]) .drawer-right-in { animation: none; }
+}
 
 /* Scrollbars: standard CSS scrollbar-width/scrollbar-color with ≥3:1 contrast thumb (WCAG 1.4.11);
    legacy WebKit pseudo-elements are isolated inside @supports not (scrollbar-color: auto) so standard
