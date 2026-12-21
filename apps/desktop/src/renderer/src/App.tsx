@@ -89,8 +89,15 @@ export function App() {
   // A session the main process asked the window to show (a notification was clicked): the Agent scope selects it.
   const [requestedSession, setRequestedSession] = useState<{ id: string; nonce: number } | undefined>(undefined);
   const [inboxSelected, setInboxSelected] = useState<string | undefined>(undefined);
+  const [sourceItemSelected, setSourceItemSelected] = useState<Record<string, string | undefined>>({});
   const [queueSelected, setQueueSelected] = useState<string | undefined>(undefined);
   const [sourceSelected, setSourceSelected] = useState<string | undefined>(undefined);
+  const activeSourceId = scope.kind === "source" ? scope.id : undefined;
+  const activeSourceSelection = activeSourceId ? sourceItemSelected[activeSourceId] : undefined;
+  const setActiveSourceSelection = useCallback((id: string | undefined) => {
+    if (!activeSourceId) return;
+    setSourceItemSelected((prev) => (prev[activeSourceId] === id ? prev : { ...prev, [activeSourceId]: id }));
+  }, [activeSourceId]);
   const [librarySelected, setLibrarySelected] = useState<Selection>(new Set());
   const continuing = focus.cut === "continue";
   const openId = librarySelected !== "all" && librarySelected.size === 1 ? String([...librarySelected][0]) : undefined;
@@ -228,7 +235,22 @@ export function App() {
 
   const inboxItems = scope.kind === "source" ? lists.sourceItems ?? [] : lists.inbox;
   // The first row is selected once a list arrives (or the selection left the visible list), so Enter / k / q / e have something to act on.
-  useEffect(() => { if (inboxSelected === undefined || !inboxItems.some((item) => item.id === inboxSelected)) setInboxSelected(inboxItems[0]?.id); }, [inboxItems, inboxSelected]);
+  useEffect(() => {
+    if (scope.kind !== "inbox") return;
+    if (inboxSelected === undefined || !lists.inbox.some((item) => item.id === inboxSelected)) {
+      setInboxSelected(lists.inbox[0]?.id);
+    }
+  }, [scope.kind, lists.inbox, inboxSelected]);
+  useEffect(() => {
+    if (scope.kind !== "source" || lists.sourceItems === undefined) return;
+    const currentId = sourceItemSelected[scope.id];
+    if (currentId === undefined || !lists.sourceItems.some((item) => item.id === currentId)) {
+      const fallback = lists.sourceItems[0]?.id;
+      if (currentId !== fallback) {
+        setSourceItemSelected((prev) => ({ ...prev, [scope.id]: fallback }));
+      }
+    }
+  }, [scope, lists.sourceItems, sourceItemSelected]);
   useEffect(() => { if (queueSelected === undefined && lists.queue[0]) setQueueSelected(lists.queue[0].id); }, [lists.queue, queueSelected]);
   useEffect(() => { if (sourceSelected === undefined && lists.sources[0]) setSourceSelected(lists.sources[0].id); }, [lists.sources, sourceSelected]);
 
@@ -343,7 +365,7 @@ export function App() {
   const view = (() => {
     switch (scope.kind) {
       case "inbox": case "source":
-        return <InboxView key={scope.kind === "source" ? `source:${scope.id}` : `inbox:${searchNavigation}`} welcome={welcome} sourceView={scope.kind === "source"} items={inboxItems} selectedId={inboxSelected} onSelect={setInboxSelected} refresh={lists.refresh} onOpenLink={openLink} onOpenMaterial={showMaterial} shell={shell} error={shellError}
+        return <InboxView key={scope.kind === "source" ? `source:${scope.id}` : `inbox:${searchNavigation}`} welcome={welcome} sourceView={scope.kind === "source"} items={inboxItems} selectedId={scope.kind === "source" ? activeSourceSelection : inboxSelected} onSelect={scope.kind === "source" ? setActiveSourceSelection : setInboxSelected} refresh={lists.refresh} onOpenLink={openLink} onOpenMaterial={showMaterial} shell={shell} error={shellError}
           empty={scope.kind === "source" ? (lists.sourceItems ? "No articles from this source yet." : "Loading…") : !lists.loaded ? "Loading…" : !lists.sources.length ? "New articles will appear here when you subscribe." : "You’re all caught up."} />;
       case "queue":
         return <QueueView key={searchNavigation} items={lists.queue} selectedId={queueSelected} onSelect={setQueueSelected} refresh={lists.refresh} onOpenLink={openLink} onOpenMaterial={showMaterial} shell={shell} error={shellError} />;

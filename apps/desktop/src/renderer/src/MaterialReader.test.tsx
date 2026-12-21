@@ -131,4 +131,17 @@ describe("MaterialReader progress", () => {
     act(() => { restored.forgetReadingProgress([id]); });
     expect(result.current).toBeUndefined();
   });
+
+  it("renders initialMaterial immediately without showing Opening while getMaterial is pending", async () => {
+    let resolveGet: ((record: MaterialRecord | undefined) => void) | undefined;
+    const getMaterial = vi.fn(() => new Promise<MaterialRecord | undefined>((resolve) => { resolveGet = resolve; }));
+    api.read = mockRead({ getMaterial, listAnnotations: vi.fn(async () => []) });
+    const { container } = render(<MaterialReader id={id} initialMaterial={article} onOpenLink={vi.fn()} onOpenMaterial={vi.fn()} />);
+    expect(screen.queryByText("Opening…")).toBeNull();
+    expect(container.querySelector(".reader-viewport")).toBeTruthy();
+    expect(getMaterial).toHaveBeenCalledWith(id);
+    await act(async () => { resolveGet?.(article); await flush(); });
+    expect(screen.queryByText("Opening…")).toBeNull();
+    expect(container.querySelector(".reader-viewport")).toBeTruthy();
+  });
 });

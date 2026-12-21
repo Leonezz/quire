@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { documentReadingPositionKey } from "@read/reader";
 import { loadReaderState, readerStateKey, saveReaderState } from "@read/reader-pdf";
-import type { ItemDecision, ItemRecord } from "../../shared/contracts";
+import type { ItemDecision, ItemRecord, MaterialRecord } from "../../shared/contracts";
 import { read } from "./api";
 import { blocksBackgroundShortcut, isTypingTarget } from "./format";
 import { mediaStore } from "./mediaStore";
 import { forgetReadingProgress } from "./readingProgress";
 
-export interface ReaderTarget { itemId: string; materialId: string }
+export interface ReaderTarget { itemId: string; materialId: string; material?: MaterialRecord }
 export interface ReadFailure { itemId: string; message: string; action: "read" | "keep" }
 /** A decision (queue / dismiss / …) that did not go through, tied to its item so it never shows on another. */
 export interface DecisionError { itemId: string; message: string }
@@ -52,6 +52,8 @@ interface Options {
   shortcuts: Partial<Record<string, ItemDecision>>;
   /** Read Later's Finished group. Opening the same item from source history should just resume it. */
   finished?: readonly ItemRecord[];
+  /** An already-materialized target for the currently selected row (e.g. an opened item in Source view). */
+  autoReading?: ReaderTarget | undefined;
 }
 
 /**
@@ -60,8 +62,10 @@ interface Options {
  * selection on, and the keyboard map (Enter / letters / ↓ ↑) while focus is not in a text field
  * and the reader is closed.
  */
-export function useItemReader({ orderedIds, selectedId, onSelect, refresh, leavesOnRead, leavesOnKeep, shortcuts, finished }: Options) {
-  const [reading, setReading] = useState<ReaderTarget | undefined>(undefined);
+export function useItemReader({ orderedIds, selectedId, onSelect, refresh, leavesOnRead, leavesOnKeep, shortcuts, finished, autoReading }: Options) {
+  const [manualReading, setManualReading] = useState<ReaderTarget | undefined>(undefined);
+  const [closedItemId, setClosedItemId] = useState<string | undefined>(undefined);
+  const reading = manualReading ?? (autoReading && closedItemId !== autoReading.itemId ? autoReading : undefined);
   const [failure, setFailure] = useState<ReadFailure | undefined>(undefined);
   const [kept, setKept] = useState<KeptNotice | undefined>(undefined);
   const [decisionError, setDecisionError] = useState<DecisionError | undefined>(undefined);
@@ -70,25 +74,49 @@ export function useItemReader({ orderedIds, selectedId, onSelect, refresh, leave
   const listRef = useRef<HTMLDivElement>(null);
   const focusPending = useRef(false);
 
-  const closeReader = useCallback(() => { setReading(undefined); setFailure(undefined); }, []);
+  useEffect(() => {
+    if (closedItemId !== undefined && selectedId !== closedItemId) {
+      setClosedItemId(undefined);
+    }
+  }, [closedItemId, selectedId]);
+
+  const closeReader = useCallback(() => {
+    setManualReading(undefined);
+    setFailure(undefined);
+    if (autoReading) setClosedItemId(autoReading.itemId);
+  }, [autoReading]);
   /** A selection made by the user: the reader gives way to the preview, the kept notice and any decision error are over. */
-  const select = useCallback((id: string | undefined) => { onSelect(id); closeReader(); setKept(undefined); setDecisionError(undefined); }, [onSelect, closeReader]);
+  const select = useCallback((id: string | undefined) => {
+    onSelect(id);
+    setManualReading(undefined);
+    setFailure(undefined);
+    setClosedItemId(undefined);
+    setKept(undefined);
+    setDecisionError(undefined);
+  }, [onSelect]);
 
   const readNow = useCallback(async (id: string) => {
     if (busy || reading?.itemId === id) return;
     const restart = finished?.some((item) => item.id === id) ?? false;
+    if (!restart && autoReading?.itemId === id) {
+      setClosedItemId(undefined);
+      setFailure(undefined);
+      setDecisionError(undefined);
+      return;
+    }
     setBusy("read"); setFailure(undefined); setDecisionError(undefined);
     try {
       const result = await read.readItem(id, restart);
       if (!result.ok) { setFailure({ itemId: id, message: result.message, action: "read" }); return; }
       if (restart) restartReading(result.material.id);
-      setReading({ itemId: id, materialId: result.material.id });
+      setClosedItemId(undefined);
+      setManualReading({ itemId: id, materialId: result.material.id, material: result.material });
       if (leavesOnRead) onSelect(neighbourOf(orderedIds, id));
       await refresh();
     } catch (cause: unknown) {
       setFailure({ itemId: id, message: cause instanceof Error ? cause.message : "Could not open this item.", action: "read" });
     } finally { setBusy(undefined); }
-  }, [busy, finished, leavesOnRead, onSelect, orderedIds, reading, refresh]);
+  }, [autoReading, busy, finished, leavesOnRead, onSelect, orderedIds, reading, refresh]);
 
   const keep = useCallback(async (id: string) => {
     setBusy("keep"); setFailure(undefined); setDecisionError(undefined); setKept(undefined);

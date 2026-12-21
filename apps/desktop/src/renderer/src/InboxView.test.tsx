@@ -192,4 +192,112 @@ describe("InboxView", () => {
     expect(rows[1]?.textContent).toContain("RSS");
     expect(screen.getByText("email · newsletter")).toBeTruthy();
   });
+
+  it("opens already-opened source items directly into the reader and supports switching away and back", async () => {
+    const readItem = vi.fn();
+    api.read = mockRead({ readItem });
+    const opened: ItemRecord = { ...item("a", "Opened Paper"), openedAt: "2026-09-19T00:00:00.000Z", materialId: "mat-opened" };
+    const unread: ItemRecord = item("b", "Unread Paper");
+
+    function SourceHarness() {
+      const [selectedId, setSelectedId] = useState<string | undefined>(opened.id);
+      return (
+        <SplitGroup id="content" aria-label="Content">
+          <InboxView sourceView items={[opened, unread]} selectedId={selectedId} onSelect={setSelectedId} refresh={async () => undefined} onOpenLink={() => undefined} onOpenMaterial={() => undefined} shell={shell} empty="Empty" />
+        </SplitGroup>
+      );
+    }
+
+    render(<SourceHarness />);
+    expect(screen.getByText("Reading mat-opened")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Read now/ })).toBeNull();
+    expect(readItem).not.toHaveBeenCalled();
+
+    const unreadRow = screen.getAllByRole("row").find((row) => row.textContent?.includes("Unread Paper"))!;
+    await act(async () => {
+      fireEvent.pointerDown(unreadRow, { pointerType: "mouse", button: 0 });
+      fireEvent.mouseDown(unreadRow, { button: 0, detail: 1 });
+      fireEvent.pointerUp(unreadRow, { pointerType: "mouse", button: 0 });
+      fireEvent.mouseUp(unreadRow, { button: 0, detail: 1 });
+      fireEvent.click(unreadRow, { button: 0, detail: 1 });
+      await flush();
+    });
+    expect(screen.getByRole("button", { name: /Read now/ })).toBeTruthy();
+    expect(screen.queryByText("Reading mat-opened")).toBeNull();
+
+    const openedRow = screen.getAllByRole("row").find((row) => row.textContent?.includes("Opened Paper"))!;
+    await act(async () => {
+      fireEvent.pointerDown(openedRow, { pointerType: "mouse", button: 0 });
+      fireEvent.mouseDown(openedRow, { button: 0, detail: 1 });
+      fireEvent.pointerUp(openedRow, { pointerType: "mouse", button: 0 });
+      fireEvent.mouseUp(openedRow, { button: 0, detail: 1 });
+      fireEvent.click(openedRow, { button: 0, detail: 1 });
+      await flush();
+    });
+    expect(screen.getByText("Reading mat-opened")).toBeTruthy();
+    expect(readItem).not.toHaveBeenCalled();
+  });
+
+  it("lets Back show the Continue preview for an auto-opened source item, reopens without refetching, and resets on row switch", async () => {
+    const readItem = vi.fn();
+    api.read = mockRead({ readItem });
+    const opened: ItemRecord = { ...item("a", "Opened Paper"), openedAt: "2026-09-19T00:00:00.000Z", materialId: "mat-opened" };
+    const unread: ItemRecord = item("b", "Unread Paper");
+
+    function SourceHarness() {
+      const [selectedId, setSelectedId] = useState<string | undefined>(opened.id);
+      return (
+        <SplitGroup id="content" aria-label="Content">
+          <InboxView sourceView items={[opened, unread]} selectedId={selectedId} onSelect={setSelectedId} refresh={async () => undefined} onOpenLink={() => undefined} onOpenMaterial={() => undefined} shell={shell} empty="Empty" />
+        </SplitGroup>
+      );
+    }
+
+    render(<SourceHarness />);
+    expect(screen.getByText("Reading mat-opened")).toBeTruthy();
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Back" })); await flush(); });
+    const continueBtn = screen.getByRole("button", { name: /Continue/ });
+    expect(continueBtn).toBeTruthy();
+
+    await act(async () => { fireEvent.click(continueBtn); await flush(); });
+    expect(screen.getByText("Reading mat-opened")).toBeTruthy();
+    expect(readItem).not.toHaveBeenCalled();
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Back" })); await flush(); });
+    expect(screen.getByRole("button", { name: /Continue/ })).toBeTruthy();
+
+    const unreadRow = screen.getAllByRole("row").find((row) => row.textContent?.includes("Unread Paper"))!;
+    await act(async () => {
+      fireEvent.pointerDown(unreadRow, { pointerType: "mouse", button: 0 });
+      fireEvent.mouseDown(unreadRow, { button: 0, detail: 1 });
+      fireEvent.pointerUp(unreadRow, { pointerType: "mouse", button: 0 });
+      fireEvent.mouseUp(unreadRow, { button: 0, detail: 1 });
+      fireEvent.click(unreadRow, { button: 0, detail: 1 });
+      await flush();
+    });
+    const openedRow = screen.getAllByRole("row").find((row) => row.textContent?.includes("Opened Paper"))!;
+    await act(async () => {
+      fireEvent.pointerDown(openedRow, { pointerType: "mouse", button: 0 });
+      fireEvent.mouseDown(openedRow, { button: 0, detail: 1 });
+      fireEvent.pointerUp(openedRow, { pointerType: "mouse", button: 0 });
+      fireEvent.mouseUp(openedRow, { button: 0, detail: 1 });
+      fireEvent.click(openedRow, { button: 0, detail: 1 });
+      await flush();
+    });
+    expect(screen.getByText("Reading mat-opened")).toBeTruthy();
+    expect(readItem).not.toHaveBeenCalled();
+  });
+
+  it("keeps source items with materialId but no openedAt on the Read now preview", () => {
+    api.read = mockRead();
+    const seededUnread: ItemRecord = { ...item("a", "Seeded Paper"), materialId: "mat-seeded" };
+    render(
+      <SplitGroup id="content" aria-label="Content">
+        <InboxView sourceView items={[seededUnread]} selectedId={seededUnread.id} onSelect={vi.fn()} refresh={async () => undefined} onOpenLink={() => undefined} onOpenMaterial={() => undefined} shell={shell} empty="Empty" />
+      </SplitGroup>,
+    );
+    expect(screen.getByRole("button", { name: /Read now/ })).toBeTruthy();
+    expect(screen.queryByText("Reading mat-seeded")).toBeNull();
+  });
 });
