@@ -142,10 +142,16 @@ export function AgentComposer({
     if (supportsFieldSizing) return;
     const node = textareaRef.current;
     if (!node) return;
+    if (!node.value) {
+      if (node.style.height) node.style.height = "";
+      if (node.style.overflowY !== "hidden") node.style.overflowY = "hidden";
+      return;
+    }
     node.style.height = "auto";
-    const next = Math.min(node.scrollHeight, MAX_COMPOSER_HEIGHT);
+    const scrollHeight = node.scrollHeight;
+    const next = Math.min(scrollHeight, MAX_COMPOSER_HEIGHT);
     if (next > 0) node.style.height = `${next}px`;
-    node.style.overflowY = node.scrollHeight > MAX_COMPOSER_HEIGHT ? "auto" : "hidden";
+    node.style.overflowY = scrollHeight > MAX_COMPOSER_HEIGHT ? "auto" : "hidden";
   }, [supportsFieldSizing]);
 
   useLayoutEffect(resize, [draft, resize]);
@@ -162,9 +168,24 @@ export function AgentComposer({
     if (supportsFieldSizing) return;
     const node = textareaRef.current;
     if (!node || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(resize);
+    let lastWidth = -1;
+    let frame = 0;
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? node.clientWidth;
+      if (width === lastWidth) return;
+      lastWidth = width;
+      if (!node.value) return;
+      if (frame) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        resize();
+      });
+    });
     observer.observe(node);
-    return () => observer.disconnect();
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, [resize, supportsFieldSizing]);
 
   const addFiles = useCallback(async (fileList: FileList | File[]) => {

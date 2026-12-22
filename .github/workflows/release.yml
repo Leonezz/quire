@@ -251,7 +251,7 @@ jobs:
           {
             echo "## ${heading}"
             echo
-            git log --no-merges --pretty='- %s' "$range" | grep -E '^- (feat|fix)(\([^)]*\))?!?:' || echo "- No feat/fix commits in this range."
+            git log --no-merges --pretty='- %s' "$range" | grep -E '^- (feat|fix|perf)(\([^)]*\))?!?:' || echo "- No feat/fix/perf commits in this range."
           } > release-notes.md
           cat release-notes.md
           if [[ "$tag" == *alpha* || "$tag" == *beta* ]]; then

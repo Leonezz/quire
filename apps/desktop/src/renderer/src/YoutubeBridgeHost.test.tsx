@@ -311,4 +311,30 @@ describe("YoutubeBridgeHost native child Webview lifecycle", () => {
     });
     expect(syncCalls.some((c) => c.videoId === undefined && c.visible === false)).toBe(true);
   });
+
+  it("does not observe document.body until a YouTube stage video is active", async () => {
+    const observeSpy = vi.spyOn(MutationObserver.prototype, "observe");
+    api.read = mockRead({
+      getMediaState: vi.fn(async () => undefined),
+      saveMediaState: vi.fn(async () => undefined),
+      youtubeStageSync: vi.fn(async () => undefined),
+      youtubeStageCommand: vi.fn(async () => undefined),
+      onYoutubeStageState: () => () => undefined,
+    });
+
+    render(<YoutubeBridgeHost />);
+    await act(async () => {
+      await flush();
+    });
+    expect(observeSpy).not.toHaveBeenCalled();
+
+    mediaStore.setMountedReader(VID_MAT_ID);
+    await mediaStore.hydrateMaterial(videoMaterial);
+    await act(async () => {
+      mediaStore.setVideoOpen(true);
+      await mediaStore.play(videoMaterial);
+      await flush();
+    });
+    expect(observeSpy).toHaveBeenCalledWith(document.body, expect.objectContaining({ subtree: true }));
+  });
 });

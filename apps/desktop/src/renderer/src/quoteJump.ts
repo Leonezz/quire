@@ -13,6 +13,32 @@ export interface QuoteJumpReport { materialId: string; quote: string; found: boo
 
 export const QUOTE_FLASH_MS = 1500;
 const JUMP_HIGHLIGHT = "read-jump";
+const JUMP_HIGHLIGHT_STYLE_ID = "read-jump-highlight-styles";
+const JUMP_HIGHLIGHT_CSS = `::highlight(${JUMP_HIGHLIGHT}) { background: color-mix(in srgb, var(--accent) 32%, transparent); }`;
+const jumpStyleRefs = new WeakMap<Document, number>();
+
+function acquireJumpHighlightStyle(doc: Document): () => void {
+  const next = (jumpStyleRefs.get(doc) ?? 0) + 1;
+  jumpStyleRefs.set(doc, next);
+  if (next === 1 && !doc.getElementById(JUMP_HIGHLIGHT_STYLE_ID)) {
+    const style = doc.createElement("style");
+    style.id = JUMP_HIGHLIGHT_STYLE_ID;
+    style.textContent = JUMP_HIGHLIGHT_CSS;
+    doc.head.append(style);
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const remaining = Math.max(0, (jumpStyleRefs.get(doc) ?? 1) - 1);
+    if (remaining === 0) {
+      jumpStyleRefs.delete(doc);
+      doc.getElementById(JUMP_HIGHLIGHT_STYLE_ID)?.remove();
+    } else {
+      jumpStyleRefs.set(doc, remaining);
+    }
+  };
+}
 /** The reader's own flash for a block (see packages/reader reader.css), used where the CSS Highlight API is missing. */
 const FOCUS_ATTRIBUTE = "data-reader-navigation-focus";
 
@@ -56,8 +82,15 @@ export function flashQuoteRange(root: HTMLElement, range: Range, ms = QUOTE_FLAS
   const HighlightConstructor = view?.Highlight;
   let undo: () => void;
   if (registry && HighlightConstructor) {
+    const releaseStyle = acquireJumpHighlightStyle(root.ownerDocument);
     registry.set(JUMP_HIGHLIGHT, new HighlightConstructor(range));
-    undo = () => { registry.delete(JUMP_HIGHLIGHT); };
+    let undone = false;
+    undo = () => {
+      if (undone) return;
+      undone = true;
+      registry.delete(JUMP_HIGHLIGHT);
+      releaseStyle();
+    };
   } else {
     const element = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
     if (!element) return () => undefined;

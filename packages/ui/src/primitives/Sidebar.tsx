@@ -17,7 +17,14 @@ export function Sidebar<T extends object>({ className, ...props }: ListBoxProps<
     const pill = pillRef.current;
     if (!wrap || !list || !pill) return;
     let hasPlaced = false;
+    let restoreFrame1 = 0;
+    let restoreFrame2 = 0;
+    const cancelRestore = () => {
+      if (restoreFrame1) { cancelAnimationFrame(restoreFrame1); restoreFrame1 = 0; }
+      if (restoreFrame2) { cancelAnimationFrame(restoreFrame2); restoreFrame2 = 0; }
+    };
     const place = (animate: boolean) => {
+      cancelRestore();
       const selected = list.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
       const rect = selected?.getBoundingClientRect();
       if (!selected || !rect || rect.height <= 0) {
@@ -31,10 +38,19 @@ export function Sidebar<T extends object>({ className, ...props }: ListBoxProps<
       const shouldAnimate = animate && hasPlaced;
       wrap.dataset.pillReady = "true";
       if (!shouldAnimate) pill.style.transition = "none";
+      else if (pill.style.transition === "none") pill.style.transition = "";
       pill.style.transform = `translateY(${top}px)`;
       pill.style.height = `${rect.height}px`;
       pill.style.opacity = "1";
-      if (!shouldAnimate) { void pill.offsetHeight; pill.style.transition = ""; }
+      if (!shouldAnimate) {
+        restoreFrame1 = requestAnimationFrame(() => {
+          restoreFrame1 = 0;
+          restoreFrame2 = requestAnimationFrame(() => {
+            restoreFrame2 = 0;
+            pill.style.transition = "";
+          });
+        });
+      }
       hasPlaced = true;
     };
     place(false);
@@ -49,6 +65,7 @@ export function Sidebar<T extends object>({ className, ...props }: ListBoxProps<
       : undefined;
     sizes?.observe(wrap);
     return () => {
+      cancelRestore();
       list.removeEventListener("scroll", onScroll);
       mutations?.disconnect();
       sizes?.disconnect();
