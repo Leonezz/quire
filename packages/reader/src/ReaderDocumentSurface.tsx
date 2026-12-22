@@ -2,6 +2,7 @@ import {
   Children,
   createContext,
   Fragment,
+  memo,
   type ReactNode,
   useContext,
   useEffect,
@@ -1406,7 +1407,7 @@ function ReaderV2Footnotes() {
   );
 }
 
-function StructuredReaderV2({ document, omitLeadingTitle }: {
+const StructuredReaderV2 = memo(function StructuredReaderV2({ document, omitLeadingTitle }: {
   document: ReaderDocumentV2;
   omitLeadingTitle?: string;
 }) {
@@ -1434,7 +1435,7 @@ function StructuredReaderV2({ document, omitLeadingTitle }: {
       </div>
     </FootnoteIndexContext.Provider>
   );
-}
+});
 
 /** The fallback Markdown's text containers, with their string children passed through the host's `renderText`. */
 function fallbackTextComponents(renderText: (value: string) => ReactNode) {
@@ -1453,7 +1454,7 @@ function fallbackTextComponents(renderText: (value: string) => ReactNode) {
   );
 }
 
-export function ReaderDocumentSurface({
+export const ReaderDocumentSurface = memo(function ReaderDocumentSurface({
   fallback,
   fallbackLabel = "Reader fallback",
   hostImageSchemes,
@@ -1467,7 +1468,10 @@ export function ReaderDocumentSurface({
   schema,
   showFallbackNotice = true,
 }: ReaderDocumentSurfaceProps) {
-  const resolution = resolveReaderDocument(schema, payload);
+  const resolution = useMemo(
+    () => resolveReaderDocument(schema, payload),
+    [schema, payload],
+  );
   const hostPolicy = useMemo<ReaderHostPolicy>(() => {
     assertHostImageSchemes(hostImageSchemes);
     return {
@@ -1552,4 +1556,4 @@ export function ReaderDocumentSurface({
       </section>
     </ReaderHostPolicyContext.Provider>
   );
-}
+});

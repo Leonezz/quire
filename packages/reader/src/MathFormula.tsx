@@ -1,5 +1,6 @@
 import {
   createElement,
+  memo,
   type ReactNode,
   useEffect,
   useRef,
@@ -27,60 +28,114 @@ function loadKatex() {
   return katexLoaderPromise;
 }
 
-const windowResizeCallbacks = new Set<() => void>();
-let windowResizeAttached = false;
-const elementResizeCallbacks = new Map<Element, Set<() => void>>();
-let sharedFormulaResizeObserver: ResizeObserver | undefined;
+type FormulaOverflowTarget = {
+  element: HTMLElement;
+  setOverflow: (overflowing: boolean) => void;
+};
 
-function handleSharedWindowResize() {
-  for (const cb of windowResizeCallbacks) cb();
+const allFormulaTargets = new Set<FormulaOverflowTarget>();
+let windowResizeAttached = false;
+const elementFormulaTargets = new Map<Element, Set<FormulaOverflowTarget>>();
+let sharedFormulaResizeObserver: ResizeObserver | undefined;
+const pendingResizeTargets = new Set<FormulaOverflowTarget>();
+let pendingResizeFrame: number | undefined;
+
+function measureFormulaBatch(targets: Iterable<FormulaOverflowTarget>) {
+  // Pass 1: read layout dimensions for all targets together to avoid layout thrashing.
+  const updates: Array<{ target: FormulaOverflowTarget; overflowing: boolean }> = [];
+  for (const target of targets) {
+    if (!target.element.isConnected) continue;
+    updates.push({
+      target,
+      overflowing:
+        target.element.scrollWidth >
+        target.element.clientWidth + MATH_OVERFLOW_TOLERANCE_PX,
+    });
+  }
+  // Pass 2: apply all state updates after reads complete.
+  for (const { target, overflowing } of updates) {
+    target.setOverflow(overflowing);
+  }
 }
 
-function observeFormulaOverflow(elements: readonly Element[], measure: () => void): () => void {
-  windowResizeCallbacks.add(measure);
-  if (!windowResizeAttached && typeof window !== "undefined") {
+function handleSharedWindowResize() {
+  measureFormulaBatch(allFormulaTargets);
+}
+
+function scheduleFormulaBatch(targets: Iterable<FormulaOverflowTarget>) {
+  for (const target of targets) pendingResizeTargets.add(target);
+  if (pendingResizeFrame !== undefined) return;
+  if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+    pendingResizeFrame = window.requestAnimationFrame(() => {
+      pendingResizeFrame = undefined;
+      const batch = Array.from(pendingResizeTargets);
+      pendingResizeTargets.clear();
+      measureFormulaBatch(batch);
+    });
+  } else {
+    const batch = Array.from(pendingResizeTargets);
+    pendingResizeTargets.clear();
+    measureFormulaBatch(batch);
+  }
+}
+
+function observeFormulaOverflow(
+  element: HTMLElement,
+  setOverflow: (overflowing: boolean) => void,
+): () => void {
+  const target: FormulaOverflowTarget = { element, setOverflow };
+  allFormulaTargets.add(target);
+
+  if (typeof ResizeObserver !== "undefined") {
+    sharedFormulaResizeObserver ??= new ResizeObserver((entries) => {
+      const due = new Set<FormulaOverflowTarget>();
+      for (const entry of entries) {
+        const listeners = elementFormulaTargets.get(entry.target);
+        if (listeners) for (const listener of listeners) due.add(listener);
+      }
+      if (due.size > 0) scheduleFormulaBatch(due);
+    });
+    let set = elementFormulaTargets.get(element);
+    if (!set) {
+      set = new Set();
+      elementFormulaTargets.set(element, set);
+      sharedFormulaResizeObserver.observe(element);
+    }
+    set.add(target);
+  } else if (!windowResizeAttached && typeof window !== "undefined") {
+    // Fallback for environments without ResizeObserver (e.g. jsdom).
     window.addEventListener("resize", handleSharedWindowResize);
     windowResizeAttached = true;
   }
 
-  if (typeof ResizeObserver !== "undefined") {
-    sharedFormulaResizeObserver ??= new ResizeObserver((entries) => {
-      const due = new Set<() => void>();
-      for (const entry of entries) {
-        const listeners = elementResizeCallbacks.get(entry.target);
-        if (listeners) for (const cb of listeners) due.add(cb);
-      }
-      for (const cb of due) cb();
-    });
-    for (const el of elements) {
-      let set = elementResizeCallbacks.get(el);
-      if (!set) {
-        set = new Set();
-        elementResizeCallbacks.set(el, set);
-        sharedFormulaResizeObserver.observe(el);
-      }
-      set.add(measure);
-    }
-  }
-
   return () => {
-    windowResizeCallbacks.delete(measure);
-    if (windowResizeCallbacks.size === 0 && windowResizeAttached && typeof window !== "undefined") {
-      window.removeEventListener("resize", handleSharedWindowResize);
-      windowResizeAttached = false;
-    }
-    for (const el of elements) {
-      const set = elementResizeCallbacks.get(el);
-      if (!set) continue;
-      set.delete(measure);
+    allFormulaTargets.delete(target);
+    pendingResizeTargets.delete(target);
+    const set = elementFormulaTargets.get(element);
+    if (set) {
+      set.delete(target);
       if (set.size === 0) {
-        elementResizeCallbacks.delete(el);
-        sharedFormulaResizeObserver?.unobserve(el);
+        elementFormulaTargets.delete(element);
+        sharedFormulaResizeObserver?.unobserve(element);
       }
     }
-    if (elementResizeCallbacks.size === 0 && sharedFormulaResizeObserver) {
-      sharedFormulaResizeObserver.disconnect();
-      sharedFormulaResizeObserver = undefined;
+    if (allFormulaTargets.size === 0) {
+      if (
+        pendingResizeFrame !== undefined &&
+        typeof window !== "undefined" &&
+        typeof window.cancelAnimationFrame === "function"
+      ) {
+        window.cancelAnimationFrame(pendingResizeFrame);
+        pendingResizeFrame = undefined;
+      }
+      if (windowResizeAttached && typeof window !== "undefined") {
+        window.removeEventListener("resize", handleSharedWindowResize);
+        windowResizeAttached = false;
+      }
+      if (sharedFormulaResizeObserver) {
+        sharedFormulaResizeObserver.disconnect();
+        sharedFormulaResizeObserver = undefined;
+      }
     }
   };
 }
@@ -196,7 +251,7 @@ function parseMathMl(value: string) {
   return mathMlReactNode(parsed.documentElement, "math-root");
 }
 
-export function MathFormula({
+export const MathFormula = memo(function MathFormula({
   display,
   format,
   label,
@@ -269,19 +324,22 @@ export function MathFormula({
     if (!formula) return;
     let active = true;
 
-    const measure = () => {
+    const setOverflow = (overflowing: boolean) => {
       if (!active) return;
-      const overflowing =
-        formula.scrollWidth > formula.clientWidth + MATH_OVERFLOW_TOLERANCE_PX;
       setHasOverflow((current) =>
         current === overflowing ? current : overflowing,
+      );
+    };
+    const measure = () => {
+      if (!active) return;
+      setOverflow(
+        formula.scrollWidth > formula.clientWidth + MATH_OVERFLOW_TOLERANCE_PX,
       );
     };
 
     measure();
     queueMicrotask(measure);
-    const targets = containerRef.current ? [formula, containerRef.current] : [formula];
-    const unobserve = observeFormulaOverflow(targets, measure);
+    const unobserve = observeFormulaOverflow(formula, setOverflow);
     void document.fonts?.ready.then(measure);
 
     return () => {
@@ -339,4 +397,4 @@ export function MathFormula({
       )}
     </Element>
   );
-}
+});
