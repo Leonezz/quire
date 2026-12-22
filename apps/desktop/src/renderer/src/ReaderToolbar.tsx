@@ -54,6 +54,8 @@ export interface ReaderToolbarProps {
   onReport: () => void;
   /** "Rebuild with the agent" in the pill's menu, when the material qualifies (see canRebuild). */
   onRebuild?: (() => void) | undefined;
+  /** "Re-extract" in the pill's menu, when a captured material uses a built-in extractor. */
+  onReextract?: (() => void) | undefined;
   /** "Reset to default extraction" in the pill's menu, when the material uses an agent/learned extraction. */
   onRevertRebuild?: (() => void) | undefined;
   tocPinned: boolean;
@@ -71,18 +73,23 @@ export interface ReaderToolbarProps {
 }
 
 /** The toolbar's content segment while a material is open: title · where · progress, then the view switch (v) · Contents (t) · Info (i) · Notes (n) · Tags (#) · Aa · Ask (⌘J), then the shell's icons. */
-export function ReaderToolbar({ title, subtitle, badge, onReport, onRebuild, onRevertRebuild, tocPinned, tocDisabled = false, onTocChange, panel, onPanelChange, prefs, onPrefsChange, trailing, views, tags }: ReaderToolbarProps) {
+export function ReaderToolbar({ title, subtitle, badge, onReport, onRebuild, onReextract, onRevertRebuild, tocPinned, tocDisabled = false, onTocChange, panel, onPanelChange, prefs, onPrefsChange, trailing, views, tags }: ReaderToolbarProps) {
   const { contentInset } = useLayout();
   const toggle = (which: ReaderPanel) => (on: boolean) => onPanelChange(on ? which : null);
   const qualityActions = [
     { id: "report", label: "Report rendering problem…" },
     ...(onRebuild ? [{ id: "rebuild", label: "Rebuild with the agent" }] : []),
-    ...(onRevertRebuild ? [{ id: "revert", label: "Reset to default extraction" }] : []),
+    ...(onRevertRebuild
+      ? [{ id: "revert", label: "Reset to default extraction" }]
+      : onReextract
+        ? [{ id: "reextract", label: "Re-extract" }]
+        : []),
   ];
   const onQualityAction = (key: React.Key) => {
     if (key === "report") onReport();
     else if (key === "rebuild") onRebuild?.();
     else if (key === "revert") onRevertRebuild?.();
+    else if (key === "reextract") onReextract?.();
   };
   const hideSecondaryClass = contentInset ? "@max-[699px]/reader:hidden" : "@max-[559px]/reader:hidden";
   const showOverflowClass = contentInset ? "@min-[699px]/reader:hidden" : "@min-[559px]/reader:hidden";

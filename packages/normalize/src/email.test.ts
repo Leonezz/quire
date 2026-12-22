@@ -133,4 +133,24 @@ describe("normalizeEmail", () => {
     expect(plain.content).not.toContain("From: JavaScript Weekly");
     expect(plain.content).not.toContain("Hidden forwarded preheader");
   });
+
+  it("strips orphaned separator text when removing a generic Read online link", () => {
+    const html = `<html><body>
+      <p>December 18, 2026 | <a href="https://example.com/issue-87">Read online</a></p>
+      <p>Weekly roundup of embedded systems news and crates.</p>
+    </body></html>`;
+
+    const res = normalizeEmail({
+      html,
+      title: "Issue 87",
+      baseUrl: "quire-mail://example.com/m2",
+      budget: BUDGET,
+    });
+
+    expect(res.webUrl).toBe("https://example.com/issue-87");
+    const plain = res.materialization.representations.find((r) => r.schema === "selection.text.v1")!;
+    expect(plain.content).toContain("December 18, 2026");
+    expect(plain.content).not.toContain("December 18, 2026 |");
+    expect(plain.content).not.toContain("Read online");
+  });
 });

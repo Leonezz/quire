@@ -1,13 +1,15 @@
 use super::normalize::normalize_parsed_mail;
-use super::parse::{domain_of, find_web_version, parse_mail};
+use super::parse::{domain_of, find_best_web_version, parse_mail};
 use super::store::MailMessageStore;
 use crate::domains::feeds::model::{ItemContent, ItemRecord};
 use crate::domains::feeds::ItemStore;
 use crate::domains::materials::model::{ExtractionInfo, MaterialMeta};
 use crate::domains::materials::{LearnedRecipeRecord, RecipeStore};
 use crate::error::EngineResult;
+use crate::infra::db::schema::items;
 use crate::infra::db::Db;
 use crate::normalizer::Normalizer;
+use diesel::prelude::*;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
@@ -111,6 +113,29 @@ pub fn read_archived_email_html(item_id: &str, items: &ItemStore) -> Option<Vec<
     parsed.html.map(|h| h.into_bytes())
 }
 
+/// Reads the `text/plain` MIME body from the archived `.eml.gz` linked to `material_id`, if present.
+pub fn read_archived_email_text_for_material(db: &Db, material_id: &str) -> Option<String> {
+    let item_id = db
+        .with_conn(|conn| {
+            let id = items::table
+                .filter(items::material_id.eq(material_id))
+                .order(items::fetched_at.desc())
+                .select(items::id)
+                .first::<String>(conn)
+                .optional()?;
+            Ok(id)
+        })
+        .ok()
+        .flatten()?;
+    let path = MailMessageStore::latest_raw_path_for_item_on(db, &item_id)
+        .ok()
+        .flatten()?;
+    let gz_bytes = std::fs::read(&path).ok()?;
+    let mut raw = Vec::new();
+    GzDecoder::new(&gz_bytes[..]).read_to_end(&mut raw).ok()?;
+    parse_mail(&raw).text
+}
+
 /// Re-parses and normalizes an already-ingested newsletter item from its archived `.eml.gz`
 /// when an earlier build left `content_reader` empty.
 pub async fn heal_email_item(
@@ -126,7 +151,7 @@ pub async fn heal_email_item(
 )> {
     let raw = read_raw_eml_bytes_for_item(&item.id, items)?;
     let parsed = parse_mail(&raw);
-    let initial_web = parsed.html.as_deref().and_then(find_web_version);
+    let initial_web = find_best_web_version(parsed.html.as_deref(), parsed.text.as_deref());
     let base_url = initial_web.as_deref().unwrap_or(&item.link);
     let domains = email_recipe_domains(parsed.from_address.as_deref(), Some(base_url));
     let learned_rows = email_recipe_rows(items.db(), &domains);

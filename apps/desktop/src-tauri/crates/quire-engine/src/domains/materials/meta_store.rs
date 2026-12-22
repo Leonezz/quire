@@ -362,6 +362,10 @@ impl MetaStore {
         Self { db }
     }
 
+    pub(crate) fn db(&self) -> &Db {
+        &self.db
+    }
+
     pub fn recipes(&self) -> super::recipe_store::RecipeStore {
         super::recipe_store::RecipeStore::new(self.db.clone())
     }

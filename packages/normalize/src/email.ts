@@ -54,6 +54,10 @@ const UNSUBSCRIBE_TEXT_RE =
 
 const COPYRIGHT_FOOTER_RE = /^(?:©|copyright\b|sent\s+to\b|you\s+are\s+receiving\s+this\b|mailing\s+address\b)/iu;
 
+const TRACKING_WEB_URL_RE = /(?:convertkit-mail\d*|link\.mail\.beehiiv)\.com/iu;
+const TRAILING_SEP_RE = /[\s\u00A0]*[|·•—–-]+[\s\u00A0]*$/u;
+const LEADING_SEP_RE = /^[\s\u00A0]*[|·•—–-]+[\s\u00A0]*/u;
+
 function safeHttpBase(url: string | undefined): string | undefined {
   if (!url) return undefined;
   try {
@@ -93,6 +97,7 @@ export function preprocessEmailHtml(
   baseUrl?: string,
   learnedRecipes?: readonly SerializableExtractionRecipe[],
   title?: string,
+  rawText?: string,
 ): {
   cleanedHtml: string;
   plainFallback: string;
@@ -157,22 +162,6 @@ export function preprocessEmailHtml(
   }
   if (removedHidden > 0) rulesApplied.push("email.strip-hidden-preheader@1");
 
-  // Extract "View in browser" / "Read on the Web" before pruning chrome.
-  let webUrl: string | undefined;
-  for (const a of [...body.querySelectorAll("a[href]")]) {
-    const label = (a.textContent ?? "").replace(/\s+/gu, " ").trim();
-    const href = (a.getAttribute("href") ?? "").trim();
-    if (WEB_VERSION_LABEL_RE.test(label) && /^https:\/\//iu.test(href)) {
-      if (!webUrl) webUrl = href;
-      const parent = a.parentElement;
-      a.remove();
-      if (parent && (parent.textContent ?? "").replace(/[\s|·•—–-]+/gu, "") === "" && !parent.querySelector("img")) {
-        parent.remove();
-      }
-      rulesApplied.push("email.extract-web-version@1");
-    }
-  }
-
   // Remove tracking pixels and 1px bot-trap / empty anchors.
   let removedTracking = 0;
   for (const img of [...body.querySelectorAll("img")]) {
@@ -192,11 +181,14 @@ export function preprocessEmailHtml(
   }
   if (removedTracking > 0) rulesApplied.push("email.strip-tracking@1");
 
-  // Email layers before generic layout-table unwrapping: ESP chrome cleanup, then the template/producer contract.
+  // Email layers before generic web-version stripping and layout-table unwrapping:
+  // ESP chrome cleanup, then the template/producer contract.
+  let webUrl: string | undefined;
   const layers = applyEmailLayers({
     body,
     document,
     rawHtml,
+    ...(rawText ? { rawText } : {}),
     ...(baseUrl ? { baseUrl } : {}),
     ...(title ? { title } : {}),
   });
@@ -207,10 +199,48 @@ export function preprocessEmailHtml(
   rulesApplied.push(...layers.rulesApplied);
   if (
     layers.webUrl &&
-    (!webUrl || layers.platform?.webUrl || /convertkit-mail\d*\.com/iu.test(webUrl))
+    (!webUrl || layers.platform?.webUrl || TRACKING_WEB_URL_RE.test(webUrl))
   ) {
     // A producer contract or unwrapped ESP link beats a generic (possibly tracked) "view in browser" href.
     webUrl = layers.webUrl;
+  }
+
+  // Extract and strip any remaining generic "View in browser" / "Read on the Web" utility links
+  // after platform adapters have had a chance to inspect and remove their native header bars.
+  for (const a of [...body.querySelectorAll("a[href]")]) {
+    if (!a.parentNode) continue;
+    const label = (a.textContent ?? "").replace(/\s+/gu, " ").trim();
+    const href = (a.getAttribute("href") ?? "").trim();
+    if (WEB_VERSION_LABEL_RE.test(label) && /^https:\/\//iu.test(href)) {
+      if (!webUrl || (TRACKING_WEB_URL_RE.test(webUrl) && !TRACKING_WEB_URL_RE.test(href))) {
+        webUrl = href;
+      }
+      const parent = a.parentElement;
+      const prev = a.previousSibling;
+      const next = a.nextSibling;
+      const prevText = prev?.nodeType === 3 ? prev.nodeValue ?? "" : "";
+      const nextText = next?.nodeType === 3 ? next.nodeValue ?? "" : "";
+      const nextHasContent =
+        next !== null && (next.textContent ?? "").replace(/[\s\u00A0|·•—–-]+/gu, "") !== "";
+      const prevHasText =
+        prev !== null && (prev.textContent ?? "").replace(/[\s\u00A0]+/gu, "") !== "";
+      const bothHaveSep = TRAILING_SEP_RE.test(prevText) && LEADING_SEP_RE.test(nextText);
+      if (prev?.nodeType === 3 && (!next || !nextHasContent || bothHaveSep)) {
+        prev.nodeValue = prevText.replace(TRAILING_SEP_RE, "");
+      } else if (next?.nodeType === 3 && (!prev || !prevHasText)) {
+        next.nodeValue = nextText.replace(LEADING_SEP_RE, "");
+      }
+      a.remove();
+      if (
+        parent &&
+        parent !== body &&
+        (parent.textContent ?? "").replace(/[\s\u00A0|·•—–-]+/gu, "") === "" &&
+        !parent.querySelector("img")
+      ) {
+        parent.remove();
+      }
+      rulesApplied.push("email.extract-web-version@1");
+    }
   }
   if (!layers.platform && learnedRecipes?.length) {
     const safeUrl = safeHttpBase(baseUrl) ?? "https://mail.local/";
@@ -302,7 +332,7 @@ export function normalizeEmail(input: EmailNormalizeInput): EmailNormalizeResult
   const problems: NormalizationProblem[] = [];
 
   if (input.html && input.html.trim().length > 0) {
-    const pre = preprocessEmailHtml(input.html, input.baseUrl, input.learnedRecipes, title);
+    const pre = preprocessEmailHtml(input.html, input.baseUrl, input.learnedRecipes, title, input.text);
     const effectiveTitle = pre.title ?? title;
     const effectiveBase = safeHttpBase(pre.webUrl) ?? safeHttpBase(input.baseUrl);
     if (pre.cleanedHtml.length > 0) {
