@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MINUTE } from "../src/lib/time";
+import { HOUR, MINUTE } from "../src/lib/time";
 import { api, authorize, bearer, newGithubUser, signIn, world } from "./helpers";
 
 describe("GitHub sign-in", () => {
@@ -107,13 +107,15 @@ describe("tokens and devices", () => {
   it("rejects expired access tokens with TOKEN_EXPIRED", async () => {
     const w = world();
     const s = await signIn(w);
-    w.clock.advance(16 * MINUTE);
+    w.clock.advance(5 * HOUR);
+    expect((await api(w, s.accessToken, "GET", "/v1/me")).status).toBe(200);
+    w.clock.advance(HOUR + MINUTE);
     const res = await api<{ error: { code: string } }>(w, s.accessToken, "GET", "/v1/me");
     expect(res.status).toBe(401);
     expect(res.body.error.code).toBe("TOKEN_EXPIRED");
   });
 
-  it("rotates refresh tokens and revokes the device when an old one is replayed", async () => {
+  it("keeps the same per-device refresh token across repeated refreshes", async () => {
     const w = world();
     const s = await signIn(w);
     const refresh = (t: string) =>
@@ -122,15 +124,50 @@ describe("tokens and devices", () => {
     const r1 = await refresh(s.refreshToken);
     expect(r1.status).toBe(200);
     const p1 = await r1.json<{ accessToken: string; refreshToken: string }>();
-    expect(p1.refreshToken).not.toBe(s.refreshToken);
+    expect(p1.refreshToken).toBe(s.refreshToken);
+    expect((await api(w, p1.accessToken, "GET", "/v1/me")).status).toBe(200);
 
-    const replay = await refresh(s.refreshToken);
-    expect(replay.status).toBe(401);
-    expect((await replay.json<{ error: { code: string } }>()).error.code).toBe("TOKEN_REUSED");
+    // Repeating with the same refresh token (e.g. retry after a dropped response) succeeds.
+    w.clock.advance(2 * HOUR);
+    const r2 = await refresh(s.refreshToken);
+    expect(r2.status).toBe(200);
+    const p2 = await r2.json<{ accessToken: string; refreshToken: string }>();
+    expect(p2.refreshToken).toBe(s.refreshToken);
+    expect((await api(w, p2.accessToken, "GET", "/v1/me")).status).toBe(200);
+  });
 
-    // The whole device session is gone, including the newest tokens.
-    expect((await refresh(p1.refreshToken)).status).toBe(401);
-    expect((await api(w, p1.accessToken, "GET", "/v1/me")).status).toBe(401);
+  it("rejects a wrong refresh secret without revoking the legitimate device session", async () => {
+    const w = world();
+    const s = await signIn(w);
+    const refresh = (t: string) =>
+      w.request("/v1/auth/refresh", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ refreshToken: t }) });
+
+    const bad = await refresh(`${s.deviceId}.wrong-secret`);
+    expect(bad.status).toBe(401);
+    expect((await bad.json<{ error: { code: string } }>()).error.code).toBe("UNAUTHORIZED");
+
+    const ok = await refresh(s.refreshToken);
+    expect(ok.status).toBe(200);
+    expect((await ok.json<{ refreshToken: string }>()).refreshToken).toBe(s.refreshToken);
+  });
+
+  it("rejects refresh after logout or device removal with DEVICE_REVOKED", async () => {
+    const w = world();
+    const a = await signIn(w);
+    const b = await signIn(w);
+    const refresh = (t: string) =>
+      w.request("/v1/auth/refresh", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ refreshToken: t }) });
+
+    expect((await w.request("/v1/auth/logout", { method: "POST", headers: bearer(a.accessToken) })).status).toBe(204);
+    const afterLogout = await refresh(a.refreshToken);
+    expect(afterLogout.status).toBe(401);
+    expect((await afterLogout.json<{ error: { code: string } }>()).error.code).toBe("DEVICE_REVOKED");
+
+    const c = await signIn(w);
+    expect((await w.request(`/v1/devices/${b.deviceId}`, { method: "DELETE", headers: bearer(c.accessToken) })).status).toBe(204);
+    const afterRemove = await refresh(b.refreshToken);
+    expect(afterRemove.status).toBe(401);
+    expect((await afterRemove.json<{ error: { code: string } }>()).error.code).toBe("DEVICE_REVOKED");
   });
 
   it("removing a device signs it out immediately", async () => {

@@ -29,5 +29,6 @@
     { "name": "API_LIMIT", "namespace_id": "1002", "simple": { "limit": 120, "period": 60 } }
   ],
   "triggers": { "crons": ["17 * * * *"] },
+  "placement": { "mode": "smart" },
   "observability": { "enabled": true }
 }

@@ -1,5 +1,5 @@
-// GitHub sign-in with two PKCE layers (app ↔ server, server ↔ GitHub), refresh-token
-// rotation with reuse detection, and the bearer-token middleware.
+// GitHub sign-in with two PKCE layers (app ↔ server, server ↔ GitHub), stable per-device
+// refresh tokens (revoked on logout, device removal, or account deletion), and the bearer-token middleware.
 import {
   DEEP_LINK_CALLBACK,
   type DeviceRecord,
@@ -19,7 +19,7 @@ import { getUser, profileOf, type UserRow } from "./users";
 
 const PENDING_TTL = 10 * MINUTE;
 const LOGIN_CODE_TTL = MINUTE;
-const ACCESS_TTL_SEC = 15 * 60;
+export const ACCESS_TTL_SEC = 6 * 60 * 60;
 
 const STATE_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -73,12 +73,22 @@ main{text-align:center;padding:24px}a{display:inline-block;margin-top:12px;paddi
 </head><body><main><h1>${title}</h1><p>${body}</p><a href="${esc}">Open Quire</a><p><small>You can close this tab afterwards.</small></p></main></body></html>`;
 }
 
-async function issueTokens(env: Bindings, userId: string, deviceId: string, now: Date): Promise<{ pair: TokenPair; refreshHash: string }> {
+async function issueAccessToken(
+  env: Bindings,
+  userId: string,
+  deviceId: string,
+  now: Date,
+): Promise<{ accessToken: string; accessTokenExpiresAt: string }> {
   const nowSec = Math.floor(now.getTime() / 1000);
   const accessToken = await signAccessToken(env.JWT_PRIVATE_JWK, { sub: userId, did: deviceId, iat: nowSec, exp: nowSec + ACCESS_TTL_SEC });
+  return { accessToken, accessTokenExpiresAt: iso(new Date((nowSec + ACCESS_TTL_SEC) * 1000)) };
+}
+
+async function issueTokens(env: Bindings, userId: string, deviceId: string, now: Date): Promise<{ pair: TokenPair; refreshHash: string }> {
+  const access = await issueAccessToken(env, userId, deviceId, now);
   const refreshToken = `${deviceId}.${randomToken(32)}`;
   return {
-    pair: { accessToken, accessTokenExpiresAt: iso(new Date((nowSec + ACCESS_TTL_SEC) * 1000)), refreshToken },
+    pair: { ...access, refreshToken },
     refreshHash: await sha256Hex(refreshToken),
   };
 }
@@ -220,28 +230,24 @@ export const authRoutes = new Hono<AppEnv>()
     const token = body.refreshToken;
     const deviceId = typeof token === "string" ? token.split(".")[0] : undefined;
     if (!token || !deviceId) throw fail(401, "UNAUTHORIZED", "Sign in again.");
-    const device = await c.env.DB.prepare("SELECT * FROM devices WHERE id = ?")
+    const device = await c.env.DB.prepare("SELECT id, user_id, refresh_hash, revoked_at FROM devices WHERE id = ?")
       .bind(deviceId)
-      .first<{ id: string; user_id: string; refresh_hash: string; refresh_prev_hash: string | null; revoked_at: string | null }>();
+      .first<{ id: string; user_id: string; refresh_hash: string; revoked_at: string | null }>();
     if (!device || device.revoked_at) throw fail(401, "DEVICE_REVOKED", "This Mac was signed out. Sign in again.");
 
     const now = c.var.deps.now();
     const presented = await sha256Hex(token);
-    if (device.refresh_prev_hash && timingSafeEqual(presented, device.refresh_prev_hash)) {
-      // A rotated-away token came back: someone else holds a copy. Kill the whole device session.
-      await c.env.DB.prepare("UPDATE devices SET revoked_at = ? WHERE id = ?").bind(iso(now), device.id).run();
-      throw fail(401, "TOKEN_REUSED", "This sign-in was used from somewhere else and has been ended. Sign in again.");
-    }
     if (!timingSafeEqual(presented, device.refresh_hash)) throw fail(401, "UNAUTHORIZED", "Sign in again.");
 
-    const { pair, refreshHash } = await issueTokens(c.env, device.user_id, device.id, now);
     const updated = await c.env.DB.prepare(
-      "UPDATE devices SET refresh_prev_hash = refresh_hash, refresh_hash = ?, last_seen_at = ? WHERE id = ? AND refresh_hash = ?",
+      "UPDATE devices SET last_seen_at = ? WHERE id = ? AND revoked_at IS NULL",
     )
-      .bind(refreshHash, iso(now), device.id, device.refresh_hash)
+      .bind(iso(now), device.id)
       .run();
-    if (updated.meta.changes !== 1) throw fail(401, "UNAUTHORIZED", "Sign in again.");
-    const res: RefreshResponse = pair;
+    if (updated.meta.changes !== 1) throw fail(401, "DEVICE_REVOKED", "This Mac was signed out. Sign in again.");
+
+    const access = await issueAccessToken(c.env, device.user_id, device.id, now);
+    const res: RefreshResponse = { ...access, refreshToken: token };
     return c.json(res);
   });
 
