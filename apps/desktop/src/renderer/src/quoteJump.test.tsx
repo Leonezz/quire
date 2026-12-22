@@ -58,8 +58,10 @@ describe("flashQuoteRange", () => {
       const root = body("<p>A passage to flash for a moment.</p>");
       flashQuoteRange(root, resolveQuoteRange(root, "passage to flash")!);
       expect(registry.set).toHaveBeenCalledWith("read-jump", expect.anything());
+      expect(document.getElementById("read-jump-highlight-styles")?.textContent).toContain("::highlight(read-jump)");
       vi.advanceTimersByTime(QUOTE_FLASH_MS);
       expect(registry.delete).toHaveBeenCalledWith("read-jump");
+      expect(document.getElementById("read-jump-highlight-styles")).toBeNull();
     } finally {
       Object.defineProperty(window, "CSS", { configurable: true, value: previous.CSS });
       Object.defineProperty(window, "Highlight", { configurable: true, value: previous.Highlight });

@@ -170,6 +170,42 @@ describe("text annotation highlights", () => {
     expect(styles).toMatch(/::highlight\(reader-css-underline-blue-stale\) \{[^}]*underline dashed/);
   });
 
+  it("emits only requested highlight rules when activeNames is provided", () => {
+    expect(textAnnotationHighlightStyles("reader-css", [])).toBe("");
+    const subset = textAnnotationHighlightStyles("reader-css", [
+      "reader-css-highlight-yellow",
+      "reader-css-focus",
+    ]);
+    expect(subset.split("\n")).toHaveLength(2);
+    expect(subset).toContain("::highlight(reader-css-highlight-yellow)");
+    expect(subset).toContain("::highlight(reader-css-focus)");
+    expect(subset).not.toContain("reader-css-underline-blue");
+    expect(subset).not.toContain("reader-css-highlight-yellow-stale");
+  });
+
+  it("reports installedNames for installed highlights and an empty list without the API", () => {
+    const root = document.createElement("article");
+    root.innerHTML = "<p>Target phrase here.</p>";
+    const layer = installTextAnnotationHighlights({
+      annotations: [textAnnotation("yellow", "Target phrase", 0)],
+      environment: {
+        makeHighlight: (...ranges: Range[]) => ({ ranges }),
+        registry: { delete: vi.fn(), set: vi.fn() },
+      },
+      namePrefix: "reader-names",
+      root,
+    });
+    expect(layer.installedNames).toEqual(["reader-names-highlight-yellow"]);
+    layer.dispose();
+
+    const fallback = installTextAnnotationHighlights({
+      annotations: [textAnnotation("yellow", "Target phrase", 0)],
+      namePrefix: "reader-names",
+      root,
+    });
+    expect(fallback.installedNames).toEqual([]);
+  });
+
   it("installs an independent focus layer for an exact note-to-source reveal", () => {
     const root = document.createElement("article");
     root.innerHTML =

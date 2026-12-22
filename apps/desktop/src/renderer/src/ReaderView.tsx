@@ -58,6 +58,22 @@ import { outlineOf, type OutlineEntry } from "./outline";
 import { useMaterialTags } from "./useMaterialTags";
 
 const NO_PLACEMENTS: ReadonlyMap<string, TextAnnotationPlacement> = new Map();
+
+function syncDynamicStyle(doc: Document, id: string, css: string) {
+  const existing = doc.getElementById(id);
+  if (!css) {
+    existing?.remove();
+    return;
+  }
+  if (existing) {
+    if (existing.textContent !== css) existing.textContent = css;
+    return;
+  }
+  const style = doc.createElement("style");
+  style.id = id;
+  style.textContent = css;
+  doc.head.append(style);
+}
 const VIDEO_SPLIT_ANCHOR_ID = "quire-video-split-anchor";
 const VIDEO_SPLIT_DEFAULT = 460;
 const VIDEO_SPLIT_MIN = 340;
@@ -362,26 +378,30 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     scrollQuoteIntoView(root, range);
   }, [readingIntent, rememberCurrent]);
 
-  // The ::highlight() rules for notes are generated once per page.
-  useEffect(() => {
-    if (document.getElementById("read-note-highlight-styles")) return;
-    const style = document.createElement("style");
-    style.id = "read-note-highlight-styles";
-    style.textContent = textAnnotationHighlightStyles("read-note");
-    document.head.append(style);
-  }, []);
-
+  // Only inject ::highlight() rules for annotation groups actually installed in CSS.highlights.
   useEffect(() => {
     const root = bodyRef.current;
-    if (!root || viewAnnotations.length === 0) { setPlacements(NO_PLACEMENTS); return; }
+    if (!root || viewAnnotations.length === 0) {
+      setPlacements(NO_PLACEMENTS);
+      syncDynamicStyle(document, "read-note-highlight-styles", "");
+      return;
+    }
     const installed = installTextAnnotationHighlights({
       annotations: viewAnnotations.map((annotation) => ({ id: annotation.id, locator: annotation.locator, quote: annotation.quote, kind: annotation.kind, color: annotation.color, ...(annotation.note ? { note: annotation.note } : {}) })),
       namePrefix: "read-note",
       onActivate: (id) => { setActiveAnnotation(id); setPanel("notes"); },
       root,
     });
+    syncDynamicStyle(
+      root.ownerDocument,
+      "read-note-highlight-styles",
+      textAnnotationHighlightStyles("read-note", installed.installedNames),
+    );
     setPlacements(installed.placements);
-    return installed.dispose;
+    return () => {
+      installed.dispose();
+      syncDynamicStyle(root.ownerDocument, "read-note-highlight-styles", "");
+    };
   }, [viewAnnotations, bodyGeneration]);
 
   const sectionOf = (range: Range | undefined) => {
