@@ -15,4 +15,19 @@ describe("reader.css", () => {
   it("draws list numbers and bullets in the secondary label tone, which stays readable (hillelwayne, regehr)", () => {
     expect(css).toMatch(/\.reader-body li::marker \{ color: var\(--label-2\); \}/u);
   });
+
+  it("reserves room for multi-digit ordered list markers and excludes lists and footnotes from content-visibility paint containment", () => {
+    expect(css).toContain(".reader-body ol { list-style: decimal outside; padding-inline-start: 2.25em; }");
+    expect(css).toMatch(/\.reader-body \.reader-footnotes ol \{\s*padding-inline-start:2\.25em;/u);
+    const cvBlock = css.match(/content-visibility:\s*auto;/u);
+    expect(cvBlock).not.toBeNull();
+    const cvRule = css.slice(Math.max(0, cvBlock!.index! - 800), cvBlock!.index! + 80);
+    expect(cvRule).toContain("):not(:focus-within, ol, ul) {");
+    expect(cvRule).not.toContain(".reader-document > .reader-footnotes");
+  });
+
+  it("relaxes heading text-wrap during active window resize", () => {
+    expect(css).toContain('html[data-resizing="true"] .reader-body :is(h1, h2, h3, h4, h5, h6) {');
+    expect(css).toContain("text-wrap: wrap;");
+  });
 });

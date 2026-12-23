@@ -17,6 +17,7 @@ html[data-render] body { overflow: visible; }
 /* Split separators sit between drag regions and must stay draggable as separators, never as the window. */
 [role="separator"][data-separator] { -webkit-app-region: no-drag; }
 
+.reader-viewport { contain: layout style; }
 /* ::highlight(read-find), ::highlight(read-find-current), and ::highlight(read-jump) are injected dynamically while active in FindBar.tsx and quoteJump.ts. */
 .reader-body { text-align: var(--reading-align, start); hyphens: var(--reading-hyphens, manual); }
 /* Transcript speaker turn header (CSS ::before keeps DOM text selection, copy and Find clean) and active spoken paragraph rule. */

@@ -1164,4 +1164,190 @@ describe("Platform-first Email Newsletter extractors", () => {
     ]);
     expect(s2.bodies[0]?.children[0]?.children[0]).toMatchObject({ header: true, scope: "row" });
   });
+
+  it("extracts non-listingline arXiv LaTeXML algorithms (list, tabular, and paragraph/br forms)", () => {
+    const html = `<!doctype html><html><head><title>Algorithm Variants</title></head><body>
+      <article class="ltx_document">
+        <h1 class="ltx_title ltx_title_document">Algorithm Variants</h1>
+        <section class="ltx_section">
+          <h2>Algorithms</h2>
+          <p class="ltx_p">We test <a href="#alg-list">Algorithm 1</a>, <a href="#alg-table">Algorithm 2</a>, and <a href="#alg-para">Algorithm 3</a> side by side in one document to make sure each converts cleanly to an algorithm node.</p>
+          <figure id="alg-list" class="ltx_float ltx_float_algorithm">
+            <figcaption class="ltx_caption">Algorithm 1: List-based loop</figcaption>
+            <ol class="ltx_enumerate">
+              <li class="ltx_item">
+                <span class="ltx_tag ltx_tag_item">1:</span>
+                <div class="ltx_para"><span class="ltx_text ltx_font_bold">for</span> each batch <span class="ltx_text ltx_font_bold">do</span></div>
+                <ol class="ltx_enumerate">
+                  <li class="ltx_item">
+                    <span class="ltx_tag ltx_tag_item">2:</span>
+                    <div class="ltx_para">Update <math display="inline"><semantics><annotation encoding="application/x-tex">\\theta</annotation></semantics></math></div>
+                  </li>
+                </ol>
+              </li>
+            </ol>
+          </figure>
+          <figure id="alg-table" class="ltx_float ltx_float_algorithm">
+            <figcaption class="ltx_caption">Algorithm 2: Tabular pseudocode</figcaption>
+            <table class="ltx_tabular">
+              <tbody>
+                <tr><td>1:</td><td><span class="ltx_text ltx_font_bold">if</span> ready <span class="ltx_text ltx_font_bold">then</span></td></tr>
+                <tr><td>2:</td><td style="padding-left: 1.5em;">return output</td></tr>
+              </tbody>
+            </table>
+          </figure>
+          <div id="alg-para" class="ltx_algorithm">
+            <p class="ltx_p"><span class="ltx_text">1:</span> Initialize <math display="inline"><semantics><annotation encoding="application/x-tex">x_0</annotation></semantics></math><br /><span class="ltx_text">2:</span> \u2003Step forward</p>
+          </div>
+        </section>
+      </article>
+    </body></html>`;
+
+    const out = normalizeArticleCapture(captureHtml(html, "https://arxiv.org/html/2612.99999v1"));
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    const doc = JSON.parse(
+      out.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content,
+    ) as { children: Array<Record<string, unknown>> };
+
+    const algorithms: Array<{
+      anchor?: string;
+      caption: Array<{ value?: string }>;
+      children: Array<{ number: string | null; indent: number; children: unknown[] }>;
+    }> = [];
+    const walk = (node: unknown) => {
+      if (!node || typeof node !== "object") return;
+      const n = node as Record<string, unknown>;
+      if (n.type === "algorithm") algorithms.push(n as (typeof algorithms)[number]);
+      if (Array.isArray(n.children)) n.children.forEach(walk);
+    };
+    walk(doc);
+
+    expect(algorithms).toHaveLength(3);
+    expect(algorithms[0]?.anchor).toBe("alg-list");
+    expect(algorithms[0]?.children.map((l) => ({ number: l.number, indent: l.indent }))).toEqual([
+      { number: "1:", indent: 0 },
+      { number: "2:", indent: 1 },
+    ]);
+    expect(algorithms[1]?.anchor).toBe("alg-table");
+    expect(algorithms[1]?.children.map((l) => ({ number: l.number, indent: l.indent }))).toEqual([
+      { number: "1:", indent: 0 },
+      { number: "2:", indent: 1 },
+    ]);
+    expect(algorithms[2]?.anchor).toBe("alg-para");
+    expect(algorithms[2]?.children.map((l) => ({ number: l.number, indent: l.indent }))).toEqual([
+      { number: "1:", indent: 0 },
+      { number: "2:", indent: 1 },
+    ]);
+  });
+
+  it("preserves nested tabular data, caption-only figure.ltx_table, and broadened booktabs headers without false positives", () => {
+    const html = `<!doctype html><html><head><title>Table Edge Cases</title></head><body>
+      <article class="ltx_document">
+        <h1 class="ltx_title ltx_title_document">Table Edge Cases</h1>
+        <section class="ltx_section">
+          <h2>Results</h2>
+          <p class="ltx_p">These tables cover nested makecell tabulars, captionof table figures, bottom-ruled booktabs headers, single-rule headers, tbody th_column headers, and plain ruled grids.</p>
+          <figure id="nested-tbl" class="ltx_table">
+            <figcaption class="ltx_caption">Table 1: Nested tabular.</figcaption>
+            <table class="ltx_tabular">
+              <thead><tr><th>Model</th><th>Score</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td><table class="ltx_tabular"><tbody><tr><td>Alpha</td></tr><tr><td>(v2)</td></tr></tbody></table></td>
+                  <td>91.2</td>
+                </tr>
+              </tbody>
+            </table>
+          </figure>
+          <figure id="A7.T6" class="ltx_table">
+            <figcaption class="ltx_caption">Table 2: Detached caption table.</figcaption>
+          </figure>
+          <div class="ltx_para">
+            <table class="ltx_tabular">
+              <tbody>
+                <tr><td class="ltx_td ltx_border_tt">Task</td><td class="ltx_td ltx_border_tt">Prompt</td></tr>
+                <tr><td class="ltx_td ltx_border_b">Role</td><td class="ltx_td ltx_border_b">Sub</td></tr>
+                <tr><td class="ltx_td">Choice</td><td class="ltx_td">Pick A</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <figure id="S4.T2" class="ltx_table">
+            <figcaption class="ltx_caption">Table 3: Single midrule header.</figcaption>
+            <table class="ltx_tabular">
+              <tbody>
+                <tr><th class="ltx_td ltx_th_row">Param</th><td class="ltx_td">Case 1</td></tr>
+                <tr><th class="ltx_td ltx_th_row ltx_border_t">Drag</th><td class="ltx_td ltx_border_t">0.12</td></tr>
+                <tr><th class="ltx_td ltx_th_row">Lift</th><td class="ltx_td">0.84</td></tr>
+              </tbody>
+            </table>
+          </figure>
+          <figure id="S4.T3" class="ltx_table">
+            <figcaption class="ltx_caption">Table 4: Column header cells in tbody.</figcaption>
+            <table class="ltx_tabular">
+              <tbody>
+                <tr><td class="ltx_td"></td><th class="ltx_td ltx_th_column">Mean</th><th class="ltx_td ltx_th_column">Std</th></tr>
+                <tr><th class="ltx_td ltx_th_row">Ours</th><td class="ltx_td">1.0</td><td class="ltx_td">0.1</td></tr>
+              </tbody>
+            </table>
+          </figure>
+          <figure id="plain-grid" class="ltx_table">
+            <figcaption class="ltx_caption">Table 5: Plain all-ruled grid.</figcaption>
+            <table class="ltx_tabular">
+              <tbody>
+                <tr><td class="ltx_td">A</td><td class="ltx_td">1</td></tr>
+                <tr><td class="ltx_td ltx_border_t">B</td><td class="ltx_td ltx_border_t">2</td></tr>
+                <tr><td class="ltx_td ltx_border_t">C</td><td class="ltx_td ltx_border_t">3</td></tr>
+              </tbody>
+            </table>
+          </figure>
+        </section>
+      </article>
+    </body></html>`;
+
+    const out = normalizeArticleCapture(captureHtml(html, "https://arxiv.org/html/2612.88888v1"));
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    const doc = JSON.parse(
+      out.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content,
+    ) as { losses: Array<{ code: string; sourceTag: string }>; children: Array<Record<string, unknown>> };
+
+    expect(doc.losses.filter((l) => l.code === "FIGURE_WITHOUT_SUPPORTED_MEDIA")).toEqual([]);
+    expect(doc.losses.filter((l) => l.sourceTag === "table")).toEqual([]);
+
+    const tables: Array<{
+      caption: Array<{ value?: string }>;
+      head: { children: Array<{ children: Array<{ header: boolean }> }> } | null;
+      bodies: Array<{ children: unknown[] }>;
+    }> = [];
+    const anchors: string[] = [];
+    const walk = (node: unknown) => {
+      if (!node || typeof node !== "object") return;
+      const n = node as Record<string, unknown>;
+      if (typeof n.anchor === "string") anchors.push(n.anchor);
+      if (n.type === "table") tables.push(n as (typeof tables)[number]);
+      if (Array.isArray(n.children)) n.children.forEach(walk);
+    };
+    walk(doc);
+
+    expect(tables).toHaveLength(5);
+    expect(anchors).toContain("A7.T6");
+    // Nested tabular flattened cleanly while preserving outer table and both cell lines
+    expect(JSON.stringify(tables[0])).toContain("Alpha");
+    expect(JSON.stringify(tables[0])).toContain("(v2)");
+    // Caption-only figure.ltx_table attached caption and promoted 2-row bottom-ruled header
+    expect(tables[1]?.caption[0]?.value).toBe("Table 2: Detached caption table.");
+    expect(tables[1]?.head?.children).toHaveLength(2);
+    expect(tables[1]?.bodies[0]?.children).toHaveLength(1);
+    // Single midrule header without top rule (S4.T2)
+    expect(tables[2]?.head?.children).toHaveLength(1);
+    expect(tables[2]?.bodies[0]?.children).toHaveLength(2);
+    // Column header cells in tbody (S4.T3)
+    expect(tables[3]?.head?.children).toHaveLength(1);
+    expect(tables[3]?.head?.children[0]?.children.every((c) => c.header)).toBe(true);
+    expect(tables[3]?.bodies[0]?.children).toHaveLength(1);
+    // Negative case: plain all-ruled grid without header styling stays without thead
+    expect(tables[4]?.head).toBeNull();
+    expect(tables[4]?.bodies[0]?.children).toHaveLength(3);
+  });
 });

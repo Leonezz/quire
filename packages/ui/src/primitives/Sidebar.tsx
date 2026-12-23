@@ -17,13 +17,20 @@ export function Sidebar<T extends object>({ className, ...props }: ListBoxProps<
     const pill = pillRef.current;
     if (!wrap || !list || !pill) return;
     let hasPlaced = false;
+    let lastTop: number | undefined;
+    let lastHeight: number | undefined;
     let restoreFrame1 = 0;
     let restoreFrame2 = 0;
+    let pendingFrame = 0;
     const cancelRestore = () => {
       if (restoreFrame1) { cancelAnimationFrame(restoreFrame1); restoreFrame1 = 0; }
       if (restoreFrame2) { cancelAnimationFrame(restoreFrame2); restoreFrame2 = 0; }
     };
+    const cancelPending = () => {
+      if (pendingFrame) { cancelAnimationFrame(pendingFrame); pendingFrame = 0; }
+    };
     const place = (animate: boolean) => {
+      cancelPending();
       cancelRestore();
       const selected = list.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
       const rect = selected?.getBoundingClientRect();
@@ -31,11 +38,24 @@ export function Sidebar<T extends object>({ className, ...props }: ListBoxProps<
         pill.style.opacity = "0";
         delete wrap.dataset.pillReady;
         hasPlaced = false;
+        lastTop = undefined;
+        lastHeight = undefined;
         return;
       }
       const wrapRect = wrap.getBoundingClientRect();
       const top = rect.top - wrapRect.top;
+      if (
+        hasPlaced &&
+        lastTop !== undefined &&
+        lastHeight !== undefined &&
+        Math.abs(top - lastTop) < 0.25 &&
+        Math.abs(rect.height - lastHeight) < 0.25
+      ) {
+        return;
+      }
       const shouldAnimate = animate && hasPlaced;
+      lastTop = top;
+      lastHeight = rect.height;
       wrap.dataset.pillReady = "true";
       if (!shouldAnimate) pill.style.transition = "none";
       else if (pill.style.transition === "none") pill.style.transition = "";
@@ -53,20 +73,27 @@ export function Sidebar<T extends object>({ className, ...props }: ListBoxProps<
       }
       hasPlaced = true;
     };
+    const schedulePlace = () => {
+      if (pendingFrame) return;
+      pendingFrame = requestAnimationFrame(() => {
+        pendingFrame = 0;
+        place(false);
+      });
+    };
     place(false);
-    const onScroll = () => place(false);
-    list.addEventListener("scroll", onScroll, { passive: true });
+    list.addEventListener("scroll", schedulePlace, { passive: true });
     const mutations = typeof MutationObserver !== "undefined"
       ? new MutationObserver(() => place(true))
       : undefined;
     mutations?.observe(list, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-selected", "data-selected"] });
     const sizes = typeof ResizeObserver !== "undefined"
-      ? new ResizeObserver(() => place(false))
+      ? new ResizeObserver(schedulePlace)
       : undefined;
     sizes?.observe(wrap);
     return () => {
+      cancelPending();
       cancelRestore();
-      list.removeEventListener("scroll", onScroll);
+      list.removeEventListener("scroll", schedulePlace);
       mutations?.disconnect();
       sizes?.disconnect();
     };

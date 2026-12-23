@@ -244,6 +244,7 @@ function unwrapDivParaChildren(li: Element): void {
 
 function cleanListsAndBibliography(root: Element, doc: Document): void {
   for (const list of Array.from(root.querySelectorAll("ol.ltx_enumerate, ul.ltx_itemize"))) {
+    if (list.closest(".ltx_float_algorithm, .ltx_algorithm")) continue;
     const isOrdered = list.tagName.toLowerCase() === "ol";
     const markerRe = isOrdered ? ORDERED_LIST_TAG_RE : UNORDERED_LIST_TAG_RE;
     for (const li of Array.from(list.children)) {
@@ -418,14 +419,182 @@ function consumeLeadingIndent(node: Node): { em: number; done: boolean } {
   return { em, done: false };
 }
 
+const ALGORITHM_LINENO_RE = /^\d{1,4}[:.)]?$/u;
+const ALGORITHM_PUNCT_LINENO_RE = /^\d{1,4}[:.)]$/u;
+const CSS_LEFT_INDENT_RE = /(?:^|;)\s*(?:padding|margin)-left\s*:\s*([0-9]*\.?[0-9]+)\s*(em|rem|ex|pt|px)\b/giu;
+
+function leadingCssIndentEm(el: Element): number {
+  const style = el.getAttribute("style");
+  if (!style) return 0;
+  let total = 0;
+  CSS_LEFT_INDENT_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = CSS_LEFT_INDENT_RE.exec(style)) !== null) {
+    const value = Number.parseFloat(match[1]!);
+    if (!Number.isFinite(value) || value <= 0) continue;
+    const unit = match[2]!.toLowerCase();
+    if (unit === "em" || unit === "rem") total += value;
+    else if (unit === "ex") total += value * 0.5;
+    else if (unit === "pt") total += value / 10;
+    else if (unit === "px") total += value / 14;
+  }
+  return total;
+}
+
+function ancestorCssIndentEm(el: Element, stopAt: Element): number {
+  let total = 0;
+  let cursor: Element | null = el;
+  while (cursor && cursor !== stopAt) {
+    total += leadingCssIndentEm(cursor);
+    cursor = cursor.parentElement;
+  }
+  return total;
+}
+
+function extractLeadingAlgorithmNumber(lineEl: Element): string {
+  const tagEl = lineEl.querySelector(":scope > .ltx_tag_listingline, :scope > .ltx_tag_item, :scope > .ltx_tag");
+  if (tagEl) {
+    const num = squeeze(tagEl.textContent);
+    tagEl.remove();
+    return num;
+  }
+  for (const child of Array.from(lineEl.childNodes)) {
+    if (child.nodeType === 3) {
+      if (squeeze(child.textContent)) break;
+      continue;
+    }
+    if (child.nodeType !== 1) continue;
+    const el = child as Element;
+    if (el.tagName.toLowerCase() === "span" && el.classList.contains("ltx_text")) {
+      const text = squeeze(el.textContent);
+      if (!text) continue;
+      if (ALGORITHM_PUNCT_LINENO_RE.test(text)) {
+        el.remove();
+        return text;
+      }
+    }
+    break;
+  }
+  return "";
+}
+
+type PreparedAlgorithmLine = { clone: Element; em: number; number: string };
+
+function extractAlgorithmLinesFromLists(container: Element, doc: Document): PreparedAlgorithmLine[] {
+  const prepared: PreparedAlgorithmLine[] = [];
+  const walkList = (list: Element, depth: number) => {
+    for (const child of Array.from(list.children)) {
+      if (child.tagName.toLowerCase() !== "li") continue;
+      const clone = child.cloneNode(true) as Element;
+      for (const nested of Array.from(clone.querySelectorAll("ol, ul"))) {
+        nested.remove();
+      }
+      const tagEl = clone.querySelector(":scope > .ltx_tag_item, :scope > .ltx_tag_listingline");
+      const number = squeeze(tagEl?.textContent);
+      tagEl?.remove();
+      const { em: spaceEm } = consumeLeadingIndent(clone);
+      const wrap = doc.createElement("div");
+      while (clone.firstChild) wrap.appendChild(clone.firstChild);
+      prepared.push({ clone: wrap, em: depth * 1.5 + spaceEm, number });
+      for (const nested of Array.from(child.children)) {
+        const tag = nested.tagName.toLowerCase();
+        if (tag === "ol" || tag === "ul") walkList(nested, depth + 1);
+      }
+    }
+  };
+  for (const list of Array.from(container.querySelectorAll("ol, ul"))) {
+    if (list.parentElement?.closest("ol, ul")) continue;
+    walkList(list, 0);
+  }
+  return prepared;
+}
+
+function extractAlgorithmLinesFromTable(container: Element, doc: Document): PreparedAlgorithmLine[] {
+  const tables = Array.from(container.querySelectorAll("table.ltx_tabular, table")).filter(
+    (t) => !t.parentElement?.closest("table") && !t.querySelector(":scope > thead"),
+  );
+  if (tables.length !== 1) return [];
+  const table = tables[0]!;
+  const rows = Array.from(table.querySelectorAll("tr")).filter((tr) => tr.closest("table") === table);
+  if (rows.length === 0) return [];
+  const directCells = (tr: Element) =>
+    Array.from(tr.children).filter((c) => {
+      const tag = c.tagName.toLowerCase();
+      return tag === "td" || tag === "th";
+    });
+  if (rows.some((tr) => directCells(tr).length > 2)) return [];
+
+  const prepared: PreparedAlgorithmLine[] = [];
+  for (const tr of rows) {
+    const cells = directCells(tr);
+    if (cells.length === 0) continue;
+    let number = "";
+    const contentDiv = doc.createElement("div");
+    let cssEm = 0;
+    if (cells.length === 2 && ALGORITHM_LINENO_RE.test(squeeze(cells[0]!.textContent))) {
+      number = squeeze(cells[0]!.textContent);
+      const cellClone = cells[1]!.cloneNode(true) as Element;
+      cssEm = leadingCssIndentEm(cells[1]!);
+      while (cellClone.firstChild) contentDiv.appendChild(cellClone.firstChild);
+    } else {
+      cells.forEach((cell, idx) => {
+        if (idx > 0 && contentDiv.childNodes.length > 0) {
+          contentDiv.appendChild(doc.createTextNode(" "));
+        }
+        if (idx === 0) cssEm = leadingCssIndentEm(cell);
+        const cellClone = cell.cloneNode(true) as Element;
+        while (cellClone.firstChild) contentDiv.appendChild(cellClone.firstChild);
+      });
+    }
+    const { em: spaceEm } = consumeLeadingIndent(contentDiv);
+    prepared.push({ clone: contentDiv, em: cssEm + spaceEm, number });
+  }
+  return prepared;
+}
+
+function extractAlgorithmLinesFromParagraphs(container: Element, doc: Document): PreparedAlgorithmLine[] {
+  const candidates = Array.from(container.querySelectorAll("div.ltx_line, p, .ltx_p")).filter(
+    (el) =>
+      !el.closest("figcaption") &&
+      !el.querySelector("div.ltx_line, p, .ltx_p"),
+  );
+  const prepared: PreparedAlgorithmLine[] = [];
+  for (const block of candidates) {
+    const baseCssEm = ancestorCssIndentEm(block, container);
+    const segments: Node[][] = [[]];
+    for (const child of Array.from(block.childNodes)) {
+      if (child.nodeType === 1 && (child as Element).tagName.toLowerCase() === "br") {
+        segments.push([]);
+      } else {
+        segments[segments.length - 1]!.push(child.cloneNode(true));
+      }
+    }
+    for (const segment of segments) {
+      if (segment.length === 0) continue;
+      const lineEl = doc.createElement("div");
+      for (const node of segment) lineEl.appendChild(node);
+      const number = extractLeadingAlgorithmNumber(lineEl);
+      const { em: spaceEm } = consumeLeadingIndent(lineEl);
+      prepared.push({ clone: lineEl, em: baseCssEm + spaceEm, number });
+    }
+  }
+  return prepared;
+}
+
 function cleanAlgorithms(root: Element, doc: Document): void {
   const candidates: Element[] = [];
   for (const fig of Array.from(root.querySelectorAll("figure.ltx_float_algorithm, figure.ltx_float"))) {
     if (
-      fig.classList.contains("ltx_float_algorithm") ||
+      (fig.classList.contains("ltx_float_algorithm") && !fig.querySelector("img")) ||
       (fig.querySelector(".ltx_listingline") && !fig.querySelector("img, table.ltx_tabular"))
     ) {
       candidates.push(fig);
+    }
+  }
+  for (const alg of Array.from(root.querySelectorAll("div.ltx_algorithm, section.ltx_algorithm"))) {
+    if (candidates.some((container) => container.contains(alg))) continue;
+    if (!alg.querySelector("img")) {
+      candidates.push(alg);
     }
   }
   for (const listing of Array.from(root.querySelectorAll("div.ltx_listing"))) {
@@ -441,16 +610,34 @@ function cleanAlgorithms(root: Element, doc: Document): void {
   for (const container of candidates) {
     if (!container.parentNode) continue;
     const rawLines = Array.from(container.querySelectorAll(".ltx_listingline"));
-    if (rawLines.length === 0) continue;
+    let prepared: PreparedAlgorithmLine[] = [];
 
-    const prepared = rawLines.map((line) => {
-      const clone = line.cloneNode(true) as Element;
-      const tagEl = clone.querySelector(":scope > .ltx_tag_listingline");
-      const number = squeeze(tagEl?.textContent);
-      tagEl?.remove();
-      const { em } = consumeLeadingIndent(clone);
-      return { clone, em, number };
-    });
+    if (rawLines.length > 0) {
+      prepared = rawLines.map((line) => {
+        const clone = line.cloneNode(true) as Element;
+        const tagEl = clone.querySelector(":scope > .ltx_tag_listingline");
+        const number = squeeze(tagEl?.textContent);
+        tagEl?.remove();
+        const { em } = consumeLeadingIndent(clone);
+        return { clone, em, number };
+      });
+    } else if (
+      (container.classList.contains("ltx_float_algorithm") ||
+        container.classList.contains("ltx_algorithm")) &&
+      !container.querySelector("img")
+    ) {
+      if (container.querySelector("ol, ul")) {
+        prepared = extractAlgorithmLinesFromLists(container, doc);
+      }
+      if (prepared.length === 0 && container.querySelector("table.ltx_tabular, table")) {
+        prepared = extractAlgorithmLinesFromTable(container, doc);
+      }
+      if (prepared.length === 0) {
+        prepared = extractAlgorithmLinesFromParagraphs(container, doc);
+      }
+    } else {
+      continue;
+    }
 
     const nonEmpty = prepared.filter((entry) => entry.number.length > 0 || squeeze(entry.clone.textContent).length > 0 || Boolean(entry.clone.querySelector("math, img")));
     if (nonEmpty.length === 0) continue;
@@ -496,17 +683,46 @@ function cleanAlgorithms(root: Element, doc: Document): void {
   }
 }
 
-function rowHasFullTopRule(tr: Element): boolean {
-  const cells = Array.from(tr.children).filter((c) => {
+function directRowCells(tr: Element): Element[] {
+  return Array.from(tr.children).filter((c) => {
     const tag = c.tagName.toLowerCase();
     return tag === "td" || tag === "th";
   });
+}
+
+function rowHasFullTopRule(tr: Element): boolean {
+  const cells = directRowCells(tr);
   return (
     cells.length > 0 &&
     cells.every(
       (c) => c.classList.contains("ltx_border_t") || c.classList.contains("ltx_border_tt"),
     )
   );
+}
+
+function rowHasFullBottomRule(tr: Element): boolean {
+  const cells = directRowCells(tr);
+  return (
+    cells.length > 0 &&
+    cells.every(
+      (c) => c.classList.contains("ltx_border_b") || c.classList.contains("ltx_border_bb"),
+    )
+  );
+}
+
+function rowHasColumnHeaderCells(tr: Element): boolean {
+  const cells = directRowCells(tr);
+  const hasColHeader = cells.some(
+    (c) => c.tagName.toLowerCase() === "th" && c.classList.contains("ltx_th_column"),
+  );
+  if (!hasColHeader) return false;
+  return cells.every((c) => {
+    const isTh = c.tagName.toLowerCase() === "th";
+    if (isTh && c.classList.contains("ltx_th_column")) return true;
+    const text = squeeze(c.textContent);
+    if (!text && !c.querySelector("math, img")) return true;
+    return isTh || Boolean(c.querySelector("strong, b, .ltx_font_bold"));
+  });
 }
 
 function normalizeLatexmlTable(table: Element, doc: Document): void {
@@ -522,14 +738,37 @@ function normalizeLatexmlTable(table: Element, doc: Document): void {
     const firstBody = Array.from(table.children).find((c) => c.tagName.toLowerCase() === "tbody");
     const rowHost = firstBody ?? table;
     const rows = Array.from(rowHost.children).filter((c) => c.tagName.toLowerCase() === "tr");
-    if (rows.length >= 2 && rowHasFullTopRule(rows[0]!)) {
+    if (rows.length >= 2) {
       const limit = Math.min(3, rows.length - 1);
       let splitAt = -1;
-      for (let k = 1; k <= limit; k += 1) {
-        if (rowHasFullTopRule(rows[k]!)) {
-          splitAt = k;
-          break;
+      // Case 1: booktabs top rule on row 0, separated by a top rule on row k or bottom rule on row k - 1.
+      if (rowHasFullTopRule(rows[0]!)) {
+        for (let k = 1; k <= limit; k += 1) {
+          if (rowHasFullTopRule(rows[k]!) || rowHasFullBottomRule(rows[k - 1]!)) {
+            splitAt = k;
+            break;
+          }
         }
+      }
+      // Case 2: single horizontal rule separating row 0 from the body (no top rule on row 0).
+      if (
+        splitAt <= 0 &&
+        !rowHasFullTopRule(rows[0]!) &&
+        (rowHasFullTopRule(rows[1]!) || rowHasFullBottomRule(rows[0]!))
+      ) {
+        const looksLikeHeader =
+          rows.length > 2
+            ? rows.slice(2).some((r) => !rowHasFullTopRule(r) && !rowHasFullBottomRule(r))
+            : Boolean(rows[0]!.querySelector("th, strong, b, .ltx_font_bold"));
+        if (looksLikeHeader) splitAt = 1;
+      }
+      // Case 3: LaTeXML emitted tbody rows with th.ltx_th_column cells.
+      if (splitAt <= 0 && rowHasColumnHeaderCells(rows[0]!)) {
+        let count = 0;
+        while (count < limit && rowHasColumnHeaderCells(rows[count]!)) {
+          count += 1;
+        }
+        if (count > 0) splitAt = count;
       }
       if (splitAt > 0) {
         const headerRows = rows.slice(0, splitAt);
@@ -621,19 +860,87 @@ function cleanFiguresAndTables(root: Element, doc: Document): void {
     }
   }
 
+  // Flatten nested <table> elements inside table.ltx_tabular cells (e.g. \makecell or nested tabular)
+  // innermost-first so layout-table unwrapping never tears apart the outer data table.
+  const nestedTables = Array.from(root.querySelectorAll("table.ltx_tabular table")).reverse();
+  for (const inner of nestedTables) {
+    if (!inner.parentNode || !inner.parentElement?.closest("table.ltx_tabular")) continue;
+    const rows = Array.from(inner.querySelectorAll("tr")).filter((tr) => tr.closest("table") === inner);
+    const wrap = doc.createElement("div");
+    for (const tr of rows) {
+      const lineDiv = doc.createElement("div");
+      const cells = directRowCells(tr);
+      cells.forEach((cell, idx) => {
+        if (idx > 0 && lineDiv.childNodes.length > 0) {
+          lineDiv.appendChild(doc.createTextNode(" "));
+        }
+        while (cell.firstChild) {
+          lineDiv.appendChild(cell.firstChild);
+        }
+      });
+      if (squeeze(lineDiv.textContent) || lineDiv.querySelector("math, img")) {
+        wrap.appendChild(lineDiv);
+      }
+    }
+    inner.replaceWith(wrap);
+  }
+
   for (const table of Array.from(root.querySelectorAll("table.ltx_tabular"))) {
     normalizeLatexmlTable(table, doc);
   }
 
-  // Handle LaTeXML figure.ltx_table wrappers (single caption -> <caption>, multi-table -> shared <p> + per-subtable captions).
+  const findAdjacentStandaloneTable = (sibling: Element | null): Element | undefined => {
+    if (!sibling) return undefined;
+    const tag = sibling.tagName.toLowerCase();
+    if (tag === "table") {
+      return sibling.querySelector(":scope > caption") ? undefined : sibling;
+    }
+    if (tag === "div" || tag === "section") {
+      if (sibling.querySelector("img, figure")) return undefined;
+      const topTables = Array.from(sibling.querySelectorAll("table.ltx_tabular, table")).filter(
+        (t) => !t.parentElement?.closest("table"),
+      );
+      if (topTables.length !== 1) return undefined;
+      const table = topTables[0]!;
+      if (table.querySelector(":scope > caption")) return undefined;
+      const clone = sibling.cloneNode(true) as Element;
+      clone.querySelectorAll("table").forEach((t) => t.remove());
+      if (squeeze(clone.textContent).length >= 80) return undefined;
+      return table;
+    }
+    return undefined;
+  };
+
+  // Handle LaTeXML figure.ltx_table wrappers (single caption -> <caption>, multi-table -> shared <p> + per-subtable captions,
+  // and caption-only \captionof{table} figures paired with an adjacent standalone table).
   for (const figTable of Array.from(root.querySelectorAll("figure.ltx_table"))) {
     const tables = Array.from(figTable.querySelectorAll("table.ltx_tabular, table")).filter(
       (t) => !t.parentElement?.closest("table"),
     );
-    if (tables.length === 0) continue;
     const captionEl = Array.from(figTable.children).find(
       (c) => c.tagName.toLowerCase() === "figcaption",
     );
+    if (tables.length === 0) {
+      if (!captionEl || !squeeze(captionEl.textContent)) continue;
+      const nextTable = findAdjacentStandaloneTable(figTable.nextElementSibling);
+      const prevTable = nextTable ? undefined : findAdjacentStandaloneTable(figTable.previousElementSibling);
+      const targetTable = nextTable ?? prevTable;
+      const targetSibling = nextTable ? figTable.nextElementSibling : figTable.previousElementSibling;
+      if (!targetTable || !targetSibling) continue;
+
+      const caption = doc.createElement("caption");
+      while (captionEl.firstChild) {
+        caption.appendChild(captionEl.firstChild);
+      }
+      targetTable.prepend(caption);
+      const section = doc.createElement("section");
+      const id = figTable.getAttribute("id");
+      if (id) section.setAttribute("id", id);
+      targetSibling.replaceWith(section);
+      section.appendChild(targetSibling);
+      figTable.remove();
+      continue;
+    }
     if (tables.length === 1) {
       const table = tables[0]!;
       if (captionEl && !table.querySelector(":scope > caption")) {

@@ -45,7 +45,12 @@ export function isDataTable(
 
   const role = (table.getAttribute("role") ?? "").trim().toLowerCase();
   if (role === "presentation" || role === "none") return false;
-  if (table.querySelector("table")) return false;
+  if (table.querySelector("table")) {
+    const hasExplicitDataMarker =
+      table.classList.contains("ltx_tabular") ||
+      Boolean(table.querySelector(":scope > thead, :scope > caption"));
+    if (mode === "email" || !hasExplicitDataMarker) return false;
+  }
 
   const rows = Array.from(table.querySelectorAll("tr")).filter(
     (row) => row.closest("table") === table,
