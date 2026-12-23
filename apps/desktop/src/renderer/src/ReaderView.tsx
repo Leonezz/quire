@@ -21,7 +21,7 @@ import {
 import { ColumnSeparator, OverlayDrawer, PAGE_MIN, PANEL_DEFAULT, PANEL_MAX, PANEL_MIN } from "./ContentPane";
 import { OVERLAY_PANEL_BREAKPOINT, useElementBelowBreakpoint } from "./useLayoutMode";
 import { ReaderToolbar } from "./ReaderToolbar";
-import { installTextAnnotationHighlights, renderedTextQuoteSelection, resolveTextQuoteAnchor, resolveTextQuoteRange, safeExternalUrl, textAnnotationHighlightStyles, useDocumentReadingPosition, type TextAnnotationPlacement } from "@read/reader";
+import { installTextAnnotationHighlights, readDocumentReadingPosition, renderedTextQuoteSelection, resolveTextQuoteAnchor, resolveTextQuoteRange, safeExternalUrl, textAnnotationHighlightStyles, useDocumentReadingPosition, type TextAnnotationPlacement } from "@read/reader";
 import { ANNOTATION_COLORS, citationFor, useAnnotations } from "./annotations";
 import type { NoteDraft } from "./NotesPanel";
 import { ReaderInspector, type ReaderPanel } from "./ReaderInspector";
@@ -479,6 +479,19 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const report = useCallback((selection?: ReportSelection) => onReport({ measure: measureReport, ...(selection ? { selection } : {}) }), [onReport, measureReport]);
   const reportFromChrome = useCallback(() => report(), [report]);
 
+  const [contentCompleteTick, setContentCompleteTick] = useState(0);
+  const onContentComplete = useCallback(() => setContentCompleteTick((n) => n + 1), []);
+  const eagerDocument = useMemo(
+    () =>
+      Boolean(
+        pendingJump ||
+          jumpToQuote ||
+          content.view === "transcript" ||
+          (readDocumentReadingPosition(identity)?.top ?? 0) > 0,
+      ),
+    [content.view, identity, jumpToQuote, pendingJump],
+  );
+
   useEffect(() => {
     headingsRef.current = null;
     const frame = requestAnimationFrame(() => {
@@ -493,7 +506,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [identity, content.reader?.payload, content.markdown]);
+  }, [identity, content.reader?.payload, content.markdown, contentCompleteTick]);
 
   // The jump handed over from another view runs once the body has rendered (bodyGeneration moves past 0).
   useEffect(() => {
@@ -1339,6 +1352,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
         ) : null}
         <ReaderArticle material={material} content={artifactVersions.content} prefs={prefs} resolveImage={resolveImage} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} viewportRef={viewportRef} bodyRef={bodyRef} onShowSources={showInfoPanel} onFixArtifact={material.origin === "agent" ? fixArtifact : undefined}
           activeParagraphIndex={activeParagraphIndex} onSeekTime={hasMedia ? seekAndPlay : undefined} onSelectKeyframeTime={isVideo ? openVideoAt : undefined}
+          eager={eagerDocument} onContentComplete={onContentComplete}
           bylineExtra={bylineExtra}
           hero={heroNode}
           banner={bannerNode} />
