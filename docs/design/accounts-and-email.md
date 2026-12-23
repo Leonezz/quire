@@ -150,8 +150,8 @@ sequenceDiagram
 
 | 项 | 设计 |
 |---|---|
-| Access token | Ed25519 签名 JWT（Workers WebCrypto 原生支持），15 分钟，只在内存里 |
-| Refresh token | 不透明随机串，每设备一条，**每次刷新轮换**；服务器只存哈希；旧 token 被重用 → 整个 token 家族作废 |
+| Access token | Ed25519 签名 JWT（Workers WebCrypto 原生支持），6 小时，只在内存里；每次请求校验设备 `revoked_at`，远程踢设备仍即时生效 |
+| Refresh token | 不透明随机串，每设备一条且保持稳定（不在每次刷新时轮换，避免断网/丢回包误杀会话）；服务器只存哈希；登出、移除设备或删号时吊销 |
 | 存储 | refresh token 存 macOS Keychain（复用已有的 `security-framework` 依赖，单独一个 item `Quire Account`）；`settings.json` 只存 userId / login / deviceId 等非机密信息 |
 | 设备 | 每次登录登记一台设备（主机名、平台、版本）；Settings › Account 列出并可移除，移除即吊销 |
 | 刷新 | `account.rs` 内单飞（同一时刻只有一个刷新请求），401 时刷新一次再重试 |

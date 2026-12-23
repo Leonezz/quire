@@ -1,1 +1,1 @@
-export { readerDocumentV2Schema } from "@read/normalize/contract/v2";
+export { parseReaderDocumentV2, readerDocumentV2Schema } from "@read/normalize/contract/v2";

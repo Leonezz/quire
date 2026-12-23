@@ -37,6 +37,11 @@ const SIDEBAR_DEFAULT = 220;
 const LIBRARY_CONTEXT: AgentContext = { kind: "library" };
 const ALREADY_IN_LIBRARY = "Already in your library";
 
+function openLink(url: string) {
+  const safe = safeExternalUrl(url);
+  if (safe) window.open(safe, "_blank", "noopener,noreferrer");
+}
+
 const SAMPLE = `# Reading in Quire
 
 Start with a question you want this piece to answer. As you read, mark one passage that changes your mind.
@@ -279,7 +284,6 @@ export function App() {
       setCompactPane("content");
     } catch (cause: unknown) { setRouteError(cause instanceof Error ? cause.message : "Could not open that item."); }
   };
-  const openLink = (url: string) => { const safe = safeExternalUrl(url); if (safe) window.open(safe, "_blank", "noopener,noreferrer"); };
 
   const libraryScope = scope.kind === "library" || scope.kind === "tag";
   const source = scope.kind === "source" ? lists.sources.find((entry) => entry.id === scope.id) : undefined;

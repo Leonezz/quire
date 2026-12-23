@@ -569,6 +569,35 @@
   }
 }
 
+/* Defer off-screen style and layout work on long articles and arXiv papers.
+   Excluded in the render harness (html[data-render]), transcript mode (margin timestamps read offsetTop),
+   above-the-fold opening blocks, and :focus-within (keeps focus-visible outlines unclipped).
+   Targets flow blocks inside <section data-reader-section> rather than sections themselves so heading
+   margins collapse normally and target/focus left bars never clip at section boundaries. */
+html:not([data-render]) .reader-body:not([data-view="transcript"]) :is(
+  .reader-document > :not(section[data-reader-section]):nth-child(n+12),
+  .reader-document-fallback > :nth-child(n+12),
+  .reader-document > section[data-reader-section]:nth-child(-n+2) > :not(section[data-reader-section]):nth-child(n+12),
+  .reader-document > section[data-reader-section]:nth-child(-n+2) > section[data-reader-section]:nth-child(n+2) > :not(section[data-reader-section]),
+  .reader-document > section[data-reader-section]:nth-child(n+3) > :not(section[data-reader-section]),
+  .reader-document > section[data-reader-section]:nth-child(n+3) section[data-reader-section] > :not(section[data-reader-section]),
+  .reader-document > .reader-footnotes
+):not(:focus-within) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 4em;
+}
+
+html:not([data-render]) .reader-body:not([data-view="transcript"]) :is(
+  .reader-document > :not(section[data-reader-section]):nth-child(n+12),
+  .reader-document-fallback > :nth-child(n+12),
+  .reader-document > section[data-reader-section]:nth-child(-n+2) > :not(section[data-reader-section]):nth-child(n+12),
+  .reader-document > section[data-reader-section]:nth-child(-n+2) > section[data-reader-section]:nth-child(n+2) > :not(section[data-reader-section]),
+  .reader-document > section[data-reader-section]:nth-child(n+3) > :not(section[data-reader-section]),
+  .reader-document > section[data-reader-section]:nth-child(n+3) section[data-reader-section] > :not(section[data-reader-section])
+):is(.reader-figure, .reader-document-table, .reader-algorithm, pre):not(:focus-within) {
+  contain-intrinsic-size: auto 14em;
+}
+
 @media (forced-colors:active) {
   .reader-body [data-reader-navigation-focus="true"] {
     outline-color:Highlight;

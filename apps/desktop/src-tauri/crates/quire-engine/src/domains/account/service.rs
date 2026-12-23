@@ -47,11 +47,15 @@ impl AccountService {
         let app_version = config.app_version;
         Self {
             api: config.api_url.trim_end_matches('/').to_string(),
-            http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(30))
-                .user_agent(format!("Quire/{app_version}"))
-                .build()
-                .expect("reqwest client"),
+            http: crate::infra::net::apply_system_proxy(
+                reqwest::Client::builder()
+                    .connect_timeout(Duration::from_secs(15))
+                    .timeout(Duration::from_secs(30))
+                    .pool_idle_timeout(Duration::from_secs(30))
+                    .user_agent(format!("Quire/{app_version}")),
+            )
+            .build()
+            .expect("reqwest client"),
             store: AccountStore::open(config.store_path, encryptor),
             device_name: config.device_name,
             app_version,
@@ -307,15 +311,20 @@ impl AccountService {
             .await;
         match res {
             Ok(v) => {
-                let new_refresh = v
+                if let Some(new_refresh) = v
                     .get("refreshToken")
                     .and_then(Value::as_str)
-                    .ok_or_else(|| AccountError::new("SERVER_ERROR", "No refresh token."))?;
-                self.store.save_refresh_token(new_refresh)?;
+                    .filter(|s| !s.is_empty())
+                {
+                    if new_refresh != refresh {
+                        self.store.save_refresh_token(new_refresh)?;
+                    }
+                }
                 let token = v
                     .get("accessToken")
                     .and_then(Value::as_str)
-                    .unwrap_or_default()
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| AccountError::new("SERVER_ERROR", "No access token."))?
                     .to_string();
                 let expires_at = v
                     .get("accessTokenExpiresAt")
@@ -630,5 +639,114 @@ mod tests {
         assert_eq!(again.mail_cursor(), 0);
         again.clear_local(None).await;
         assert!(!again.is_signed_in());
+    }
+
+    fn service_with_api(dir: &Path, api_url: String) -> Arc<AccountService> {
+        Arc::new(AccountService::new(
+            AccountServiceConfig {
+                api_url,
+                store_path: dir.join("account.json"),
+                device_name: "Test Mac".into(),
+                app_version: "0.0.0".into(),
+            },
+            Arc::new(MemEnc),
+            Arc::new(NoopEvents),
+            Arc::new(RecordingShell(Arc::new(Mutex::new(Vec::new())))),
+        ))
+    }
+
+    #[tokio::test]
+    async fn refresh_retries_after_dropped_connection_without_clearing_or_rewriting_refresh_token() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            // First refresh: drop connection without sending a response.
+            let (mut s1, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s1.read(&mut buf).await;
+            drop(s1);
+
+            // Second refresh: return a valid access token and the same refresh token.
+            let (mut s2, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let n = s2.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            assert!(req.starts_with("POST /v1/auth/refresh"));
+            assert!(req.contains("\"refreshToken\":\"r-stable\""));
+            let body = r#"{"accessToken":"new-access","accessTokenExpiresAt":"2099-01-01T00:00:00Z","refreshToken":"r-stable"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            s2.write_all(resp.as_bytes()).await.unwrap();
+            s2.shutdown().await.unwrap();
+        });
+
+        let tmp = tempfile::tempdir().unwrap();
+        let account_path = tmp.path().join("account.json");
+        let svc = service_with_api(tmp.path(), format!("http://127.0.0.1:{port}"));
+        svc.store_session(&serde_json::json!({
+            "accessToken": "expired-access",
+            "accessTokenExpiresAt": "2000-01-01T00:00:00Z",
+            "refreshToken": "r-stable",
+            "deviceId": "d1",
+            "user": { "id": "u1", "githubLogin": "me", "plan": "free", "createdAt": "x", "mailEnabled": false }
+        }))
+        .await
+        .unwrap();
+        let before_raw = fs::read_to_string(&account_path).unwrap();
+        let before_mtime = fs::metadata(&account_path).unwrap().modified().unwrap();
+
+        let err = svc.access_token(false).await.unwrap_err();
+        assert_eq!(err.code, "NETWORK");
+        assert!(svc.is_signed_in(), "network failure must not sign out locally");
+
+        let token = svc.access_token(false).await.unwrap();
+        assert_eq!(token, "new-access");
+        assert!(svc.is_signed_in());
+        assert_eq!(fs::read_to_string(&account_path).unwrap(), before_raw);
+        assert_eq!(
+            fs::metadata(&account_path).unwrap().modified().unwrap(),
+            before_mtime,
+            "unchanged refresh token must not rewrite account.json"
+        );
+        // Subsequent call serves from the in-memory cache.
+        assert_eq!(svc.access_token(false).await.unwrap(), "new-access");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn refresh_device_revoked_clears_local_session() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf).await;
+            let body = r#"{"error":{"code":"DEVICE_REVOKED","message":"This Mac was signed out."}}"#;
+            let resp = format!(
+                "HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            s.write_all(resp.as_bytes()).await.unwrap();
+            s.shutdown().await.unwrap();
+        });
+
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = service_with_api(tmp.path(), format!("http://127.0.0.1:{port}"));
+        svc.store_session(&serde_json::json!({
+            "accessToken": "expired-access",
+            "accessTokenExpiresAt": "2000-01-01T00:00:00Z",
+            "refreshToken": "r-revoked",
+            "deviceId": "d1",
+            "user": { "id": "u1", "githubLogin": "me", "plan": "free", "createdAt": "x", "mailEnabled": false }
+        }))
+        .await
+        .unwrap();
+
+        let err = svc.access_token(false).await.unwrap_err();
+        assert_eq!(err.code, "NOT_SIGNED_IN");
+        assert!(!svc.is_signed_in());
+        server.await.unwrap();
     }
 }

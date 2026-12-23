@@ -1,5 +1,50 @@
 import type { CSSProperties } from "react";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
+
+const codeVisibilityObservers = new Map<
+  Element | null,
+  { observer: IntersectionObserver; callbacks: Map<Element, () => void> }
+>();
+
+function observeCodeVisibility(element: Element, onVisible: () => void): () => void {
+  const scrollRoot = element.closest(".reader-viewport");
+  let entry = codeVisibilityObservers.get(scrollRoot);
+  if (!entry) {
+    const callbacks = new Map<Element, () => void>();
+    const observer = new IntersectionObserver(
+      (records) => {
+        for (const record of records) {
+          if (!record.isIntersecting) continue;
+          const callback = callbacks.get(record.target);
+          if (!callback) continue;
+          callbacks.delete(record.target);
+          observer.unobserve(record.target);
+          callback();
+        }
+        if (callbacks.size === 0) {
+          observer.disconnect();
+          codeVisibilityObservers.delete(scrollRoot);
+        }
+      },
+      { root: scrollRoot, rootMargin: "900px 0px" },
+    );
+    entry = { observer, callbacks };
+    codeVisibilityObservers.set(scrollRoot, entry);
+  }
+  const activeEntry = entry;
+  activeEntry.callbacks.set(element, onVisible);
+  activeEntry.observer.observe(element);
+  return () => {
+    activeEntry.callbacks.delete(element);
+    activeEntry.observer.unobserve(element);
+    if (activeEntry.callbacks.size === 0) {
+      activeEntry.observer.disconnect();
+      if (codeVisibilityObservers.get(scrollRoot) === activeEntry) {
+        codeVisibilityObservers.delete(scrollRoot);
+      }
+    }
+  };
+}
 
 const MAX_HIGHLIGHT_CHARACTERS = 80_000;
 const MAX_HIGHLIGHT_CACHE_ENTRIES = 48;
@@ -142,7 +187,7 @@ function highlight(code: string, language: string | null) {
   return pending;
 }
 
-export function RichCodeBlock({
+export const RichCodeBlock = memo(function RichCodeBlock({
   language,
   meta,
   value,
@@ -151,16 +196,31 @@ export function RichCodeBlock({
   meta: string | null;
   value: string;
 }) {
+  const preRef = useRef<HTMLPreElement | null>(null);
   const [highlighted, setHighlighted] = useState<HighlightedCode>();
 
   useEffect(() => {
     let active = true;
+    let cancelVisibility: (() => void) | undefined;
     setHighlighted(undefined);
-    void highlight(value, language).then((result) => {
-      if (active && result) setHighlighted(result);
-    });
+    const startHighlight = () => {
+      void highlight(value, language).then((result) => {
+        if (active && result) setHighlighted(result);
+      });
+    };
+    const element = preRef.current;
+    if (
+      !element ||
+      typeof IntersectionObserver === "undefined" ||
+      element.ownerDocument.documentElement.hasAttribute("data-render")
+    ) {
+      startHighlight();
+    } else {
+      cancelVisibility = observeCodeVisibility(element, startHighlight);
+    }
     return () => {
       active = false;
+      cancelVisibility?.();
     };
   }, [language, value]);
 
@@ -172,6 +232,7 @@ export function RichCodeBlock({
       data-language={language ?? undefined}
       data-meta={meta ?? undefined}
       data-reader-code={highlighted ? "highlighted" : "raw"}
+      ref={preRef}
       tabIndex={0}
     >
       <code className={language ? `language-${language}` : undefined}>
@@ -194,4 +255,4 @@ export function RichCodeBlock({
       </code>
     </pre>
   );
-}
+});

@@ -33,14 +33,18 @@ export function useWindowLayoutMode(): LayoutMode {
   return mode;
 }
 
-/** Measures an element's width via ResizeObserver; falls back to `fallback` (wide) when unmeasured (e.g. jsdom). */
-export function useElementWidth(ref: RefObject<HTMLElement | null>, fallback = 1000): number {
-  const [width, setWidth] = useState<number>(fallback);
+/** Tracks whether an element's width is below `breakpoint` via ResizeObserver, updating state only when crossing the threshold. */
+export function useElementBelowBreakpoint(
+  ref: RefObject<HTMLElement | null>,
+  breakpoint: number,
+  fallbackBelow = false,
+): boolean {
+  const [below, setBelow] = useState<boolean>(fallbackBelow);
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const update = (next: number) => {
-      if (next > 0) setWidth(Math.round(next));
+      if (next > 0) setBelow(next < breakpoint);
     };
     update(el.getBoundingClientRect().width);
     const observer = new ResizeObserver((entries) => {
@@ -49,8 +53,8 @@ export function useElementWidth(ref: RefObject<HTMLElement | null>, fallback = 1
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [ref]);
-  return width;
+  }, [ref, breakpoint]);
+  return below;
 }
 
 export interface LayoutContextValue {

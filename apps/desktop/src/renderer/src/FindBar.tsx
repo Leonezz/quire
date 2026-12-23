@@ -5,6 +5,8 @@ import { findArticleText, highlightArticleMatches, indexArticleText } from "@rea
 import { isImeComposing } from "./format";
 
 export const FIND_HIGHLIGHT = "read-find";
+const FIND_HIGHLIGHT_STYLE_ID = "read-find-highlight-styles";
+const FIND_HIGHLIGHT_CSS = `::highlight(${FIND_HIGHLIGHT}) { background: var(--mark-soft); }\n::highlight(${FIND_HIGHLIGHT}-current) { background: var(--orange); color: var(--on-accent); }`;
 
 /** ⌘F: matches are painted with the CSS Custom Highlight API; nothing in the document changes. */
 export function FindBar({ root, onClose, generation }: { root: HTMLElement | null; onClose: () => void; generation: number }) {
@@ -18,13 +20,30 @@ export function FindBar({ root, onClose, generation }: { root: HTMLElement | nul
   useEffect(() => { setCurrent(0); }, [query]);
   useEffect(() => {
     if (!root) return;
+    const doc = root.ownerDocument;
+    if (ranges.length > 0) {
+      let style = doc.getElementById(FIND_HIGHLIGHT_STYLE_ID);
+      if (!style) {
+        style = doc.createElement("style");
+        style.id = FIND_HIGHLIGHT_STYLE_ID;
+        style.textContent = FIND_HIGHLIGHT_CSS;
+        doc.head.append(style);
+      } else if (style.textContent !== FIND_HIGHLIGHT_CSS) {
+        style.textContent = FIND_HIGHLIGHT_CSS;
+      }
+    } else {
+      doc.getElementById(FIND_HIGHLIGHT_STYLE_ID)?.remove();
+    }
     const active = ranges[current];
     const dispose = highlightArticleMatches(root, FIND_HIGHLIGHT, ranges, active);
     if (active) {
       const target = active.startContainer.parentElement;
       target?.scrollIntoView({ block: "center" });
     }
-    return dispose;
+    return () => {
+      dispose();
+      doc.getElementById(FIND_HIGHLIGHT_STYLE_ID)?.remove();
+    };
   }, [root, ranges, current]);
 
   const step = (delta: number) => { if (ranges.length) setCurrent((value) => (value + delta + ranges.length) % ranges.length); };

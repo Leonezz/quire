@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { Presence, SplitGroup, SplitPanel, SplitSeparator, useSplitSizes } from "@read/ui";
 import { isImeComposing } from "./format";
-import { OVERLAY_PANEL_BREAKPOINT, useElementWidth, useLayout } from "./useLayoutMode";
+import { OVERLAY_PANEL_BREAKPOINT, useElementBelowBreakpoint, useLayout } from "./useLayoutMode";
 
 /** Every scope renders these three slots the shell hands it: the list segment of the toolbar, the shell's Add · Search icons, and the Agent panel when ⌘J opened it. */
 export interface ShellSlots {
@@ -194,8 +194,8 @@ export function ContentColumn({ children }: { children: ReactNode }) {
 export function ContentPane({ toolbar, panel, onClosePanel, children }: { toolbar: ReactNode; panel?: ReactNode | undefined; onClosePanel?: (() => void) | undefined; children: ReactNode }) {
   const sizes = useSplitSizes("reader");
   const bodyRef = useRef<HTMLDivElement>(null);
-  const bodyWidth = useElementWidth(bodyRef);
-  const overlayPanel = Boolean(panel) && bodyWidth < OVERLAY_PANEL_BREAKPOINT;
+  const belowOverlayBreakpoint = useElementBelowBreakpoint(bodyRef, OVERLAY_PANEL_BREAKPOINT);
+  const overlayPanel = Boolean(panel) && belowOverlayBreakpoint;
   return (
     <div className="grid h-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[52px_minmax(0,1fr)] overflow-hidden">
       {toolbar}

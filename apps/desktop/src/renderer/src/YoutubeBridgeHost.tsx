@@ -84,7 +84,7 @@ function measureClampedSlotBounds(slotEl: HTMLElement | null): {
  */
 export function YoutubeBridgeHost() {
   const playback = useMediaPlayback();
-  const [modalOccluded, setModalOccluded] = useState<boolean>(hasActiveModalScrim);
+  const [modalOccluded, setModalOccluded] = useState<boolean>(false);
   const modalOccludedRef = useRef<boolean>(modalOccluded);
   modalOccludedRef.current = modalOccluded;
 
@@ -106,8 +106,12 @@ export function YoutubeBridgeHost() {
     playback.provider !== "youtube" &&
     Boolean(playback.materialId);
 
-  // Watch `document.body` for React Aria `.t-scrim` modals, responsive `[data-drawer]` overlays, and native `<dialog open>`.
+  // Watch `document.body` for React Aria `.t-scrim` modals, responsive `[data-drawer]` overlays, and native `<dialog open>` only while a stage video is active.
   useEffect(() => {
+    if (!activeStageVideoId) {
+      setModalOccluded(false);
+      return;
+    }
     if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
     const check = () => {
       const next = hasActiveModalScrim();
@@ -122,7 +126,7 @@ export function YoutubeBridgeHost() {
       attributeFilter: ["class", "open", "data-drawer"],
     });
     return () => obs.disconnect();
-  }, []);
+  }, [activeStageVideoId]);
 
   const syncYoutubeStageNow = useCallback(
     (force = false) => {

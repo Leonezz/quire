@@ -1,5 +1,5 @@
 import type { ReaderDocumentV2 } from "./model";
-import { readerDocumentV2Schema } from "./schema";
+import { parseReaderDocumentV2 } from "./schema";
 
 export const READER_PAYLOAD_LIMITS = Object.freeze({
   maxBytes: 8 * 1024 * 1024,
@@ -8,6 +8,9 @@ export const READER_PAYLOAD_LIMITS = Object.freeze({
   maxStringBytes: 2 * 1024 * 1024,
 });
 
+const MAX_RESOLVED_CACHE_ENTRIES = 8;
+const resolvedStringCache = new Map<string, ReaderDocumentResolution>();
+
 type PendingValue = {
   depth: number;
   value: unknown;
@@ -15,6 +18,7 @@ type PendingValue = {
 
 function utf8ByteLengthWithin(value: string, maxBytes: number) {
   if (value.length > maxBytes) return false;
+  if (value.length * 3 <= maxBytes) return true;
 
   let bytes = 0;
   for (let index = 0; index < value.length; index += 1) {
@@ -208,6 +212,72 @@ export type ReaderDocumentResolution =
       status: "fallback";
     };
 
+function parsedJsonWithinLimits(payload: unknown, checkStringBytes: boolean) {
+  const stack: PendingValue[] = [{ depth: 1, value: payload }];
+  let nodes = 0;
+
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    nodes += 1;
+    if (
+      nodes > READER_PAYLOAD_LIMITS.maxNodes ||
+      current.depth > READER_PAYLOAD_LIMITS.maxDepth
+    ) {
+      return false;
+    }
+
+    const value = current.value;
+    if (value === null || typeof value !== "object") {
+      if (
+        checkStringBytes &&
+        typeof value === "string" &&
+        !utf8ByteLengthWithin(value, READER_PAYLOAD_LIMITS.maxStringBytes)
+      ) {
+        return false;
+      }
+      continue;
+    }
+
+    if (Array.isArray(value)) {
+      if (value.length > READER_PAYLOAD_LIMITS.maxNodes - nodes - stack.length) {
+        return false;
+      }
+      for (let index = value.length - 1; index >= 0; index -= 1) {
+        stack.push({ depth: current.depth + 1, value: value[index] });
+      }
+      continue;
+    }
+
+    const keys = Object.keys(value);
+    if (keys.length > READER_PAYLOAD_LIMITS.maxNodes - nodes - stack.length) {
+      return false;
+    }
+    const record = value as Record<string, unknown>;
+    for (let index = keys.length - 1; index >= 0; index -= 1) {
+      const key = keys[index]!;
+      if (
+        checkStringBytes &&
+        !utf8ByteLengthWithin(key, READER_PAYLOAD_LIMITS.maxStringBytes)
+      ) {
+        return false;
+      }
+      stack.push({ depth: current.depth + 1, value: record[key] });
+    }
+  }
+
+  return true;
+}
+
+function cacheResolvedString(key: string, result: ReaderDocumentResolution) {
+  resolvedStringCache.delete(key);
+  resolvedStringCache.set(key, result);
+  while (resolvedStringCache.size > MAX_RESOLVED_CACHE_ENTRIES) {
+    const oldest = resolvedStringCache.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    resolvedStringCache.delete(oldest);
+  }
+}
+
 export function resolveReaderDocument(
   schema: string,
   payload: unknown,
@@ -216,11 +286,21 @@ export function resolveReaderDocument(
     return { reason: "unregistered-schema", status: "fallback" };
   }
 
-  let decoded = payload;
-  if (typeof payload === "string") {
+  const fromString = typeof payload === "string";
+  if (fromString) {
+    const cached = resolvedStringCache.get(payload);
+    if (cached) {
+      resolvedStringCache.delete(payload);
+      resolvedStringCache.set(payload, cached);
+      return cached;
+    }
     if (!utf8ByteLengthWithin(payload, READER_PAYLOAD_LIMITS.maxBytes)) {
       return { reason: "invalid-payload", status: "fallback" };
     }
+  }
+
+  let decoded = payload;
+  if (fromString) {
     try {
       decoded = JSON.parse(payload) as unknown;
     } catch {
@@ -229,15 +309,29 @@ export function resolveReaderDocument(
   }
 
   try {
-    if (!payloadIsWithinLimits(decoded)) {
+    const withinLimits = fromString
+      ? parsedJsonWithinLimits(
+          decoded,
+          payload.length > READER_PAYLOAD_LIMITS.maxStringBytes / 3,
+        )
+      : payloadIsWithinLimits(decoded);
+    if (!withinLimits) {
       return { reason: "invalid-payload", status: "fallback" };
     }
 
-    const parsed = readerDocumentV2Schema.safeParse(decoded);
-    if (!parsed.success) {
+    const parsed = parseReaderDocumentV2(decoded, {
+      cloneOnRepair: !fromString,
+    });
+    if (!parsed) {
       return { reason: "invalid-payload", status: "fallback" };
     }
-    return { document: parsed.data, schema, status: "ready" };
+    const result: ReaderDocumentResolution = {
+      document: parsed,
+      schema,
+      status: "ready",
+    };
+    if (fromString) cacheResolvedString(payload, result);
+    return result;
   } catch {
     return { reason: "invalid-payload", status: "fallback" };
   }

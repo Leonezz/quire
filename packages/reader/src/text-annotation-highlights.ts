@@ -136,36 +136,71 @@ function annotationAtPoint(
     .at(0)?.annotationId;
 }
 
-export function textAnnotationHighlightStyles(namePrefix: string) {
-  const annotationStyles = (Object.entries(highlightColors) as Array<
+export function textAnnotationHighlightStyles(
+  namePrefix: string,
+  activeNames?: ReadonlySet<string> | readonly string[],
+) {
+  const active =
+    activeNames === undefined
+      ? undefined
+      : activeNames instanceof Set
+        ? activeNames
+        : new Set(activeNames);
+  if (active && active.size === 0) return "";
+  const rules: string[] = [];
+  for (const [color, channels] of Object.entries(highlightColors) as Array<
     [HighlightColorName, string]
-  >)
-    .flatMap(([color, channels]) =>
-      textKinds.map((kind) => {
-        const name = groupName(namePrefix, kind, color);
-        if (kind === "underline")
-          return `::highlight(${name}) { background-color: rgb(${channels} / 0.10); text-decoration: underline 2px rgb(${channels} / 0.88); text-underline-offset: 0.17em; }`;
+  >) {
+    for (const kind of textKinds) {
+      const name = groupName(namePrefix, kind, color);
+      if (active && !active.has(name)) continue;
+      if (kind === "underline")
+        rules.push(
+          `::highlight(${name}) { background-color: rgb(${channels} / 0.10); text-decoration: underline 2px rgb(${channels} / 0.88); text-underline-offset: 0.17em; }`,
+        );
+      else {
         const opacity = kind === "comment" ? "0.20" : "0.28";
-        return `::highlight(${name}) { background-color: rgb(${channels} / ${opacity}); }`;
-      }),
-    )
-    .join("\n");
-  return `${annotationStyles}\n${staleHighlightStyles(namePrefix)}\n::highlight(${focusName(namePrefix)}) { background-color: rgb(63 125 89 / 0.30); text-decoration: underline 3px rgb(45 92 65 / 0.98); text-underline-offset: 0.18em; }`;
+        rules.push(
+          `::highlight(${name}) { background-color: rgb(${channels} / ${opacity}); }`,
+        );
+      }
+    }
+  }
+  const stale = staleHighlightStyles(namePrefix, active);
+  if (stale) rules.push(stale);
+  const focus = focusName(namePrefix);
+  if (!active || active.has(focus))
+    rules.push(
+      `::highlight(${focus}) { background-color: rgb(63 125 89 / 0.30); text-decoration: underline 3px rgb(45 92 65 / 0.98); text-underline-offset: 0.18em; }`,
+    );
+  return rules.join("\n");
 }
 
 /** Placed only approximately: half the wash and a dashed underline, in the theme's muted ink unless the underline is the mark. */
-function staleHighlightStyles(namePrefix: string) {
-  return (Object.entries(highlightColors) as Array<[HighlightColorName, string]>)
-    .flatMap(([color, channels]) =>
-      textKinds.map((kind) => {
-        const name = groupName(namePrefix, kind, color, true);
-        if (kind === "underline")
-          return `::highlight(${name}) { background-color: rgb(${channels} / 0.05); text-decoration: underline dashed 2px rgb(${channels} / 0.88); text-underline-offset: 0.17em; }`;
+function staleHighlightStyles(
+  namePrefix: string,
+  active?: ReadonlySet<string>,
+) {
+  const rules: string[] = [];
+  for (const [color, channels] of Object.entries(highlightColors) as Array<
+    [HighlightColorName, string]
+  >) {
+    for (const kind of textKinds) {
+      const name = groupName(namePrefix, kind, color, true);
+      if (active && !active.has(name)) continue;
+      if (kind === "underline")
+        rules.push(
+          `::highlight(${name}) { background-color: rgb(${channels} / 0.05); text-decoration: underline dashed 2px rgb(${channels} / 0.88); text-underline-offset: 0.17em; }`,
+        );
+      else {
         const opacity = kind === "comment" ? "0.10" : "0.14";
-        return `::highlight(${name}) { background-color: rgb(${channels} / ${opacity}); text-decoration: underline dashed 1.5px var(--label-3); text-underline-offset: 0.2em; }`;
-      }),
-    )
-    .join("\n");
+        rules.push(
+          `::highlight(${name}) { background-color: rgb(${channels} / ${opacity}); text-decoration: underline dashed 1.5px var(--label-3); text-underline-offset: 0.2em; }`,
+        );
+      }
+    }
+  }
+  return rules.join("\n");
 }
 
 export function installTextAnnotationHighlights({
@@ -219,6 +254,7 @@ export function installTextAnnotationHighlights({
     return {
       dispose: () => undefined,
       emphasisResolved: false,
+      installedNames: [] as readonly string[],
       placements,
       resolved,
       unresolved,
@@ -277,6 +313,7 @@ export function installTextAnnotationHighlights({
       for (const name of installedNames) activeEnvironment.registry.delete(name);
     },
     emphasisResolved,
+    installedNames,
     placements,
     resolved,
     unresolved,

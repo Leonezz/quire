@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
 import {
   formatShowNotesMarkdown,
@@ -64,6 +64,10 @@ export interface ReaderArticleProps {
   onSeekTime?: ((seconds: number) => void) | undefined;
   /** Video materials: clicking an inline keyframe `<figure>` expands the top video stage at that timestamp. */
   onSelectKeyframeTime?: ((seconds: number) => void) | undefined;
+  /** Disable progressive chunked mounting so the whole document renders on frame 1. */
+  eager?: boolean | undefined;
+  /** Fired once when progressive chunked mounting completes. */
+  onContentComplete?: (() => void) | undefined;
 }
 
 interface MarginStamp {
@@ -108,7 +112,7 @@ function offsetTopWithin(el: HTMLElement, ancestor: HTMLElement): number {
  * The article column as a reader sees it: host, title, byline and the document surface, laid out with the reading prefs.
  * ReaderView wraps it with the reader's chrome; RenderHarness.tsx renders it alone for the eval capture, so the two never drift.
  */
-export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLink, onOpenMaterial, scrolls = true, viewportRef, bodyRef, onShowSources, bylineExtra, hero, banner, onFixArtifact, activeParagraphIndex, onSeekTime, onSelectKeyframeTime }: ReaderArticleProps) {
+export const ReaderArticle = memo(function ReaderArticle({ material, content, prefs, resolveImage, onOpenLink, onOpenMaterial, scrolls = true, viewportRef, bodyRef, onShowSources, bylineExtra, hero, banner, onFixArtifact, activeParagraphIndex, onSeekTime, onSelectKeyframeTime, eager, onContentComplete }: ReaderArticleProps) {
   const articleRef = useRef<HTMLElement | null>(null);
   const setBodyRefs = useCallback((node: HTMLElement | null) => {
     articleRef.current = node;
@@ -263,6 +267,8 @@ export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLi
     showFallbackNotice: false,
     ...(material.origin === "file" && content.view === "markdown" ? { omitLeadingTitle: material.title } : {}),
     ...(isShowNotes && hasSeekTime ? { renderText: renderShowNotesText } : {}),
+    ...(eager ? { eager } : {}),
+    ...(onContentComplete ? { onContentComplete } : {}),
   };
   const host = hostLabel(material);
   const originBadge = material.origin === "agent" ? undefined : materialOriginBadge(material);
@@ -336,4 +342,4 @@ export function ReaderArticle({ material, content, prefs, resolveImage, onOpenLi
       {content.artifactBody ? <ArtifactCanvas material={material} artifact={content.artifactBody} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial ?? ignoreMaterial} onFix={onFixArtifact} /> : null}
     </div>
   );
-}
+});

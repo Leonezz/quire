@@ -17,6 +17,41 @@ import type { ReportRequest } from "./reportRequest";
 import type { SettingsSection } from "./SettingsSheet";
 
 const FINISHED_AT = 0.95;
+const MAX_CACHED_MATERIALS = 6;
+const materialCaches = new WeakMap<object, Map<string, MaterialRecord>>();
+
+function cacheForLoader(loader: object): Map<string, MaterialRecord> {
+  let cache = materialCaches.get(loader);
+  if (!cache) {
+    cache = new Map();
+    materialCaches.set(loader, cache);
+  }
+  return cache;
+}
+
+function readCachedMaterial(loader: object, id: string): MaterialRecord | undefined {
+  const cache = cacheForLoader(loader);
+  const record = cache.get(id);
+  if (!record) return undefined;
+  cache.delete(id);
+  cache.set(id, record);
+  return record;
+}
+
+function writeCachedMaterial(loader: object, record: MaterialRecord): void {
+  const cache = cacheForLoader(loader);
+  cache.delete(record.id);
+  cache.set(record.id, record);
+  while (cache.size > MAX_CACHED_MATERIALS) {
+    const oldest = cache.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
+function clearCachedMaterials(loader: object): void {
+  materialCaches.get(loader)?.clear();
+}
 
 export interface MaterialReaderProps {
   id: string;
@@ -37,10 +72,13 @@ export interface MaterialReaderProps {
  * A metadata save from the Info panel replaces the record here, so the header, body and inspector show the new values at once.
  */
 export function MaterialReader({ id, initialMaterial, onOpenLink, onOpenMaterial, jumpToQuote, onBack, onOpenSettings, trailing }: MaterialReaderProps) {
+  const loaderKey = read.getMaterial;
   const validInitial = initialMaterial?.id === id && Array.isArray(initialMaterial.views) ? initialMaterial : undefined;
   const initialRef = useRef<MaterialRecord | undefined>(validInitial);
   initialRef.current = validInitial;
-  const [material, setMaterial] = useState<MaterialRecord | undefined>(() => validInitial);
+  const [material, setMaterial] = useState<MaterialRecord | undefined>(
+    () => validInitial ?? readCachedMaterial(loaderKey, id),
+  );
   const [error, setError] = useState<string | undefined>(undefined);
   const [eventError, setEventError] = useState<string | undefined>(undefined);
   useEffect(() => {
@@ -51,16 +89,36 @@ export function MaterialReader({ id, initialMaterial, onOpenLink, onOpenMaterial
   }, []);
   useEffect(() => {
     let cancelled = false;
-    const seeded = initialRef.current?.id === id && Array.isArray(initialRef.current.views) ? initialRef.current : undefined;
+    const cached = readCachedMaterial(loaderKey, id);
+    const fromInitial = initialRef.current?.id === id && Array.isArray(initialRef.current.views) ? initialRef.current : undefined;
+    const seeded = fromInitial ?? cached;
+    if (seeded) writeCachedMaterial(loaderKey, seeded);
     setMaterial(seeded); setError(undefined); setEventError(undefined);
     const load = () => read.getMaterial(id)
-      .then((record) => { if (cancelled) return; if (record) setMaterial(record); else setError("This material is no longer in the library."); })
+      .then((record) => {
+        if (cancelled) return;
+        if (record) {
+          writeCachedMaterial(loaderKey, record);
+          setMaterial(record);
+        } else {
+          cacheForLoader(loaderKey).delete(id);
+          setError("This material is no longer in the library.");
+        }
+      })
       .catch((cause: unknown) => { if (!cancelled) setError(cause instanceof Error ? cause.message : "Could not load the material."); });
-    void load();
+    if (!cached) void load();
     // The record is reloaded in place when the library changes (a rebuild set `rebuiltAs`, a view was fetched or made primary): no "Opening…" flash.
-    const unsubscribe = read.onLibraryChanged(() => { void load(); });
+    const unsubscribe = read.onLibraryChanged(() => {
+      clearCachedMaterials(loaderKey);
+      void load();
+    });
     return () => { cancelled = true; unsubscribe(); };
-  }, [id]);
+  }, [id, loaderKey]);
+
+  const handleMaterialChanged = useCallback((record: MaterialRecord) => {
+    writeCachedMaterial(loaderKey, record);
+    setMaterial(record);
+  }, [loaderKey]);
 
   const onProgress = useCallback((fraction: number) => {
     if (!material || material.id !== id) return;
@@ -78,7 +136,7 @@ export function MaterialReader({ id, initialMaterial, onOpenLink, onOpenMaterial
   if (!material || material.id !== id) return <div className="grid flex-1 place-items-center text-[13px] text-label-3">Opening…</div>;
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <LoadedMaterialReader material={material} onMaterialChanged={setMaterial} onBack={onBack} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} jumpToQuote={jumpToQuote} onProgress={onProgress} onOpenSettings={onOpenSettings} trailing={trailing} />
+      <LoadedMaterialReader material={material} onMaterialChanged={handleMaterialChanged} onBack={onBack} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} jumpToQuote={jumpToQuote} onProgress={onProgress} onOpenSettings={onOpenSettings} trailing={trailing} />
       {eventError ? <div role="alert" className="t-toast absolute bottom-3 left-1/2 -translate-x-1/2 rounded-pill bg-red-soft px-3.5 py-1.5 text-[12.5px] text-red-text shadow-float">{eventError}</div> : null}
     </div>
   );

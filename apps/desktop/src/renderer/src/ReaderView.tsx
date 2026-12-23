@@ -19,9 +19,9 @@ import {
   type VideoStageDisplayMode,
 } from "@read/ui";
 import { ColumnSeparator, OverlayDrawer, PAGE_MIN, PANEL_DEFAULT, PANEL_MAX, PANEL_MIN } from "./ContentPane";
-import { OVERLAY_PANEL_BREAKPOINT, useElementWidth } from "./useLayoutMode";
+import { OVERLAY_PANEL_BREAKPOINT, useElementBelowBreakpoint } from "./useLayoutMode";
 import { ReaderToolbar } from "./ReaderToolbar";
-import { installTextAnnotationHighlights, renderedTextQuoteSelection, resolveTextQuoteAnchor, resolveTextQuoteRange, safeExternalUrl, textAnnotationHighlightStyles, useDocumentReadingPosition, type TextAnnotationPlacement } from "@read/reader";
+import { installTextAnnotationHighlights, readDocumentReadingPosition, renderedTextQuoteSelection, resolveTextQuoteAnchor, resolveTextQuoteRange, safeExternalUrl, textAnnotationHighlightStyles, useDocumentReadingPosition, type TextAnnotationPlacement } from "@read/reader";
 import { ANNOTATION_COLORS, citationFor, useAnnotations } from "./annotations";
 import type { NoteDraft } from "./NotesPanel";
 import { ReaderInspector, type ReaderPanel } from "./ReaderInspector";
@@ -58,6 +58,22 @@ import { outlineOf, type OutlineEntry } from "./outline";
 import { useMaterialTags } from "./useMaterialTags";
 
 const NO_PLACEMENTS: ReadonlyMap<string, TextAnnotationPlacement> = new Map();
+
+function syncDynamicStyle(doc: Document, id: string, css: string) {
+  const existing = doc.getElementById(id);
+  if (!css) {
+    existing?.remove();
+    return;
+  }
+  if (existing) {
+    if (existing.textContent !== css) existing.textContent = css;
+    return;
+  }
+  const style = doc.createElement("style");
+  style.id = id;
+  style.textContent = css;
+  doc.head.append(style);
+}
 const VIDEO_SPLIT_ANCHOR_ID = "quire-video-split-anchor";
 const VIDEO_SPLIT_DEFAULT = 460;
 const VIDEO_SPLIT_MIN = 340;
@@ -86,17 +102,23 @@ const RESIZE_CURSORS: Record<VideoResizeHandle, string> = {
   sw: "nesw-resize",
 };
 
-/** The heading whose top has passed the reading line (a little below the viewport top). */
-function currentHeading(viewport: HTMLElement, root: HTMLElement | null): string | undefined {
-  if (!root) return undefined;
+/** The heading whose top has passed the reading line (a little below the viewport top), using binary search over cached headings. */
+function currentHeadingFrom(viewport: HTMLElement, headings: readonly HTMLHeadingElement[] | null): string | undefined {
+  if (!headings || headings.length === 0) return undefined;
   const line = viewport.getBoundingClientRect().top + 96;
-  let current: string | undefined;
-  for (const heading of root.querySelectorAll<HTMLHeadingElement>("h2, h3, h4")) {
-    if (!heading.id) continue;
-    if (heading.getBoundingClientRect().top <= line) current = heading.id;
-    else break;
+  let low = 0;
+  let high = headings.length - 1;
+  let match = -1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (headings[mid]!.getBoundingClientRect().top <= line) {
+      match = mid;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
   }
-  return current;
+  return match >= 0 ? headings[match]!.id : undefined;
 }
 
 export interface ReaderProps {
@@ -140,6 +162,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const onProgressRef = useRef(onProgress);
   onProgressRef.current = onProgress;
   const bodyRef = useRef<HTMLDivElement>(null);
+  const headingsRef = useRef<HTMLHeadingElement[] | null>(null);
   const [panel, setPanel] = useState<ReaderPanel | null>(initialPanel ?? null);
   useEffect(() => { onPanelChange?.(panel); }, [onPanelChange, panel]);
   const view = content.view;
@@ -356,26 +379,30 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     scrollQuoteIntoView(root, range);
   }, [readingIntent, rememberCurrent]);
 
-  // The ::highlight() rules for notes are generated once per page.
-  useEffect(() => {
-    if (document.getElementById("read-note-highlight-styles")) return;
-    const style = document.createElement("style");
-    style.id = "read-note-highlight-styles";
-    style.textContent = textAnnotationHighlightStyles("read-note");
-    document.head.append(style);
-  }, []);
-
+  // Only inject ::highlight() rules for annotation groups actually installed in CSS.highlights.
   useEffect(() => {
     const root = bodyRef.current;
-    if (!root || viewAnnotations.length === 0) { setPlacements(NO_PLACEMENTS); return; }
+    if (!root || viewAnnotations.length === 0) {
+      setPlacements(NO_PLACEMENTS);
+      syncDynamicStyle(document, "read-note-highlight-styles", "");
+      return;
+    }
     const installed = installTextAnnotationHighlights({
       annotations: viewAnnotations.map((annotation) => ({ id: annotation.id, locator: annotation.locator, quote: annotation.quote, kind: annotation.kind, color: annotation.color, ...(annotation.note ? { note: annotation.note } : {}) })),
       namePrefix: "read-note",
       onActivate: (id) => { setActiveAnnotation(id); setPanel("notes"); },
       root,
     });
+    syncDynamicStyle(
+      root.ownerDocument,
+      "read-note-highlight-styles",
+      textAnnotationHighlightStyles("read-note", installed.installedNames),
+    );
     setPlacements(installed.placements);
-    return installed.dispose;
+    return () => {
+      installed.dispose();
+      syncDynamicStyle(root.ownerDocument, "read-note-highlight-styles", "");
+    };
   }, [viewAnnotations, bodyGeneration]);
 
   const sectionOf = (range: Range | undefined) => {
@@ -453,16 +480,34 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const report = useCallback((selection?: ReportSelection) => onReport({ measure: measureReport, ...(selection ? { selection } : {}) }), [onReport, measureReport]);
   const reportFromChrome = useCallback(() => report(), [report]);
 
+  const [contentCompleteTick, setContentCompleteTick] = useState(0);
+  const onContentComplete = useCallback(() => setContentCompleteTick((n) => n + 1), []);
+  const eagerDocument = useMemo(
+    () =>
+      Boolean(
+        pendingJump ||
+          jumpToQuote ||
+          content.view === "transcript" ||
+          (readDocumentReadingPosition(identity)?.top ?? 0) > 0,
+      ),
+    [content.view, identity, jumpToQuote, pendingJump],
+  );
+
   useEffect(() => {
+    headingsRef.current = null;
     const frame = requestAnimationFrame(() => {
-      setOutline(outlineOf(bodyRef.current));
+      const root = bodyRef.current;
+      setOutline(outlineOf(root));
+      headingsRef.current = root
+        ? Array.from(root.querySelectorAll<HTMLHeadingElement>("h2, h3, h4")).filter((heading) => Boolean(heading.id))
+        : [];
       setBodyGeneration((value) => value + 1);
       if (viewportRef.current) {
-        setActiveHeading(currentHeading(viewportRef.current, bodyRef.current));
+        setActiveHeading(currentHeadingFrom(viewportRef.current, headingsRef.current));
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [identity, content.reader?.payload, content.markdown]);
+  }, [identity, content.reader?.payload, content.markdown, contentCompleteTick]);
 
   // The jump handed over from another view runs once the body has rendered (bodyGeneration moves past 0).
   useEffect(() => {
@@ -487,21 +532,35 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     const viewport = viewportRef.current;
     if (!viewport) return;
     let previousTop = viewport.scrollTop;
+    let frame = 0;
+    const updateVisuals = () => {
+      setProgress(Math.round(fractionRef.current * 100));
+      setActiveHeading(currentHeadingFrom(viewport, headingsRef.current));
+    };
     const onScroll = () => {
       if (!previewing.current) scrollByViewRef.current.set(prevViewRef.current.view, viewport.scrollTop);
       const max = viewport.scrollHeight - viewport.clientHeight;
       const fraction = max > 0 && viewport.clientHeight > 0 ? Math.max(0, Math.min(1, viewport.scrollTop / max)) : 0;
       fractionRef.current = fraction;
-      setProgress(Math.round(fraction * 100));
       if (readingIntent.current && !previewing.current && view !== "shownotes" && max > 0 && viewport.clientHeight > 0 && viewport.scrollTop !== previousTop) {
         onProgressRef.current?.(fraction);
       }
       previousTop = viewport.scrollTop;
-      setActiveHeading(currentHeading(viewport, bodyRef.current));
+      if (frame === 0) {
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          updateVisuals();
+        });
+      }
     };
+    const initMax = viewport.scrollHeight - viewport.clientHeight;
+    fractionRef.current = initMax > 0 && viewport.clientHeight > 0 ? Math.max(0, Math.min(1, viewport.scrollTop / initMax)) : 0;
+    updateVisuals();
     viewport.addEventListener("scroll", onScroll, { passive: true });
-    onScroll();
-    return () => viewport.removeEventListener("scroll", onScroll);
+    return () => {
+      if (frame !== 0) cancelAnimationFrame(frame);
+      viewport.removeEventListener("scroll", onScroll);
+    };
   }, [identity, previewing, readingIntent, view]);
 
   // Manual wheel or touch scrolling during playback pauses auto-follow cleanly instead of fighting the scroll wheel.
@@ -1140,8 +1199,114 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     viewportRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
 
-  const bodyWidth = useElementWidth(bodyAreaRef);
-  const overlaySidePanels = bodyWidth < OVERLAY_PANEL_BREAKPOINT;
+  const showInfoPanel = useCallback(() => setPanel("info"), []);
+  const bylineExtra = useMemo(() => {
+    if (material.origin === "agent" || material.origin === "file") return null;
+    const safe = safeExternalUrl(material.finalUrl);
+    return safe ? (
+      <a href={safe} target="_blank" rel="noreferrer noopener" onClick={(event) => { event.preventDefault(); onOpenLink(safe); }}>Open original ↗</a>
+    ) : null;
+  }, [material.origin, material.finalUrl, onOpenLink]);
+  const heroNode = useMemo(() => (
+    showInlineHero ? (
+      <VideoInlineHero
+        slotRef={inlineHeroRef}
+        state={inlineHeroState}
+        posterSrc={posterSrc}
+        durationSec={mediaDuration}
+        audioPlaying={isCurrentMedia && playback.playing}
+        onPlay={playFromHero}
+        onOpenPip={openFloatingVideo}
+        onOpenSplit={openSplitVideo}
+        onReturnInline={returnVideoInline}
+      />
+    ) : null
+  ), [showInlineHero, inlineHeroState, posterSrc, mediaDuration, isCurrentMedia, playback.playing, playFromHero, openFloatingVideo, openSplitVideo, returnVideoInline]);
+  const bannerNode = useMemo(() => (
+    <>
+      <ArtifactVersionBar versions={artifactVersions} />
+      {transcription.job ? (
+        <div role="status" className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-card bg-fill px-3.5 py-2.5 text-[12.5px] text-label-2">
+          <ShimmerText>
+            {transcription.job.phase === "transcribing" && transcription.job.totalChunks > 0
+              ? `Transcribing segment ${transcription.job.completedChunks} of ${transcription.job.totalChunks}…`
+              : "Preparing audio for transcription…"}
+          </ShimmerText>
+          <Button size="sm" variant="quiet" onPress={() => void transcribeStore.cancel(material.id)}>Cancel</Button>
+        </div>
+      ) : material.media?.transcriptOrigin === "absent" ? (
+        <div role="status" className="mb-6 grid gap-2 rounded-card bg-fill px-3.5 py-2.5 text-[12.5px] text-label-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {isBotGatedYoutube
+                ? "YouTube hid captions and player details on this network. Sign in to YouTube to load captions, or transcribe the audio."
+                : "No publisher transcript came with this episode. Listen below while reading the show notes."}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {isBotGatedYoutube ? (
+                <Button size="sm" variant="primary" isDisabled={youtubeSignIn?.busy === true} onPress={() => void signInAndRefreshYoutube()}>
+                  {youtubeSignIn?.busy ? "Waiting for sign-in…" : "Sign in to YouTube…"}
+                </Button>
+              ) : null}
+              <Button size="sm" onPress={() => void transcribeStore.start(material.id)}>Transcribe</Button>
+            </div>
+          </div>
+          {transcription.error ? (
+            <div role="alert" className="flex flex-wrap items-center gap-2 text-red-text">
+              <span>{transcription.error}</span>
+              {isYoutubeAuthError && !isBotGatedYoutube ? (
+                <Button size="sm" isDisabled={youtubeSignIn?.busy === true} onPress={() => void signInAndRefreshYoutube()}>
+                  {youtubeSignIn?.busy ? "Waiting for sign-in…" : "Sign in to YouTube…"}
+                </Button>
+              ) : null}
+              {onOpenSettings ? <Button size="sm" variant="quiet" onPress={() => onOpenSettings(isYoutubeAuthError ? "sources" : "transcription")}>Settings…</Button> : null}
+            </div>
+          ) : null}
+          {youtubeSignIn?.busy ? (
+            <p className="m-0 text-[12px] text-label-3">
+              Finish signing in inside the YouTube window — it closes automatically once YouTube completes login. When macOS asks to access “Quire — Local Encryption Key” in your Keychain (used solely to encrypt your session locally), click Always Allow.
+            </p>
+          ) : youtubeSignIn?.connected ? (
+            <p role="status" className="m-0 text-[12px] text-label-2">
+              YouTube account connected — click Transcribe to start audio transcription.
+            </p>
+          ) : null}
+          {youtubeSignIn?.error ? (
+            <p role="alert" className="m-0 text-red-text">{youtubeSignIn.error}</p>
+          ) : null}
+        </div>
+      ) : (material.media?.transcriptOrigin === "auto_captions" || material.media?.transcriptOrigin === "local_asr" || material.media?.transcriptOrigin === "cloud_asr") && content.view === "transcript" ? (
+        <div role="status" className="mb-6 grid gap-2 rounded-card bg-fill px-3.5 py-2.5 text-[12.5px] text-label-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>Machine-generated transcript — punctuation, semantic paragraphs and speaker turns can be refined without losing timestamps.</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(material.media?.transcriptOrigin === "local_asr" || material.media?.transcriptOrigin === "cloud_asr") ? (
+                <Button size="sm" variant="quiet" isDisabled={rebuild === "running"} onPress={() => void transcribeStore.start(material.id)}>Re-transcribe</Button>
+              ) : null}
+              <Button size="sm" isDisabled={rebuild === "running"} onPress={() => void startCleanupTranscript()}>Clean up with the agent</Button>
+            </div>
+          </div>
+          {transcription.error ? <p role="alert" className="m-0 text-red-text">{transcription.error}</p> : null}
+          {cleanupError ? <p role="alert" className="m-0 text-red-text">{cleanupError}</p> : null}
+        </div>
+      ) : material.media?.transcriptOrigin === "agent_refined" && content.view === "transcript" ? (
+        <div role="status" className="mb-6 grid gap-2 rounded-card bg-fill px-3.5 py-2 text-[12.5px] text-label-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>Agent-refined transcript — click any margin timestamp to jump playback.</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button size="sm" variant="quiet" isDisabled={rebuild === "running"} onPress={() => void transcribeStore.start(material.id)}>Re-transcribe</Button>
+              <Button size="sm" variant="quiet" isDisabled={rebuild === "running"} onPress={() => void startCleanupTranscript()}>Refine again</Button>
+            </div>
+          </div>
+          {transcription.error ? <p role="alert" className="m-0 text-red-text">{transcription.error}</p> : null}
+          {cleanupError ? <p role="alert" className="m-0 text-red-text">{cleanupError}</p> : null}
+        </div>
+      ) : null}
+      <QualityBanner material={material} low={quality.low} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onReport={reportFromChrome} onRebuild={onRebuild} onRevertRebuild={onRevertRebuild} rebuild={rebuild} rebuildError={rebuildError} />
+    </>
+  ), [artifactVersions, transcription.job, transcription.error, material, isBotGatedYoutube, youtubeSignIn, signInAndRefreshYoutube, isYoutubeAuthError, onOpenSettings, content.view, rebuild, rebuildError, startCleanupTranscript, cleanupError, quality.low, onOpenLink, onOpenMaterial, reportFromChrome, onRebuild, onRevertRebuild]);
+
+  const overlaySidePanels = useElementBelowBreakpoint(bodyAreaRef, OVERLAY_PANEL_BREAKPOINT);
   const inspectorNode = panelOpen ? (
     <ReaderInspector material={material} views={views} panel={panel} onClose={() => setPanel(null)} subject={material.title} agentContext={agentContext} onClearSelection={() => setAsked(null)}
       agentSessionId={rebuildSession} onAgentSessionChange={setPanelSession} onReport={reportFromChrome} onRebuild={onRebuild} onRevertRebuild={onRevertRebuild} rebuild={rebuild} rebuildError={rebuildError}
@@ -1172,7 +1337,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       <SplitGroup id="reader" aria-label="Reader and panel" className="h-full" inert={overlaySidePanels && (panelOpen || videoSplitOpen) ? true : undefined}>
       <SplitPanel id="page" minSize={PAGE_MIN}>
       <main key={material.id} className="@container/page reader-enter relative grid h-full min-h-0 grid-rows-[2px_minmax(0,1fr)] overflow-hidden bg-content">
-        <div className="bg-separator-soft">{prefs.focus ? null : <i className="block h-full bg-accent opacity-80" style={{ width: `${progress}%` }} />}</div>
+        <div className="bg-separator-soft">{prefs.focus ? null : <i className="block h-full w-full origin-left bg-accent opacity-80" style={{ transform: `scaleX(${progress / 100})` }} />}</div>
         <Presence show={findOpen}>{findOpen ? <FindBar root={bodyRef.current} generation={bodyGeneration} onClose={() => setFindOpen(false)} /> : null}</Presence>
         <SelectionToolbar root={bodyRef.current} viewport={viewportRef.current} capture={captureSelection} onHighlight={onHighlight} onNote={(capture) => void onNote(capture)} onCopy={onCopyCapture} onAsk={(capture) => { setAsked(capture); setPanel("agent"); }} onReport={(capture, rect) => report(reportSelectionOf(capture, rect))} onListen={onListenCapture} />
         {outline.length > 1 ? (
@@ -1186,104 +1351,12 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
             }} />
           </div>
         ) : null}
-        <ReaderArticle material={material} content={artifactVersions.content} prefs={prefs} resolveImage={resolveImage} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} viewportRef={viewportRef} bodyRef={bodyRef} onShowSources={() => setPanel("info")} onFixArtifact={material.origin === "agent" ? fixArtifact : undefined}
+        <ReaderArticle material={material} content={artifactVersions.content} prefs={prefs} resolveImage={resolveImage} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} viewportRef={viewportRef} bodyRef={bodyRef} onShowSources={showInfoPanel} onFixArtifact={material.origin === "agent" ? fixArtifact : undefined}
           activeParagraphIndex={activeParagraphIndex} onSeekTime={hasMedia ? seekAndPlay : undefined} onSelectKeyframeTime={isVideo ? openVideoAt : undefined}
-          bylineExtra={material.origin === "agent" || material.origin === "file" ? null : (() => { const safe = safeExternalUrl(material.finalUrl); return safe ? <a href={safe} target="_blank" rel="noreferrer noopener" onClick={(event) => { event.preventDefault(); onOpenLink(safe); }}>Open original ↗</a> : null; })()}
-          hero={showInlineHero ? (
-            <VideoInlineHero
-              slotRef={inlineHeroRef}
-              state={inlineHeroState}
-              posterSrc={posterSrc}
-              durationSec={mediaDuration}
-              audioPlaying={isCurrentMedia && playback.playing}
-              onPlay={playFromHero}
-              onOpenPip={openFloatingVideo}
-              onOpenSplit={openSplitVideo}
-              onReturnInline={returnVideoInline}
-            />
-          ) : null}
-          banner={
-              <>
-                <ArtifactVersionBar versions={artifactVersions} />
-                {transcription.job ? (
-                  <div role="status" className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-card bg-fill px-3.5 py-2.5 text-[12.5px] text-label-2">
-                    <ShimmerText>
-                      {transcription.job.phase === "transcribing" && transcription.job.totalChunks > 0
-                        ? `Transcribing segment ${transcription.job.completedChunks} of ${transcription.job.totalChunks}…`
-                        : "Preparing audio for transcription…"}
-                    </ShimmerText>
-                    <Button size="sm" variant="quiet" onPress={() => void transcribeStore.cancel(material.id)}>Cancel</Button>
-                  </div>
-                ) : material.media?.transcriptOrigin === "absent" ? (
-                  <div role="status" className="mb-6 grid gap-2 rounded-card bg-fill px-3.5 py-2.5 text-[12.5px] text-label-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span>
-                        {isBotGatedYoutube
-                          ? "YouTube hid captions and player details on this network. Sign in to YouTube to load captions, or transcribe the audio."
-                          : "No publisher transcript came with this episode. Listen below while reading the show notes."}
-                      </span>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {isBotGatedYoutube ? (
-                          <Button size="sm" variant="primary" isDisabled={youtubeSignIn?.busy === true} onPress={() => void signInAndRefreshYoutube()}>
-                            {youtubeSignIn?.busy ? "Waiting for sign-in…" : "Sign in to YouTube…"}
-                          </Button>
-                        ) : null}
-                        <Button size="sm" onPress={() => void transcribeStore.start(material.id)}>Transcribe</Button>
-                      </div>
-                    </div>
-                    {transcription.error ? (
-                      <div role="alert" className="flex flex-wrap items-center gap-2 text-red-text">
-                        <span>{transcription.error}</span>
-                        {isYoutubeAuthError && !isBotGatedYoutube ? (
-                          <Button size="sm" isDisabled={youtubeSignIn?.busy === true} onPress={() => void signInAndRefreshYoutube()}>
-                            {youtubeSignIn?.busy ? "Waiting for sign-in…" : "Sign in to YouTube…"}
-                          </Button>
-                        ) : null}
-                        {onOpenSettings ? <Button size="sm" variant="quiet" onPress={() => onOpenSettings(isYoutubeAuthError ? "sources" : "transcription")}>Settings…</Button> : null}
-                      </div>
-                    ) : null}
-                    {youtubeSignIn?.busy ? (
-                      <p className="m-0 text-[12px] text-label-3">
-                        Finish signing in inside the YouTube window — it closes automatically once YouTube completes login. When macOS asks to access “Quire — Local Encryption Key” in your Keychain (used solely to encrypt your session locally), click Always Allow.
-                      </p>
-                    ) : youtubeSignIn?.connected ? (
-                      <p role="status" className="m-0 text-[12px] text-label-2">
-                        YouTube account connected — click Transcribe to start audio transcription.
-                      </p>
-                    ) : null}
-                    {youtubeSignIn?.error ? (
-                      <p role="alert" className="m-0 text-red-text">{youtubeSignIn.error}</p>
-                    ) : null}
-                  </div>
-                ) : (material.media?.transcriptOrigin === "auto_captions" || material.media?.transcriptOrigin === "local_asr" || material.media?.transcriptOrigin === "cloud_asr") && content.view === "transcript" ? (
-                  <div role="status" className="mb-6 grid gap-2 rounded-card bg-fill px-3.5 py-2.5 text-[12.5px] text-label-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span>Machine-generated transcript — punctuation, semantic paragraphs and speaker turns can be refined without losing timestamps.</span>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {(material.media?.transcriptOrigin === "local_asr" || material.media?.transcriptOrigin === "cloud_asr") ? (
-                          <Button size="sm" variant="quiet" isDisabled={rebuild === "running"} onPress={() => void transcribeStore.start(material.id)}>Re-transcribe</Button>
-                        ) : null}
-                        <Button size="sm" isDisabled={rebuild === "running"} onPress={() => void startCleanupTranscript()}>Clean up with the agent</Button>
-                      </div>
-                    </div>
-                    {transcription.error ? <p role="alert" className="m-0 text-red-text">{transcription.error}</p> : null}
-                    {cleanupError ? <p role="alert" className="m-0 text-red-text">{cleanupError}</p> : null}
-                  </div>
-                ) : material.media?.transcriptOrigin === "agent_refined" && content.view === "transcript" ? (
-                  <div role="status" className="mb-6 grid gap-2 rounded-card bg-fill px-3.5 py-2 text-[12.5px] text-label-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span>Agent-refined transcript — click any margin timestamp to jump playback.</span>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Button size="sm" variant="quiet" isDisabled={rebuild === "running"} onPress={() => void transcribeStore.start(material.id)}>Re-transcribe</Button>
-                        <Button size="sm" variant="quiet" isDisabled={rebuild === "running"} onPress={() => void startCleanupTranscript()}>Refine again</Button>
-                      </div>
-                    </div>
-                    {transcription.error ? <p role="alert" className="m-0 text-red-text">{transcription.error}</p> : null}
-                    {cleanupError ? <p role="alert" className="m-0 text-red-text">{cleanupError}</p> : null}
-                  </div>
-                ) : null}
-                <QualityBanner material={material} low={quality.low} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onReport={reportFromChrome} onRebuild={onRebuild} onRevertRebuild={onRevertRebuild} rebuild={rebuild} rebuildError={rebuildError} />
-              </>} />
+          eager={eagerDocument} onContentComplete={onContentComplete}
+          bylineExtra={bylineExtra}
+          hero={heroNode}
+          banner={bannerNode} />
         {previousProgress !== undefined && Math.round(previousProgress * 100) !== progress ? (
           <Button size="sm" className={`absolute left-1/2 z-20 -translate-x-1/2 rounded-pill bg-content px-3 shadow-float ${hasMedia ? "bottom-28" : "bottom-4"}`}
             onPress={() => { readingIntent.current = false; returnToPrevious(); }}>

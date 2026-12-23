@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Presence, SplitGroup, SplitPanel, TocRail, useSplitSizes } from "@read/ui";
 import { ColumnSeparator, OverlayDrawer, PAGE_MIN, PANEL_DEFAULT, PANEL_MAX, PANEL_MIN } from "./ContentPane";
-import { OVERLAY_PANEL_BREAKPOINT, useElementWidth } from "./useLayoutMode";
+import { OVERLAY_PANEL_BREAKPOINT, useElementBelowBreakpoint } from "./useLayoutMode";
 import { ReaderToolbar } from "./ReaderToolbar";
 import { PdfCanvasViewer, parsePdfRegionsLocator, pdfReadingProgress, pdfRegionLocatorForSelection, pdfSelectionText, usePdfReaderStateMemory, type PdfCanvasViewerHandle, type PdfOutlineEntry, type PdfReaderState, type PdfRegionOverlay } from "@read/reader-pdf";
 import { ANNOTATION_COLORS, citationFor, useAnnotations } from "./annotations";
@@ -170,8 +170,8 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
   const badge = qualityLabel(material, content);
 
   const bodyAreaRef = useRef<HTMLDivElement>(null);
-  const bodyWidth = useElementWidth(bodyAreaRef);
-  const overlayPanel = panelOpen && bodyWidth < OVERLAY_PANEL_BREAKPOINT;
+  const belowOverlayBreakpoint = useElementBelowBreakpoint(bodyAreaRef, OVERLAY_PANEL_BREAKPOINT);
+  const overlayPanel = panelOpen && belowOverlayBreakpoint;
   const inspectorNode = panelOpen ? (
     <ReaderInspector material={material} views={views} panel={panel} onClose={() => setPanel(null)} subject={material.title} agentContext={agentContext} onClearSelection={() => setAsked(null)} onReport={reportFromChrome}
       annotations={annotations} annotationsError={annotationsError} activeAnnotation={activeAnnotation} noteDraft={noteDraft} onNoteDraftChange={setNoteDraft}
@@ -192,7 +192,7 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
       <SplitGroup id="reader" aria-label="Reader and panel" className="h-full" inert={overlayPanel ? true : undefined}>
       <SplitPanel id="page" minSize={PAGE_MIN}>
       <main ref={mainRef} key={material.id} className="@container/page reader-enter relative grid h-full min-h-0 grid-rows-[2px_minmax(0,1fr)] overflow-hidden bg-content">
-        <div className="bg-separator-soft"><i className="block h-full bg-accent opacity-80" style={{ width: `${progress}%` }} /></div>
+        <div className="bg-separator-soft"><i className="block h-full w-full origin-left bg-accent opacity-80" style={{ transform: `scaleX(${progress / 100})` }} /></div>
         <SelectionToolbar root={mainRef.current} viewport={mainRef.current} capture={captureSelection} onHighlight={(capture, color) => void add({ ...capture, kind: "highlight", color, view })} onNote={(capture) => void onNote(capture)} onCopy={(capture) => void navigator.clipboard.writeText(citationFor(material, { quote: capture.quote }))} onAsk={(capture) => { setAsked(capture); setPanel("agent"); }} onReport={(capture, rect) => report(reportSelectionOf(capture, rect))} />
         {outline.length > 1 ? (
           <div className="pointer-events-none absolute inset-y-6 right-1.5 z-10 flex items-center">

@@ -36,11 +36,19 @@ function useGlide(listRef: React.RefObject<HTMLDivElement | null>) {
       return new Map(currentRows.map((row) => [row.dataset.key!, row.getBoundingClientRect().top - top]));
     };
     let before = measure();
+    let resizeTimer: number | undefined;
+    let resizePending = false;
     const glide = (records: MutationRecord[]) => {
       const structural = records.some(
         (record) => !(record.target instanceof Element) || record.target.closest('[role="row"]') === null,
       );
       if (!structural) return;
+      if (resizePending) {
+        if (resizeTimer !== undefined) { window.clearTimeout(resizeTimer); resizeTimer = undefined; }
+        resizePending = false;
+        before = measure(rows());
+        return;
+      }
       const currentRows = rows();
       const after = measure(currentRows);
       if (!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
@@ -71,9 +79,21 @@ function useGlide(listRef: React.RefObject<HTMLDivElement | null>) {
     };
     const mutations = new MutationObserver(glide);
     mutations.observe(list, { childList: true, subtree: true });
-    const sizes = new ResizeObserver(() => { before = measure(); });
+    const sizes = new ResizeObserver(() => {
+      resizePending = true;
+      if (resizeTimer !== undefined) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = undefined;
+        resizePending = false;
+        before = measure();
+      }, 120);
+    });
     sizes.observe(list);
-    return () => { mutations.disconnect(); sizes.disconnect(); };
+    return () => {
+      if (resizeTimer !== undefined) window.clearTimeout(resizeTimer);
+      mutations.disconnect();
+      sizes.disconnect();
+    };
   }, [listRef]);
 }
 

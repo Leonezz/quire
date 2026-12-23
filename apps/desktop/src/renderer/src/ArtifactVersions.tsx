@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, RotateCcw } from "lucide-react";
 import { Button } from "@read/ui";
 import type { MaterialRecord, MaterialViewContent } from "../../shared/contracts";
@@ -52,7 +52,13 @@ export function useArtifactVersions(material: Pick<MaterialRecord, "id" | "origi
     } finally { setRestoring(false); }
   }, [current, material.id, onSaved]);
 
-  return { version: current?.version ?? latest, latest, content: current?.content ?? content, missing: current?.missing ?? false, select, restore, restoring, error };
+  const version = current?.version ?? latest;
+  const activeContent = current?.content ?? content;
+  const missing = current?.missing ?? false;
+  return useMemo(
+    () => ({ version, latest, content: activeContent, missing, select, restore, restoring, error }),
+    [version, latest, activeContent, missing, select, restore, restoring, error],
+  );
 }
 
 /** "Version 2 of 3", the arrows between versions, and on an earlier one the way to restore it or go back. */
