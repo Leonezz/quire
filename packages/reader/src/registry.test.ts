@@ -151,4 +151,120 @@ describe("resolveReaderDocument", () => {
       resolveReaderDocument("reader.document.v2", accessorDocument),
     ).toEqual(fallback);
   });
+
+  it("caches repeated JSON string resolutions and validates strict grammar rules", () => {
+    const json = JSON.stringify(v2Document("Cached passage"));
+    const first = resolveReaderDocument("reader.document.v2", json);
+    const second = resolveReaderDocument("reader.document.v2", json);
+    expect(first.status).toBe("ready");
+    expect(second.status).toBe("ready");
+    if (first.status === "ready" && second.status === "ready") {
+      expect(second.document).toBe(first.document);
+    }
+
+    // Extra unknown key rejected (.strict())
+    expect(
+      resolveReaderDocument("reader.document.v2", {
+        ...v2Document(),
+        extra: true,
+      }),
+    ).toEqual(fallback);
+
+    // Nested link rejected
+    expect(
+      resolveReaderDocument("reader.document.v2", {
+        type: "root",
+        losses: [],
+        children: [
+          {
+            type: "paragraph",
+            children: [
+              {
+                type: "link",
+                url: "https://example.org",
+                title: null,
+                children: [
+                  {
+                    type: "link",
+                    url: "https://example.org/inner",
+                    title: null,
+                    children: [{ type: "text", value: "inner" }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    ).toEqual(fallback);
+
+    // Duplicate footnote definitions rejected
+    expect(
+      resolveReaderDocument("reader.document.v2", {
+        type: "root",
+        losses: [],
+        children: [
+          { type: "footnoteDefinition", identifier: "f1", label: "1", children: [] },
+          { type: "footnoteDefinition", identifier: "f1", label: "2", children: [] },
+        ],
+      }),
+    ).toEqual(fallback);
+
+    // Empty table rejected
+    expect(
+      resolveReaderDocument("reader.document.v2", {
+        type: "root",
+        losses: [],
+        children: [{ type: "table", caption: [], head: null, bodies: [], foot: null }],
+      }),
+    ).toEqual(fallback);
+
+    // Invalid image URL rejected
+    expect(
+      resolveReaderDocument("reader.document.v2", {
+        type: "root",
+        losses: [],
+        children: [
+          {
+            type: "figure",
+            media: [{ type: "image", alt: "x", title: null, url: "javascript:alert(1)" }],
+            caption: [],
+            credit: [],
+          },
+        ],
+      }),
+    ).toEqual(fallback);
+
+    // Dangling targetAnchor and unresolved footnoteReference repaired without mutating caller object
+    const callerObj = {
+      type: "root",
+      losses: [],
+      children: [
+        {
+          type: "paragraph",
+          children: [
+            {
+              type: "link",
+              url: "https://example.org/a",
+              targetAnchor: "missing-anchor",
+              title: null,
+              children: [{ type: "text", value: "ref" }],
+            },
+            { type: "footnoteReference", identifier: "missing-note", label: "7" },
+          ],
+        },
+      ],
+    };
+    const repaired = resolveReaderDocument("reader.document.v2", callerObj);
+    expect(repaired.status).toBe("ready");
+    expect((callerObj.children[0]!.children[0] as Record<string, unknown>).targetAnchor).toBe("missing-anchor");
+    expect(callerObj.children[0]!.children[1]?.type).toBe("footnoteReference");
+    if (repaired.status === "ready") {
+      const p = repaired.document.children[0];
+      if (p?.type === "paragraph") {
+        expect((p.children[0] as Record<string, unknown>).targetAnchor).toBeUndefined();
+        expect(p.children[1]).toEqual({ type: "superscript", children: [{ type: "text", value: "7" }] });
+      }
+    }
+  });
 });

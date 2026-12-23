@@ -4,10 +4,12 @@ import {
   Fragment,
   memo,
   type ReactNode,
+  startTransition,
   useContext,
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import ReactMarkdown from "react-markdown";
@@ -37,6 +39,8 @@ export type ReaderFallback = {
 };
 
 export type ReaderDocumentSurfaceProps = {
+  /** Mount the whole document on frame 1 instead of progressive chunked rendering. */
+  eager?: boolean;
   fallbackLabel?: string;
   fallback: ReaderFallback;
   /**
@@ -49,6 +53,8 @@ export type ReaderDocumentSurfaceProps = {
   imageSourceFor?: (sourceUrl: string) => string | undefined;
   /** Omit a plain leading H1 when the host has already rendered the same document title. */
   omitLeadingTitle?: string;
+  /** Called once when progressive chunked rendering finishes mounting all top-level items. */
+  onContentComplete?: () => void;
   onOpenLink?: (url: string) => void;
   payload: unknown;
   /**
@@ -1407,9 +1413,54 @@ function ReaderV2Footnotes() {
   );
 }
 
-const StructuredReaderV2 = memo(function StructuredReaderV2({ document, omitLeadingTitle }: {
+const CHUNK_FLOW_THRESHOLD = 60;
+const INITIAL_FLOW_BLOCKS = 24;
+const STEP_FLOW_BLOCKS = 48;
+
+function flowBlockWeight(node: ReaderV2FlowNode, cap: number): number {
+  if (node.type !== "section") return 1;
+  let total = 0;
+  for (let i = 0; i < node.children.length; i += 1) {
+    total += flowBlockWeight(node.children[i]!, cap - total);
+    if (total >= cap) return cap;
+  }
+  return Math.max(1, total);
+}
+
+function nextChunkItemCount(
+  items: readonly ReaderV2FlowNode[],
+  fromIndex: number,
+  budgetBlocks: number,
+): number {
+  let weight = 0;
+  let index = fromIndex;
+  while (index < items.length) {
+    weight += flowBlockWeight(items[index]!, budgetBlocks + 1 - weight);
+    index += 1;
+    if (weight >= budgetBlocks) break;
+  }
+  return index;
+}
+
+function canChunkDocument(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.requestAnimationFrame === "function" &&
+    typeof IntersectionObserver !== "undefined" &&
+    !window.document.documentElement.hasAttribute("data-render")
+  );
+}
+
+const StructuredReaderV2 = memo(function StructuredReaderV2({
+  document,
+  eager = false,
+  omitLeadingTitle,
+  onContentComplete,
+}: {
   document: ReaderDocumentV2;
+  eager?: boolean;
   omitLeadingTitle?: string;
+  onContentComplete?: () => void;
 }) {
   const surfaceId = useId();
   const namespace = `reader-${utf8DomIdentifier(surfaceId)}`;
@@ -1422,6 +1473,63 @@ const StructuredReaderV2 = memo(function StructuredReaderV2({ document, omitLead
   const repeatedTitle = omitLeadingTitle && first?.type === "heading" && first.depth === 1 &&
     first.children.every((node) => node.type === "text") &&
     readerV2PhrasingText(first.children).trim() === omitLeadingTitle ? first : undefined;
+  const items = repeatedTitle ? document.children.slice(1) : document.children;
+  const chunkInfo = useMemo(() => {
+    if (eager || !canChunkDocument()) return { shouldChunk: false, initialCount: items.length };
+    let totalWeight = 0;
+    let initialCount = 0;
+    for (let i = 0; i < items.length; i += 1) {
+      totalWeight += flowBlockWeight(items[i]!, CHUNK_FLOW_THRESHOLD + 1 - totalWeight);
+      if (initialCount === 0 && totalWeight >= INITIAL_FLOW_BLOCKS) {
+        initialCount = Math.max(2, i + 1);
+      }
+      if (totalWeight > CHUNK_FLOW_THRESHOLD) break;
+    }
+    if (totalWeight <= CHUNK_FLOW_THRESHOLD) {
+      return { shouldChunk: false, initialCount: items.length };
+    }
+    return {
+      shouldChunk: true,
+      initialCount: Math.min(items.length, Math.max(2, initialCount || 2)),
+    };
+  }, [eager, items]);
+  const [chunkProgress, setChunkProgress] = useState<{
+    doc: ReaderDocumentV2;
+    count: number;
+  }>(() => ({ doc: document, count: chunkInfo.initialCount }));
+  const renderedCount = chunkInfo.shouldChunk
+    ? chunkProgress.doc === document
+      ? chunkProgress.count
+      : chunkInfo.initialCount
+    : items.length;
+  const isComplete = renderedCount >= items.length;
+  const completedDocRef = useRef<ReaderDocumentV2 | undefined>(undefined);
+  const onContentCompleteRef = useRef(onContentComplete);
+  onContentCompleteRef.current = onContentComplete;
+
+  useEffect(() => {
+    if (!chunkInfo.shouldChunk || isComplete) return;
+    const frame = window.requestAnimationFrame(() => {
+      startTransition(() => {
+        setChunkProgress((current) => {
+          const base = current.doc === document ? current.count : chunkInfo.initialCount;
+          return {
+            doc: document,
+            count: nextChunkItemCount(items, base, STEP_FLOW_BLOCKS),
+          };
+        });
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [chunkInfo.initialCount, chunkInfo.shouldChunk, document, isComplete, items, renderedCount]);
+
+  useEffect(() => {
+    if (!chunkInfo.shouldChunk || !isComplete) return;
+    if (completedDocRef.current === document) return;
+    completedDocRef.current = document;
+    onContentCompleteRef.current?.();
+  }, [chunkInfo.shouldChunk, document, isComplete]);
+
   return (
     <FootnoteIndexContext.Provider value={footnoteIndex}>
       <div
@@ -1430,8 +1538,8 @@ const StructuredReaderV2 = memo(function StructuredReaderV2({ document, omitLead
         data-reader-schema="reader.document.v2"
         {...readerAnchorProps(namespace, repeatedTitle?.anchor)}
       >
-        <ReaderV2Children children={repeatedTitle ? document.children.slice(1) : document.children} />
-        <ReaderV2Footnotes />
+        <ReaderV2Children children={isComplete ? items : items.slice(0, renderedCount)} />
+        {isComplete ? <ReaderV2Footnotes /> : null}
       </div>
     </FootnoteIndexContext.Provider>
   );
@@ -1455,11 +1563,13 @@ function fallbackTextComponents(renderText: (value: string) => ReactNode) {
 }
 
 export const ReaderDocumentSurface = memo(function ReaderDocumentSurface({
+  eager,
   fallback,
   fallbackLabel = "Reader fallback",
   hostImageSchemes,
   imageSourceFor,
   omitLeadingTitle,
+  onContentComplete,
   onOpenLink,
   payload,
   renderText,
@@ -1501,7 +1611,12 @@ export const ReaderDocumentSurface = memo(function ReaderDocumentSurface({
   if (resolution.status === "ready") {
     return (
       <ReaderHostPolicyContext.Provider value={hostPolicy}>
-        <StructuredReaderV2 document={resolution.document} omitLeadingTitle={omitLeadingTitle} />
+        <StructuredReaderV2
+          document={resolution.document}
+          eager={eager}
+          omitLeadingTitle={omitLeadingTitle}
+          onContentComplete={onContentComplete}
+        />
       </ReaderHostPolicyContext.Provider>
     );
   }

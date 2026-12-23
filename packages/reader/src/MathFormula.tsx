@@ -8,24 +8,155 @@ import {
 } from "react";
 
 const MAX_MATH_CHARACTERS = 10_000;
+const MAX_KATEX_CACHE_ENTRIES = 512;
+const MATH_FRAME_BUDGET_MS = 10;
 // Ignore subpixel rounding, but allow scrolling even for a short clipped suffix.
 const MATH_OVERFLOW_TOLERANCE_PX = 1;
 
 let katexLoaderPromise: Promise<typeof import("katex")["default"]> | undefined;
+let loadedKatex: typeof import("katex")["default"] | undefined;
+const katexHtmlCache = new Map<string, string>();
 
 function loadKatex() {
+  if (loadedKatex) return Promise.resolve(loadedKatex);
   if (!katexLoaderPromise) {
     katexLoaderPromise = Promise.all([
       import("katex"),
       import("katex/dist/katex.min.css"),
     ])
-      .then(([module]) => module.default)
+      .then(([module]) => {
+        loadedKatex = module.default;
+        return module.default;
+      })
       .catch((error: unknown) => {
         katexLoaderPromise = undefined;
         throw error;
       });
   }
   return katexLoaderPromise;
+}
+
+function renderKatexHtml(
+  katex: typeof import("katex")["default"],
+  value: string,
+  display: boolean,
+): string {
+  const key = `${display ? "1" : "0"}\0${value}`;
+  const cached = katexHtmlCache.get(key);
+  if (cached !== undefined) {
+    katexHtmlCache.delete(key);
+    katexHtmlCache.set(key, cached);
+    return cached;
+  }
+  const html = katex.renderToString(texSourceForKatex(value), {
+    displayMode: display,
+    maxExpand: 1_000,
+    maxSize: 50,
+    output: "htmlAndMathml",
+    strict: "ignore",
+    throwOnError: true,
+    trust: false,
+  });
+  katexHtmlCache.set(key, html);
+  while (katexHtmlCache.size > MAX_KATEX_CACHE_ENTRIES) {
+    const oldest = katexHtmlCache.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    katexHtmlCache.delete(oldest);
+  }
+  return html;
+}
+
+type QueuedMathTask = {
+  run: () => void;
+  cancelled: boolean;
+};
+
+const pendingMathTasks: QueuedMathTask[] = [];
+let mathFlushFrame: number | undefined;
+
+function flushMathTasks() {
+  mathFlushFrame = undefined;
+  const start =
+    typeof performance !== "undefined" ? performance.now() : Date.now();
+  let executed = 0;
+  while (pendingMathTasks.length > 0) {
+    const task = pendingMathTasks.shift()!;
+    if (task.cancelled) continue;
+    task.run();
+    executed += 1;
+    const now =
+      typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (executed >= 1 && now - start >= MATH_FRAME_BUDGET_MS) break;
+  }
+  if (pendingMathTasks.length > 0 && typeof window !== "undefined") {
+    mathFlushFrame = window.requestAnimationFrame(flushMathTasks);
+  }
+}
+
+function enqueueMathTask(run: () => void): () => void {
+  const task: QueuedMathTask = { run, cancelled: false };
+  pendingMathTasks.push(task);
+  if (mathFlushFrame === undefined && typeof window !== "undefined") {
+    mathFlushFrame = window.requestAnimationFrame(flushMathTasks);
+  }
+  return () => {
+    task.cancelled = true;
+  };
+}
+
+const mathVisibilityObservers = new Map<
+  Element | null,
+  { observer: IntersectionObserver; callbacks: Map<Element, () => void> }
+>();
+
+function shouldRenderMathEagerly(element: HTMLElement | null): boolean {
+  return (
+    !element ||
+    typeof IntersectionObserver === "undefined" ||
+    typeof window === "undefined" ||
+    typeof window.requestAnimationFrame !== "function" ||
+    element.ownerDocument.documentElement.hasAttribute("data-render")
+  );
+}
+
+function observeMathVisibility(element: Element, onVisible: () => void): () => void {
+  const scrollRoot = element.closest(".reader-viewport");
+  let entry = mathVisibilityObservers.get(scrollRoot);
+  if (!entry) {
+    const callbacks = new Map<Element, () => void>();
+    const observer = new IntersectionObserver(
+      (records) => {
+        for (const record of records) {
+          if (!record.isIntersecting) continue;
+          const callback = callbacks.get(record.target);
+          if (!callback) continue;
+          callbacks.delete(record.target);
+          observer.unobserve(record.target);
+          callback();
+        }
+        if (callbacks.size === 0) {
+          observer.disconnect();
+          mathVisibilityObservers.delete(scrollRoot);
+        }
+      },
+      { root: scrollRoot, rootMargin: "900px 0px" },
+    );
+    entry = { observer, callbacks };
+    mathVisibilityObservers.set(scrollRoot, entry);
+  }
+  const activeEntry = entry;
+  activeEntry.callbacks.set(element, onVisible);
+  activeEntry.observer.observe(element);
+  return () => {
+    activeEntry.callbacks.delete(element);
+    activeEntry.observer.unobserve(element);
+    if (activeEntry.callbacks.size === 0) {
+      activeEntry.observer.disconnect();
+      if (mathVisibilityObservers.get(scrollRoot) === activeEntry) {
+        mathVisibilityObservers.delete(scrollRoot);
+      }
+    }
+  };
 }
 
 type FormulaOverflowTarget = {
@@ -35,6 +166,7 @@ type FormulaOverflowTarget = {
 
 const allFormulaTargets = new Set<FormulaOverflowTarget>();
 let windowResizeAttached = false;
+let fontsReadyHooked = false;
 const elementFormulaTargets = new Map<Element, Set<FormulaOverflowTarget>>();
 let sharedFormulaResizeObserver: ResizeObserver | undefined;
 const pendingResizeTargets = new Set<FormulaOverflowTarget>();
@@ -86,6 +218,13 @@ function observeFormulaOverflow(
   const target: FormulaOverflowTarget = { element, setOverflow };
   allFormulaTargets.add(target);
 
+  if (!fontsReadyHooked && typeof document !== "undefined" && document.fonts?.ready) {
+    fontsReadyHooked = true;
+    void document.fonts.ready.then(() => {
+      if (allFormulaTargets.size > 0) scheduleFormulaBatch(allFormulaTargets);
+    });
+  }
+
   if (typeof ResizeObserver !== "undefined") {
     sharedFormulaResizeObserver ??= new ResizeObserver((entries) => {
       const due = new Set<FormulaOverflowTarget>();
@@ -107,6 +246,8 @@ function observeFormulaOverflow(
     window.addEventListener("resize", handleSharedWindowResize);
     windowResizeAttached = true;
   }
+
+  scheduleFormulaBatch([target]);
 
   return () => {
     allFormulaTargets.delete(target);
@@ -269,51 +410,91 @@ export const MathFormula = memo(function MathFormula({
     key: string;
     node: ReactNode;
   }>();
-  const [renderedTexKey, setRenderedTexKey] = useState<string>();
-  const [settledTexKey, setSettledTexKey] = useState<string>();
+  const [texState, setTexState] = useState<{
+    key: string;
+    status: "rendered" | "failed";
+  }>();
   const Element = display ? "div" : "span";
   const currentMathMl = mathMl?.key === renderKey ? mathMl.node : undefined;
-  const texIsRendered = renderedTexKey === renderKey;
+  const texIsRendered =
+    texState?.key === renderKey && texState.status === "rendered";
+  const texIsSettled = texState?.key === renderKey;
   const contentIsRendered = Boolean(currentMathMl || texIsRendered);
   const [hasOverflow, setHasOverflow] = useState(false);
 
   useEffect(() => {
     setMathMl(undefined);
-    setRenderedTexKey(undefined);
-    setSettledTexKey(undefined);
+    setTexState(undefined);
     if (value.length > MAX_MATH_CHARACTERS) return;
-    if (format === "mathml") {
+    let active = true;
+    let cancelVisibility: (() => void) | undefined;
+    let cancelTask: (() => void) | undefined;
+
+    const runMathMl = () => {
+      if (!active) return;
       const parsed = parseMathMl(value);
       if (parsed) setMathMl({ key: renderKey, node: parsed });
-      return;
-    }
-    const container = containerRef.current;
-    if (!container) return;
-    let active = true;
+    };
 
-    void loadKatex()
-      .then((katex) => {
-        if (!active || containerRef.current !== container) return;
-        katex.render(texSourceForKatex(value), container, {
-          displayMode: display,
-          maxExpand: 1_000,
-          maxSize: 50,
-          output: "htmlAndMathml",
-          strict: "ignore",
-          throwOnError: true,
-          trust: false,
-        });
-        setRenderedTexKey(renderKey);
-        setSettledTexKey(renderKey);
-      })
-      .catch(() => {
-        if (!active || containerRef.current !== container) return;
+    const runTexWith = (katex: typeof import("katex")["default"]) => {
+      const container = containerRef.current;
+      if (!active || !container) return;
+      try {
+        container.innerHTML = renderKatexHtml(katex, value, display);
+        setTexState({ key: renderKey, status: "rendered" });
+      } catch {
         container.replaceChildren();
-        setSettledTexKey(renderKey);
-      });
+        setTexState({ key: renderKey, status: "failed" });
+      }
+    };
+
+    const activate = () => {
+      if (!active) return;
+      if (format === "mathml") {
+        cancelTask = enqueueMathTask(runMathMl);
+        return;
+      }
+      if (loadedKatex) {
+        const katex = loadedKatex;
+        cancelTask = enqueueMathTask(() => runTexWith(katex));
+        return;
+      }
+      void loadKatex()
+        .then((katex) => {
+          if (!active) return;
+          cancelTask = enqueueMathTask(() => runTexWith(katex));
+        })
+        .catch(() => {
+          if (!active) return;
+          containerRef.current?.replaceChildren();
+          setTexState({ key: renderKey, status: "failed" });
+        });
+    };
+
+    if (shouldRenderMathEagerly(formulaRef.current)) {
+      if (typeof IntersectionObserver === "undefined") {
+        if (format === "mathml") {
+          runMathMl();
+        } else {
+          void loadKatex()
+            .then((katex) => runTexWith(katex))
+            .catch(() => {
+              if (!active) return;
+              containerRef.current?.replaceChildren();
+              setTexState({ key: renderKey, status: "failed" });
+            });
+        }
+      } else {
+        activate();
+      }
+    } else if (formulaRef.current) {
+      cancelVisibility = observeMathVisibility(formulaRef.current, activate);
+    }
 
     return () => {
       active = false;
+      cancelVisibility?.();
+      cancelTask?.();
     };
   }, [display, format, renderKey, value]);
 
@@ -330,17 +511,7 @@ export const MathFormula = memo(function MathFormula({
         current === overflowing ? current : overflowing,
       );
     };
-    const measure = () => {
-      if (!active) return;
-      setOverflow(
-        formula.scrollWidth > formula.clientWidth + MATH_OVERFLOW_TOLERANCE_PX,
-      );
-    };
-
-    measure();
-    queueMicrotask(measure);
     const unobserve = observeFormulaOverflow(formula, setOverflow);
-    void document.fonts?.ready.then(measure);
 
     return () => {
       active = false;
@@ -363,7 +534,7 @@ export const MathFormula = memo(function MathFormula({
           ? undefined
           : value.length > MAX_MATH_CHARACTERS
             ? "skipped"
-            : settledTexKey === renderKey
+            : texIsSettled
               ? "settled"
               : "pending"
       }

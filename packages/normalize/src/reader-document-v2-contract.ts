@@ -471,3 +471,435 @@ const rawReaderDocumentV2Schema = z
   });
 
 export const readerDocumentV2Schema = rawReaderDocumentV2Schema as unknown as z.ZodType<ReaderDocumentV2>;
+
+const CALLOUT_KIND_SET = new Set<string>(READER_V2_CALLOUT_KINDS);
+const LOSS_FALLBACK_SET = new Set<string>(["children", "omitted", "text"]);
+const ALIGN_SET = new Set<string>(["center", "left", "right"]);
+const SCOPE_SET = new Set<string>(["col", "colgroup", "row", "rowgroup"]);
+const PHRASING_PARENT_TYPES = new Set<string>([
+  "cite",
+  "delete",
+  "emphasis",
+  "insert",
+  "keyboard",
+  "mark",
+  "quote",
+  "strong",
+  "subscript",
+  "superscript",
+]);
+const hasOwn = Object.prototype.hasOwnProperty;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function isNullableNonEmptyString(value: unknown): value is string | null {
+  return value === null || (typeof value === "string" && value.length > 0);
+}
+
+function isIntInRange(value: unknown, min: number, max: number): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+}
+
+function isValidOptional(
+  obj: Record<string, unknown>,
+  key: string,
+  check: (value: unknown) => boolean,
+): number {
+  if (!hasOwn.call(obj, key)) return 0;
+  const value = obj[key];
+  return value === undefined || check(value) ? 1 : -1;
+}
+
+type ParseRefs = {
+  anchors: Set<string>;
+  definitions: Set<string>;
+  links: ReaderV2Link[];
+  references: { nodes: ReaderV2AnyNode[]; index: number; note: ReaderV2FootnoteReference }[];
+};
+
+function validateImage(node: Record<string, unknown>): boolean {
+  if (
+    node.type !== "image" ||
+    typeof node.alt !== "string" ||
+    !isNullableString(node.title) ||
+    typeof node.url !== "string" ||
+    !isAllowedUrl(node.url, "image")
+  ) {
+    return false;
+  }
+  const dpr = isValidOptional(node, "dpr", (v) => typeof v === "number" && Number.isFinite(v) && v > 1 && v <= 8);
+  const height = isValidOptional(node, "height", (v) => isIntInRange(v, 1, 20_000));
+  const maxDisplayWidth = isValidOptional(node, "maxDisplayWidth", (v) => isIntInRange(v, 1, 20_000));
+  const width = isValidOptional(node, "width", (v) => isIntInRange(v, 1, 20_000));
+  if (dpr < 0 || height < 0 || maxDisplayWidth < 0 || width < 0) return false;
+  return Object.keys(node).length === 4 + dpr + height + maxDisplayWidth + width;
+}
+
+function validatePhrasingList(
+  value: unknown,
+  insideLink: boolean,
+  refs: ParseRefs,
+): boolean {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i += 1) {
+    const child = value[i];
+    if (!isPlainRecord(child)) return false;
+    const type = child.type;
+    if (typeof type !== "string") return false;
+    switch (type) {
+      case "text":
+      case "inlineCode":
+        if (typeof child.value !== "string" || Object.keys(child).length !== 2) return false;
+        break;
+      case "break":
+        if (Object.keys(child).length !== 1) return false;
+        break;
+      case "image":
+        if (!validateImage(child)) return false;
+        break;
+      case "footnoteReference":
+        if (
+          !isNonEmptyString(child.identifier) ||
+          !isNonEmptyString(child.label) ||
+          Object.keys(child).length !== 3
+        ) {
+          return false;
+        }
+        refs.references.push({
+          nodes: value as ReaderV2AnyNode[],
+          index: i,
+          note: child as unknown as ReaderV2FootnoteReference,
+        });
+        break;
+      case "math":
+        if (
+          child.display !== false ||
+          (child.format !== "mathml" && child.format !== "tex") ||
+          !isNullableString(child.label) ||
+          !isNonEmptyString(child.value) ||
+          Object.keys(child).length !== 5
+        ) {
+          return false;
+        }
+        break;
+      case "abbreviation":
+        if (
+          !isNullableString(child.title) ||
+          Object.keys(child).length !== 3 ||
+          !validatePhrasingList(child.children, insideLink, refs)
+        ) {
+          return false;
+        }
+        break;
+      case "anchor":
+        if (
+          !isNonEmptyString(child.anchor) ||
+          Object.keys(child).length !== 3 ||
+          !validatePhrasingList(child.children, insideLink, refs)
+        ) {
+          return false;
+        }
+        refs.anchors.add(child.anchor);
+        break;
+      case "link": {
+        if (insideLink) return false;
+        if (
+          !isNullableString(child.title) ||
+          typeof child.url !== "string" ||
+          !isAllowedUrl(child.url, "link")
+        ) {
+          return false;
+        }
+        const targetAnchor = isValidOptional(child, "targetAnchor", isNullableNonEmptyString);
+        if (targetAnchor < 0 || Object.keys(child).length !== 4 + targetAnchor) return false;
+        if (!validatePhrasingList(child.children, true, refs)) return false;
+        if (typeof child.targetAnchor === "string") {
+          refs.links.push(child as unknown as ReaderV2Link);
+        }
+        break;
+      }
+      default:
+        if (!PHRASING_PARENT_TYPES.has(type)) return false;
+        if (Object.keys(child).length !== 2 || !validatePhrasingList(child.children, insideLink, refs)) {
+          return false;
+        }
+        break;
+    }
+  }
+  return true;
+}
+
+function validateTableSection(value: unknown, refs: ParseRefs): boolean {
+  if (!isPlainRecord(value) || value.type !== "tableSection" || Object.keys(value).length !== 2) {
+    return false;
+  }
+  const rows = value.children;
+  if (!Array.isArray(rows)) return false;
+  for (let r = 0; r < rows.length; r += 1) {
+    const row = rows[r];
+    if (!isPlainRecord(row) || row.type !== "tableRow" || Object.keys(row).length !== 2) {
+      return false;
+    }
+    const cells = row.children;
+    if (!Array.isArray(cells)) return false;
+    for (let c = 0; c < cells.length; c += 1) {
+      const cell = cells[c];
+      if (!isPlainRecord(cell) || cell.type !== "tableCell" || Object.keys(cell).length !== 7) {
+        return false;
+      }
+      if (
+        (cell.align !== null && (typeof cell.align !== "string" || !ALIGN_SET.has(cell.align))) ||
+        !isIntInRange(cell.colSpan, 1, 1_000) ||
+        typeof cell.header !== "boolean" ||
+        !isIntInRange(cell.rowSpan, 1, 1_000) ||
+        (cell.scope !== null && (typeof cell.scope !== "string" || !SCOPE_SET.has(cell.scope))) ||
+        !validateFlowList(cell.children, refs)
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function validateFlowList(value: unknown, refs: ParseRefs): boolean {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i += 1) {
+    const child = value[i];
+    if (!isPlainRecord(child)) return false;
+    const type = child.type;
+    if (typeof type !== "string") return false;
+    switch (type) {
+      case "thematicBreak":
+        if (Object.keys(child).length !== 1) return false;
+        break;
+      case "paragraph":
+        if (Object.keys(child).length !== 2 || !validatePhrasingList(child.children, false, refs)) {
+          return false;
+        }
+        break;
+      case "heading": {
+        if (!isIntInRange(child.depth, 1, 6)) return false;
+        const anchor = isValidOptional(child, "anchor", isNullableNonEmptyString);
+        if (anchor < 0 || Object.keys(child).length !== 3 + anchor) return false;
+        if (!validatePhrasingList(child.children, false, refs)) return false;
+        if (typeof child.anchor === "string") refs.anchors.add(child.anchor);
+        break;
+      }
+      case "section": {
+        const anchor = isValidOptional(child, "anchor", isNullableNonEmptyString);
+        if (anchor < 0 || Object.keys(child).length !== 2 + anchor) return false;
+        if (!validateFlowList(child.children, refs)) return false;
+        if (typeof child.anchor === "string") refs.anchors.add(child.anchor);
+        break;
+      }
+      case "blockquote": {
+        const callout = isValidOptional(
+          child,
+          "callout",
+          (v) => typeof v === "string" && CALLOUT_KIND_SET.has(v),
+        );
+        if (callout < 0 || Object.keys(child).length !== 2 + callout) return false;
+        if (!validateFlowList(child.children, refs)) return false;
+        break;
+      }
+      case "code":
+        if (
+          !isNullableString(child.lang) ||
+          !isNullableString(child.meta) ||
+          typeof child.value !== "string" ||
+          Object.keys(child).length !== 4
+        ) {
+          return false;
+        }
+        break;
+      case "math":
+        if (
+          child.display !== true ||
+          (child.format !== "mathml" && child.format !== "tex") ||
+          !isNullableString(child.label) ||
+          !isNonEmptyString(child.value) ||
+          Object.keys(child).length !== 5
+        ) {
+          return false;
+        }
+        break;
+      case "list": {
+        if (
+          typeof child.ordered !== "boolean" ||
+          typeof child.spread !== "boolean" ||
+          (child.start !== null && !(typeof child.start === "number" && Number.isInteger(child.start))) ||
+          Object.keys(child).length !== 5 ||
+          !Array.isArray(child.children)
+        ) {
+          return false;
+        }
+        for (let j = 0; j < child.children.length; j += 1) {
+          const item = child.children[j];
+          if (!isPlainRecord(item) || item.type !== "listItem" || typeof item.spread !== "boolean") {
+            return false;
+          }
+          const anchor = isValidOptional(item, "anchor", isNonEmptyString);
+          if (anchor < 0 || Object.keys(item).length !== 3 + anchor) return false;
+          if (!validateFlowList(item.children, refs)) return false;
+          if (typeof item.anchor === "string") refs.anchors.add(item.anchor);
+        }
+        break;
+      }
+      case "algorithm": {
+        const anchor = isValidOptional(child, "anchor", isNullableNonEmptyString);
+        if (
+          anchor < 0 ||
+          Object.keys(child).length !== 3 + anchor ||
+          !validatePhrasingList(child.caption, false, refs) ||
+          !Array.isArray(child.children) ||
+          child.children.length < 1
+        ) {
+          return false;
+        }
+        for (let j = 0; j < child.children.length; j += 1) {
+          const line = child.children[j];
+          if (
+            !isPlainRecord(line) ||
+            line.type !== "algorithmLine" ||
+            !isIntInRange(line.indent, 0, 16) ||
+            !isNullableString(line.number) ||
+            Object.keys(line).length !== 4 ||
+            !validatePhrasingList(line.children, false, refs)
+          ) {
+            return false;
+          }
+        }
+        if (typeof child.anchor === "string") refs.anchors.add(child.anchor);
+        break;
+      }
+      case "figure": {
+        if (
+          Object.keys(child).length !== 4 ||
+          !Array.isArray(child.media) ||
+          child.media.length < 1
+        ) {
+          return false;
+        }
+        for (let j = 0; j < child.media.length; j += 1) {
+          const img = child.media[j];
+          if (!isPlainRecord(img) || !validateImage(img)) return false;
+        }
+        if (
+          !validatePhrasingList(child.caption, false, refs) ||
+          !validatePhrasingList(child.credit, false, refs)
+        ) {
+          return false;
+        }
+        break;
+      }
+      case "table": {
+        if (Object.keys(child).length !== 5) return false;
+        if (!validatePhrasingList(child.caption, false, refs)) return false;
+        if (child.head !== null && !validateTableSection(child.head, refs)) return false;
+        if (!Array.isArray(child.bodies)) return false;
+        for (let j = 0; j < child.bodies.length; j += 1) {
+          if (!validateTableSection(child.bodies[j], refs)) return false;
+        }
+        if (child.foot !== null && !validateTableSection(child.foot, refs)) return false;
+        if (child.head === null && child.bodies.length === 0 && child.foot === null) return false;
+        break;
+      }
+      case "footnoteDefinition":
+        if (
+          !isNonEmptyString(child.identifier) ||
+          !isNonEmptyString(child.label) ||
+          Object.keys(child).length !== 4 ||
+          refs.definitions.has(child.identifier)
+        ) {
+          return false;
+        }
+        refs.definitions.add(child.identifier);
+        if (!validateFlowList(child.children, refs)) return false;
+        break;
+      default:
+        return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Single-pass strict validator matching `readerDocumentV2Schema` without Zod object cloning.
+ * When `cloneOnRepair` is true, caller-owned objects are cloned only if reference repair mutates them.
+ */
+export function parseReaderDocumentV2(
+  value: unknown,
+  options?: { cloneOnRepair?: boolean },
+): ReaderDocumentV2 | undefined {
+  if (!isPlainRecord(value) || value.type !== "root" || Object.keys(value).length !== 3) {
+    return undefined;
+  }
+  if (!Array.isArray(value.losses)) return undefined;
+  for (let i = 0; i < value.losses.length; i += 1) {
+    const loss = value.losses[i];
+    if (
+      !isPlainRecord(loss) ||
+      Object.keys(loss).length !== 4 ||
+      !isNonEmptyString(loss.code) ||
+      typeof loss.fallback !== "string" ||
+      !LOSS_FALLBACK_SET.has(loss.fallback) ||
+      !isNonEmptyString(loss.sourcePath) ||
+      !isNonEmptyString(loss.sourceTag)
+    ) {
+      return undefined;
+    }
+  }
+
+  const refs: ParseRefs = {
+    anchors: new Set(),
+    definitions: new Set(),
+    links: [],
+    references: [],
+  };
+  if (!validateFlowList(value.children, refs)) return undefined;
+
+  let needsRepair = false;
+  for (const link of refs.links) {
+    if (link.targetAnchor && !refs.anchors.has(link.targetAnchor)) {
+      needsRepair = true;
+      break;
+    }
+  }
+  if (!needsRepair) {
+    for (const ref of refs.references) {
+      if (!refs.definitions.has(ref.note.identifier)) {
+        needsRepair = true;
+        break;
+      }
+    }
+  }
+
+  if (needsRepair) {
+    if (options?.cloneOnRepair) {
+      return parseReaderDocumentV2(structuredClone(value), { cloneOnRepair: false });
+    }
+    for (const link of refs.links) {
+      if (link.targetAnchor && !refs.anchors.has(link.targetAnchor)) delete link.targetAnchor;
+    }
+    for (const { nodes, index, note } of refs.references) {
+      if (!refs.definitions.has(note.identifier)) {
+        nodes[index] = { type: "superscript", children: [{ type: "text", value: note.label }] };
+      }
+    }
+  }
+
+  return value as unknown as ReaderDocumentV2;
+}

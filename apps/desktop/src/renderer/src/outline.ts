@@ -36,41 +36,55 @@ function ownListItemText(li: Element): string {
   return normalizeText(out);
 }
 
+function nextElementAfter(el: Element, root: HTMLElement, descend: boolean): Element | null {
+  if (descend && el.firstElementChild) return el.firstElementChild;
+  let cur: Element | null = el;
+  while (cur && cur !== root) {
+    if (cur.nextElementSibling) return cur.nextElementSibling;
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
 /**
  * Pulls a short prose preview from the elements between `heading` and the next heading in `root`.
  * Lists keep a leading bullet so the TOC card mirrors the section's opening structure.
+ * Skips descending into math, code, figure, table, and already-consumed prose subtrees.
  */
 function extractSectionSummary(heading: HTMLHeadingElement, root: HTMLElement): string | undefined {
-  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-  walker.currentNode = heading;
-
   const parts: string[] = [];
   let totalChars = 0;
+  let el: Element | null = nextElementAfter(heading, root, false);
 
-  while (walker.nextNode()) {
-    const el = walker.currentNode as Element;
+  while (el) {
     const tag = el.tagName;
     if (HEADING_TAGS.has(tag)) break;
-    if (SKIP_SUBTREE_TAGS.has(tag) || hasAncestorTag(el, root, SKIP_SUBTREE_TAGS)) continue;
-
-    let snippet = "";
-    if (tag === "P" || tag === "DD") {
-      if (hasAncestorTag(el, root, NESTED_PROSE_PARENTS)) continue;
-      snippet = normalizeText(el.textContent ?? "");
-    } else if (tag === "BLOCKQUOTE") {
-      if (hasAncestorTag(el, root, NESTED_PROSE_PARENTS)) continue;
-      snippet = normalizeText(el.textContent ?? "");
-    } else if (tag === "LI") {
-      const text = ownListItemText(el);
-      if (text) snippet = `• ${text}`;
-    } else {
+    if (SKIP_SUBTREE_TAGS.has(tag) || el.hasAttribute("data-reader-math")) {
+      el = nextElementAfter(el, root, false);
       continue;
     }
 
-    if (!snippet) continue;
-    parts.push(snippet);
-    totalChars += snippet.length;
-    if (parts.length >= MAX_SUMMARY_PARTS || totalChars >= MAX_SUMMARY_CHARS) break;
+    let snippet = "";
+    let descend = true;
+    if (tag === "P" || tag === "DD" || tag === "BLOCKQUOTE") {
+      if (!hasAncestorTag(el, root, NESTED_PROSE_PARENTS)) {
+        snippet = normalizeText(el.textContent ?? "");
+      }
+      descend = false;
+    } else if (tag === "LI") {
+      const text = ownListItemText(el);
+      if (text) snippet = `• ${text}`;
+      // Only nested lists inside an LI can contribute additional bullets.
+      descend = el.querySelector(":scope > ul, :scope > ol") !== null;
+    }
+
+    if (snippet) {
+      parts.push(snippet);
+      totalChars += snippet.length;
+      if (parts.length >= MAX_SUMMARY_PARTS || totalChars >= MAX_SUMMARY_CHARS) break;
+    }
+
+    el = nextElementAfter(el, root, descend);
   }
 
   return parts.length > 0 ? parts.join("\n") : undefined;
