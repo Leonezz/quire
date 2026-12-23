@@ -16,6 +16,10 @@ describe("reader.css", () => {
     expect(css).toMatch(/\.reader-body li::marker \{ color: var\(--label-2\); \}/u);
   });
 
+  it("keeps strong text inside headings at the heading weight", () => {
+    expect(css).toContain(".reader-body :is(h1, h2, h3, h4, h5, h6) strong { font-weight: inherit; }");
+  });
+
   it("reserves room for multi-digit ordered list markers and excludes lists and footnotes from content-visibility paint containment", () => {
     expect(css).toContain(".reader-body ol { list-style: decimal outside; padding-inline-start: 2.25em; }");
     expect(css).toMatch(/\.reader-body \.reader-footnotes ol \{\s*padding-inline-start:2\.25em;/u);

@@ -58,6 +58,7 @@ export interface EmailPlatformContext {
   body: Element;
   document: Document;
   rawHtml: string;
+  rawText?: string;
   baseUrl?: string;
   title?: string;
 }

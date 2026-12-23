@@ -406,11 +406,15 @@ impl MaterialStore {
             } else {
                 stored.title.clone()
             };
+            let archived_text = crate::domains::mail::read_archived_email_text_for_material(
+                self.meta.db(),
+                &stored.id,
+            );
             let Ok(normalized) = self
                 .normalizer
                 .normalize_email(NormalizeEmailInput {
                     html: Some(String::from_utf8_lossy(&bytes).into_owned()),
-                    text: None,
+                    text: archived_text,
                     title: title.clone(),
                     base_url: Some(stored.final_url.clone()),
                     learned_recipes: (!learned_values.is_empty()).then_some(learned_values),
@@ -599,7 +603,8 @@ fn apply_renormalized(stored: &mut StoredRecord, r: Renormalized) {
     if let Some(clean_url) = r.web_url {
         let lower_current = stored.final_url.to_ascii_lowercase();
         let is_tracking_or_mail = lower_current.starts_with("quire-mail://")
-            || lower_current.contains("convertkit-mail");
+            || lower_current.contains("convertkit-mail")
+            || lower_current.contains("link.mail.beehiiv.com");
         if is_tracking_or_mail && clean_url != stored.final_url {
             let old_url = stored.final_url.clone();
             let aliases = stored.aliases.get_or_insert_with(Vec::new);
@@ -678,5 +683,76 @@ mod tests {
         assert!(generic > broken);
         // A degraded result never outranks anything, whatever it claims.
         assert_eq!(extraction_rank(Some(&ext("platform_adapter", false)), &degraded), broken);
+    }
+
+    #[test]
+    fn upgrades_beehiiv_tracking_url_when_applying_renormalized_email() {
+        let tracking = "https://link.mail.beehiiv.com/ss/c/u001.abc/h0/def";
+        let canonical = "https://www.theembeddedrustacean.com/p/the-embedded-rustacean-issue-87";
+        let mut stored = StoredRecord {
+            id: "0123456789abcdef".into(),
+            url: tracking.into(),
+            final_url: tracking.into(),
+            title: "The Embedded Rustacean Issue #87".into(),
+            byline: None,
+            published_at: Some("2026-12-18T11:31:56Z".into()),
+            fetched_at: "2026-12-18T12:00:00Z".into(),
+            reading_minutes: 5,
+            origin: "email".into(),
+            media_type: "text/html".into(),
+            quality: ContentNormalizationQuality::default(),
+            lineage: None,
+            rebuilt_as: None,
+            artifact: None,
+            extraction: None,
+            aliases: None,
+            canonical_url: None,
+            pdf: None,
+            media: None,
+            capture: None,
+            arxiv_version: None,
+            extracted: Some(crate::domains::materials::model::MaterialMeta {
+                url: Some(tracking.into()),
+                ..Default::default()
+            }),
+            item_meta: Some(crate::domains::materials::model::MaterialMeta {
+                url: Some(tracking.into()),
+                ..Default::default()
+            }),
+            views: None,
+            primary_view: None,
+            lang: None,
+            dir: None,
+            reader: None,
+            markdown: None,
+            plain: None,
+            time_anchors: None,
+            problems: Vec::new(),
+            artifact_source: None,
+        };
+        apply_renormalized(
+            &mut stored,
+            Renormalized {
+                title: Some("The Embedded Rustacean Issue #87".into()),
+                force_title: true,
+                web_url: Some(canonical.into()),
+                byline: None,
+                published_at: None,
+                dir: None,
+                replace_attribution: false,
+                lang: Some("en".into()),
+                reader: None,
+                markdown: Some("body".into()),
+                plain: Some("body".into()),
+                reading_minutes: 4,
+                quality: ContentNormalizationQuality::default(),
+                problems: Vec::new(),
+                extraction: Some(ext("platform_adapter", false)),
+            },
+        );
+        assert_eq!(stored.final_url, canonical);
+        assert_eq!(stored.extracted.as_ref().and_then(|m| m.url.as_deref()), Some(canonical));
+        assert_eq!(stored.item_meta.as_ref().and_then(|m| m.url.as_deref()), Some(canonical));
+        assert_eq!(stored.aliases, Some(vec![tracking.to_string()]));
     }
 }

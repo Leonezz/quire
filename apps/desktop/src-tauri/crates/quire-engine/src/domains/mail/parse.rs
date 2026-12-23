@@ -15,6 +15,9 @@ static VIEW_ANCHOR_RE: LazyLock<Regex> = LazyLock::new(|| {
 static VIEW_LABEL_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)view\s+(this\s+(email|post)\s+)?(it\s+)?(in|on)\s+(your\s+|a\s+)?(web\s+)?browser|read\s+(it\s+|this\s+(e-?mail\s+|issue\s+|post\s+|newsletter\s+)?)?on\s+(the\s+)?web|view\s+online|read\s+(it\s+)?online|view\s+on\s+(the\s+)?web|web\s+version|open\s+in\s+browser|在浏览器(中)?(查看|打开|阅读)|网页版|在线阅读").unwrap()
 });
+static TEXT_WEB_VERSION_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:view|read)\s+(?:the\s+|this\s+)?(?:post|email|issue)\s+online\s*:?\s*(https://[^\s<>()]+)").unwrap()
+});
 static CONVERTKIT_CLICK_HOST_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^(?:[^.]+\.)?click\.convertkit-mail\d*\.com$").unwrap());
 static STYLE_SCRIPT_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -57,6 +60,43 @@ pub fn unwrap_convertkit_click_url(href: &str) -> Option<String> {
         return None;
     }
     Some(target.to_string())
+}
+
+fn is_tracking_web_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.contains("link.mail.beehiiv.com") || lower.contains("convertkit-mail")
+}
+
+/// Canonical "view the post online" URL from an email's plain-text part (e.g. Beehiiv).
+pub fn find_web_version_in_text(text: &str) -> Option<String> {
+    let candidate = TEXT_WEB_VERSION_RE.captures(text)?.get(1)?.as_str().trim();
+    let parsed = Url::parse(candidate).ok()?;
+    if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if host == "link.mail.beehiiv.com" || host.ends_with(".link.mail.beehiiv.com") {
+        return None;
+    }
+    if parsed.path().to_ascii_lowercase().contains("/unsubscribe") {
+        return None;
+    }
+    Some(parsed.to_string())
+}
+
+/// Picks the cleanest canonical web URL across HTML and plain-text parts, preferring plain text
+/// when HTML only contains an ESP tracking redirect (Beehiiv, ConvertKit).
+pub fn find_best_web_version(html: Option<&str>, text: Option<&str>) -> Option<String> {
+    let html_url = html.and_then(find_web_version);
+    if html_url
+        .as_deref()
+        .is_none_or(is_tracking_web_url)
+    {
+        if let Some(text_url) = text.and_then(find_web_version_in_text) {
+            return Some(text_url);
+        }
+    }
+    html_url
 }
 
 /// "View in browser" style link, used as the item link so "Open original" works.
@@ -207,6 +247,35 @@ mod tests {
         assert_eq!(
             find_web_version(ck_html).as_deref(),
             Some("https://thisweekinreact.com/newsletter")
+        );
+    }
+
+    #[test]
+    fn prefers_canonical_text_web_version_over_beehiiv_tracking_url() {
+        let html = r#"<a href="https://link.mail.beehiiv.com/ss/c/u001.abc/h0/def">Read online</a>"#;
+        let text = "You are reading a plain text version of this post. For the best experience, copy and paste this link in your browser to view the post online:\nhttps://www.theembeddedrustacean.com/p/the-embedded-rustacean-issue-87\n";
+        assert_eq!(
+            find_web_version_in_text(text).as_deref(),
+            Some("https://www.theembeddedrustacean.com/p/the-embedded-rustacean-issue-87")
+        );
+        assert_eq!(
+            find_best_web_version(Some(html), Some(text)).as_deref(),
+            Some("https://www.theembeddedrustacean.com/p/the-embedded-rustacean-issue-87")
+        );
+        // Reject tracking links and unsubscribe links in plain text.
+        assert_eq!(
+            find_web_version_in_text("View the post online: https://link.mail.beehiiv.com/ss/c/abc"),
+            None
+        );
+        assert_eq!(
+            find_web_version_in_text("View the post online: https://example.com/unsubscribe/abc"),
+            None
+        );
+        // Keep clean non-tracking HTML link over text fallback.
+        let clean_html = r#"<a href="https://react.statuscode.com/issues/500">Read on the Web</a>"#;
+        assert_eq!(
+            find_best_web_version(Some(clean_html), Some(text)).as_deref(),
+            Some("https://react.statuscode.com/issues/500")
         );
     }
 

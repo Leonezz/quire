@@ -52,6 +52,7 @@ export interface MaterialExtractionController {
   rebuildSession: string | undefined;
   setRebuildSession: (sessionId: string | undefined) => void;
   onRebuild: (() => void) | undefined;
+  onReextract: (() => void) | undefined;
   onRevertRebuild: (() => void) | undefined;
 }
 
@@ -186,6 +187,7 @@ export function useMaterialExtraction({
   );
   const onRebuild = canRebuild(material) ? () => void startRebuild({ background: false }) : undefined;
   const onRevertRebuild = canResetExtraction ? () => void revertRebuild() : undefined;
+  const onReextract = !canResetExtraction && canRebuild(material) ? () => void revertRebuild() : undefined;
   const rebuildError = rebuildPhase.kind === "failed" ? rebuildPhase.error : undefined;
 
   return {
@@ -194,6 +196,7 @@ export function useMaterialExtraction({
     rebuildSession,
     setRebuildSession,
     onRebuild,
+    onReextract,
     onRevertRebuild,
   };
 }

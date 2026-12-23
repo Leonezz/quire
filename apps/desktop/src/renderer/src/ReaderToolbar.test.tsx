@@ -14,7 +14,7 @@ const web: MaterialView = { id: "web", label: "Web", url: "https://example.org/a
 const pdf: MaterialView = { id: "pdf", label: "PDF", url: "https://example.org/a.pdf", mediaType: "application/pdf", status: "available" };
 const failed: MaterialView = { id: "markdown", label: "Markdown", url: "https://example.org/a.md", mediaType: "text/markdown", status: "failed", error: "HTTP 503" };
 
-function renderToolbar(views: ReaderToolbarProps["views"], extra: Partial<Pick<ReaderToolbarProps, "badge" | "onReport" | "onRebuild" | "onRevertRebuild" | "tags">> = {}) {
+function renderToolbar(views: ReaderToolbarProps["views"], extra: Partial<Pick<ReaderToolbarProps, "badge" | "onReport" | "onRebuild" | "onReextract" | "onRevertRebuild" | "tags">> = {}) {
   api.read = mockRead();
   render(<ReaderToolbar title="A page" subtitle="example.org · 0% · 3 min" badge={{ text: "web extract", low: false }} onReport={() => undefined} tocPinned={false} onTocChange={() => undefined} panel={null} onPanelChange={() => undefined} prefs={DEFAULT_PREFS} onPrefsChange={() => undefined} views={views} {...extra} />);
 }
@@ -103,6 +103,15 @@ describe("ReaderToolbar quality pill", () => {
     const reset = await screen.findByRole("menuitem", { name: "Reset to default extraction" });
     await act(async () => { fireEvent.click(reset); await flush(); });
     expect(onRevertRebuild).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers Re-extract on built-in platform extract badges when onRevertRebuild is absent", async () => {
+    const onReextract = vi.fn();
+    renderToolbar(single, { badge: { text: "platform extract", low: false }, onReextract });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Quality: platform extract" })); await flush(); });
+    const reextract = await screen.findByRole("menuitem", { name: "Re-extract" });
+    await act(async () => { fireEvent.click(reextract); await flush(); });
+    expect(onReextract).toHaveBeenCalledTimes(1);
   });
 });
 

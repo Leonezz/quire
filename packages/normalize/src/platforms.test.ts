@@ -602,6 +602,160 @@ describe("Platform-first Email Newsletter extractors", () => {
     expect(gfm).not.toContain("Update your email preferences");
   });
 
+  it("normalizes structured Beehiiv #content-blocks issues, strips header/ads/back-to-top, converts quotes & headings, and preserves TOC anchors", () => {
+    const adPrefix = `u001.${"AbCdEfGhIjKlMnOpQrStUvWxYz0123456789".repeat(3)}AdNet`;
+    const adLogoHref = `https://link.mail.beehiiv.com/ss/c/${adPrefix}_LOGO_00001/4wo/abc/h5/sig`;
+    const adImgHref = `https://link.mail.beehiiv.com/ss/c/${adPrefix}_IMG__00002/4wo/abc/h107/sig`;
+    const adTextHref = `https://link.mail.beehiiv.com/ss/c/${adPrefix}_TEXT_00003/4wo/abc/h108/sig`;
+    const adCtaHref = `https://link.mail.beehiiv.com/ss/c/${adPrefix}_CTA__00004/4wo/abc/h109/sig`;
+    const readOnlineHref = "https://link.mail.beehiiv.com/ss/c/u001.ReadOnlineDifferentToken1234567890/4wo/abc/h0/sig";
+    const editorialHref = "https://link.mail.beehiiv.com/ss/c/u001.EditorialCompletelyDifferentToken1234567890/4wo/abc/h13/sig";
+
+    const beehiivHtml = `<!doctype html><html lang="en"><body>
+      <table><tr><td>
+        <table>
+          <tr id="header"><td>
+            <table>
+              <tr><td class="f"><p>December 18, 2026 &nbsp; | &nbsp; <a data-read-online-tooltip="true" href="${readOnlineHref}">Read online</a></p></td></tr>
+              <tr><td><h1>The Embedded Rustacean Issue #87</h1></td></tr>
+              <tr><td><table class="social-mobile"><tr>
+                <td><a href="https://link.mail.beehiiv.com/fb"><img alt="share on facebook" width="18" src="https://media.beehiiv.com/static_assets/header/facebook.png"></a></td>
+                <td><a href="https://link.mail.beehiiv.com/x"><img alt="share on twitter" width="18" height="18" src="https://media.beehiiv.com/static_assets/header/x.png"></a></td>
+              </tr></table></td></tr>
+              <tr><td><div data-open-tracking="true"><img src="https://link.mail.beehiiv.com/ss/o/pixel/ho.gif" width="1" height="1" alt=""></div></td></tr>
+            </table>
+          </td></tr>
+          <tr id="content-blocks"><td class="email-card-body">
+            <table>
+              <tr><td><p><b>In partnership with</b></p><a href="${adLogoHref}"><img width="300" src="https://beehiiv-images-production.s3.amazonaws.com/uploads/ad_network/advertiser/logo/123/atlassian.png" alt=""></a></td></tr>
+              <tr><td>
+                <table><tr>
+                  <td><a href="https://link.mail.beehiiv.com/jb"><img width="180" alt="" src="https://media.beehiiv.com/uploads/jetbrains.png"></a><p>Copyright ©️ 2026 JetBrains s.r.o.</p></td>
+                  <td><a href="https://link.mail.beehiiv.com/seeed"><img width="195" alt="" src="https://media.beehiiv.com/uploads/seeed.png"></a></td>
+                </tr></table>
+              </td></tr>
+              <tr><td><p><b>Want something mentioned?</b> email us.</p></td></tr>
+              <tr><td><h4><span>We are</span> <b>5,613 </b><span>Rustaceans</span> 🦀</h4></td></tr>
+              <tr><td>
+                <h1>🚨<br><span style="color:#d1462a;"><b>Issue Highlights</b></span></h1>
+                <p>esp-radio reaches 1.0 release candidate</p>
+              </td></tr>
+              <tr><td>
+                <h1>📜<br><span style="color:#d1462a;"><b>Table of Contents</b></span></h1>
+                <ol><li><p><a href="#news-article-roundup">News &amp; Article Roundup</a></p></li></ol>
+              </td></tr>
+              <tr><td>
+                <h1>💬<br><span style="color:#d1462a;"><b>Quote of the Issue</b></span></h1>
+                <table class="d"><tr><td class="i"><p>Premature optimization is the root of all evil.</p></td></tr><tr><td class="h">Donald Knuth</td></tr></table>
+              </td></tr>
+              <tr><td>
+                <table id="news-article-roundup"><tr><td>
+                  <h1>📰<br><span style="color:#d1462a;"><b>News &amp; Article Roundup</b></span></h1>
+                  <p><a href="#table-of-contents"><i>Back to Top</i></a></p>
+                  <p><span style="background-color:#f5e97a;"><b>Embedded Rust News</b></span><b> </b>📰</p>
+                  <ul><li><p><a href="${editorialHref}">esp-radio v1.0.0-rc.0 released</a></p></li></ul>
+                </td></tr></table>
+              </td></tr>
+              <tr><td><p><b>That’s a wrap!</b></p><p><b>- Omar</b></p></td></tr>
+              <tr><td><h3>AI made individual PMs faster. Multiplayer mode is still broken.</h3></td></tr>
+              <tr><td><a href="${adImgHref}"><img width="630" alt="" src="https://media.beehiiv.com/uploads/ad_banner.png"></a></td></tr>
+              <tr><td><p>A PM can summarize research and draft a PRD before lunch.</p></td></tr>
+              <tr><td><p><a href="${adTextHref}">Jira Product Discovery</a> helps product teams prioritize ideas.</p></td></tr>
+              <tr><td><p><a href="${adCtaHref}"><i>Get Started for Free</i></a></p></td></tr>
+            </table>
+          </td></tr>
+        </table>
+      </td></tr>
+      <tr><td class="b"><p>Update your email preferences or unsubscribe <a href="https://link.mail.beehiiv.com/unsub">here</a></p><p class="copyright">© 2026 The Embedded Rustacean</p><a href="https://www.beehiiv.com">Powered by beehiiv</a></td></tr>
+      </table>
+    </body></html>`;
+
+    const plainText = [
+      "The Embedded Rustacean Issue #87",
+      "",
+      "You are reading a plain text version of this post. For the best experience, copy and paste this link in your browser to view the post online:",
+      "https://www.theembeddedrustacean.com/p/the-embedded-rustacean-issue-87",
+    ].join("\n");
+
+    const res = normalizeEmail({
+      html: beehiivHtml,
+      text: plainText,
+      title: "The Embedded Rustacean Issue #87",
+      baseUrl: readOnlineHref,
+      budget: EMAIL_BUDGET,
+    });
+
+    expect(res.webUrl).toBe("https://www.theembeddedrustacean.com/p/the-embedded-rustacean-issue-87");
+    expect(res.rulesApplied).toContain("email.platform.beehiiv@1");
+
+    const gfm = res.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    const v2 = JSON.parse(
+      res.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content,
+    ) as { children: Array<Record<string, unknown>> };
+
+    expect(gfm).not.toContain("December 18, 2026 |");
+    expect(gfm).not.toContain("Read online");
+    expect(gfm).not.toContain("share on facebook");
+    expect(gfm).not.toContain("share on twitter");
+    expect(gfm).not.toContain("In partnership with");
+    expect(gfm).not.toContain("atlassian.png");
+    expect(gfm).not.toContain("jetbrains.png");
+    expect(gfm).not.toContain("JetBrains s.r.o.");
+    expect(gfm).not.toContain("seeed.png");
+    expect(gfm).not.toContain("Back to Top");
+    expect(gfm).not.toContain("Multiplayer mode is still broken");
+    expect(gfm).not.toContain("Jira Product Discovery");
+    expect(gfm).not.toContain("Get Started for Free");
+    expect(gfm).not.toContain("ad_banner.png");
+    expect(gfm).not.toContain("Powered by beehiiv");
+    expect(gfm).not.toContain("# The Embedded Rustacean Issue #87\n\nDecember");
+    expect(gfm).toContain("Want something mentioned?");
+    expect(gfm).toContain("We are **5,613** Rustaceans");
+    expect(gfm).toContain("## 🚨 Issue Highlights");
+    expect(gfm).toContain("## 📜 Table of Contents");
+    expect(gfm).toContain("## 📰 News & Article Roundup");
+    expect(gfm).toContain("### Embedded Rust News 📰");
+    expect(gfm).toContain("> Premature optimization is the root of all evil.");
+    expect(gfm).toContain("> — *Donald Knuth*");
+    expect(gfm).toContain("esp-radio v1.0.0-rc.0 released");
+    expect(gfm).toContain("That’s a wrap!");
+
+    // Check internal TOC targetAnchor survived layout-table unwrapping.
+    const v2Json = JSON.stringify(v2);
+    expect(v2Json).toContain('"targetAnchor":"news-article-roundup"');
+    expect(v2Json).toContain('"anchor":"news-article-roundup"');
+    // Check partial bold preserved inside We are **5,613** Rustaceans.
+    const h4 = v2.children.find((n) => n.type === "heading" && n.depth === 4);
+    expect(h4).toBeDefined();
+    expect(JSON.stringify(h4)).toContain('"type":"strong"');
+  });
+
+  it("preserves Beehiiv welcome emails that have #content-blocks without #header", () => {
+    const html = `<!doctype html><html lang="en"><body>
+      <table><tr id="content-blocks"><td>
+        <table>
+          <tr><td><h1>Welcome to The Embedded Rustacean!</h1></td></tr>
+          <tr><td><p>Thank you for joining! We are thrilled to have you on board.</p></td></tr>
+        </table>
+      </td></tr>
+      <tr><td class="b"><p>Update your email preferences or unsubscribe <a href="https://link.mail.beehiiv.com/unsub">here</a></p><a href="https://www.beehiiv.com">Powered by beehiiv</a></td></tr>
+      </table>
+    </body></html>`;
+
+    const res = normalizeEmail({
+      html,
+      title: "Welcome to The Embedded Rustacean Newsletter!",
+      baseUrl: "quire-mail://mail.beehiiv.com/welcome1",
+      budget: EMAIL_BUDGET,
+    });
+
+    const gfm = res.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
+    expect(gfm).toContain("## Welcome to The Embedded Rustacean!");
+    expect(gfm).toContain("Thank you for joining!");
+    expect(gfm).not.toContain("Powered by beehiiv");
+    expect(gfm).not.toContain("Update your email preferences");
+  });
+
   it("extracts Cooperpress web archive issues (javascriptweekly.com/issues/814) with full issue title and zero SVIX sponsor/masthead logos", () => {
     const html = `<!doctype html><html><head>
       <title>JavaScript Weekly Issue 814: December 8, 2026</title>
