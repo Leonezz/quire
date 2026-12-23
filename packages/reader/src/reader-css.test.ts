@@ -15,4 +15,8 @@ describe("reader.css", () => {
   it("draws list numbers and bullets in the secondary label tone, which stays readable (hillelwayne, regehr)", () => {
     expect(css).toMatch(/\.reader-body li::marker \{ color: var\(--label-2\); \}/u);
   });
+
+  it("keeps strong text inside headings at the heading weight", () => {
+    expect(css).toContain(".reader-body :is(h1, h2, h3, h4, h5, h6) strong { font-weight: inherit; }");
+  });
 });

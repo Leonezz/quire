@@ -253,6 +253,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     rebuildSession,
     setRebuildSession,
     onRebuild,
+    onReextract,
     onRevertRebuild,
   } = useMaterialExtraction({
     material,
@@ -1330,7 +1331,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
 
   return (
     <div className="@container/reader grid h-full min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[52px_minmax(0,1fr)] overflow-hidden">
-      <ReaderToolbar title={material.title} subtitle={subtitle} badge={quality} onReport={reportFromChrome} onRebuild={onRebuild} onRevertRebuild={onRevertRebuild} tocPinned={tocPinned} onTocChange={setTocPinned} panel={panel} onPanelChange={setPanel} prefs={prefs} onPrefsChange={setPrefs} trailing={trailing} views={viewSwitch} tags={tags} />
+      <ReaderToolbar title={material.title} subtitle={subtitle} badge={quality} onReport={reportFromChrome} onRebuild={onRebuild} onReextract={onReextract} onRevertRebuild={onRevertRebuild} tocPinned={tocPinned} onTocChange={setTocPinned} panel={panel} onPanelChange={setPanel} prefs={prefs} onPrefsChange={setPrefs} trailing={trailing} views={viewSwitch} tags={tags} />
 
       <div ref={bodyAreaRef} className="relative h-full min-h-0 overflow-hidden">
       <SplitGroup id="reader" aria-label="Reader and panel" className="h-full" inert={overlaySidePanels && (panelOpen || videoSplitOpen) ? true : undefined}>

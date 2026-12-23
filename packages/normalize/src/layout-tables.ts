@@ -91,6 +91,10 @@ export function isDataTable(
 
 function replaceWithTag(doc: Document, el: Element, tagName: string): Element {
   const replacement = doc.createElement(tagName);
+  const id = el.getAttribute("id")?.trim();
+  if (id) {
+    replacement.setAttribute("id", id);
+  }
   if (isSingleImageSizingContainer(el)) {
     const cap = elementOwnMaxDisplayWidth(el);
     if (cap !== undefined) {

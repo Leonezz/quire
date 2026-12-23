@@ -4,7 +4,7 @@
 use super::archive::save_raw_eml_gz;
 use super::normalize::normalize_parsed_mail;
 use super::parse::{
-    clean_subject, domain_of, find_web_version, parse_mail, source_locator, EMAIL_KIND,
+    clean_subject, domain_of, find_best_web_version, parse_mail, source_locator, EMAIL_KIND,
 };
 use super::store::{MailMessageStore, NewMailMessage};
 use crate::domains::feeds::model::{ItemInput, ItemSignals, SourceRecord};
@@ -103,7 +103,7 @@ impl MailIngest<'_> {
         let source = self.source_for(&m.sender, &display_name)?;
         let publication = display_name.clone();
         let title = clean_subject(&m.subject, &publication);
-        let initial_web = parsed.html.as_deref().and_then(find_web_version);
+        let initial_web = find_best_web_version(parsed.html.as_deref(), parsed.text.as_deref());
         let fallback_url = format!("quire-mail://{}/{}", domain_of(&m.from), m.id);
         let base_url = initial_web.as_deref().unwrap_or(&fallback_url);
 
