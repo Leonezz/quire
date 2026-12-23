@@ -22,11 +22,10 @@
 .reader-body .reader-document h1 { margin-block: 1.5em .55em; font-size: 1.55em; }
 .reader-body .reader-document > :is(h1, h2, h3):first-child { margin-block-start: 0; }
 .reader-body :is(p, ul, ol) { margin: 0 0 1em; }
-.reader-body :is(ul, ol) { padding-inline-start: 1.5em; }
 /* Tailwind's preflight sets `list-style: none` on every ul/ol; the reader must put the markers back,
    or bulleted and numbered lists read as indented paragraphs (found by the visual judge, 2026-10-09). */
-.reader-body ul { list-style: disc outside; }
-.reader-body ol { list-style: decimal outside; }
+.reader-body ul { list-style: disc outside; padding-inline-start: 1.5em; }
+.reader-body ol { list-style: decimal outside; padding-inline-start: 2.25em; }
 .reader-body ul ul, .reader-body ol ul { list-style-type: circle; }
 .reader-body ul ul ul, .reader-body ol ul ul, .reader-body ul ol ul { list-style-type: square; }
 .reader-body ol ol { list-style-type: lower-alpha; }
@@ -457,7 +456,7 @@
 }
 
 .reader-body .reader-footnotes ol {
-  padding-inline-start:1.5em;
+  padding-inline-start:2.25em;
   margin:0;
 }
 
@@ -571,7 +570,8 @@
 
 /* Defer off-screen style and layout work on long articles and arXiv papers.
    Excluded in the render harness (html[data-render]), transcript mode (margin timestamps read offsetTop),
-   above-the-fold opening blocks, and :focus-within (keeps focus-visible outlines unclipped).
+   above-the-fold opening blocks, :focus-within (keeps focus-visible outlines unclipped), and ol, ul,
+   .reader-footnotes (so outside list markers are never clipped by paint containment).
    Targets flow blocks inside <section data-reader-section> rather than sections themselves so heading
    margins collapse normally and target/focus left bars never clip at section boundaries. */
 html:not([data-render]) .reader-body:not([data-view="transcript"]) :is(
@@ -580,11 +580,14 @@ html:not([data-render]) .reader-body:not([data-view="transcript"]) :is(
   .reader-document > section[data-reader-section]:nth-child(-n+2) > :not(section[data-reader-section]):nth-child(n+12),
   .reader-document > section[data-reader-section]:nth-child(-n+2) > section[data-reader-section]:nth-child(n+2) > :not(section[data-reader-section]),
   .reader-document > section[data-reader-section]:nth-child(n+3) > :not(section[data-reader-section]),
-  .reader-document > section[data-reader-section]:nth-child(n+3) section[data-reader-section] > :not(section[data-reader-section]),
-  .reader-document > .reader-footnotes
-):not(:focus-within) {
+  .reader-document > section[data-reader-section]:nth-child(n+3) section[data-reader-section] > :not(section[data-reader-section])
+):not(:focus-within, ol, ul) {
   content-visibility: auto;
   contain-intrinsic-size: auto 4em;
+}
+
+html[data-resizing="true"] .reader-body :is(h1, h2, h3, h4, h5, h6) {
+  text-wrap: wrap;
 }
 
 html:not([data-render]) .reader-body:not([data-view="transcript"]) :is(

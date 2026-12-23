@@ -13,6 +13,7 @@ export const MEDIUM_MIN = 820;
 
 /** When a content pane is narrower than this, right-side panels (Inspector / Split video) float as a drawer instead of splitting the reading column. */
 export const OVERLAY_PANEL_BREAKPOINT = 680;
+const WINDOW_RESIZE_SETTLE_MS = 140;
 
 export function layoutModeOf(width: number): LayoutMode {
   if (width >= WIDE_MIN) return "wide";
@@ -25,10 +26,26 @@ export function useWindowLayoutMode(): LayoutMode {
     typeof window === "undefined" ? "wide" : layoutModeOf(window.innerWidth),
   );
   useEffect(() => {
-    const onResize = () => setMode(layoutModeOf(window.innerWidth));
-    onResize();
+    let settleTimer: ReturnType<typeof setTimeout> | undefined;
+    const onResize = () => {
+      setMode(layoutModeOf(window.innerWidth));
+      const root = document.documentElement;
+      if (root.dataset.resizing !== "true") {
+        root.dataset.resizing = "true";
+      }
+      if (settleTimer !== undefined) clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => {
+        settleTimer = undefined;
+        delete document.documentElement.dataset.resizing;
+      }, WINDOW_RESIZE_SETTLE_MS);
+    };
+    setMode(layoutModeOf(window.innerWidth));
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    return () => {
+      if (settleTimer !== undefined) clearTimeout(settleTimer);
+      delete document.documentElement.dataset.resizing;
+      window.removeEventListener("resize", onResize);
+    };
   }, []);
   return mode;
 }

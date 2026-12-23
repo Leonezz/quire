@@ -1584,6 +1584,7 @@ describe("ReaderDocumentSurface", () => {
     });
     await act(async () => {
       window.dispatchEvent(new Event("resize"));
+      await new Promise((resolve) => setTimeout(resolve, 140));
     });
     expect(formula.getAttribute("data-reader-math-overflow")).toBe("true");
     expect(formula.tabIndex).toBe(0);
@@ -2647,5 +2648,113 @@ describe("ReaderDocumentSurface", () => {
       root.unmount();
     });
     container.remove();
+  });
+
+  it("debounces display formula resize measurements and skips hidden elements with clientWidth 0", async () => {
+    let observerCallback: ResizeObserverCallback | undefined;
+    class MockResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        observerCallback = callback;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", MockResizeObserver);
+    vi.useFakeTimers();
+
+    const container = document.createElement("div");
+    document.body.replaceChildren(container);
+    const root = createRoot(container);
+
+    try {
+      await act(async () => {
+        root.render(
+          <ReaderDocumentSurface
+            fallback={{ content: "fallback", format: "plain" }}
+            payload={{
+              type: "root",
+              losses: [],
+              children: [
+                {
+                  type: "math",
+                  display: true,
+                  format: "mathml",
+                  label: "Debounced formula",
+                  value: "<math><mi>x</mi></math>",
+                },
+              ],
+            }}
+            schema="reader.document.v2"
+          />,
+        );
+      });
+
+      // Flush the initial mount measurement frame before spying on resize reads.
+      await act(async () => {
+        vi.advanceTimersByTime(30);
+      });
+
+      const formula = container.querySelector<HTMLElement>(
+        '[aria-label="Debounced formula"]',
+      )!;
+      expect(formula.getAttribute("data-reader-math-status")).toBe("rendered");
+
+      let clientWidth = 0;
+      let scrollWidth = 500;
+      let widthReads = 0;
+      Object.defineProperties(formula, {
+        clientWidth: {
+          configurable: true,
+          get() {
+            widthReads += 1;
+            return clientWidth;
+          },
+        },
+        scrollWidth: {
+          configurable: true,
+          get() {
+            return scrollWidth;
+          },
+        },
+      });
+
+      // Reset count after initial mount measurement.
+      widthReads = 0;
+
+      await act(async () => {
+        observerCallback?.([{ target: formula } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+        observerCallback?.([{ target: formula } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+        observerCallback?.([{ target: formula } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+        vi.advanceTimersByTime(50);
+      });
+      // Still inside debounce window: no reads yet.
+      expect(widthReads).toBe(0);
+
+      await act(async () => {
+        vi.advanceTimersByTime(80);
+      });
+      // Coalesced into a single read; clientWidth === 0 is skipped without marking overflow.
+      expect(widthReads).toBe(1);
+      expect(formula.getAttribute("data-reader-math-overflow")).toBe("false");
+
+      clientWidth = 300;
+      scrollWidth = 420;
+      widthReads = 0;
+      await act(async () => {
+        observerCallback?.([{ target: formula } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+        observerCallback?.([{ target: formula } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+        vi.advanceTimersByTime(130);
+      });
+      expect(widthReads).toBe(1);
+      expect(formula.getAttribute("data-reader-math-overflow")).toBe("true");
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });

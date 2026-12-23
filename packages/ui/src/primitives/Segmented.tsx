@@ -14,20 +14,36 @@ export function Segmented({ className, children, ...props }: ToggleButtonGroupPr
     // state, a keyboard move). The first placement and a resize snap; only a change of segment slides.
     let restoreFrame1 = 0;
     let restoreFrame2 = 0;
+    let resizeFrame = 0;
+    let lastGeometry = "";
     const cancelRestore = () => {
       if (restoreFrame1) { cancelAnimationFrame(restoreFrame1); restoreFrame1 = 0; }
       if (restoreFrame2) { cancelAnimationFrame(restoreFrame2); restoreFrame2 = 0; }
     };
+    const cancelResize = () => {
+      if (resizeFrame) { cancelAnimationFrame(resizeFrame); resizeFrame = 0; }
+    };
     const place = (animate: boolean) => {
+      cancelResize();
       cancelRestore();
       const segment = group.querySelector<HTMLElement>("[data-selected]");
       pill.style.opacity = segment ? "1" : "0";
-      if (!segment) return;
+      if (!segment) {
+        lastGeometry = "";
+        return;
+      }
+      const left = segment.offsetLeft;
+      const top = segment.offsetTop;
+      const width = segment.offsetWidth;
+      const height = segment.offsetHeight;
+      const geometry = `${left},${top},${width},${height}`;
+      if (geometry === lastGeometry) return;
+      lastGeometry = geometry;
       if (!animate) pill.style.transition = "none";
       else if (pill.style.transition === "none") pill.style.transition = "";
-      pill.style.transform = `translate(${segment.offsetLeft}px, ${segment.offsetTop}px)`;
-      pill.style.width = `${segment.offsetWidth}px`;
-      pill.style.height = `${segment.offsetHeight}px`;
+      pill.style.transform = `translate(${left}px, ${top}px)`;
+      pill.style.width = `${width}px`;
+      pill.style.height = `${height}px`;
       if (!animate) {
         restoreFrame1 = requestAnimationFrame(() => {
           restoreFrame1 = 0;
@@ -38,12 +54,19 @@ export function Segmented({ className, children, ...props }: ToggleButtonGroupPr
         });
       }
     };
+    const schedulePlace = () => {
+      if (resizeFrame) return;
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = 0;
+        place(false);
+      });
+    };
     place(false);
     const selection = new MutationObserver(() => place(true));
     selection.observe(group, { subtree: true, attributeFilter: ["data-selected"] });
-    const size = new ResizeObserver(() => place(false));
+    const size = new ResizeObserver(schedulePlace);
     size.observe(group);
-    return () => { cancelRestore(); selection.disconnect(); size.disconnect(); };
+    return () => { cancelResize(); cancelRestore(); selection.disconnect(); size.disconnect(); };
   }, []);
   return (
     <ToggleButtonGroup

@@ -10,6 +10,7 @@ import {
 const MAX_MATH_CHARACTERS = 10_000;
 const MAX_KATEX_CACHE_ENTRIES = 512;
 const MATH_FRAME_BUDGET_MS = 10;
+const FORMULA_RESIZE_DEBOUNCE_MS = 100;
 // Ignore subpixel rounding, but allow scrolling even for a short clipped suffix.
 const MATH_OVERFLOW_TOLERANCE_PX = 1;
 
@@ -139,7 +140,7 @@ function observeMathVisibility(element: Element, onVisible: () => void): () => v
           mathVisibilityObservers.delete(scrollRoot);
         }
       },
-      { root: scrollRoot, rootMargin: "900px 0px" },
+      { root: scrollRoot, rootMargin: "900px 600px" },
     );
     entry = { observer, callbacks };
     mathVisibilityObservers.set(scrollRoot, entry);
@@ -171,17 +172,20 @@ const elementFormulaTargets = new Map<Element, Set<FormulaOverflowTarget>>();
 let sharedFormulaResizeObserver: ResizeObserver | undefined;
 const pendingResizeTargets = new Set<FormulaOverflowTarget>();
 let pendingResizeFrame: number | undefined;
+let pendingResizeTimer: ReturnType<typeof setTimeout> | undefined;
 
 function measureFormulaBatch(targets: Iterable<FormulaOverflowTarget>) {
   // Pass 1: read layout dimensions for all targets together to avoid layout thrashing.
   const updates: Array<{ target: FormulaOverflowTarget; overflowing: boolean }> = [];
   for (const target of targets) {
     if (!target.element.isConnected) continue;
+    const clientWidth = target.element.clientWidth;
+    if (clientWidth === 0) continue;
     updates.push({
       target,
       overflowing:
         target.element.scrollWidth >
-        target.element.clientWidth + MATH_OVERFLOW_TOLERANCE_PX,
+        clientWidth + MATH_OVERFLOW_TOLERANCE_PX,
     });
   }
   // Pass 2: apply all state updates after reads complete.
@@ -191,7 +195,7 @@ function measureFormulaBatch(targets: Iterable<FormulaOverflowTarget>) {
 }
 
 function handleSharedWindowResize() {
-  measureFormulaBatch(allFormulaTargets);
+  scheduleDebouncedFormulaBatch(allFormulaTargets);
 }
 
 function scheduleFormulaBatch(targets: Iterable<FormulaOverflowTarget>) {
@@ -209,6 +213,15 @@ function scheduleFormulaBatch(targets: Iterable<FormulaOverflowTarget>) {
     pendingResizeTargets.clear();
     measureFormulaBatch(batch);
   }
+}
+
+function scheduleDebouncedFormulaBatch(targets: Iterable<FormulaOverflowTarget>) {
+  for (const target of targets) pendingResizeTargets.add(target);
+  if (pendingResizeTimer !== undefined) clearTimeout(pendingResizeTimer);
+  pendingResizeTimer = setTimeout(() => {
+    pendingResizeTimer = undefined;
+    scheduleFormulaBatch([]);
+  }, FORMULA_RESIZE_DEBOUNCE_MS);
 }
 
 function observeFormulaOverflow(
@@ -232,7 +245,7 @@ function observeFormulaOverflow(
         const listeners = elementFormulaTargets.get(entry.target);
         if (listeners) for (const listener of listeners) due.add(listener);
       }
-      if (due.size > 0) scheduleFormulaBatch(due);
+      if (due.size > 0) scheduleDebouncedFormulaBatch(due);
     });
     let set = elementFormulaTargets.get(element);
     if (!set) {
@@ -261,6 +274,10 @@ function observeFormulaOverflow(
       }
     }
     if (allFormulaTargets.size === 0) {
+      if (pendingResizeTimer !== undefined) {
+        clearTimeout(pendingResizeTimer);
+        pendingResizeTimer = undefined;
+      }
       if (
         pendingResizeFrame !== undefined &&
         typeof window !== "undefined" &&

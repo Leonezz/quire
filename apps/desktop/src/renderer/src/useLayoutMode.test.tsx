@@ -44,6 +44,38 @@ describe("useWindowLayoutMode", () => {
     });
     expect(screen.getByTestId("mode").textContent).toBe("compact");
   });
+
+  it("marks documentElement.dataset.resizing during resize and clears it after 140ms", () => {
+    vi.useFakeTimers();
+    try {
+      render(<Probe />);
+      expect(document.documentElement.dataset.resizing).toBeUndefined();
+
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(document.documentElement.dataset.resizing).toBe("true");
+
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      expect(document.documentElement.dataset.resizing).toBe("true");
+
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+        vi.advanceTimersByTime(100);
+      });
+      expect(document.documentElement.dataset.resizing).toBe("true");
+
+      act(() => {
+        vi.advanceTimersByTime(40);
+      });
+      expect(document.documentElement.dataset.resizing).toBeUndefined();
+    } finally {
+      delete document.documentElement.dataset.resizing;
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("CompactNavCluster", () => {
