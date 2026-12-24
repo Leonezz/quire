@@ -54,7 +54,7 @@ function uniqueJoined(values: readonly (string | null | undefined)[]): string | 
   return out.length ? out.join(", ") : undefined;
 }
 
-function normalizeRfcDate(raw: string | null | undefined): string | undefined {
+export function normalizeRfcDate(raw: string | null | undefined): string | undefined {
   if (!raw) return undefined;
   const trimmed = raw.trim();
   const slashDate = /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/u.exec(trimmed);
@@ -156,7 +156,7 @@ function svgAltText(svg: Element): string {
   return "RFC diagram";
 }
 
-function serializeSvgToImage(document: Document, svg: Element): Element | undefined {
+export function serializeSvgToImage(document: Document, svg: Element): Element | undefined {
   const pad = 8;
   const rect = document.createElement("rect");
   let viewBox = svg.getAttribute("viewBox")?.trim();

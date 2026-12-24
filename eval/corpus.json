@@ -673,5 +673,22 @@
     "tags": [
       "code"
     ]
+  },
+  {
+    "slug": "whatwg-url",
+    "url": "https://url.spec.whatwg.org/",
+    "framework": "bikeshed",
+    "tags": [
+      "code",
+      "tables"
+    ]
+  },
+  {
+    "slug": "tc39-iterator-helpers",
+    "url": "https://tc39.es/proposal-iterator-helpers/",
+    "framework": "ecmarkup",
+    "tags": [
+      "tables"
+    ]
   }
 ]

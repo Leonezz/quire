@@ -61,6 +61,13 @@ import { inspectHtmlStructureBeforeParse, transformInputByteLimit } from "./outp
 import { applyArticlePlatformExtractor } from "./platforms/registry";
 import { createRepresentations, embeddedContentOmitted, sha256Identity } from "./representations";
 
+const AUTHORITATIVE_SPEC_ADAPTER_KEYS = new Set([
+  "rfc-editor-xml2rfc",
+  "rfc-markup",
+  "w3c-whatwg-spec",
+  "tc39-ecmarkup",
+]);
+
 const WEB_OUTPUT_BYTES = 8 * 1024 * 1024;
 const WEB_BUDGET = {
   maxBytes: transformInputByteLimit(WEB_OUTPUT_BYTES),
@@ -217,8 +224,8 @@ export function normalizeArticleCapture(
         : undefined;
     const siteAdapterApplication = builtInAdapter ?? learnedAdapter;
     const isRfcAdapter =
-      siteAdapterApplication?.key === "rfc-editor-xml2rfc" ||
-      siteAdapterApplication?.key === "rfc-markup";
+      siteAdapterApplication !== undefined &&
+      AUTHORITATIVE_SPEC_ADAPTER_KEYS.has(siteAdapterApplication.key);
     const siteAdapterIsLearned = !builtInAdapter && learnedAdapter !== undefined;
     const semanticRoot = siteAdapterApplication ? undefined : uniqueSemanticArticleRoot(document);
     const semanticRootExtraction = semanticRoot ? semanticRootCandidate(semanticRoot) : undefined;
