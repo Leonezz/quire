@@ -99,6 +99,7 @@ const PHRASING_PARENT_TYPES = {
   b: "strong",
   cite: "cite",
   del: "delete",
+  dfn: "strong",
   em: "emphasis",
   i: "emphasis",
   ins: "insert",
@@ -109,6 +110,7 @@ const PHRASING_PARENT_TYPES = {
   strong: "strong",
   sub: "subscript",
   sup: "superscript",
+  var: "emphasis",
 } as const;
 const SANITIZER_SCHEMA_ID = "reader-html.v2";
 const SANITIZER_TAG_NAMES = new Set([
@@ -121,6 +123,7 @@ const SANITIZER_TAG_NAMES = new Set([
   "cite",
   "dd",
   "details",
+  "dfn",
   "div",
   "dl",
   "dt",

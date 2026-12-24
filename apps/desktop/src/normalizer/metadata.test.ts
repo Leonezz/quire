@@ -131,6 +131,56 @@ describe("extractPage", () => {
       date: "2024-01-01T00:00:00.000Z",
     });
   });
+
+  it("reads Bikeshed and Ecmarkup spec metadata as reports", () => {
+    const bikeshedHtml = `<!doctype html><html><head>
+      <title>CSS Cascading and Inheritance Module Level 5</title>
+      <meta name="generator" content="Bikeshed version b7db7e507">
+      <meta property="og:url" content="https://drafts.csswg.org/css-cascade-5/">
+    </head><body class="h-entry">
+      <div class="head"><dl>
+        <dt>Editors:</dt>
+        <dd class="editor"><a class="p-name">Elika J. Etemad</a></dd>
+        <dd class="editor"><a class="p-name">Tab Atkins Jr.</a></dd>
+      </dl></div>
+      <div class="p-summary">Abstract Describes CSS cascading and inheritance rules.</div>
+    </body></html>`;
+    const bs = extractMetadata({
+      html: bikeshedHtml,
+      url: "https://drafts.csswg.org/css-cascade-5/",
+      mediaType: "text/html",
+      origin: "web",
+      fetchedAt: FETCHED,
+      fallback: { title: "CSS Cascading and Inheritance Module Level 5" },
+    });
+    expect(bs).toMatchObject({
+      kind: "report",
+      publisher: "W3C",
+      abstract: "Describes CSS cascading and inheritance rules.",
+      creators: [
+        { role: "author", name: "Elika J. Etemad" },
+        { role: "author", name: "Tab Atkins Jr." },
+      ],
+    });
+
+    const ecmarkupHtml = `<!doctype html><html><head><title>ECMA</title></head><body>
+      <div id="spec-container"><h1 class="title">Iterator Helpers</h1><emu-clause id="s1"><h1>1 Scope</h1></emu-clause></div>
+    </body></html>`;
+    const ec = extractMetadata({
+      html: ecmarkupHtml,
+      url: "https://tc39.es/proposal-iterator-helpers/",
+      mediaType: "text/html",
+      origin: "web",
+      fetchedAt: FETCHED,
+      fallback: { title: "Stage 3 Draft / October 8, 2024" },
+    });
+    expect(ec).toMatchObject({
+      kind: "report",
+      title: "Iterator Helpers",
+      publisher: "Ecma International",
+      series: "TC39 / ECMA-262",
+    });
+  });
 });
 
 describe("helpers", () => {

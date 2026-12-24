@@ -213,15 +213,76 @@ function parseHead(html: string): Parsed {
   return { tags, links, scripts, ...(lang ? { lang } : {}), ...(canonical ? { canonical } : {}) };
 }
 
+function webSpecMetaOf(html: string, tags: readonly MetaTag[], signals: PageSignals): MaterialMeta {
+  const all = (name: string) => tags.filter((tag) => tag.name === name).map((tag) => tag.content);
+  const one = (...names: string[]) => names.map((name) => all(name)[0]).find((value) => value !== undefined);
+  const generator = one("generator") ?? "";
+  const urlHint = `${one("og:url") ?? ""} ${html.slice(0, 4000)}`.toLowerCase();
+
+  if (/<emu-clause\b/i.test(html)) {
+    signals.report = true;
+    const { document } = parseHTML(html.slice(0, HEAD_BYTES));
+    const titleEl = (document.querySelector("#spec-container > h1.title, h1.title") as unknown as DomElement | null)?.textContent;
+    return compact({
+      title: clean(titleEl),
+      publisher: "Ecma International",
+      series: "TC39 / ECMA-262",
+    });
+  }
+
+  const isBikeshedOrRespec =
+    /^(?:Bikeshed|ReSpec)\b/i.test(generator) ||
+    (/class=["'][^"']*\bh-entry\b/i.test(html.slice(0, 8192)) &&
+      /(?:whatwg\.org|w3\.org|csswg\.org|w3c\.github\.io|wicg\.github\.io)/i.test(urlHint));
+  if (!isBikeshedOrRespec) return {};
+
+  signals.report = true;
+  const { document } = parseHTML(html.slice(0, HEAD_BYTES));
+  const publisher = urlHint.includes("whatwg.org")
+    ? "WHATWG"
+    : /(?:w3\.org|csswg\.org|w3c\.github\.io|wicg\.github\.io)/i.test(urlHint)
+      ? "W3C"
+      : undefined;
+
+  const editors: string[] = [];
+  const dl = document.querySelector("div.head dl") as unknown as {
+    querySelectorAll: (s: string) => ArrayLike<{ textContent: string | null; nextElementSibling: unknown }>;
+  } | null;
+  if (dl) {
+    for (const dt of Array.from(dl.querySelectorAll("dt"))) {
+      const label = clean(dt.textContent) ?? "";
+      if (!/^(?:editors?|authors?):?$/i.test(label) || /former/i.test(label)) continue;
+      let sib = dt.nextElementSibling as { tagName?: string; textContent?: string | null; querySelector?: (s: string) => DomElement | null; nextElementSibling?: unknown } | null;
+      while (sib && sib.tagName?.toLowerCase() === "dd") {
+        const pName = clean(sib.querySelector?.(".p-name")?.textContent);
+        const fallback = clean(sib.textContent)?.replace(/\([^)]*\)/g, "").split(",")[0]?.trim();
+        const name = pName ?? fallback;
+        if (name) editors.push(name);
+        sib = (sib.nextElementSibling ?? null) as typeof sib;
+      }
+    }
+  }
+
+  const abstractEl = document.querySelector("div.p-summary, section#abstract") as unknown as DomElement | null;
+  const abstract = clean(abstractEl?.textContent)?.replace(/^abstract\s+/i, "");
+
+  return compact({
+    creators: creatorsOf(editors),
+    publisher,
+    abstract,
+  });
+}
+
 /** The declared metadata of a page, one layer per source, most authoritative first. */
 export function readPageSources(html: string): PageSources {
   const { tags, links, scripts, lang, canonical } = parseHead(html);
   const signals: PageSignals = {};
   const highwire = highwireOf(tags, signals);
   const rfc = rfcOf(tags, links, signals);
+  const webSpec = webSpecMetaOf(html, tags, signals);
   const dublinCore = dublinCoreOf(tags);
   const jsonLd = jsonLdOf(scripts, signals);
   const openGraph = openGraphOf(tags);
   const plain = compact({ creators: creatorsOf(tags.filter((tag) => tag.name === "author").map((tag) => tag.content)), language: lang });
-  return { layers: [highwire, rfc, dublinCore, jsonLd, openGraph.layer, plain], ...(openGraph.siteName ? { siteName: openGraph.siteName } : {}), ...(canonical ? { canonical } : {}), signals };
+  return { layers: [highwire, rfc, webSpec, dublinCore, jsonLd, openGraph.layer, plain], ...(openGraph.siteName ? { siteName: openGraph.siteName } : {}), ...(canonical ? { canonical } : {}), signals };
 }
