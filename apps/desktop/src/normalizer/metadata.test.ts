@@ -248,6 +248,80 @@ describe("extractPage", () => {
       creators: [{ role: "author", name: "NIST" }],
     });
   });
+
+  it("extracts PEP, EIP, XEP, and Rust RFC metadata as reports with clean authors", () => {
+    const pepHtml = `<html><head><link rel="canonical" href="https://peps.python.org/pep-0484/"></head><body>
+      <section id="pep-content">
+        <h1 class="page-title">PEP 484 – Type Hints</h1>
+        <dl class="rfc2822">
+          <dt>Author:</dt><dd>Guido van Rossum &lt;guido at python.org&gt;, Łukasz Langa &lt;lukasz at python.org&gt;</dd>
+          <dt>Created:</dt><dd>29-Sep-2014</dd>
+        </dl>
+        <section id="abstract"><p>Standard vocabulary for static typing.</p></section>
+      </section>
+    </body></html>`;
+    expect(extractMetadata({ html: pepHtml, url: "https://peps.python.org/pep-0484/", mediaType: "text/html", origin: "web", fetchedAt: FETCHED, fallback: {} })).toMatchObject({
+      kind: "report",
+      title: "PEP 484 – Type Hints",
+      series: "PEP 484",
+      publisher: "Python Software Foundation",
+      date: "2014-09-29",
+      creators: [{ role: "author", name: "Guido van Rossum" }, { role: "author", name: "Łukasz Langa" }],
+      abstract: "Standard vocabulary for static typing.",
+    });
+
+    const eipHtml = `<html><head><link rel="canonical" href="https://eips.ethereum.org/EIPS/eip-1559"></head><body>
+      <main><h1 class="page-heading">EIP-1559: Fee market change</h1>
+        <table class="table table-borderless preamble"><tbody>
+          <tr><th>Authors</th><td>Vitalik Buterin (@vbuterin), Eric Conner (@econoar)</td></tr>
+          <tr><th>Created</th><td>2019-04-13</td></tr>
+        </tbody></table>
+        <h2 id="abstract">Abstract</h2><p>Includes a burned base fee.</p>
+      </main>
+    </body></html>`;
+    expect(extractMetadata({ html: eipHtml, url: "https://eips.ethereum.org/EIPS/eip-1559", mediaType: "text/html", origin: "web", fetchedAt: FETCHED, fallback: {} })).toMatchObject({
+      kind: "report",
+      title: "EIP-1559: Fee market change",
+      series: "EIP-1559",
+      publisher: "Ethereum Foundation",
+      date: "2019-04-13",
+      creators: [{ role: "author", name: "Vitalik Buterin" }, { role: "author", name: "Eric Conner" }],
+      abstract: "Includes a burned base fee.",
+    });
+
+    const xepHtml = `<html><head>
+      <title>XEP-0384: OMEMO Encryption</title>
+      <meta name="title" content="XEP-0384: OMEMO Encryption">
+      <meta name="DC.Title" content="OMEMO Encryption">
+      <meta name="DC.Creator" content="Andreas Straub">
+      <meta name="DC.Date" content="2026-04-06">
+      <meta name="DC.Type" content="XMPP Extension Protocol">
+      <meta name="DC.Identifier" content="XEP-0384">
+      <meta name="DC.Description" content="End-to-end encryption.">
+    </head></html>`;
+    expect(extractMetadata({ html: xepHtml, url: "https://xmpp.org/extensions/xep-0384.html", mediaType: "text/html", origin: "web", fetchedAt: FETCHED, fallback: {} })).toMatchObject({
+      kind: "report",
+      title: "XEP-0384: OMEMO Encryption",
+      series: "XEP-0384",
+      publisher: "XMPP Standards Foundation",
+      date: "2026-04-06",
+      creators: [{ role: "author", name: "Andreas Straub" }],
+      abstract: "End-to-end encryption.",
+    });
+
+    const rustHtml = `<html><head><title>2094-nll - The Rust RFC Book</title></head><body>
+      <main><ul><li>Feature Name: nll</li><li>Start Date: 2017-08-02</li></ul>
+      <h2 id="summary">Summary</h2><p>Non-lexical lifetimes.</p></main>
+    </body></html>`;
+    expect(extractMetadata({ html: rustHtml, url: "https://rust-lang.github.io/rfcs/2094-nll.html", mediaType: "text/html", origin: "web", fetchedAt: FETCHED, fallback: {} })).toMatchObject({
+      kind: "report",
+      title: "Rust RFC 2094: nll",
+      series: "Rust RFC 2094",
+      publisher: "The Rust Project",
+      date: "2017-08-02",
+      abstract: "Non-lexical lifetimes.",
+    });
+  });
 });
 
 describe("helpers", () => {

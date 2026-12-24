@@ -69,6 +69,10 @@ const AUTHORITATIVE_SPEC_ADAPTER_KEYS = new Set([
   "iacr-eprint",
   "acl-anthology",
   "nist-csrc",
+  "python-pep",
+  "ethereum-eip",
+  "xmpp-xep",
+  "rust-rfc",
 ]);
 
 const WEB_OUTPUT_BYTES = 8 * 1024 * 1024;

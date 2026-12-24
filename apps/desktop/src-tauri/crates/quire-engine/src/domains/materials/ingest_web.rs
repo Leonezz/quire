@@ -287,6 +287,11 @@ impl MaterialStore {
                     meta.doi = Some(format!("10.18653/v1/{}", id.to_ascii_lowercase()));
                 }
             }
+            ScholarlyTarget::XmppXep { number, .. } => {
+                meta.series.get_or_insert_with(|| format!("XEP-{number}"));
+                meta.publisher
+                    .get_or_insert_with(|| "XMPP Standards Foundation".into());
+            }
         }
 
         let html_url = target.html_url();

@@ -306,6 +306,169 @@ function webSpecMetaOf(html: string, tags: readonly MetaTag[], signals: PageSign
   });
 }
 
+const PROPOSAL_MONTHS: Record<string, string> = {
+  jan: "01", january: "01", feb: "02", february: "02", mar: "03", march: "03",
+  apr: "04", april: "04", may: "05", jun: "06", june: "06", jul: "07", july: "07",
+  aug: "08", august: "08", sep: "09", sept: "09", september: "09", oct: "10", october: "10",
+  nov: "11", november: "11", dec: "12", december: "12",
+};
+
+function normalizeDdMonYyyy(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const m = /^(\d{1,2})-([A-Za-z]{3,9})-(\d{4})$/.exec(raw.trim());
+  if (!m) return raw.trim();
+  const month = PROPOSAL_MONTHS[m[2]!.toLowerCase()];
+  return month ? `${m[3]}-${month}-${m[1]!.padStart(2, "0")}` : raw.trim();
+}
+
+function splitCleanAuthors(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .replace(/<[^>]*>/g, "")
+    .replace(/\s*\([^)]*\)/g, "")
+    .split(",")
+    .map((part) => part.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
+function proposalMetaOf(html: string, tags: readonly MetaTag[], canonical: string | undefined, signals: PageSignals): MaterialMeta {
+  const all = (name: string) => tags.filter((tag) => tag.name === name).map((tag) => tag.content);
+  const one = (...names: string[]) => names.map((name) => all(name)[0]).find((value) => value !== undefined);
+  const head = html.slice(0, HEAD_BYTES);
+  const urlHint = `${canonical ?? ""} ${one("og:url") ?? ""}`;
+
+  // XMPP XEP: preserve "XEP-0384: ..." over DC.Title ("OMEMO Encryption").
+  const dcType = one("dc.type");
+  const dcId = one("dc.identifier");
+  if (dcType === "XMPP Extension Protocol" || (dcId && /^XEP-\d{4}$/i.test(dcId))) {
+    signals.report = true;
+    const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(head);
+    const fullTitle = clean(one("title") ?? titleMatch?.[1]);
+    return compact({
+      title: fullTitle,
+      series: dcId ? dcId.toUpperCase() : undefined,
+      publisher: "XMPP Standards Foundation",
+    });
+  }
+
+  // Python PEP
+  const pepUrlMatch = /peps\.python\.org\/pep-(\d+)/i.exec(urlHint);
+  if (pepUrlMatch || (head.includes('id="pep-content"') && head.includes("rfc2822"))) {
+    signals.report = true;
+    const { document } = parseHTML(head);
+    const content = document.querySelector("section#pep-content") as unknown as {
+      querySelector: (s: string) => DomElement | null;
+      querySelectorAll: (s: string) => ArrayLike<{ textContent: string | null; nextElementSibling: unknown }>;
+    } | null;
+    const h1Title = clean(content?.querySelector("h1.page-title, h1")?.textContent);
+    const num = pepUrlMatch ? String(Number(pepUrlMatch[1])) : /PEP\s+(\d+)/i.exec(h1Title ?? "")?.[1];
+    let authors: string[] = [];
+    let date: string | undefined;
+    const dl = content?.querySelector("dl.rfc2822") as unknown as {
+      querySelectorAll: (s: string) => ArrayLike<{ textContent: string | null; nextElementSibling: unknown }>;
+    } | null;
+    if (dl) {
+      for (const dt of Array.from(dl.querySelectorAll("dt"))) {
+        const label = clean(dt.textContent)?.replace(/:$/i, "").toLowerCase();
+        const dd = dt.nextElementSibling as DomElement | null;
+        if (label === "author" || label === "authors") authors = splitCleanAuthors(dd?.textContent ?? undefined);
+        if (label === "created") date = normalizeDdMonYyyy(clean(dd?.textContent));
+      }
+    }
+    const absEl = content?.querySelector("section#abstract p") ?? null;
+    const ogDesc = one("og:description");
+    const abstract = clean(absEl?.textContent) ?? (ogDesc && !ogDesc.endsWith("...") ? ogDesc : undefined);
+    return compact({
+      title: h1Title,
+      series: num ? `PEP ${num}` : undefined,
+      publisher: "Python Software Foundation",
+      creators: creatorsOf(authors),
+      date,
+      abstract,
+    });
+  }
+
+  // Ethereum EIP / ERC
+  if (/(?:eips|ercs)\.ethereum\.org\//i.test(urlHint) || (head.includes("table-borderless preamble") && head.includes("page-heading"))) {
+    signals.report = true;
+    const { document } = parseHTML(head);
+    const h1 = document.querySelector("h1.page-heading") as unknown as {
+      cloneNode: (deep: boolean) => { querySelectorAll: (s: string) => ArrayLike<{ remove: () => void }>; textContent: string | null };
+    } | null;
+    let title: string | undefined;
+    if (h1) {
+      const clone = h1.cloneNode(true);
+      for (const node of Array.from(clone.querySelectorAll("a, svg"))) node.remove();
+      title = clean(clone.textContent);
+    }
+    const seriesMatch = /\b((?:EIP|ERC)-\d+)\b/i.exec(`${title ?? ""} ${urlHint}`);
+    let authors: string[] = [];
+    let date: string | undefined;
+    for (const tr of Array.from(document.querySelectorAll("table.preamble tr")) as unknown as Array<{
+      querySelector: (s: string) => DomElement | null;
+    }>) {
+      const label = clean(tr.querySelector("th")?.textContent)?.replace(/:$/i, "").toLowerCase();
+      const val = clean(tr.querySelector("td")?.textContent);
+      if (label === "author" || label === "authors") authors = splitCleanAuthors(val);
+      if (label === "created") date = val;
+    }
+    const absHeading = document.querySelector("#abstract, #simple-summary") as unknown as {
+      nextElementSibling: { tagName?: string; textContent: string | null } | null;
+    } | null;
+    const abstract = absHeading?.nextElementSibling?.tagName?.toLowerCase() === "p"
+      ? clean(absHeading.nextElementSibling.textContent)
+      : undefined;
+    return compact({
+      title,
+      series: seriesMatch ? seriesMatch[1]!.toUpperCase() : undefined,
+      publisher: "Ethereum Foundation",
+      creators: creatorsOf(authors),
+      date,
+      abstract,
+    });
+  }
+
+  // Rust RFC Book
+  const rustTitleMatch = /<title[^>]*>\s*(\d{4})-([^<\s]+)\s+-\s+The Rust RFC Book\s*<\/title>/i.exec(head);
+  if (rustTitleMatch || /rust-lang\.github\.io\/rfcs\//i.test(urlHint)) {
+    const { document } = parseHTML(head);
+    const list = document.querySelector("main ul") as unknown as {
+      querySelectorAll: (s: string) => ArrayLike<DomElement>;
+    } | null;
+    let featureName: string | undefined;
+    let date: string | undefined;
+    if (list) {
+      for (const li of Array.from(list.querySelectorAll("li"))) {
+        const text = clean(li.textContent) ?? "";
+        const feature = /^Feature Name:\s*(.+)$/i.exec(text)?.[1];
+        const start = /^Start Date:\s*(.+)$/i.exec(text)?.[1];
+        if (feature) featureName = feature.trim();
+        if (start) date = start.trim();
+      }
+    }
+    if (rustTitleMatch || featureName) {
+      signals.report = true;
+      const rfcNum = rustTitleMatch?.[1] ?? /\/rfcs\/(\d{4})-/i.exec(urlHint)?.[1];
+      const slug = rustTitleMatch?.[2] ?? /\/rfcs\/\d{4}-([^/]+)\.html/i.exec(urlHint)?.[1];
+      const summary = document.querySelector("h2#summary") as unknown as {
+        nextElementSibling: { tagName?: string; textContent: string | null } | null;
+      } | null;
+      const abstract = summary?.nextElementSibling?.tagName?.toLowerCase() === "p"
+        ? clean(summary.nextElementSibling.textContent)
+        : undefined;
+      return compact({
+        title: rfcNum ? `Rust RFC ${rfcNum}: ${featureName ?? slug ?? ""}`.replace(/:\s*$/, "") : undefined,
+        series: rfcNum ? `Rust RFC ${rfcNum}` : undefined,
+        publisher: "The Rust Project",
+        date,
+        abstract,
+      });
+    }
+  }
+
+  return {};
+}
+
 /** The declared metadata of a page, one layer per source, most authoritative first. */
 export function readPageSources(html: string): PageSources {
   const { tags, links, scripts, lang, canonical } = parseHead(html);
@@ -313,9 +476,10 @@ export function readPageSources(html: string): PageSources {
   const highwire = highwireOf(html, tags, signals);
   const rfc = rfcOf(tags, links, signals);
   const webSpec = webSpecMetaOf(html, tags, signals);
+  const proposal = proposalMetaOf(html, tags, canonical, signals);
   const dublinCore = dublinCoreOf(tags);
   const jsonLd = jsonLdOf(scripts, signals);
   const openGraph = openGraphOf(tags);
   const plain = compact({ creators: creatorsOf(tags.filter((tag) => tag.name === "author").map((tag) => tag.content)), language: lang });
-  return { layers: [highwire, rfc, webSpec, dublinCore, jsonLd, openGraph.layer, plain], ...(openGraph.siteName ? { siteName: openGraph.siteName } : {}), ...(canonical ? { canonical } : {}), signals };
+  return { layers: [highwire, rfc, webSpec, proposal, dublinCore, jsonLd, openGraph.layer, plain], ...(openGraph.siteName ? { siteName: openGraph.siteName } : {}), ...(canonical ? { canonical } : {}), signals };
 }

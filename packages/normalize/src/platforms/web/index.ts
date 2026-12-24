@@ -38,6 +38,7 @@ import { openaiAdapter } from "./sites/openai";
 import { overreactedAdapter } from "./sites/overreacted";
 import { paulgrahamAdapter } from "./sites/paulgraham";
 import { rfcMarkupAdapter } from "./docs/rfc";
+import { ethereumEipAdapter, pythonPepAdapter, rustRfcAdapter, xmppXepAdapter } from "./docs/proposals";
 import { aclAnthologyAdapter, iacrEprintAdapter, nistPubAdapter } from "./docs/scholarly-venues";
 import { ecmarkupAdapter, webSpecAdapter } from "./docs/web-specs";
 import { rfcEditorAdapter } from "./sites/rfc-editor-xml2rfc";
@@ -65,6 +66,10 @@ export const WEB_PLATFORM_EXTRACTORS: readonly ArticlePlatformExtractor[] = [
   iacrEprintAdapter,
   aclAnthologyAdapter,
   nistPubAdapter,
+  pythonPepAdapter,
+  ethereumEipAdapter,
+  xmppXepAdapter,
+  rustRfcAdapter,
   typechoKexueAdapter,
   cooperpressWebAdapter,
   thisWeekInRustAdapter,
