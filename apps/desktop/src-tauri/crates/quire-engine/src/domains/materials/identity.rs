@@ -1,5 +1,5 @@
 use super::stored::{extracted_of, StoredRecord};
-use crate::domains::feeds::arxiv_id_of_url;
+use crate::domains::feeds::{arxiv_id_of_url, parse_rfc_url};
 pub use crate::infra::net::{
     canonical_link_of, canonical_url_of, material_id_of, stored_ids_of,
 };
@@ -55,6 +55,9 @@ pub fn request_keys_of(url: &Url) -> Vec<String> {
     let mut keys = vec![format!("url:{named}"), format!("canonical:{named}")];
     if let Some(arxiv) = arxiv_id_of_url(url) {
         keys.push(format!("arxiv:{arxiv}"));
+    }
+    if let Some(rfc) = parse_rfc_url(url) {
+        keys.push(format!("doi:{}", rfc.doi()));
     }
     keys
 }

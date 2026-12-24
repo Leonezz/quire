@@ -171,6 +171,15 @@ const IN_WORD_TAGS = new Set([
   "wbr",
 ]);
 
+const SKIP_LEADING_TEXT_TAGS = new Set(["script", "style", "noscript", "nav", "footer"]);
+
+function shouldSkipLeadingElement(element: Element): boolean {
+  const tag = element.tagName.toLowerCase();
+  if (SKIP_LEADING_TEXT_TAGS.has(tag)) return true;
+  if (element.getAttribute("role") === "navigation") return true;
+  return (element.getAttribute("class") ?? "").includes("comment");
+}
+
 function separatedText(root: Node, limit: number) {
   const parts: string[] = [];
   let length = 0;
@@ -183,10 +192,12 @@ function separatedText(root: Node, limit: number) {
       return;
     }
     if (node.nodeType !== 1) return;
-    const tag = (node as Element).tagName.toLowerCase();
+    const element = node as Element;
+    if (shouldSkipLeadingElement(element)) return;
+    const tag = element.tagName.toLowerCase();
     const separator = BLOCK_TAGS.has(tag) ? "\n" : IN_WORD_TAGS.has(tag) ? "" : " ";
     parts.push(separator);
-    for (const child of Array.from(node.childNodes)) visit(child);
+    for (const child of Array.from(element.childNodes)) visit(child);
     parts.push(separator);
   };
   visit(root);
@@ -194,13 +205,7 @@ function separatedText(root: Node, limit: number) {
 }
 
 export function leadingText(document: DocumentLike) {
-  const clone = document.cloneNode(true) as unknown as DocumentLike;
-  clone
-    .querySelectorAll(
-      "script, style, noscript, nav, footer, header nav, [role='navigation'], [class*='comment']",
-    )
-    .forEach((element) => element.remove());
-  const text = (clone.body ? separatedText(clone.body, LEADING_TEXT_CHARACTERS * 2) : "")
+  const text = (document.body ? separatedText(document.body, LEADING_TEXT_CHARACTERS * 2) : "")
     .replace(/[ \t]+/gu, " ")
     .replace(/ ?\n[\s]*/gu, "\n")
     .trim();
@@ -236,17 +241,22 @@ function monthNumber(name: string) {
 }
 
 export function publishedAtFromText(text: string): string | undefined {
-  const cjk = /((?:19|20)\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/u.exec(text);
+  // Ignore the IETF Trust copyright boilerplate date ("...before November 10, 2008").
+  const scrubbed = text.replace(
+    /published or made publicly available before\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+(?:19|20)\d{2}/giu,
+    " ",
+  );
+  const cjk = /((?:19|20)\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/u.exec(scrubbed);
   if (cjk) {
     return normalizedPublishedAt(
       `${cjk[1]}-${cjk[2]!.padStart(2, "0")}-${cjk[3]!.padStart(2, "0")}T00:00:00Z`,
     );
   }
-  const iso = /\b((?:19|20)\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b/u.exec(text);
+  const iso = /\b((?:19|20)\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b/u.exec(scrubbed);
   if (iso) return normalizedPublishedAt(`${iso[1]}-${iso[2]}-${iso[3]}T00:00:00Z`);
   const mdy =
     /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+((?:19|20)\d{2})\b/u.exec(
-      text,
+      scrubbed,
     );
   if (mdy) {
     const month = monthNumber(mdy[1]!);
@@ -258,7 +268,7 @@ export function publishedAtFromText(text: string): string | undefined {
   }
   const dmy =
     /\b(\d{1,2})(?:st|nd|rd|th)?\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?,?\s+((?:19|20)\d{2})\b/u.exec(
-      text,
+      scrubbed,
     );
   if (dmy) {
     const month = monthNumber(dmy[2]!);
@@ -270,7 +280,7 @@ export function publishedAtFromText(text: string): string | undefined {
   }
   const monthYear =
     /\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+((?:19|20)\d{2})\b/u.exec(
-      text.slice(0, 300),
+      scrubbed.slice(0, 300),
     );
   if (monthYear) {
     const month = monthNumber(monthYear[1]!);
@@ -559,7 +569,11 @@ export function chooseArticleTitle(
   const chosen = cleanedCandidates.find((cleaned) => !isSiteLike(cleaned, names, label));
   if (chosen) {
     const shorter = cleanedCandidates.find(
-      (other) => other !== chosen && other.length >= 8 && chosen.startsWith(other),
+      (other) =>
+        other !== chosen &&
+        other.length >= 8 &&
+        !/^rfc\s+\d+$/iu.test(other) &&
+        chosen.startsWith(other),
     );
     return (shorter ?? chosen).slice(0, 500);
   }

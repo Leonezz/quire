@@ -188,10 +188,12 @@ function highlight(code: string, language: string | null) {
 }
 
 export const RichCodeBlock = memo(function RichCodeBlock({
+  anchorProps,
   language,
   meta,
   value,
 }: {
+  anchorProps?: { "data-reader-anchor"?: string; id?: string };
   language: string | null;
   meta: string | null;
   value: string;
@@ -234,6 +236,7 @@ export const RichCodeBlock = memo(function RichCodeBlock({
       data-reader-code={highlighted ? "highlighted" : "raw"}
       ref={preRef}
       tabIndex={0}
+      {...anchorProps}
     >
       <code className={language ? `language-${language}` : undefined}>
         {highlighted

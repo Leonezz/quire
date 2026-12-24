@@ -37,6 +37,7 @@ const JSON_LD_TYPES: Record<string, keyof PageSignals | "article"> = {
 };
 
 interface MetaTag { name: string; content: string }
+interface LinkTag { rel: string; href: string }
 
 function clean(value: string | null | undefined): string | undefined {
   const text = value?.replace(/\s+/g, " ").trim();
@@ -85,6 +86,30 @@ function highwireOf(tags: readonly MetaTag[], signals: PageSignals): MaterialMet
 }
 
 const DOI_IN_TEXT = /\b(10\.\d{4,9}\/\S+)/i;
+const ISSN_IN_URN = /^urn:issn:([0-9]{4}-[0-9]{3}[0-9x])$/i;
+
+function rfcOf(tags: readonly MetaTag[], links: readonly LinkTag[], signals: PageSignals): MaterialMeta {
+  const all = (name: string) => tags.filter((tag) => tag.name === name).map((tag) => tag.content);
+  const one = (...names: string[]) => names.map((name) => all(name)[0]).find((value) => value !== undefined);
+  const rfcNumber = one("rfc.number");
+  if (!rfcNumber || !/^\d+$/.test(rfcNumber)) return {};
+  signals.report = true;
+  const altLinks = links.filter((link) => link.rel.split(/\s+/).includes("alternate"));
+  const doi = altLinks.map((link) => DOI_IN_TEXT.exec(link.href)?.[1]).find((value) => value !== undefined);
+  const issn = altLinks.map((link) => ISSN_IN_URN.exec(link.href)?.[1]).find((value) => value !== undefined);
+  const rawTitle = one("citation_title", "og:title");
+  const cleanTitle = rawTitle?.replace(/\s*\|\s*RFC Editor\s*$/i, "").replace(/^RFC\s+\d+\s*:\s*/i, "").trim();
+  return compact({
+    title: cleanTitle ? `RFC ${rfcNumber}: ${cleanTitle}` : undefined,
+    creators: creatorsOf(all("author")),
+    series: `RFC ${rfcNumber}`,
+    publisher: "RFC Editor",
+    doi,
+    issn,
+    abstract: one("description", "og:description"),
+    date: one("citation_publication_date", "article:published_time"),
+  });
+}
 
 function dublinCoreOf(tags: readonly MetaTag[]): MaterialMeta {
   const dc = tags.flatMap((tag) => { const match = /^(?:dc|dcterms)\.(\w+)$/.exec(tag.name); return match ? [{ name: match[1]!, content: tag.content }] : []; });
@@ -164,13 +189,9 @@ function openGraphOf(tags: readonly MetaTag[]): { layer: MaterialMeta; siteName?
   };
 }
 
-interface Parsed { tags: MetaTag[]; scripts: string[]; lang?: string; canonical?: string }
+interface Parsed { tags: MetaTag[]; links: LinkTag[]; scripts: string[]; lang?: string; canonical?: string }
 
 interface DomElement { getAttribute: (name: string) => string | null; textContent: string | null }
-
-function isCanonicalLink(element: DomElement): boolean {
-  return (element.getAttribute("rel") ?? "").toLowerCase().split(/\s+/).includes("canonical") && clean(element.getAttribute("href")) !== undefined;
-}
 
 function parseHead(html: string): Parsed {
   const { document } = parseHTML(html.slice(0, HEAD_BYTES));
@@ -180,20 +201,27 @@ function parseHead(html: string): Parsed {
     const content = clean(element.getAttribute("content"));
     if (name && content) tags.push({ name, content });
   }
+  const links: LinkTag[] = [];
+  for (const element of Array.from(document.querySelectorAll("link")) as unknown as DomElement[]) {
+    const rel = clean(element.getAttribute("rel"))?.toLowerCase();
+    const href = clean(element.getAttribute("href"));
+    if (rel && href) links.push({ rel, href });
+  }
   const scripts = (Array.from(document.querySelectorAll('script[type="application/ld+json"]')) as unknown as DomElement[]).map((element) => element.textContent ?? "");
   const lang = clean((document.documentElement as unknown as DomElement | null)?.getAttribute("lang"));
-  const canonical = clean((Array.from(document.querySelectorAll("link")) as unknown as DomElement[]).find(isCanonicalLink)?.getAttribute("href"));
-  return { tags, scripts, ...(lang ? { lang } : {}), ...(canonical ? { canonical } : {}) };
+  const canonical = links.find((link) => link.rel.split(/\s+/).includes("canonical"))?.href;
+  return { tags, links, scripts, ...(lang ? { lang } : {}), ...(canonical ? { canonical } : {}) };
 }
 
 /** The declared metadata of a page, one layer per source, most authoritative first. */
 export function readPageSources(html: string): PageSources {
-  const { tags, scripts, lang, canonical } = parseHead(html);
+  const { tags, links, scripts, lang, canonical } = parseHead(html);
   const signals: PageSignals = {};
   const highwire = highwireOf(tags, signals);
+  const rfc = rfcOf(tags, links, signals);
   const dublinCore = dublinCoreOf(tags);
   const jsonLd = jsonLdOf(scripts, signals);
   const openGraph = openGraphOf(tags);
   const plain = compact({ creators: creatorsOf(tags.filter((tag) => tag.name === "author").map((tag) => tag.content)), language: lang });
-  return { layers: [highwire, dublinCore, jsonLd, openGraph.layer, plain], ...(openGraph.siteName ? { siteName: openGraph.siteName } : {}), ...(canonical ? { canonical } : {}), signals };
+  return { layers: [highwire, rfc, dublinCore, jsonLd, openGraph.layer, plain], ...(openGraph.siteName ? { siteName: openGraph.siteName } : {}), ...(canonical ? { canonical } : {}), signals };
 }

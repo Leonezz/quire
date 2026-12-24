@@ -53,7 +53,7 @@ type TextPosition = Readonly<{ node: Text; offset: number }>;
 const READER_TEXT_EXCLUSION_SELECTOR =
   "[data-reader-chrome], [data-footnote-ref], [data-footnote-backref], [data-reader-footnote-ref], [data-reader-footnote-backref], [data-footnotes] > h2, .reader-footnotes-heading";
 const READER_TEXT_BLOCK_SELECTOR =
-  "p, li, blockquote, pre, h1, h2, h3, h4, h5, h6, tr, th, td";
+  "p, li, dt, dd, figcaption, blockquote, pre, h1, h2, h3, h4, h5, h6, tr, th, td";
 
 function semanticRangeText(range: Range) {
   const fragment = range.cloneContents();

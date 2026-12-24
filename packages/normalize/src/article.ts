@@ -216,6 +216,9 @@ export function normalizeArticleCapture(
           )
         : undefined;
     const siteAdapterApplication = builtInAdapter ?? learnedAdapter;
+    const isRfcAdapter =
+      siteAdapterApplication?.key === "rfc-editor-xml2rfc" ||
+      siteAdapterApplication?.key === "rfc-markup";
     const siteAdapterIsLearned = !builtInAdapter && learnedAdapter !== undefined;
     const semanticRoot = siteAdapterApplication ? undefined : uniqueSemanticArticleRoot(document);
     const semanticRootExtraction = semanticRoot ? semanticRootCandidate(semanticRoot) : undefined;
@@ -259,12 +262,17 @@ export function normalizeArticleCapture(
           ...(siteAdapterApplication.preextractionRules
             ? { preextractionRules: siteAdapterApplication.preextractionRules }
             : {}),
-          publishedAt:
-            normalizedPublishedAt(structured.datePublished) ??
-            rawPublishedAt ??
-            normalizedPublishedAt(siteAdapterApplication.publishedAt) ??
-            defuddle?.publishedAt ??
-            readability?.publishedAt,
+          publishedAt: isRfcAdapter
+            ? (normalizedPublishedAt(siteAdapterApplication.publishedAt) ??
+              normalizedPublishedAt(structured.datePublished) ??
+              rawPublishedAt ??
+              defuddle?.publishedAt ??
+              readability?.publishedAt)
+            : (normalizedPublishedAt(structured.datePublished) ??
+              rawPublishedAt ??
+              normalizedPublishedAt(siteAdapterApplication.publishedAt) ??
+              defuddle?.publishedAt ??
+              readability?.publishedAt),
           title:
             siteAdapterApplication.title ??
             defuddle?.title ??
@@ -361,47 +369,59 @@ export function normalizeArticleCapture(
       );
     }
 
-    const title = chooseArticleTitle(
-      source,
-      names,
-      (() => {
-        const ogTitle = metaContent(document, [
-          "meta[property='og:title']",
-          "meta[name='twitter:title']",
-        ]);
-        const statesDeclared =
-          !!preferredTitle &&
-          (sameTitle(preferredTitle, ogTitle) ||
-            declared.some((name) => headingStatesTitle(preferredTitle, name)));
-        const agreed = statesDeclared ? [preferredTitle] : [];
-        return [
-          ...(selected.sourcePath === "article.extractor.site-adapter" &&
-          siteAdapterApplication?.title
-            ? [selected.title]
-            : []),
-          ...agreed,
-          preferredExtractedTitle(selected.content, declared),
-          preferredTitle,
-          ogTitle,
-          normalizedOptionalString(document.title, 500),
-          selected.title,
-          firstHeadingText(selected.content, "h2"),
-        ];
-      })(),
-      cleanByline(defuddle?.byline ?? readability?.byline) ?? rawByline,
-    );
+    const isSelectedRfc =
+      selected.sourcePath === "article.extractor.site-adapter" && isRfcAdapter;
+    const title =
+      isSelectedRfc && siteAdapterApplication?.title
+        ? siteAdapterApplication.title.slice(0, 500)
+        : chooseArticleTitle(
+            source,
+            names,
+            (() => {
+              const ogTitle = metaContent(document, [
+                "meta[property='og:title']",
+                "meta[name='twitter:title']",
+              ]);
+              const statesDeclared =
+                !!preferredTitle &&
+                (sameTitle(preferredTitle, ogTitle) ||
+                  declared.some((name) => headingStatesTitle(preferredTitle, name)));
+              const agreed = statesDeclared ? [preferredTitle] : [];
+              return [
+                ...(selected.sourcePath === "article.extractor.site-adapter" &&
+                siteAdapterApplication?.title
+                  ? [selected.title]
+                  : []),
+                ...agreed,
+                preferredExtractedTitle(selected.content, declared),
+                preferredTitle,
+                ogTitle,
+                normalizedOptionalString(document.title, 500),
+                selected.title,
+                firstHeadingText(selected.content, "h2"),
+              ];
+            })(),
+            cleanByline(defuddle?.byline ?? readability?.byline) ?? rawByline,
+          );
+    const skipTailPrune =
+      selected.sourcePath === "article.extractor.site-adapter" &&
+      siteAdapterApplication?.skipTailPrune;
     const publishedAt =
-      declaredPublishedAt([selected.publishedAt, ...declaredDates], shownDate) ?? rawPublishedAt;
+      (isSelectedRfc
+        ? normalizedPublishedAt(siteAdapterApplication?.publishedAt)
+        : undefined) ??
+      declaredPublishedAt([selected.publishedAt, ...declaredDates], shownDate) ??
+      rawPublishedAt;
     const pruned = pruneArticleChrome(selected.content, {
       title,
       siteNames: names,
       byline: cleanByline(selected.byline) ?? rawByline,
       source,
-      skipTailPrune:
-        selected.sourcePath === "article.extractor.site-adapter" &&
-        siteAdapterApplication?.skipTailPrune,
+      skipTailPrune,
     });
-    const head = withArticleHead({ content: pruned.content, document, source, title });
+    const head = isSelectedRfc
+      ? { content: pruned.content, rulesApplied: [] as string[] }
+      : withArticleHead({ content: pruned.content, document, source, title });
     const representationResult = createRepresentations({
       baseUri: source,
       content: head.content,

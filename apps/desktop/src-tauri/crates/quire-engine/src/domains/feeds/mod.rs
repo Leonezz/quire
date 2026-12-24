@@ -5,6 +5,7 @@ pub mod event_store;
 pub mod inbox;
 pub mod item_store;
 pub mod model;
+pub mod rfc;
 pub mod ruanyf_weekly;
 pub mod source_store;
 pub mod sync;
@@ -23,5 +24,6 @@ pub use detect::{alternate_feed_of, detect_source, detect_source_with_cookies, s
 pub use event_store::EventStore;
 pub use inbox::{keep_item, read_item};
 pub use item_store::{item_id_for, ItemStore};
+pub use rfc::{parse_rfc_url, RfcTarget, RfcUrlKind, FIRST_MODERN_RFC_PDF};
 pub use source_store::{SourceHealthUpdate, SourceStore};
 pub use sync::{add_source, is_due, sync_due, sync_source, SyncCoordinator};

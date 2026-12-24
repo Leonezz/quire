@@ -1,6 +1,8 @@
 import { parseHTML } from "linkedom";
 
 const DECORATION_CLASSES = new Set([
+  "artwork",
+  "ascii",
   "chroma",
   "code",
   "codehilite",
@@ -11,12 +13,16 @@ const DECORATION_CLASSES = new Set([
   "line",
   "lntable",
   "lntd",
+  "newpage",
   "nohighlight",
   "notranslate",
+  "plain",
+  "plaintext",
   "rouge-code",
   "rouge-gutter",
   "rouge-table",
   "sourcecode",
+  "text",
 ]);
 
 function classNames(element: Element) {
@@ -108,8 +114,34 @@ function buildCleanPre(document: Document, source: string, language?: string) {
   return pre;
 }
 
+function hasPreNeedingNormalization(html: string): boolean {
+  const lower = html.toLowerCase();
+  let index = 0;
+  while (index < lower.length) {
+    const start = lower.indexOf("<pre", index);
+    if (start < 0) return false;
+    const next = lower[start + 4];
+    if (next && !/[\s>]/u.test(next)) {
+      index = start + 4;
+      continue;
+    }
+    const tagEnd = lower.indexOf(">", start);
+    if (tagEnd < 0) return false;
+    if (/\bclass\s*=/iu.test(html.slice(start, tagEnd))) return true;
+    const close = lower.indexOf("</pre>", tagEnd);
+    const body = close < 0 ? html.slice(tagEnd + 1) : html.slice(tagEnd + 1, close);
+    if (/<(?:br|button|span)\b/iu.test(body)) return true;
+    index = close < 0 ? lower.length : close + 6;
+  }
+  return false;
+}
+
 export function normalizeSyntaxHighlightingHtml(html: string) {
-  if (!/<(?:pre|table|figure|div)\b/iu.test(html)) return { html, replacements: 0 };
+  const looksHighlightable =
+    /(?:\b(?:gutter|rouge-gutter|rouge-code|lntable|highlighttable|highlighter-rouge|sourceCode|codehilite|copy-code-button|line-number)\b|data-line-number|data-lang(?:uage)?=)/iu.test(
+      html,
+    ) || hasPreNeedingNormalization(html);
+  if (!looksHighlightable) return { html, replacements: 0 };
   const document = parseHTML(`<html><body>${html}</body></html>`).document;
   let replacements = 0;
 

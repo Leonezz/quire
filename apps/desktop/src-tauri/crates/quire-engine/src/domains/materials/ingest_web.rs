@@ -14,7 +14,8 @@ use super::stored::{
 use crate::domains::feeds::model::ItemContent;
 use crate::domains::feeds::{
     arxiv_id_of_url, arxiv_rendering_version, is_audio_stream_url, parse_arxiv_paper_url,
-    resolve_apple_podcast_episode, ArxivPaperTarget, ArxivUrlKind,
+    parse_rfc_url, resolve_apple_podcast_episode, ArxivPaperTarget, ArxivUrlKind, RfcTarget,
+    RfcUrlKind,
 };
 use crate::domains::youtube::parse_youtube_video_id;
 use crate::error::EngineResult;
@@ -119,7 +120,143 @@ impl MaterialStore {
         if let Some(arxiv) = parse_arxiv_paper_url(&url) {
             return Ok(self.open_arxiv_paper(arxiv, raw, origin, item).await);
         }
+        if let Some(rfc) = parse_rfc_url(&url) {
+            return Ok(self.open_rfc_paper(rfc, raw, origin, item).await);
+        }
         self.open_url_direct(raw, origin, item, &[]).await
+    }
+
+    pub async fn open_rfc_paper(
+        &self,
+        target: RfcTarget,
+        requested_url: &str,
+        origin: &str,
+        item: Option<MaterialMeta>,
+    ) -> OpenUrlResult {
+        let mut meta = item.unwrap_or_default();
+        if meta.kind.is_none() {
+            meta.kind = Some("report".into());
+        }
+        if meta.doi.is_none() {
+            meta.doi = Some(target.doi());
+        }
+        if meta.series.is_none() {
+            meta.series = Some(format!("RFC {}", target.number));
+        }
+        if meta.publisher.is_none() {
+            meta.publisher = Some("RFC Editor".into());
+        }
+
+        let html_url = target.html_url();
+        let pdf_url = target.pdf_url();
+        let aliases = vec![
+            requested_url.to_string(),
+            target.info_url(),
+            target.datatracker_url(),
+            target.doi_url(),
+        ];
+
+        let attach_view = |mat: MaterialRecord, view: MaterialView| -> OpenUrlResult {
+            if mat.ready_views.contains(&view.id) {
+                return OpenUrlResult::success(mat, false);
+            }
+            match self.register_view(&mat.id, view) {
+                Ok(updated) => OpenUrlResult::success(updated, false),
+                Err(msg) => OpenUrlResult::failure("NORMALIZE_FAILED", msg.to_string()),
+            }
+        };
+
+        if target.kind == RfcUrlKind::Pdf {
+            let fetch_url = pdf_url.as_deref().unwrap_or(requested_url);
+            let pdf = match self
+                .open_url_direct(fetch_url, origin, Some(meta), &aliases)
+                .await
+            {
+                Ok(res) => res,
+                Err((code, message)) => return OpenUrlResult::failure(code, message),
+            };
+            return match pdf {
+                OpenUrlResult::Ok { material, .. } => attach_view(
+                    *material,
+                    MaterialView {
+                        id: "web".into(),
+                        label: view_label("web").into(),
+                        url: html_url,
+                        media_type: "text/html".into(),
+                        status: "available".into(),
+                        fetched_at: None,
+                        byte_length: None,
+                        pdf: None,
+                        error: None,
+                    },
+                ),
+                err => err,
+            };
+        }
+
+        let html = self
+            .open_url_direct(&html_url, origin, Some(meta.clone()), &aliases)
+            .await;
+        let (html_code, html_msg) = match html {
+            Ok(OpenUrlResult::Ok { material, .. }) => {
+                if let Some(pdf_url) = pdf_url {
+                    return attach_view(
+                        *material,
+                        MaterialView {
+                            id: "pdf".into(),
+                            label: view_label("pdf").into(),
+                            url: pdf_url,
+                            media_type: "application/pdf".into(),
+                            status: "available".into(),
+                            fetched_at: None,
+                            byte_length: None,
+                            pdf: None,
+                            error: None,
+                        },
+                    );
+                }
+                return OpenUrlResult::success(*material, false);
+            }
+            Ok(OpenUrlResult::Err { code, message, .. }) => (code, message),
+            Err((code, message)) => (code, message),
+        };
+
+        if let Some(pdf_url) = pdf_url {
+            let pdf = self
+                .open_url_direct(&pdf_url, origin, Some(meta), &aliases)
+                .await;
+            return match pdf {
+                Ok(OpenUrlResult::Ok { material, .. }) => {
+                    let no_html = html_code == "HTTP_404" || html_code == "HTTP_410";
+                    attach_view(
+                        *material,
+                        MaterialView {
+                            id: "web".into(),
+                            label: view_label("web").into(),
+                            url: html_url,
+                            media_type: "text/html".into(),
+                            status: if no_html {
+                                "available".into()
+                            } else {
+                                "failed".into()
+                            },
+                            fetched_at: None,
+                            byte_length: None,
+                            pdf: None,
+                            error: if no_html { None } else { Some(html_msg) },
+                        },
+                    )
+                }
+                Ok(OpenUrlResult::Err { code, message, .. }) | Err((code, message)) => {
+                    OpenUrlResult::failure(
+                        code,
+                        format!("Could not open RFC {} ({message})", target.number),
+                    )
+                }
+            };
+        }
+
+        OpenUrlResult::failure(html_code, html_msg)
     }
 
     pub async fn open_arxiv_paper(

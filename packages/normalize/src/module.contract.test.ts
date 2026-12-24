@@ -321,7 +321,11 @@ describe("ContentNormalizationModule", () => {
     expect(links.map((link) => link.targetAnchor)).toEqual(["bib.1", "fig", "雪", undefined]);
     expect(links[3]?.url).toBe("https://example.test/paper#interactive");
     expect(document.children[1]).toMatchObject({ type: "list", children: [{ anchor: "bib.1" }] });
-    expect(document.children[2]).toMatchObject({ type: "section", anchor: "fig" });
+    expect(document.children[2]).toMatchObject({
+      type: "code",
+      anchor: "fig",
+      caption: [{ type: "text", value: "Listing" }],
+    });
     expect(readerDocumentV2ToGfm(document)).toContain("Before inline target after");
     expect(readerDocumentV2ToPlainText(document)).toContain("Before inline target after");
   });
