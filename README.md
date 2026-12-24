@@ -7,6 +7,8 @@
 
 Read RSS feeds, email newsletters, arXiv papers, PDFs, and transcripts from YouTube and podcasts in one app. Quire remembers where you were and keeps your highlights and notes on your Mac.
 
+[Subscribe to feeds and newsletters](https://quire-app.zhuwenq.cc/rss-reader-mac/) · [Annotate a PDF and copy notes as Markdown](https://quire-app.zhuwenq.cc/pdf-reader-mac/)
+
 *A quire is a gathering of folded sheets, the unit a book is bound from.*
 
 ![Quire reading a blog post, with the library on the left and the contents rail beside the text](docs/launch/screenshots/2-reader.png)

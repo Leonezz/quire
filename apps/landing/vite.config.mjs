@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { defineConfig } from "vite";
 import tailwindcss from "@tailwindcss/vite";
 
@@ -8,16 +8,19 @@ export default defineConfig(({ command }) => ({
   // The desktop renderer normally gets the automatic JSX runtime from its React plugin.
   esbuild: { jsx: "automatic" },
   build: {
-    rollupOptions: { output: { manualChunks: { react: ["react", "react-dom/client"] } } },
+    rollupOptions: {
+      input: ["index.html", "rss-reader-mac/index.html", "pdf-reader-mac/index.html"],
+      output: { manualChunks: { react: ["react", "react-dom/client"] } },
+    },
   },
   plugins: [tailwindcss(), {
     name: "quire-landing-assets",
     transformIndexHtml: {
       order: "pre",
-      handler(html) {
+      handler(html, ctx) {
         // Vite bundles workspace images directly, but the dev server needs filesystem URLs.
         if (command === "serve") {
-          return html.replaceAll(/"(\.\.\/[^"]+\.png)"/g, (_, path) => `"/@fs/${resolve(path)}"`);
+          return html.replaceAll(/"(\.\.\/[^"]+\.png)"/g, (_, path) => `"/@fs/${resolve(dirname(ctx.filename), path)}"`);
         }
         return html;
       },
