@@ -893,6 +893,15 @@ function footnoteIndexFor(
           visitPhrasing(node.caption);
           visitPhrasing(node.credit);
           break;
+        case "code":
+          if (node.caption) visitPhrasing(node.caption);
+          break;
+        case "descriptionList":
+          for (const item of node.children) {
+            if (item.type === "descriptionTerm") visitPhrasing(item.children);
+            else visitFlow(item.children);
+          }
+          break;
         case "algorithm":
           visitPhrasing(node.caption);
           for (const line of node.children) visitPhrasing(line.children);
@@ -1031,6 +1040,17 @@ function readerV2FlowText(nodes: readonly ReaderV2FlowNode[]): string {
           return readerV2PhrasingText(node.children);
         case "figure":
           return readerV2PhrasingText(node.caption);
+        case "code":
+          return node.caption ? readerV2PhrasingText(node.caption) : "";
+        case "descriptionList":
+          return node.children
+            .map((item) =>
+              item.type === "descriptionTerm"
+                ? readerV2PhrasingText(item.children)
+                : readerV2FlowText(item.children),
+            )
+            .filter(Boolean)
+            .join(" ");
         case "algorithm":
           return [
             readerV2PhrasingText(node.caption),
@@ -1044,7 +1064,6 @@ function readerV2FlowText(nodes: readonly ReaderV2FlowNode[]): string {
           return node.children
             .map((item) => readerV2FlowText(item.children))
             .join(" ");
-        case "code":
         case "math":
         case "table":
         case "thematicBreak":
@@ -1277,13 +1296,57 @@ function ReaderV2NodeView({
           width={node.width}
         />
       );
-    case "code":
+    case "code": {
+      const anchorProps = readerAnchorProps(footnoteIndex.namespace, node.anchor);
+      if (node.caption && node.caption.length > 0) {
+        return (
+          <figure className="reader-figure reader-code-figure" {...anchorProps}>
+            <RichCodeBlock
+              language={node.lang}
+              meta={node.meta}
+              value={node.value}
+            />
+            <figcaption>
+              <span className="reader-figure-caption">
+                <ReaderV2Children children={node.caption} />
+              </span>
+            </figcaption>
+          </figure>
+        );
+      }
       return (
         <RichCodeBlock
+          anchorProps={anchorProps}
           language={node.lang}
           meta={node.meta}
           value={node.value}
         />
+      );
+    }
+    case "descriptionList":
+      return (
+        <dl
+          className="reader-description-list"
+          {...readerAnchorProps(footnoteIndex.namespace, node.anchor)}
+        >
+          {node.children.map((item, index) =>
+            item.type === "descriptionTerm" ? (
+              <dt
+                key={index}
+                {...readerAnchorProps(footnoteIndex.namespace, item.anchor)}
+              >
+                <ReaderV2Children children={item.children} />
+              </dt>
+            ) : (
+              <dd
+                key={index}
+                {...readerAnchorProps(footnoteIndex.namespace, item.anchor)}
+              >
+                <ReaderV2Children children={item.children} />
+              </dd>
+            ),
+          )}
+        </dl>
       );
     case "inlineCode":
       return <code>{node.value}</code>;

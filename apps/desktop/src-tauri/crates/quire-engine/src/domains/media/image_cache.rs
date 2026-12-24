@@ -20,7 +20,7 @@ const MAX_GIF_BYTES: usize = 32 * 1024 * 1024;
 const MAX_INLINE_IMAGE_URL_CHARS: usize = 3 * 1024 * 1024;
 
 static DATA_IMAGE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^data:(image/(?:png|jpeg|gif|webp|avif));base64,([A-Za-z0-9+/=\s]+)$")
+    Regex::new(r"(?i)^data:(image/(?:png|jpeg|gif|webp|avif|svg\+xml));base64,([A-Za-z0-9+/=\s]+)$")
         .unwrap()
 });
 
@@ -454,5 +454,25 @@ mod tests {
             assert_eq!(stored.media_type, "image/png");
         }
         assert_eq!(cache.forget(&[data_url.to_string()]).await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn caches_inline_base64_svg_and_forgets() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = ImageCache::new(tmp.path());
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40"><rect x="0" y="0" width="100" height="40" fill="#ffffff"/></svg>"##;
+        let data_url = format!(
+            "data:image/svg+xml;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(svg.as_bytes())
+        );
+        let resolved = cache.resolve(&data_url).await.unwrap();
+        assert!(resolved.starts_with("quire-image://cache/"));
+        let target = parse_image_url(&resolved).unwrap();
+        if let ImageTarget::Cache { key } = target {
+            let stored = cache.stored(&key).unwrap().unwrap();
+            assert_eq!(stored.media_type, "image/svg+xml");
+            assert_eq!(stored.bytes, svg.as_bytes());
+        }
+        assert_eq!(cache.forget(&[data_url]).await.unwrap(), 1);
     }
 }

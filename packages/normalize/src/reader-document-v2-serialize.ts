@@ -117,12 +117,14 @@ function phrasingNodeToGfm(node: ReaderV2PhrasingNode, ctx: InlineContext): stri
     case "superscript":
       return phrasingListToGfm(node.children, ctx);
     case "link": {
-      const label = phrasingListToGfm(node.children, { atLineStart: false, inTableCell: true })
+      const normalized = phrasingListToGfm(node.children, { atLineStart: false, inTableCell: true })
         .replace(/\s*\n\s*/gu, " ")
-        .replace(/[ \t]+/gu, " ")
-        .trim();
+        .replace(/[ \t]+/gu, " ");
+      const leadingSpace = normalized.startsWith(" ") ? " " : "";
+      const trailingSpace = normalized.endsWith(" ") ? " " : "";
+      const label = normalized.trim();
       if (!label) return "";
-      return `[${label}](${escapeMarkdownUrl(node.url)}${formatTitleAttr(node.title)})`;
+      return `${leadingSpace}[${label}](${escapeMarkdownUrl(node.url)}${formatTitleAttr(node.title)})${trailingSpace}`;
     }
     case "image":
       return imageToGfm(node);
@@ -277,7 +279,24 @@ function flowNodeToGfm(node: ReaderV2FlowNode, inTableCell = false): string {
       const body = node.value.replace(/\n$/u, "");
       const fence = "`".repeat(Math.max(3, maxBacktickRun(body) + 1));
       const info = [node.lang, node.meta].filter(Boolean).join(" ").trim();
-      return `${fence}${info}\n${body}\n${fence}`;
+      const block = `${fence}${info}\n${body}\n${fence}`;
+      const caption = node.caption
+        ? phrasingListToGfm(node.caption, ctx).replace(/\s*\n+\s*/gu, " ").trim()
+        : "";
+      return caption ? `${block}\n\n${caption.includes("*") ? caption : `*${caption}*`}` : block;
+    }
+    case "descriptionList": {
+      const lines: string[] = [];
+      for (const item of node.children) {
+        if (item.type === "descriptionTerm") {
+          const term = phrasingListToGfm(item.children, { atLineStart: false, inTableCell }).replace(/\s*\n+\s*/gu, " ").trim();
+          if (term) lines.push(lines.length ? `\n**${term}**` : `**${term}**`);
+        } else {
+          const body = flowListToGfm(item.children);
+          if (body) lines.push(indentLines(body, ":   ").replace(/^:   /u, ": "));
+        }
+      }
+      return lines.join("\n");
     }
     case "figure": {
       const images = node.media.map(imageToGfm);
@@ -405,7 +424,20 @@ function flowNodeToPlain(node: ReaderV2FlowNode): string {
       });
       return [caption, ...lines].filter(Boolean).join("\n");
     }
-    case "code":
+    case "code": {
+      const body = node.value.trim();
+      const caption = node.caption ? phrasingNodeListToPlain(node.caption).trim() : "";
+      return [body, caption].filter(Boolean).join("\n");
+    }
+    case "descriptionList":
+      return node.children
+        .map((item) =>
+          item.type === "descriptionTerm"
+            ? phrasingNodeListToPlain(item.children).trim()
+            : flowListToPlain(item.children),
+        )
+        .filter(Boolean)
+        .join("\n");
     case "math":
       return node.value.trim();
     case "figure": {

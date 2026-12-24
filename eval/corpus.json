@@ -646,5 +646,32 @@
     "tags": [
       "images"
     ]
+  },
+  {
+    "slug": "rfc-9458",
+    "url": "https://www.rfc-editor.org/rfc/rfc9458.html",
+    "framework": "xml2rfc",
+    "tags": [
+      "images",
+      "code",
+      "tables"
+    ]
+  },
+  {
+    "slug": "rfc-9562",
+    "url": "https://www.rfc-editor.org/rfc/rfc9562.html",
+    "framework": "xml2rfc",
+    "tags": [
+      "code",
+      "tables"
+    ]
+  },
+  {
+    "slug": "rfc-8446",
+    "url": "https://www.rfc-editor.org/rfc/rfc8446.html",
+    "framework": "rfcmarkup",
+    "tags": [
+      "code"
+    ]
   }
 ]

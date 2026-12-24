@@ -20,6 +20,10 @@ import {
   type ReaderDocumentV2,
   type ReaderV2Algorithm,
   type ReaderV2CalloutKind,
+  type ReaderV2Code,
+  type ReaderV2DescriptionDetails,
+  type ReaderV2DescriptionList,
+  type ReaderV2DescriptionTerm,
   type ReaderV2FlowNode,
   type ReaderV2FootnoteDefinition,
   type ReaderV2Figure,
@@ -199,6 +203,7 @@ const sanitizerSchema: SanitizeOptions = {
     math: ["display", "id", "mathVariant", "title"],
     // The default list policy keeps only the GFM task-list class.
     ol: ["className", ...(defaultSchema.attributes?.ol ?? [])],
+    pre: appendAttributes("pre", ["className", "dataLang", "dataLanguage", "dataMeta"]),
     ul: ["className", ...(defaultSchema.attributes?.ul ?? [])],
     section: appendAttributes("section", ["className", "role"]),
     span: appendAttributes("span", ["className", "role"]),
@@ -1107,16 +1112,62 @@ function flowFromParagraph(element: Element, path: string, context: Context): Re
 const MAX_INLINE_IMAGES_CHARACTERS = 6 * 1024 * 1024;
 /** Lazy loaders park a 1×1 GIF of a few dozen bytes in src; an embedded figure is kilobytes. */
 const MIN_INLINE_IMAGE_BYTES = 512;
+/** Compact vector diagrams (such as xml2rfc SVG figures) can be smaller than raster PNGs. */
+const MIN_INLINE_SVG_BYTES = 128;
+const W3C_XMLNS_URL =
+  /xmlns(?::[a-z]+)?=["']http:\/\/www\.w3\.org\/(?:2000\/svg|1999\/xlink|XML\/1998\/namespace)["']/giu;
+
+function decodeBase64Utf8(base64: string): string | undefined {
+  try {
+    if (typeof atob !== "function") return undefined;
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
+function isSafeVectorDiagramSvg(svgText: string): boolean {
+  const trimmed = svgText.replace(/^\uFEFF/u, "").trimStart();
+  if (!/^(?:<\?xml[\s\S]*?\?>\s*)?<svg\b/iu.test(trimmed)) return false;
+  if (!/<\/svg\s*>/iu.test(trimmed)) return false;
+  if (!/<(?:path|line|rect|circle|ellipse|polygon|polyline|text)\b/iu.test(trimmed)) return false;
+  if (
+    /<\/?(?:script|foreignobject|iframe|embed|object|audio|video|image|a|style|feimage|animate|set|use|!doctype|!entity)\b/iu.test(
+      trimmed,
+    )
+  ) {
+    return false;
+  }
+  if (/\s+on[a-z]+\s*=/iu.test(trimmed)) return false;
+  if (/\b(?:javascript|vbscript)\s*:/iu.test(trimmed)) return false;
+  if (/\bdata\s*:\s*(?!image\/(?:avif|gif|jpeg|png|webp)\b)/iu.test(trimmed)) return false;
+  const withoutXmlns = trimmed.replace(W3C_XMLNS_URL, "");
+  if (/(?:https?:|\/\/)/iu.test(withoutXmlns)) return false;
+  return true;
+}
 
 /**
- * A figure the page embeds as base64 (harvard-annotated-transformer's PNGs), without the line breaks
- * pages wrap it in: a raster type within the per-image and per-document caps and larger than a
- * lazy loader's placeholder, else undefined.
+ * A figure the page embeds as base64 (harvard-annotated-transformer's PNGs, or sanitized
+ * xml2rfc SVG diagrams), without the line breaks pages wrap it in: within the per-image
+ * and per-document caps and larger than a placeholder, else undefined.
  */
 function inlineImageUrl(raw: string, context: Context) {
   const value = raw.replace(/\s+/gu, "");
-  const decodedBytes = Math.floor(((value.length - value.indexOf(",") - 1) * 3) / 4);
-  if (!isInlineImageUrl(value) || decodedBytes < MIN_INLINE_IMAGE_BYTES || context.inlineImageCharacters + value.length > MAX_INLINE_IMAGES_CHARACTERS) return undefined;
+  if (!isInlineImageUrl(value)) return undefined;
+  const comma = value.indexOf(",");
+  const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
+  const decodedBytes = Math.floor(((value.length - comma - 1) * 3) / 4) - padding;
+  if (value.startsWith("data:image/svg+xml;base64,")) {
+    if (decodedBytes < MIN_INLINE_SVG_BYTES) return undefined;
+    const svgText = decodeBase64Utf8(value.slice(comma + 1));
+    if (!svgText || !isSafeVectorDiagramSvg(svgText)) return undefined;
+  } else if (decodedBytes < MIN_INLINE_IMAGE_BYTES) {
+    return undefined;
+  }
+  if (context.inlineImageCharacters + value.length > MAX_INLINE_IMAGES_CHARACTERS) return undefined;
   context.inlineImageCharacters += value.length;
   context.rulesApplied.add("reader.inline-image");
   return value;
@@ -1236,7 +1287,8 @@ function hastOwnMaxDisplayWidth(node: Element): number | undefined {
  * any explicit display-width cap declared on `<img>` or its single-image sizing ancestors
  * (`<figure>`, `<picture>`, `<a>`, `<span>`, `<td>`, `<th>`, `<div>`, `<p>`, `<table>`) into `data-max-display-width`.
  */
-function preserveAuthoredImageDisplayWidths(root: Root) {
+function preserveAuthoredImageDisplayWidths(root: Root, hasImages: boolean) {
+  if (!hasImages) return;
   const walk = (node: Nodes, parentCap?: number) => {
     if (!isElement(node)) return;
     const ownCap = hastOwnMaxDisplayWidth(node);
@@ -1247,9 +1299,9 @@ function preserveAuthoredImageDisplayWidths(root: Root) {
       }
       return;
     }
-    const propagateCap = isHastSingleImageSizingContainer(node)
-      ? minDefinedCap(ownCap, parentCap)
-      : undefined;
+    const nextCap = minDefinedCap(ownCap, parentCap);
+    const propagateCap =
+      nextCap !== undefined && isHastSingleImageSizingContainer(node) ? nextCap : undefined;
     for (const child of node.children) {
       walk(child, propagateCap);
     }
@@ -1493,6 +1545,73 @@ function algorithmFromElement(
   };
 }
 
+function codeFromPre(
+  element: Element,
+  context: Context,
+  extra?: { anchor?: string; caption?: ReaderV2PhrasingNode[] },
+): ReaderV2Code {
+  const code = element.children.find(
+    (child): child is Element => isElement(child) && child.tagName === "code",
+  );
+  const meta = boundedNullable(context, propertyString(element, "dataMeta")?.trim() || null);
+  return {
+    ...(extra?.anchor ? { anchor: extra.anchor } : {}),
+    ...(extra?.caption?.length ? { caption: extra.caption } : {}),
+    lang: boundedNullable(context, (code && languageFromCode(code)) ?? languageFromCode(element)),
+    meta,
+    type: "code",
+    value: bounded(context, codeText(code ?? element).replace(/\n$/u, "")),
+  };
+}
+
+function descriptionListFromElement(
+  element: Element,
+  path: string,
+  context: Context,
+): ReaderV2DescriptionList | undefined {
+  const entries: (ReaderV2DescriptionDetails | ReaderV2DescriptionTerm)[] = [];
+  const visitItem = (item: Element, itemPath: string) => {
+    if (item.tagName === "dt") {
+      const anchor = sourceAnchor(item, context, true);
+      const children = compactPhrasing(phrasingFromChildren(item.children, itemPath, context), true);
+      if (!children.length && !anchor) return;
+      entries.push({
+        ...(anchor ? { anchor } : {}),
+        children,
+        type: "descriptionTerm",
+      });
+    } else if (item.tagName === "dd") {
+      const anchor = sourceAnchor(item, context);
+      const children = flowFromChildren(item.children, itemPath, context);
+      if (!children.length && !anchor) return;
+      entries.push({
+        ...(anchor ? { anchor } : {}),
+        children,
+        type: "descriptionDetails",
+      });
+    }
+  };
+  element.children.forEach((child, index) => {
+    if (!isElement(child)) return;
+    const childPath = elementPath(path, child, index);
+    // HTML5 allows <div> wrappers around <dt>/<dd> groups inside <dl>.
+    if (child.tagName === "div") {
+      child.children.forEach((grand, grandIndex) => {
+        if (isElement(grand)) visitItem(grand, elementPath(childPath, grand, grandIndex));
+      });
+      return;
+    }
+    visitItem(child, childPath);
+  });
+  if (!entries.length) return undefined;
+  const anchor = sourceAnchor(element, context);
+  return {
+    ...(anchor ? { anchor } : {}),
+    children: entries,
+    type: "descriptionList",
+  };
+}
+
 function figureFromElement(
   element: Element,
   path: string,
@@ -1522,6 +1641,59 @@ function figureFromElement(
     mapped ? [mapped] : [],
   );
   if (!media.length) {
+    const preElements = descendants(element, (child) => child.tagName === "pre");
+    const tableElements = descendants(element, (child) => child.tagName === "table");
+    const caption = captionElement
+      ? compactPhrasing(
+          phrasingFromChildren(
+            creditElement
+              ? childrenWithoutElement(captionElement.children, creditElement)
+              : captionElement.children,
+            `${path}/figcaption`,
+            context,
+          ),
+          true,
+        )
+      : [];
+    if (preElements.length === 1 && tableElements.length === 0) {
+      const pre = preElements[0]!;
+      const wrapperAnchor = descendants(
+        element,
+        (child) => child.tagName === "div" && sourceAnchor(child, context) !== undefined,
+      )[0];
+      const anchor =
+        sourceAnchor(element, context) ??
+        sourceAnchor(pre, context) ??
+        (wrapperAnchor ? sourceAnchor(wrapperAnchor, context) : undefined);
+      const codeNode = codeFromPre(pre, context, { anchor, caption });
+      const excluded = new Set<Element>([
+        pre,
+        ...(captionElement ? [captionElement] : []),
+      ]);
+      const stripExcluded = (candidate: ElementContent): ElementContent | undefined => {
+        if (!isElement(candidate)) return candidate;
+        if (excluded.has(candidate)) return undefined;
+        const children = candidate.children.flatMap((child) => {
+          const remaining = stripExcluded(child);
+          return remaining ? [remaining] : [];
+        });
+        if (candidate.children.length > 0 && children.length === 0) return undefined;
+        return { ...candidate, children };
+      };
+      const leftovers = element.children.flatMap((child) => {
+        const remaining = stripExcluded(child);
+        return remaining ? [remaining] : [];
+      });
+      const extraFlow = flowFromChildren(leftovers, `${path}/content`, context);
+      return [codeNode, ...extraFlow];
+    }
+    if (tableElements.length === 1 && preElements.length === 0) {
+      const tableNodes = tableFromElement(tableElements[0]!, `${path}/table[0]`, context);
+      if (tableNodes.length === 1 && tableNodes[0]!.type === "table" && tableNodes[0]!.caption.length === 0 && caption.length) {
+        tableNodes[0]!.caption = caption;
+      }
+      if (tableNodes.length) return tableNodes;
+    }
     loss(context, {
       code: "FIGURE_WITHOUT_SUPPORTED_MEDIA",
       fallback: "children",
@@ -1779,15 +1951,11 @@ function flowFromElement(
     return flowFromChildren(element.children, path, context);
   }
   if (element.tagName === "pre") {
-    const code = element.children.find(
-      (child): child is Element => isElement(child) && child.tagName === "code",
-    );
-    return {
-      lang: boundedNullable(context, (code && languageFromCode(code)) ?? languageFromCode(element)),
-      meta: null,
-      type: "code",
-      value: bounded(context, codeText(code ?? element).replace(/\n$/u, "")),
-    };
+    return codeFromPre(element, context);
+  }
+  if (element.tagName === "dl") {
+    const list = descriptionListFromElement(element, path, context);
+    return list ?? [];
   }
   if (element.tagName === "figure")
     return figureFromElement(element, path, context);
@@ -1869,7 +2037,10 @@ function flowFromChildren(
       const anchor =
         child.tagName === "section" ||
         /^h[1-6]$/u.test(child.tagName) ||
-        (nodes.length === 1 && nodes[0]?.type === "algorithm")
+        (nodes.length === 1 &&
+          (nodes[0]?.type === "algorithm" ||
+            (nodes[0]?.type === "code" && Boolean(nodes[0].anchor)) ||
+            (nodes[0]?.type === "descriptionList" && Boolean(nodes[0].anchor))))
           ? undefined
           : sourceAnchor(child, context);
       if (anchor && nodes.length) result.push({ type: "section", anchor, children: nodes });
@@ -1889,6 +2060,7 @@ function auditTree(
   context: Context,
 ) {
   let count = 0;
+  let hasImages = false;
   const stack: { depth: number; node: Nodes; path: string; inNotes?: boolean }[] = root.children
     .map((node, index) => ({
       depth: 1,
@@ -1921,6 +2093,7 @@ function auditTree(
         sourceTag: current.node.tagName,
       });
     }
+    if (current.node.tagName === "img") hasImages = true;
     if (current.node.tagName === "a") {
       // WordPress also writes an unmarked return arrow. The reader supplies its own backlinks.
       const [label] = current.node.children;
@@ -1949,6 +2122,7 @@ function auditTree(
       });
     });
   }
+  return hasImages;
 }
 
 export function readerDocumentV2FromHtml(input: {
@@ -1982,8 +2156,8 @@ export function readerDocumentV2FromHtml(input: {
     producerKey: input.producerKey ?? "generic",
     rulesApplied: new Set(),
   };
-  auditTree(parsed, input.maxDepth, input.maxNodes, context);
-  preserveAuthoredImageDisplayWidths(parsed);
+  const hasImages = auditTree(parsed, input.maxDepth, input.maxNodes, context);
+  preserveAuthoredImageDisplayWidths(parsed, hasImages);
   const sanitized = processor.runSync(parsed) as Root;
   const children = flowFromChildren(sanitized.children, "root", context);
   const duplicateTitleLoss = removeLeadingDuplicateTitle(children, input.title);

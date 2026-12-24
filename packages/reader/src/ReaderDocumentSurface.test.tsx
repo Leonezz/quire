@@ -2757,4 +2757,58 @@ describe("ReaderDocumentSurface", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("renders description lists and captioned artwork code figures with anchors", () => {
+    const surface = renderSurface({
+      fallback: { content: "Fallback", format: "plain" },
+      schema: "reader.document.v2",
+      payload: {
+        type: "root",
+        losses: [],
+        children: [
+          {
+            type: "descriptionList",
+            anchor: "terms",
+            children: [
+              {
+                type: "descriptionTerm",
+                anchor: "term-ohttp",
+                children: [{ type: "text", value: "OHTTP" }],
+              },
+              {
+                type: "descriptionDetails",
+                anchor: "def-ohttp",
+                children: [
+                  {
+                    type: "paragraph",
+                    children: [{ type: "text", value: "Oblivious HTTP." }],
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            type: "code",
+            anchor: "figure-1",
+            lang: null,
+            meta: "artwork",
+            value: "+---+---+\n| A | B |\n+---+---+",
+            caption: [{ type: "text", value: "Figure 1: Frame" }],
+          },
+        ],
+      },
+    });
+
+    const dl = surface.querySelector("dl.reader-description-list");
+    expect(dl?.getAttribute("data-reader-anchor")).toBe("terms");
+    expect(dl?.querySelector("dt")?.getAttribute("data-reader-anchor")).toBe("term-ohttp");
+    expect(dl?.querySelector("dt")?.textContent).toBe("OHTTP");
+    expect(dl?.querySelector("dd")?.getAttribute("data-reader-anchor")).toBe("def-ohttp");
+    expect(dl?.querySelector("dd")?.textContent).toBe("Oblivious HTTP.");
+
+    const fig = surface.querySelector("figure.reader-figure.reader-code-figure");
+    expect(fig?.getAttribute("data-reader-anchor")).toBe("figure-1");
+    expect(fig?.querySelector("pre")?.getAttribute("data-meta")).toBe("artwork");
+    expect(fig?.querySelector("figcaption")?.textContent).toBe("Figure 1: Frame");
+  });
 });

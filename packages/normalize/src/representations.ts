@@ -20,6 +20,7 @@ import {
 import type { ReaderDocumentV2 } from "./reader-document-v2-contract";
 import { readerDocumentV2FromHtml, readerDocumentV2FromText } from "./reader-document-v2";
 import { readerDocumentV2ToGfm, readerDocumentV2ToPlainText } from "./reader-document-v2-serialize";
+import { convertRfcPlainText, isPlainTextRfc } from "./platforms/web/docs/rfc";
 import { normalizeSyntaxHighlightingHtml } from "./syntax-highlight-html";
 
 type MdNode = {
@@ -372,6 +373,35 @@ function markdownNodeHtml(node: MdNode): string {
 
 export function createMarkdownRepresentations(input: MarkdownRepresentationInput) {
   if (utf8ByteLength(input.content) > transformInputByteLimit(input.maxOutputBytes)) throw new Error(input.outputBudgetErrorCode);
+  if (isPlainTextRfc(input.content)) {
+    const rfc = convertRfcPlainText(input.content);
+    const readerV2Result = readerDocumentV2FromHtml({
+      baseUri: input.baseUri,
+      html: rfc.html,
+      maxDepth: input.maxDepth,
+      maxNodes: input.maxNodes,
+      maxOutputBytes: input.maxOutputBytes,
+      outputBudgetErrorCode: input.outputBudgetErrorCode,
+      producerKey: "rfc-plaintext",
+      title: rfc.title,
+    });
+    const projected = createRepresentationsFromReaderV2({
+      document: readerV2Result.document,
+      maxOutputBytes: input.maxOutputBytes,
+      outputBudgetErrorCode: input.outputBudgetErrorCode,
+      rulesApplied: [
+        "generic.safe-url-policy",
+        "rfc.plaintext-to-reader-v2@1",
+        ...readerV2Result.rulesApplied,
+      ],
+      title: rfc.title ?? "RFC",
+    });
+    return {
+      representations: projected.representations,
+      rulesApplied: projected.rulesApplied,
+      ...(rfc.title ? { title: rfc.title } : {}),
+    };
+  }
   const parser = unified().use(remarkParse).use(remarkGfm);
   const protectedTex = protectTexDelimiters(input.content);
   const parsed = parser.parse(protectedTex.content) as unknown as MdNode;

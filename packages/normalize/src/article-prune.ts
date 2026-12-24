@@ -311,7 +311,15 @@ function cleanHeadings(document: Document, page: string | undefined, rules: stri
     const fragment = fragmentOf(href);
     if (!fragment) return false;
     const target = fragment === link.getAttribute("id") || fragment === link.getAttribute("name") || (href.startsWith("#") && fragment === heading.id);
-    return target && !(letters(text) && letters(fragment).includes(letters(text)));
+    if (!target) return false;
+    const textLetters = letters(text);
+    const fragLetters = letters(fragment);
+    if (!textLetters) return true;
+    if (fragLetters.includes(textLetters)) return false;
+    const prefixLen = Math.min(textLetters.length, 10);
+    // xml2rfc and similar generators truncate heading slug ids (e.g. 32 chars).
+    if (prefixLen >= 6 && fragLetters.includes(textLetters.slice(0, prefixLen))) return false;
+    return true;
   };
   for (const heading of Array.from(document.querySelectorAll("h1, h2, h3, h4, h5, h6"))) {
     const headingText = (heading.textContent ?? "").trim();
@@ -350,7 +358,12 @@ function normalizeTitleHeadings(document: Document, title: string | undefined, s
     // A heading that is part of the title, or the title padded with UI text, repeats it only at the top: further in,
     // "Centaurs and Cyborgs" is a section of "Centaurs and Cyborgs on the Jagged Frontier".
     const partOfTitle = (wanted.startsWith(text + " ") || text.startsWith(wanted + " ")) && textBefore(document, heading) < MAX_TEXT_BEFORE_TITLE_HEADING;
-    if (!removedTitle && wanted && (text === wanted || partOfTitle)) {
+    const rfcStripped = wanted.replace(/^rfc\s+\d+:\s*(?:(?:std|bcp|fyi)\s+\d+:\s*)?/iu, "");
+    const matchesRfcTitle =
+      rfcStripped !== wanted &&
+      text === rfcStripped &&
+      textBefore(document, heading) < MAX_TEXT_BEFORE_TITLE_HEADING;
+    if (!removedTitle && wanted && (text === wanted || partOfTitle || matchesRfcTitle)) {
       heading.remove();
       rules.push("article.prune.duplicate-title@1");
       removedTitle = true;

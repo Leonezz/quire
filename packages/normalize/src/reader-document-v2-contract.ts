@@ -130,10 +130,30 @@ export type ReaderV2Algorithm = {
 };
 
 export type ReaderV2Code = {
+  anchor?: string | null;
+  caption?: ReaderV2PhrasingNode[];
   lang: string | null;
   meta: string | null;
   type: "code";
   value: string;
+};
+
+export type ReaderV2DescriptionTerm = {
+  anchor?: string | null;
+  children: ReaderV2PhrasingNode[];
+  type: "descriptionTerm";
+};
+
+export type ReaderV2DescriptionDetails = {
+  anchor?: string | null;
+  children: ReaderV2FlowNode[];
+  type: "descriptionDetails";
+};
+
+export type ReaderV2DescriptionList = {
+  anchor?: string | null;
+  children: (ReaderV2DescriptionDetails | ReaderV2DescriptionTerm)[];
+  type: "descriptionList";
 };
 
 export type ReaderV2Figure = {
@@ -182,6 +202,7 @@ export type ReaderV2FlowNode =
   | ReaderV2Algorithm
   | ReaderV2Blockquote
   | ReaderV2Code
+  | ReaderV2DescriptionList
   | ReaderV2Figure
   | ReaderV2FootnoteDefinition
   | ReaderV2Heading
@@ -210,8 +231,8 @@ const FIGURE_PROTOCOL = "quire-figure:";
 
 /** One figure a page embeds as base64 (harvard-annotated-transformer's PNGs) can be at most this large, decoded. */
 export const MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024;
-/** Raster types only: an SVG is a document of its own, and a page's embedded one is never trusted. */
-const INLINE_IMAGE_URL = /^data:image\/(?:avif|gif|jpeg|png|webp);base64,[A-Za-z\d+/]+={0,2}$/u;
+/** Raster types and static vector diagrams sanitized before embedding; active SVG markup is never trusted. */
+const INLINE_IMAGE_URL = /^data:image\/(?:avif|gif|jpeg|png|svg\+xml|webp);base64,[A-Za-z\d+/]+={0,2}$/u;
 
 /** A base64 data: URL of a raster image within MAX_INLINE_IMAGE_BYTES, written without whitespace. */
 export function isInlineImageUrl(value: string) {
@@ -232,7 +253,16 @@ function isAllowedUrl(value: string, purpose: "image" | "link") {
 
 const titleSchema = z.string().nullable();
 const nonEmptyString = z.string().min(1);
-type ReaderV2AnyNode = ReaderV2AlgorithmLine | ReaderV2FlowNode | ReaderV2ListItem | ReaderV2PhrasingNode | ReaderV2TableCell | ReaderV2TableRow | ReaderV2TableSection;
+type ReaderV2AnyNode =
+  | ReaderV2AlgorithmLine
+  | ReaderV2DescriptionDetails
+  | ReaderV2DescriptionTerm
+  | ReaderV2FlowNode
+  | ReaderV2ListItem
+  | ReaderV2PhrasingNode
+  | ReaderV2TableCell
+  | ReaderV2TableRow
+  | ReaderV2TableSection;
 const readerV2NodeSchema: z.ZodType<unknown> = z.lazy(() =>
   z.discriminatedUnion("type", [
     z.object({ type: z.literal("text"), value: z.string() }).strict(),
@@ -302,7 +332,29 @@ const readerV2NodeSchema: z.ZodType<unknown> = z.lazy(() =>
       children: z.array(readerV2NodeSchema).min(1),
       type: z.literal("algorithm"),
     }).strict(),
-    z.object({ lang: titleSchema, meta: titleSchema, type: z.literal("code"), value: z.string() }).strict(),
+    z.object({
+      anchor: nonEmptyString.nullable().optional(),
+      caption: z.array(readerV2NodeSchema).optional(),
+      lang: titleSchema,
+      meta: titleSchema,
+      type: z.literal("code"),
+      value: z.string(),
+    }).strict(),
+    z.object({
+      anchor: nonEmptyString.nullable().optional(),
+      children: z.array(readerV2NodeSchema),
+      type: z.literal("descriptionTerm"),
+    }).strict(),
+    z.object({
+      anchor: nonEmptyString.nullable().optional(),
+      children: z.array(readerV2NodeSchema),
+      type: z.literal("descriptionDetails"),
+    }).strict(),
+    z.object({
+      anchor: nonEmptyString.nullable().optional(),
+      children: z.array(readerV2NodeSchema).min(1),
+      type: z.literal("descriptionList"),
+    }).strict(),
     z.object({
       caption: z.array(readerV2NodeSchema),
       credit: z.array(readerV2NodeSchema),
@@ -341,7 +393,7 @@ function isPhrasing(node: ReaderV2AnyNode) {
 }
 
 function isFlow(node: ReaderV2AnyNode): node is ReaderV2FlowNode {
-  return ["algorithm", "blockquote", "code", "figure", "footnoteDefinition", "heading", "list", "paragraph", "section", "table", "thematicBreak"].includes(node.type) || (node.type === "math" && node.display);
+  return ["algorithm", "blockquote", "code", "descriptionList", "figure", "footnoteDefinition", "heading", "list", "paragraph", "section", "table", "thematicBreak"].includes(node.type) || (node.type === "math" && node.display);
 }
 
 function phrasingChildrenAreValid(children: readonly ReaderV2AnyNode[], insideLink: boolean) {
@@ -359,6 +411,7 @@ function nodeHasValidGrammar(node: ReaderV2AnyNode, insideLink: boolean): boolea
     case "anchor":
     case "cite":
     case "delete":
+    case "descriptionTerm":
     case "emphasis":
     case "heading":
     case "insert":
@@ -373,6 +426,7 @@ function nodeHasValidGrammar(node: ReaderV2AnyNode, insideLink: boolean): boolea
     case "link":
       return phrasingChildrenAreValid(node.children, true);
     case "blockquote":
+    case "descriptionDetails":
     case "footnoteDefinition":
     case "listItem":
     case "section":
@@ -384,6 +438,14 @@ function nodeHasValidGrammar(node: ReaderV2AnyNode, insideLink: boolean): boolea
         node.children.every((child) => child.type === "algorithmLine" && nodeHasValidGrammar(child, false));
     case "algorithmLine":
       return phrasingChildrenAreValid(node.children, false);
+    case "code":
+      return node.caption === undefined || phrasingChildrenAreValid(node.caption, false);
+    case "descriptionList":
+      return node.children.length > 0 &&
+        node.children.every((child) =>
+          (child.type === "descriptionTerm" || child.type === "descriptionDetails") &&
+          nodeHasValidGrammar(child, false),
+        );
     case "list":
       return node.children.every((child) => child.type === "listItem" && nodeHasValidGrammar(child, false));
     case "figure":
@@ -428,6 +490,8 @@ function resolveReferences(children: ReaderV2FlowNode[]) {
         visit(node.caption);
         visit(node.credit);
       } else if (node.type === "algorithm") {
+        visit(node.caption);
+      } else if (node.type === "code" && node.caption) {
         visit(node.caption);
       } else if (node.type === "table") {
         visit(node.caption);
@@ -715,16 +779,64 @@ function validateFlowList(value: unknown, refs: ParseRefs): boolean {
         if (!validateFlowList(child.children, refs)) return false;
         break;
       }
-      case "code":
+      case "code": {
         if (
           !isNullableString(child.lang) ||
           !isNullableString(child.meta) ||
-          typeof child.value !== "string" ||
-          Object.keys(child).length !== 4
+          typeof child.value !== "string"
         ) {
           return false;
         }
+        const anchor = isValidOptional(child, "anchor", isNullableNonEmptyString);
+        const caption = isValidOptional(child, "caption", (v) =>
+          validatePhrasingList(v, false, refs),
+        );
+        if (anchor < 0 || caption < 0 || Object.keys(child).length !== 4 + anchor + caption) {
+          return false;
+        }
+        if (typeof child.anchor === "string") refs.anchors.add(child.anchor);
         break;
+      }
+      case "descriptionList": {
+        const anchor = isValidOptional(child, "anchor", isNullableNonEmptyString);
+        if (
+          anchor < 0 ||
+          Object.keys(child).length !== 2 + anchor ||
+          !Array.isArray(child.children) ||
+          child.children.length < 1
+        ) {
+          return false;
+        }
+        for (let j = 0; j < child.children.length; j += 1) {
+          const item = child.children[j];
+          if (!isPlainRecord(item)) return false;
+          if (item.type === "descriptionTerm") {
+            const itemAnchor = isValidOptional(item, "anchor", isNullableNonEmptyString);
+            if (
+              itemAnchor < 0 ||
+              Object.keys(item).length !== 2 + itemAnchor ||
+              !validatePhrasingList(item.children, false, refs)
+            ) {
+              return false;
+            }
+            if (typeof item.anchor === "string") refs.anchors.add(item.anchor);
+          } else if (item.type === "descriptionDetails") {
+            const itemAnchor = isValidOptional(item, "anchor", isNullableNonEmptyString);
+            if (
+              itemAnchor < 0 ||
+              Object.keys(item).length !== 2 + itemAnchor ||
+              !validateFlowList(item.children, refs)
+            ) {
+              return false;
+            }
+            if (typeof item.anchor === "string") refs.anchors.add(item.anchor);
+          } else {
+            return false;
+          }
+        }
+        if (typeof child.anchor === "string") refs.anchors.add(child.anchor);
+        break;
+      }
       case "math":
         if (
           child.display !== true ||

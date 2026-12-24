@@ -37,6 +37,7 @@ import { mitchellhAdapter } from "./sites/mitchellh";
 import { openaiAdapter } from "./sites/openai";
 import { overreactedAdapter } from "./sites/overreacted";
 import { paulgrahamAdapter } from "./sites/paulgraham";
+import { rfcMarkupAdapter } from "./docs/rfc";
 import { rfcEditorAdapter } from "./sites/rfc-editor-xml2rfc";
 import { rustBlogAdapter } from "./sites/rust-blog";
 import { samAltmanAdapter } from "./sites/samaltman";
@@ -56,6 +57,7 @@ import { typechoKexueAdapter } from "./sites/typecho-kexue";
 export const WEB_PLATFORM_EXTRACTORS: readonly ArticlePlatformExtractor[] = [
   // 1. Exact standards & site producers (`./sites/<key>.ts`)
   rfcEditorAdapter,
+  rfcMarkupAdapter,
   typechoKexueAdapter,
   cooperpressWebAdapter,
   thisWeekInRustAdapter,

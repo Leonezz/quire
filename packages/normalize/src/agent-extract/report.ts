@@ -355,6 +355,14 @@ export function summarizeReaderV2(
           break;
         case "code":
           counts.codeBlocks += 1;
+          if (b.caption) walkPhrasing(b.caption, "inline", position);
+          break;
+        case "descriptionList":
+          counts.lists += 1;
+          for (const item of b.children) {
+            if (item.type === "descriptionTerm") walkPhrasing(item.children, "inline", position);
+            else for (const child of item.children) walkBlock(child, position);
+          }
           break;
         case "figure":
           counts.figures += 1;

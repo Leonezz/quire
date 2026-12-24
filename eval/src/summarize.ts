@@ -83,7 +83,13 @@ export function summarize(outcome: ArticleNormalizationOutcome): Summary {
       case "image": counts.images += 1; break;
       case "figure": counts.figures += 1; break;
       case "blockquote": counts.blockquotes += 1; break;
-      case "list": counts.lists += 1; break;
+      case "list":
+      case "descriptionList":
+        counts.lists += 1;
+        break;
+      case "descriptionTerm":
+        counts.words += wordCount(textOf(node));
+        break;
       case "footnoteDefinition": counts.footnotes += 1; break;
       case "link": counts.links += 1; break;
       default: break;

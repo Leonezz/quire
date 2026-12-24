@@ -96,6 +96,41 @@ describe("extractPage", () => {
     expect(extractPage({ html: head, url: "https://example.test/post/amp", mediaType: "text/html", origin: "web", fetchedAt: FETCHED, fallback: {} }).canonical).toBe("/post?utm_source=x");
     expect(extractPage({ html: "<title>x</title>", url: "https://example.test/post", mediaType: "text/html", origin: "web", fetchedAt: FETCHED, fallback: {} })).not.toHaveProperty("canonical");
   });
+
+  it("reads RFC Editor head metadata as a report with series, DOI, ISSN, publisher, abstract and authors", () => {
+    const html = `<html><head>
+      <title>RFC 9458: Oblivious HTTP</title>
+      <meta name="author" content="Martin Thomson">
+      <meta name="author" content="Christopher A. Wood">
+      <meta name="description" content="This document describes Oblivious HTTP.">
+      <meta name="generator" content="xml2rfc 3.19.1">
+      <meta name="rfc.number" content="9458">
+      <link href="https://dx.doi.org/10.17487/rfc9458" rel="alternate">
+      <link href="urn:issn:2070-1721" rel="alternate">
+    </head></html>`;
+    const meta = extractMetadata({
+      html,
+      url: "https://www.rfc-editor.org/rfc/rfc9458.html",
+      mediaType: "text/html",
+      origin: "web",
+      fetchedAt: FETCHED,
+      fallback: { title: "RFC 9458: Oblivious HTTP", publishedAt: "2024-01-01T00:00:00.000Z" },
+    });
+    expect(meta).toMatchObject({
+      kind: "report",
+      title: "RFC 9458: Oblivious HTTP",
+      series: "RFC 9458",
+      publisher: "RFC Editor",
+      doi: "10.17487/rfc9458",
+      issn: "2070-1721",
+      abstract: "This document describes Oblivious HTTP.",
+      creators: [
+        { role: "author", name: "Martin Thomson" },
+        { role: "author", name: "Christopher A. Wood" },
+      ],
+      date: "2024-01-01T00:00:00.000Z",
+    });
+  });
 });
 
 describe("helpers", () => {
