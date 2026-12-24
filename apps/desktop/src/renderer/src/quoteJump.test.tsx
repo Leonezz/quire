@@ -8,7 +8,7 @@ import { mockRead } from "./testApi";
 const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi").mockRead> }));
 vi.mock("./api", () => ({ get read() { return api.read; }, isPreview: true }));
 
-import { QUOTE_FLASH_MS, clearQuoteJumpReport, flashQuoteRange, reportQuoteJump, resolveQuoteRange, useQuoteJumpReport } from "./quoteJump";
+import { QUOTE_FLASH_MS, clearQuoteJumpReport, flashQuoteRange, reportQuoteJump, resolveQuoteRange, scrollQuoteIntoView, useQuoteJumpReport } from "./quoteJump";
 import { textLayerQuoteRange } from "./pdfQuoteSearch";
 import { ReaderView } from "./ReaderView";
 import type { MaterialViewController } from "./useMaterialView";
@@ -23,6 +23,18 @@ function body(html: string): HTMLElement {
 }
 
 describe("resolveQuoteRange", () => {
+  it("opens publication details before scrolling to an existing annotation", () => {
+    const root = body('<details class="reader-metadata"><summary data-reader-chrome>Final</summary><dl><dt>Status</dt><dd>Final</dd></dl></details>');
+    const details = root.querySelector("details")!;
+    const target = root.querySelector("dd")!;
+    target.scrollIntoView = vi.fn(() => { expect(details.open).toBe(true); });
+    const range = resolveQuoteRange(root, "Final")!;
+    expect(range.startContainer.parentElement).toBe(target);
+    expect(details.open).toBe(false);
+    scrollQuoteIntoView(root, range);
+    expect(target.scrollIntoView).toHaveBeenCalledOnce();
+  });
+
   it("finds the first rendered occurrence of the quote, whitespace and inline markup aside", () => {
     const root = body("<p>The API provides a mechanism for <em>styling arbitrary</em> text\n ranges on a document.</p><p>Again: styling arbitrary text ranges on a document.</p>");
     const range = resolveQuoteRange(root, "styling arbitrary text ranges on a document");

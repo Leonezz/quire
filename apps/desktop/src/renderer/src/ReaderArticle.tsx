@@ -10,9 +10,7 @@ import { formatMediaClock } from "@read/ui";
 import { IMAGE_SCHEME, type ArtifactInfo, type ArtifactType, type MaterialRecord, type MaterialViewContent } from "../../shared/contracts";
 import { ArtifactSurface } from "./ArtifactCitations";
 import { ArtifactCanvas } from "./ArtifactFrame";
-import { hostLabel } from "./ArtifactLineage";
-import { materialOriginBadge } from "./format";
-import { headerParts } from "./materialMeta";
+import { ReaderArticleHeader, type ArticlePdfAction } from "./ReaderArticleHeader";
 import { prefsStyle, type ReadingPrefs } from "./readingPrefs";
 
 const ignoreMaterial = () => undefined;
@@ -50,8 +48,9 @@ export interface ReaderArticleProps {
   onOpenMaterial?: ((id: string, quote?: string) => void) | undefined;
   /** An agent artifact's host line opens its sources; without it the line is plain text. */
   onShowSources?: (() => void) | undefined;
-  /** Appended to the byline line (the app's "Open original ↗"). */
+  /** The explicit external source link, separate from the in-app PDF action. */
   bylineExtra?: ReactNode;
+  pdfAction?: ArticlePdfAction | undefined;
   /** Video materials: inline 680px 16:9 hero stage placed directly below the byline. */
   hero?: ReactNode;
   /** Between the byline and the body (the app's quality / text-view banners). */
@@ -112,7 +111,7 @@ function offsetTopWithin(el: HTMLElement, ancestor: HTMLElement): number {
  * The article column as a reader sees it: host, title, byline and the document surface, laid out with the reading prefs.
  * ReaderView wraps it with the reader's chrome; RenderHarness.tsx renders it alone for the eval capture, so the two never drift.
  */
-export const ReaderArticle = memo(function ReaderArticle({ material, content, prefs, resolveImage, onOpenLink, onOpenMaterial, scrolls = true, viewportRef, bodyRef, onShowSources, bylineExtra, hero, banner, onFixArtifact, activeParagraphIndex, onSeekTime, onSelectKeyframeTime, eager, onContentComplete }: ReaderArticleProps) {
+export const ReaderArticle = memo(function ReaderArticle({ material, content, prefs, resolveImage, onOpenLink, onOpenMaterial, scrolls = true, viewportRef, bodyRef, onShowSources, bylineExtra, pdfAction, hero, banner, onFixArtifact, activeParagraphIndex, onSeekTime, onSelectKeyframeTime, eager, onContentComplete }: ReaderArticleProps) {
   const articleRef = useRef<HTMLElement | null>(null);
   const setBodyRefs = useCallback((node: HTMLElement | null) => {
     articleRef.current = node;
@@ -256,11 +255,17 @@ export const ReaderArticle = memo(function ReaderArticle({ material, content, pr
   }, [content.markdown, content.plain, showNotesUpgrade]);
 
   const useFallbackForShowNotes = Boolean(showNotesUpgrade?.upgrade);
+  // A source may repeat the companion in its publication fields (e.g. CSRC).
+  // Only that exact link belongs to this record, never a PDF in its references.
+  const onDocumentLink = useCallback((url: string) => {
+    if (pdfAction && url === pdfAction.view.url) pdfAction.read();
+    else onOpenLink(url);
+  }, [onOpenLink, pdfAction]);
   const surface = {
     schema: useFallbackForShowNotes ? "none" : (content.reader?.schema ?? "none"),
     payload: useFallbackForShowNotes ? "" : (content.reader?.payload ?? ""),
     fallback,
-    onOpenLink,
+    onOpenLink: onDocumentLink,
     hostImageSchemes: HOST_IMAGE_SCHEMES,
     resolveImageSource: resolveImage,
     resolveRemoteImageSource: resolveImage,
@@ -270,9 +275,6 @@ export const ReaderArticle = memo(function ReaderArticle({ material, content, pr
     ...(eager ? { eager } : {}),
     ...(onContentComplete ? { onContentComplete } : {}),
   };
-  const host = hostLabel(material);
-  const originBadge = material.origin === "agent" ? undefined : materialOriginBadge(material);
-  const lineageCount = material.origin === "agent" ? (material.lineage?.length ?? 0) : 0;
   const handleArticleClick = useCallback((event: React.MouseEvent<HTMLElement>) => {
     if (!onSelectKeyframeTime || !(event.target instanceof Element)) return;
     if (event.target.closest("a, button")) return;
@@ -312,26 +314,13 @@ export const ReaderArticle = memo(function ReaderArticle({ material, content, pr
             })}
           </div>
         ) : null}
-        {lineageCount && onShowSources
-          ? <button type="button" data-reader-chrome="" className="mb-3 block select-none cursor-default border-0 bg-transparent p-0 text-[13px] font-medium text-accent-text hover:underline" onClick={onShowSources}>{host} · sources in Info</button>
-          : (
-            <p data-reader-chrome="" className="mb-3 flex select-none items-center gap-2 text-[13px] font-medium text-accent-text">
-              {originBadge ? (
-                <span className={`rounded-pill px-2 py-px text-[11px] font-medium leading-[15px] ${originBadge.tone === "accent" ? "bg-accent-soft text-accent-text" : "bg-fill text-label-2"}`}>
-                  {originBadge.label}
-                </span>
-              ) : null}
-              <span className="text-label-2">{host}</span>
-            </p>
-          )}
-        <h1>{material.title}</h1>
-        <div data-reader-chrome="" className="reader-byline mb-8 flex select-none flex-wrap items-baseline gap-x-3 gap-y-1 text-[13px] leading-5 text-label-2">
-          {headerParts(material.meta).map((part, index) => <span key={`${index}-${part}`}>{part}</span>)}
-          {artifactLabel(material.artifact) ? <span>{artifactLabel(material.artifact)}</span> : null}
-          {material.origin === "agent" && material.artifact ? <span>{artifactDate(material.artifact.updatedAt)}</span> : null}
-          {content.reader || fallback.content.trim() ? <span>{content.readingMinutes} min</span> : null}
-          {bylineExtra}
-        </div>
+        <ReaderArticleHeader material={material} content={content} onOpenLink={onOpenLink}
+          minutes={content.reader || fallback.content.trim() ? content.readingMinutes : undefined}
+          pdf={pdfAction} original={bylineExtra} onShowSources={onShowSources}
+          artifact={material.artifact ? <>
+            {artifactLabel(material.artifact) ? <span>{artifactLabel(material.artifact)}</span> : null}
+            <span>{artifactDate(material.artifact.updatedAt)}</span>
+          </> : null} />
         {hero}
         {banner ? <div data-reader-chrome="" className="select-none [&_[role=alert]]:select-text">{banner}</div> : null}
         {content.artifactBody ? null : material.origin === "agent" && onOpenMaterial

@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import { ReaderDocumentSurface } from "./index";
+import { ReaderDocumentSurface, readerDocumentOverview } from "./index";
 import { renderedTextQuoteSelection, resolveTextQuoteRange } from "./text-quote-selection";
 
 (
@@ -2813,6 +2813,47 @@ describe("ReaderDocumentSurface", () => {
     expect(fig?.querySelector("figcaption")?.textContent).toBe("Figure 1: Frame");
   });
 
+  it("extracts a publication summary only from validated metadata, not an ordinary glossary", () => {
+    const heading = { type: "heading", depth: 2, children: [{ type: "text", value: "Abstract" }] };
+    const paragraph = { type: "paragraph", children: [{ type: "text", value: "A summary." }] };
+    const list = { type: "descriptionList", children: [
+      { type: "descriptionTerm", children: [{ type: "text", value: "Venue:" }] },
+      { type: "descriptionDetails", children: [{ type: "paragraph", children: [{ type: "text", value: "NAACL" }] }] },
+    ] };
+    const overview = (...children: unknown[]) => readerDocumentOverview("reader.document.v2", JSON.stringify({ type: "root", losses: [], children }));
+    const paper = overview(heading, paragraph, { ...list, variant: "metadata" });
+    expect(paper.abstractOnly).toBe(true);
+    expect(paper.fields.get("venue")).toBe("NAACL");
+    expect(overview(heading, paragraph, list).fields.size).toBe(0);
+    expect(overview({ type: "section", children: [heading, paragraph] }).abstractOnly).toBe(true);
+    expect(overview(heading, paragraph, { type: "section", children: [paragraph] }).abstractOnly).toBe(false);
+    expect(readerDocumentOverview("reader.document.v2", "bad data").abstractOnly).toBe(false);
+  });
+
+  it("copies the original code verbatim and leaves artwork without a toolbar", async () => {
+    const writeText = vi.fn(async () => undefined);
+    const value = "  first\n\tsecond\n";
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const block = { type: "code", lang: null, meta: null, value };
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      await act(async () => {
+        root.render(<ReaderDocumentSurface schema="reader.document.v2" fallback={{ format: "plain", content: "" }}
+          payload={{ type: "root", losses: [], children: [block, { ...block, meta: "artwork" }] }} />);
+      });
+      const buttons = container.querySelectorAll<HTMLButtonElement>(".reader-code-tools button");
+      expect(buttons).toHaveLength(1);
+      await act(async () => { buttons[0]!.click(); });
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(value);
+      expect(buttons[0]!.textContent).toBe("Copied");
+      expect(container.querySelector("pre")?.textContent).toBe(value);
+    } finally {
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("renders metadata descriptionList cards with one focal status pill, no false category pills, and intact text quotes", () => {
     const surface = renderSurface({
       fallback: { content: "Fallback", format: "plain" },
@@ -2863,6 +2904,11 @@ describe("ReaderDocumentSurface", () => {
     });
 
     const cards = surface.querySelectorAll('dl.reader-description-list[data-variant="metadata"]');
+    const disclosure = surface.querySelector("details")!;
+    expect(disclosure.open).toBe(false);
+    expect(disclosure.querySelector("summary")?.textContent).toBe("FinalDetails");
+    expect(disclosure.querySelector("summary")?.hasAttribute("data-reader-chrome")).toBe(true);
+    expect(surface.querySelectorAll("details")).toHaveLength(1);
     expect(cards).toHaveLength(2);
     expect(cards[0]?.querySelectorAll(".reader-metadata-row")).toHaveLength(2);
     const firstPill = cards[0]?.querySelector(".reader-metadata-pill");

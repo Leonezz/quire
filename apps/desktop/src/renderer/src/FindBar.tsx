@@ -38,6 +38,7 @@ export function FindBar({ root, onClose, generation }: { root: HTMLElement | nul
     const dispose = highlightArticleMatches(root, FIND_HIGHLIGHT, ranges, active);
     if (active) {
       const target = active.startContainer.parentElement;
+      target?.closest("details.reader-metadata")?.setAttribute("open", "");
       target?.scrollIntoView({ block: "center" });
     }
     return () => {

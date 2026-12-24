@@ -200,6 +200,20 @@ export const RichCodeBlock = memo(function RichCodeBlock({
 }) {
   const preRef = useRef<HTMLPreElement | null>(null);
   const [highlighted, setHighlighted] = useState<HighlightedCode>();
+  const [copyStatus, setCopyStatus] = useState<"Copied" | "Copy failed">();
+  useEffect(() => {
+    if (!copyStatus) return;
+    const timer = window.setTimeout(() => setCopyStatus(undefined), 2200);
+    return () => window.clearTimeout(timer);
+  }, [copyStatus]);
+  const copyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopyStatus("Copied");
+    } catch {
+      setCopyStatus("Copy failed");
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -227,9 +241,10 @@ export const RichCodeBlock = memo(function RichCodeBlock({
   }, [language, value]);
 
   const label = language ? `Scrollable ${language} code` : "Scrollable code";
-  return (
+  const block = (
     <pre
       aria-label={label}
+      role="region"
       className="reader-document-code"
       data-language={language ?? undefined}
       data-meta={meta ?? undefined}
@@ -257,5 +272,18 @@ export const RichCodeBlock = memo(function RichCodeBlock({
           : value}
       </code>
     </pre>
+  );
+  // Diagram spacing is meaningful and the source often has a separate caption.
+  if (meta === "artwork") return block;
+  return (
+    <div className="reader-code-block">
+      <div className="reader-code-tools" data-reader-chrome="">
+        <span>{language || "Code"}</span>
+        <button type="button" onClick={() => void copyCode()} aria-label="Copy code">
+          <span aria-live="polite">{copyStatus ?? "Copy"}</span>
+        </button>
+      </div>
+      {block}
+    </div>
   );
 });

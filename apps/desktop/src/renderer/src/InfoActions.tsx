@@ -18,6 +18,15 @@ export function canRefresh(material: Pick<MaterialRecord, "capture" | "origin" |
 
 type Status = { tone: "ok" | "error"; text: string };
 
+/** Keep the reader's Cite menu and the inspector on the same export path. */
+export async function copyReference(material: MaterialRecord, format: "citation" | "bibtex"): Promise<string> {
+  const text = format === "bibtex"
+    ? await read.exportBibtex([material.id])
+    : citationMarkdown(material.meta, { title: material.title, url: material.origin === "file" ? "" : material.finalUrl || material.url });
+  await navigator.clipboard.writeText(text);
+  return format === "bibtex" ? "BibTeX copied" : "Citation copied";
+}
+
 /** The Info panel's footer: copy a citation or the BibTeX entry, re-run extraction on the source. */
 export function InfoActions({ material, onSaved }: { material: MaterialRecord; onSaved: (record: MaterialRecord) => void }) {
   const [busy, setBusy] = useState<"citation" | "bibtex" | "refresh" | undefined>(undefined);
@@ -28,14 +37,8 @@ export function InfoActions({ material, onSaved }: { material: MaterialRecord; o
     catch (cause: unknown) { setStatus({ tone: "error", text: cause instanceof Error ? cause.message : "The action failed." }); }
     finally { setBusy(undefined); }
   };
-  const copyCitation = () => run("citation", async () => {
-    await navigator.clipboard.writeText(citationMarkdown(material.meta, { title: material.title, url: material.origin === "file" ? "" : material.finalUrl || material.url }));
-    return "Citation copied";
-  });
-  const copyBibtex = () => run("bibtex", async () => {
-    await navigator.clipboard.writeText(await read.exportBibtex([material.id]));
-    return "BibTeX copied";
-  });
+  const copyCitation = () => run("citation", () => copyReference(material, "citation"));
+  const copyBibtex = () => run("bibtex", () => copyReference(material, "bibtex"));
   const refresh = () => run("refresh", async () => {
     const updated = await read.refreshMetadata(material.id);
     onSaved(updated);

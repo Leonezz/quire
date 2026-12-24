@@ -4,7 +4,9 @@ use super::model::{
     MaterialViewContent, MediaInfo, NormalizationProblem, PdfInfo, ReaderPayload, TranscriptAnchor,
     SHOWNOTES_VIEW_MEDIA_TYPE, TRANSCRIPT_VIEW_MEDIA_TYPE,
 };
-use crate::domains::feeds::{arxiv_id_of_url, parse_arxiv_paper_url, ArxivUrlKind};
+use crate::domains::feeds::{
+    arxiv_id_of_url, parse_arxiv_paper_url, parse_rfc_url, parse_scholarly_url, ArxivUrlKind,
+};
 use crate::normalizer::TranscriptKeyframeDto;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -461,7 +463,7 @@ pub fn primary_view_of(record: &StoredRecord) -> String {
     view_id_for_media_type(&record.media_type).to_string()
 }
 
-pub fn views_of(record: &StoredRecord) -> Vec<MaterialView> {
+fn stored_views(record: &StoredRecord) -> Vec<MaterialView> {
     if let Some(v) = &record.views {
         let filtered: Vec<MaterialView> = v
             .iter()
@@ -489,6 +491,86 @@ pub fn views_of(record: &StoredRecord) -> Vec<MaterialView> {
         pdf: record.pdf.clone(),
         error: None,
     }]
+}
+
+// CSRC gives the actual edition's download URL in a labelled field. Do not pick
+// an arbitrary PDF from the bibliography or try to construct one from the DOI.
+fn nist_pdf_url(reader: &ReaderPayload) -> Option<String> {
+    if reader.schema != "reader.document.v2" {
+        return None;
+    }
+    let root: serde_json::Value = serde_json::from_str(&reader.payload).ok()?;
+    root["children"].as_array()?.iter().find_map(|list| {
+        if list["type"] != "descriptionList" {
+            return None;
+        }
+        list["children"].as_array()?.windows(2).find_map(|pair| {
+            let (term, details) = (&pair[0], &pair[1]);
+            if term["type"] != "descriptionTerm"
+                || term["children"][0]["value"] != "PDF"
+                || details["type"] != "descriptionDetails"
+            {
+                return None;
+            }
+            let link = &details["children"][0]["children"][0];
+            if link["type"] != "link" {
+                return None;
+            }
+            let url = crate::infra::net::assert_public_http_url(link["url"].as_str()?).ok()?;
+            (url.scheme() == "https"
+                && url.host_str() == Some("nvlpubs.nist.gov")
+                && url.port().is_none()
+                && url.path().starts_with("/nistpubs/")
+                && url.path().to_ascii_lowercase().ends_with(".pdf"))
+            .then(|| url.to_string())
+        })
+    })
+}
+
+fn companion_pdf_url(record: &StoredRecord) -> Option<String> {
+    let url = Url::parse(&record.final_url).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    if url.host_str() == Some("csrc.nist.gov") && url.path().starts_with("/pubs/") {
+        return nist_pdf_url(record.reader.as_ref()?);
+    }
+    if let Some(mut paper) = parse_arxiv_paper_url(&url) {
+        paper.version = paper.version.or(record.arxiv_version);
+        return Some(paper.pdf_url());
+    }
+    if let Some(paper) = parse_scholarly_url(&url) {
+        return Some(paper.pdf_url());
+    }
+    parse_rfc_url(&url)?.pdf_url()
+}
+
+/// Older captures may only have the web view. Offer the same companion when
+/// displaying and fetching the record, without changing its identity or writing
+/// anything on read. A stored view (including a failed attempt) always wins.
+pub fn views_of(record: &StoredRecord) -> Vec<MaterialView> {
+    let mut views = stored_views(record);
+    if !matches!(record.origin.as_str(), "web" | "feed")
+        || !is_html_media(&record.media_type)
+        || views.iter().any(|v| v.id == "pdf")
+        || primary_view_of(record) != "web"
+    {
+        return views;
+    }
+    if let Some(url) = companion_pdf_url(record) {
+        views.push(MaterialView {
+            id: "pdf".into(),
+            label: view_label("pdf").into(),
+            url,
+            media_type: "application/pdf".into(),
+            status: "available".into(),
+            fetched_at: None,
+            byte_length: None,
+            pdf: None,
+            error: None,
+        });
+    }
+    views
 }
 
 pub fn with_primary_view(mut record: StoredRecord) -> StoredRecord {
@@ -532,7 +614,9 @@ pub fn merge_views(previous: &StoredRecord, mut next: StoredRecord) -> StoredRec
     let primary = primary_view_of(&next);
     let prev_primary = primary_view_of(previous);
     let mut views = views_of(&next);
-    for carried in views_of(previous) {
+    // Inferred links belong to the capture that produced them. A newer
+    // revision can have a different download URL, especially on arXiv.
+    for carried in stored_views(previous) {
         if carried.id != primary && carried.id != prev_primary {
             views = upsert_view(&views, carried);
         }
@@ -912,6 +996,118 @@ pub(super) fn is_legacy_collapsed_shownotes(record: &StoredRecord) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn paper_record(url: &str) -> StoredRecord {
+        serde_json::from_value(serde_json::json!({
+            "id": "0123456789abcdef", "origin": "web", "mediaType": "text/html",
+            "url": url, "finalUrl": url, "title": "Paper", "readingMinutes": 1,
+            "fetchedAt": "2026-12-12T00:00:00Z"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn offers_missing_paper_pdfs_without_creating_or_promoting_a_copy() {
+        for (web, pdf) in [
+            (
+                "https://aclanthology.org/N19-1423/",
+                "https://aclanthology.org/N19-1423.pdf",
+            ),
+            (
+                "https://arxiv.org/html/2401.01234v2",
+                "https://arxiv.org/pdf/2401.01234v2",
+            ),
+            (
+                "https://ar5iv.labs.arxiv.org/html/2401.01234",
+                "https://arxiv.org/pdf/2401.01234v3",
+            ),
+            (
+                "https://eprint.iacr.org/2020/128",
+                "https://eprint.iacr.org/2020/128.pdf",
+            ),
+            (
+                "https://www.rfc-editor.org/rfc/rfc9562.html",
+                "https://www.rfc-editor.org/rfc/rfc9562.pdf",
+            ),
+        ] {
+            let mut record = paper_record(web);
+            record.arxiv_version = Some(3);
+            let keys = super::super::identity::identity_keys_of(&record);
+            record.views = Some(stored_views(&record));
+            record.primary_view = Some("web".into());
+            let material = effective_of(&record, None);
+            assert_eq!(material.views.len(), 2);
+            assert_eq!(material.views[1].url, pdf);
+            assert_eq!(material.views[1].status, "available");
+            assert_eq!(material.ready_views, ["web"]);
+            assert_eq!(material.primary_view, "web");
+            assert_eq!(material.id, record.id);
+            let mut views = material.views;
+            for status in ["failed", "ready"] {
+                views[1].status = status.into();
+                views[1].url = "https://example.org/stored.pdf".into();
+                record.views = Some(views.clone());
+                assert_eq!(views_of(&record), views);
+            }
+            assert_eq!(super::super::identity::identity_keys_of(&record), keys);
+        }
+        for url in [
+            "https://www.rfc-editor.org/rfc/rfc4122.html",
+            "https://aclanthology.org/venues/naacl/",
+        ] {
+            assert_eq!(views_of(&paper_record(url)).len(), 1);
+        }
+    }
+
+    #[test]
+    fn an_inferred_link_does_not_replace_a_newer_revision_on_refresh() {
+        let previous = paper_record("https://arxiv.org/html/2401.01234v1");
+        let next = paper_record("https://arxiv.org/html/2401.01234v2");
+        let refreshed = merge_views(&previous, next);
+        assert_eq!(
+            views_of(&refreshed)[1].url,
+            "https://arxiv.org/pdf/2401.01234v2"
+        );
+    }
+
+    #[test]
+    fn csrc_uses_only_the_official_download_in_the_pdf_field() {
+        let page = "https://csrc.nist.gov/pubs/fips/203/final";
+        let pdf = "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf";
+        for (source, term, url, expected) in [
+            (page, "PDF", pdf, true),
+            (page, "References", pdf, false),
+            ("https://example.org/pubs/203", "PDF", pdf, false),
+            (page, "PDF", "https://example.org/nistpubs/file.pdf", false),
+            (
+                page,
+                "PDF",
+                "https://nvlpubs.nist.gov/nistpubs/file.html",
+                false,
+            ),
+        ] {
+            let mut record = paper_record(source);
+            record.reader = Some(ReaderPayload {
+                schema: "reader.document.v2".into(),
+                payload: serde_json::json!({"type":"root", "children":[
+                    {"type":"descriptionList","variant":"metadata","children":[
+                        {"type":"descriptionTerm","children":[{"type":"text","value":term}]},
+                        {"type":"descriptionDetails","children":[{"type":"paragraph","children":[
+                            {"type":"link","url":url}
+                        ]}]}
+                    ]}
+                ]})
+                .to_string(),
+            });
+            let saved = with_primary_view(record);
+            let views = views_of(&saved);
+            assert_eq!(views.len(), if expected { 2 } else { 1 });
+            if expected {
+                assert_eq!(views[1].url, pdf);
+                assert_eq!(views[1].status, "available");
+            }
+        }
+    }
 
     fn markdown_record(title: &str, origin: &str, children: serde_json::Value) -> StoredRecord {
         let payload = serde_json::json!({ "type": "root", "losses": [], "children": children });

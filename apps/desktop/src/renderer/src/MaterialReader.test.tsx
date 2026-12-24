@@ -41,6 +41,40 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("MaterialReader publication views", () => {
+  it("downloads the companion on the same record and keeps the abstract available when retrying", async () => {
+    const paper: MaterialRecord = {
+      ...article,
+      meta: { kind: "conferencePaper", pages: "41-54", doi: "10.1234/example" },
+      reader: { schema: "reader.document.v2", payload: JSON.stringify({
+        type: "root", losses: [], children: [
+          { type: "heading", depth: 2, children: [{ type: "text", value: "Abstract" }] },
+          { type: "paragraph", children: [{ type: "text", value: "Original research." }] },
+        ],
+      }) },
+      views: [...article.views, { id: "pdf", label: "PDF", url: url + ".pdf", mediaType: "application/pdf", status: "available" }],
+    };
+    vi.mocked(api.read.getMaterial).mockResolvedValue(paper);
+    vi.mocked(api.read.fetchMaterialView).mockResolvedValue({ ok: false, code: "NETWORK", message: "Offline" });
+    const openLink = vi.fn();
+    const { container } = render(<MaterialReader id={id} onOpenLink={openLink} onOpenMaterial={vi.fn()} />);
+    await act(flush);
+    const header = container.querySelector(".reader-header")!;
+    expect(header.textContent).toContain("pp. 41–54");
+    expect(header.textContent).not.toContain("1 min");
+    fireEvent.click(screen.getByRole("button", { name: "Download & read PDF" }));
+    await act(flush);
+    expect(api.read.fetchMaterialView).toHaveBeenCalledExactlyOnceWith(id, "pdf");
+    expect(screen.getByText("Original research.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry PDF" }));
+    await act(flush);
+    expect(api.read.fetchMaterialView).toHaveBeenCalledTimes(2);
+    expect(openLink).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("link", { name: /Open original/ }));
+    expect(openLink).toHaveBeenCalledExactlyOnceWith(url);
+  });
+});
+
 describe("MaterialReader progress", () => {
   it("respects a deliberate return to the top when reopening an unfinished article", async () => {
     expect(rememberReadingProgress(id, "document", 0, false)).toBeUndefined();

@@ -66,7 +66,9 @@ export function indexArticleText(root: HTMLElement): ArticleTextIndex {
     }
     const isBlock = BLOCKS.has(element.tagName);
     if (isBlock) boundary();
-    if (element.tagName === "DETAILS" && !element.hasAttribute("open")) {
+    // A collapsed publication record still belongs to the searchable document.
+    // Its compact summary is reader chrome, so each field matches exactly once.
+    if (element.tagName === "DETAILS" && !element.hasAttribute("open") && !element.classList.contains("reader-metadata")) {
       const summary = element.querySelector(":scope > summary");
       if (summary) visit(summary);
     } else {
