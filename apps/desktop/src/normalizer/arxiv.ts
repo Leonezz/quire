@@ -3,7 +3,7 @@ import type { ItemInput, ParsedFeed } from "./feeds";
 
 const READING_MINUTES = 20;
 
-const ARXIV_LINK = /arxiv\.org\/(?:abs|pdf|html)\/([a-z-]+\/\d{7}|\d{4}\.\d{4,5})(?:v(\d+))?/i;
+const ARXIV_LINK = /(?:arxiv\.org|ar5iv\.org)\/(?:abs|pdf|html)\/([a-z-]+\/\d{7}|\d{4}\.\d{4,5})(?:v(\d+))?/i;
 
 /** "2409.12345" from an abs / pdf / html URL or an Atom id, with any version suffix removed. */
 export function arxivIdOf(link: string): string | undefined {

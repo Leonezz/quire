@@ -7,6 +7,7 @@ pub mod item_store;
 pub mod model;
 pub mod rfc;
 pub mod ruanyf_weekly;
+pub mod scholarly;
 pub mod source_store;
 pub mod sync;
 
@@ -25,5 +26,6 @@ pub use event_store::EventStore;
 pub use inbox::{keep_item, read_item};
 pub use item_store::{item_id_for, ItemStore};
 pub use rfc::{parse_rfc_url, RfcTarget, RfcUrlKind, FIRST_MODERN_RFC_PDF};
+pub use scholarly::{parse_scholarly_url, ScholarlyTarget};
 pub use source_store::{SourceHealthUpdate, SourceStore};
 pub use sync::{add_source, is_due, sync_due, sync_source, SyncCoordinator};

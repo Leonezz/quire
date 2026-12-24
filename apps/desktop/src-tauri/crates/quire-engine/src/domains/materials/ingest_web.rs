@@ -14,8 +14,8 @@ use super::stored::{
 use crate::domains::feeds::model::ItemContent;
 use crate::domains::feeds::{
     arxiv_id_of_url, arxiv_rendering_version, is_audio_stream_url, parse_arxiv_paper_url,
-    parse_rfc_url, resolve_apple_podcast_episode, ArxivPaperTarget, ArxivUrlKind, RfcTarget,
-    RfcUrlKind,
+    parse_rfc_url, parse_scholarly_url, resolve_apple_podcast_episode, ArxivPaperTarget,
+    ArxivUrlKind, RfcTarget, RfcUrlKind, ScholarlyTarget,
 };
 use crate::domains::youtube::parse_youtube_video_id;
 use crate::error::EngineResult;
@@ -122,6 +122,9 @@ impl MaterialStore {
         }
         if let Some(rfc) = parse_rfc_url(&url) {
             return Ok(self.open_rfc_paper(rfc, raw, origin, item).await);
+        }
+        if let Some(scholarly) = parse_scholarly_url(&url) {
+            return Ok(self.open_scholarly_paper(scholarly, raw, origin, item).await);
         }
         self.open_url_direct(raw, origin, item, &[]).await
     }
@@ -259,6 +262,91 @@ impl MaterialStore {
         OpenUrlResult::failure(html_code, html_msg)
     }
 
+    pub async fn open_scholarly_paper(
+        &self,
+        target: ScholarlyTarget,
+        requested_url: &str,
+        origin: &str,
+        item: Option<MaterialMeta>,
+    ) -> OpenUrlResult {
+        let mut meta = item.unwrap_or_default();
+        if meta.kind.is_none() {
+            meta.kind = Some(target.default_kind().into());
+        }
+        match &target {
+            ScholarlyTarget::IacrEprint { year, num, .. } => {
+                if meta.series.is_none() {
+                    meta.series = Some(format!("IACR ePrint {year}/{num}"));
+                }
+                if meta.publication.is_none() {
+                    meta.publication = Some("IACR Cryptology ePrint Archive".into());
+                }
+            }
+            ScholarlyTarget::AclAnthology { id, .. } => {
+                if meta.doi.is_none() {
+                    meta.doi = Some(format!("10.18653/v1/{}", id.to_ascii_lowercase()));
+                }
+            }
+        }
+
+        let html_url = target.html_url();
+        let pdf_url = target.pdf_url();
+        let aliases = vec![requested_url.to_string(), html_url.clone(), pdf_url.clone()];
+
+        let attach_view = |mat: MaterialRecord, view: MaterialView| -> OpenUrlResult {
+            if mat.ready_views.contains(&view.id) {
+                return OpenUrlResult::success(mat, false);
+            }
+            match self.register_view(&mat.id, view) {
+                Ok(updated) => OpenUrlResult::success(updated, false),
+                Err(msg) => OpenUrlResult::failure("NORMALIZE_FAILED", msg.to_string()),
+            }
+        };
+
+        let make_view = |id: &str, url: String, media_type: &str| MaterialView {
+            id: id.into(),
+            label: view_label(id).into(),
+            url,
+            media_type: media_type.into(),
+            status: "available".into(),
+            fetched_at: None,
+            byte_length: None,
+            pdf: None,
+            error: None,
+        };
+
+        if target.is_pdf() {
+            let pdf = self
+                .open_url_direct(&pdf_url, origin, Some(meta.clone()), &aliases)
+                .await;
+            if let Ok(OpenUrlResult::Ok { material, .. }) = pdf {
+                return attach_view(*material, make_view("web", html_url, "text/html"));
+            }
+            // IACR ePrint PDFs may return 403 to non-browser clients; fall back to HTML + available PDF view.
+            match self
+                .open_url_direct(&html_url, origin, Some(meta), &aliases)
+                .await
+            {
+                Ok(OpenUrlResult::Ok { material, .. }) => {
+                    return attach_view(*material, make_view("pdf", pdf_url, "application/pdf"));
+                }
+                Ok(err) => return err,
+                Err((code, message)) => return OpenUrlResult::failure(code, message),
+            }
+        }
+
+        match self
+            .open_url_direct(&html_url, origin, Some(meta), &aliases)
+            .await
+        {
+            Ok(OpenUrlResult::Ok { material, .. }) => {
+                attach_view(*material, make_view("pdf", pdf_url, "application/pdf"))
+            }
+            Ok(err) => err,
+            Err((code, message)) => OpenUrlResult::failure(code, message),
+        }
+    }
+
     pub async fn open_arxiv_paper(
         &self,
         target: ArxivPaperTarget,
@@ -277,8 +365,14 @@ impl MaterialStore {
             meta.publication = Some("arXiv".into());
         }
         let html_url = target.html_url();
+        let ar5iv_url = target.ar5iv_html_url();
         let pdf_url = target.pdf_url();
-        let aliases = vec![requested_url.to_string(), target.abs_url()];
+        let aliases = vec![
+            requested_url.to_string(),
+            target.abs_url(),
+            html_url.clone(),
+            ar5iv_url.clone(),
+        ];
 
         let attach_view = |mat: MaterialRecord, view: MaterialView| -> OpenUrlResult {
             if mat.ready_views.contains(&view.id) {
@@ -304,7 +398,7 @@ impl MaterialStore {
                     MaterialView {
                         id: "web".into(),
                         label: view_label("web").into(),
-                        url: html_url,
+                        url: if target.prefer_ar5iv { ar5iv_url } else { html_url },
                         media_type: "text/html".into(),
                         status: "available".into(),
                         fetched_at: None,
@@ -317,10 +411,15 @@ impl MaterialStore {
             };
         }
 
+        let primary_html = if target.prefer_ar5iv {
+            &ar5iv_url
+        } else {
+            &html_url
+        };
         let html = self
-            .open_url_direct(&html_url, origin, Some(meta.clone()), &aliases)
+            .open_url_direct(primary_html, origin, Some(meta.clone()), &aliases)
             .await;
-        let (html_code, html_msg) = match html {
+        let (mut html_code, mut html_msg) = match html {
             Ok(OpenUrlResult::Ok { material, .. }) => {
                 return attach_view(
                     *material,
@@ -340,6 +439,39 @@ impl MaterialStore {
             Ok(OpenUrlResult::Err { code, message, .. }) => (code, message),
             Err((code, message)) => (code, message),
         };
+
+        // Older arXiv papers may lack arxiv.org/html/<id> yet have an ar5iv mirror.
+        if !target.prefer_ar5iv && (html_code == "HTTP_404" || html_code == "HTTP_410") {
+            match self
+                .open_url_direct(&ar5iv_url, origin, Some(meta.clone()), &aliases)
+                .await
+            {
+                Ok(OpenUrlResult::Ok { material, .. }) => {
+                    return attach_view(
+                        *material,
+                        MaterialView {
+                            id: "pdf".into(),
+                            label: view_label("pdf").into(),
+                            url: pdf_url,
+                            media_type: "application/pdf".into(),
+                            status: "available".into(),
+                            fetched_at: None,
+                            byte_length: None,
+                            pdf: None,
+                            error: None,
+                        },
+                    );
+                }
+                Ok(OpenUrlResult::Err { code, message, .. }) => {
+                    html_code = code;
+                    html_msg = message;
+                }
+                Err((code, message)) => {
+                    html_code = code;
+                    html_msg = message;
+                }
+            }
+        }
 
         let pdf = self
             .open_url_direct(&pdf_url, origin, Some(meta), &aliases)

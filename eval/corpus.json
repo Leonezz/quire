@@ -690,5 +690,23 @@
     "tags": [
       "tables"
     ]
+  },
+  {
+    "slug": "iacr-2020-128",
+    "url": "https://eprint.iacr.org/2020/128",
+    "framework": "iacr-eprint",
+    "tags": []
+  },
+  {
+    "slug": "acl-n19-1423",
+    "url": "https://aclanthology.org/N19-1423/",
+    "framework": "acl-anthology",
+    "tags": []
+  },
+  {
+    "slug": "nist-fips-203",
+    "url": "https://csrc.nist.gov/pubs/fips/203/final",
+    "framework": "nist-csrc",
+    "tags": []
   }
 ]

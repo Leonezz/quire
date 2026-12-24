@@ -28,6 +28,7 @@ pub struct ArxivPaperTarget {
     pub id: String,
     pub version: Option<u32>,
     pub kind: ArxivUrlKind,
+    pub prefer_ar5iv: bool,
 }
 
 impl ArxivPaperTarget {
@@ -44,6 +45,10 @@ impl ArxivPaperTarget {
 
     pub fn html_url(&self) -> String {
         format!("https://arxiv.org/html/{}", self.versioned_id())
+    }
+
+    pub fn ar5iv_html_url(&self) -> String {
+        format!("https://ar5iv.labs.arxiv.org/html/{}", self.versioned_id())
     }
 
     pub fn pdf_url(&self) -> String {
@@ -75,11 +80,14 @@ static ARXIV_PAPER_INPUT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(?:arxiv:\s*)?(\d{4}\.\d{4,5}|([a-z-]+)/\d{7})(?:v(\d+))?$").unwrap()
 });
 static ARXIV_ID_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)arxiv\.org/(?:abs|pdf|html)/([a-z-]+/\d{7}|\d{4}\.\d{4,5})(?:v(\d+))?")
-        .unwrap()
+    Regex::new(
+        r"(?i)(?:arxiv\.org|ar5iv\.org)/(?:abs|pdf|html)/([a-z-]+/\d{7}|\d{4}\.\d{4,5})(?:v(\d+))?",
+    )
+    .unwrap()
 });
 static ARXIV_VERSION_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)arxiv\.org/(?:abs|pdf|html)/([a-z-]+/\d{7}|\d{4}\.\d{4,5})v(\d+)").unwrap()
+    Regex::new(r"(?i)(?:arxiv\.org|ar5iv\.org)/(?:abs|pdf|html)/([a-z-]+/\d{7}|\d{4}\.\d{4,5})v(\d+)")
+        .unwrap()
 });
 static ARXIV_ENTRY_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)<entry(?:\s[^>]*)?>(.*?)</entry>").unwrap());
@@ -141,7 +149,7 @@ pub fn arxiv_category_from_input(input: &str) -> Option<String> {
 
 pub fn parse_arxiv_paper_url(url: &Url) -> Option<ArxivPaperTarget> {
     let host = url.host_str()?;
-    if !on_site(host, &["arxiv.org"]) {
+    if !on_site(host, &["arxiv.org", "ar5iv.org"]) {
         return None;
     }
     let caps = ARXIV_URL_PAPER_RE.captures(url.path())?;
@@ -153,7 +161,15 @@ pub fn parse_arxiv_paper_url(url: &Url) -> Option<ArxivPaperTarget> {
     };
     let id = caps.get(2)?.as_str().to_ascii_lowercase();
     let version = caps.get(3).and_then(|m| m.as_str().parse::<u32>().ok());
-    Some(ArxivPaperTarget { id, version, kind })
+    let host_lower = host.to_ascii_lowercase();
+    let prefer_ar5iv =
+        on_site(&host_lower, &["ar5iv.org"]) || host_lower == "ar5iv.labs.arxiv.org";
+    Some(ArxivPaperTarget {
+        id,
+        version,
+        kind,
+        prefer_ar5iv,
+    })
 }
 
 pub fn arxiv_paper_id_from_input(input: &str) -> Option<(String, Option<u32>)> {
@@ -193,7 +209,7 @@ pub fn arxiv_version_of(link: &str) -> Option<u32> {
 
 pub fn arxiv_id_of_url(url: &Url) -> Option<String> {
     let host = url.host_str()?;
-    if on_site(host, &["arxiv.org"]) {
+    if on_site(host, &["arxiv.org", "ar5iv.org"]) {
         arxiv_id_of(url.as_str())
     } else {
         None
@@ -335,10 +351,15 @@ mod tests {
             ArxivPaperTarget {
                 id: "2612.25141".into(),
                 version: Some(2),
-                kind: ArxivUrlKind::Abs
+                kind: ArxivUrlKind::Abs,
+                prefer_ar5iv: false,
             }
         );
         assert_eq!(abs.html_url(), "https://arxiv.org/html/2612.25141v2");
+        assert_eq!(
+            abs.ar5iv_html_url(),
+            "https://ar5iv.labs.arxiv.org/html/2612.25141v2"
+        );
         assert_eq!(abs.pdf_url(), "https://arxiv.org/pdf/2612.25141v2");
 
         let pdf_ext =
@@ -352,6 +373,17 @@ mod tests {
             parse_arxiv_paper_url(&Url::parse("https://ar5iv.labs.arxiv.org/html/2409.12345").unwrap())
                 .unwrap();
         assert_eq!(html.kind, ArxivUrlKind::Html);
+        assert!(html.prefer_ar5iv);
+
+        let ar5iv_org =
+            parse_arxiv_paper_url(&Url::parse("https://ar5iv.org/html/1706.03762").unwrap())
+                .unwrap();
+        assert_eq!(ar5iv_org.id, "1706.03762");
+        assert!(ar5iv_org.prefer_ar5iv);
+        assert_eq!(
+            arxiv_id_of_url(&Url::parse("https://ar5iv.org/html/1706.03762").unwrap()).as_deref(),
+            Some("1706.03762")
+        );
 
         let legacy =
             parse_arxiv_paper_url(&Url::parse("https://arxiv.org/abs/HEP-TH/9901001").unwrap())
