@@ -106,7 +106,7 @@ function Story({ index, marked, agent = false, onProgress }: {
   );
 }
 
-function Paper({ layout, marked }: { layout: "PDF" | "Text"; marked: boolean }) {
+function Paper({ layout, marked }: { layout: "PDF" | "Web page"; marked: boolean }) {
   const [zoom, setZoom] = useState(100);
   const paper = stories[2]!;
   const pdf = layout === "PDF";
@@ -152,7 +152,7 @@ const orders = ["Newest", "Oldest", "Title"].map((label) => ({ id: label, label 
 
 function Preview() {
   const [scene, setScene] = useState<Scene>("articles");
-  const [format, setFormat] = useState<"PDF" | "Text" | null>(null);
+  const [format, setFormat] = useState<"PDF" | "Web page" | null>(null);
   const [theme, setTheme] = useState("light");
   const [face, setFace] = useState<keyof typeof typefaces>("SF Pro");
   const [size, setSize] = useState(2);
@@ -190,7 +190,7 @@ function Preview() {
   const full = scene !== "articles" && scene !== "newsletters";
   const media = scene === "youtube" || scene === "podcast";
   const paper = scene === "papers";
-  const layout = format ?? (phase >= 2 ? "Text" : "PDF");
+  const layout = format ?? (phase >= 2 ? "Web page" : "PDF");
   const filters: Record<string, number[]> = {
     Inbox: inbox, "Continue Reading": opened, "Read Later": later, All: all,
     Articles: all.filter((i) => !stories[i]!.paper), "Highlights & Notes": marked,
@@ -204,7 +204,7 @@ function Preview() {
   const isPreview = !full && decisionList && !reading;
   const title = scene === "youtube" ? "A Lake at First Light" : scene === "podcast" ? "The Space Between Words" : story.title;
   const host = scene === "youtube" ? "YouTube" : scene === "podcast" ? "In the Margins" : story.source;
-  const quality = paper ? (layout === "PDF" ? "PDF" : "reflowed from PDF") :
+  const quality = paper ? (layout === "PDF" ? "PDF" : "arXiv HTML") :
     scene === "youtube" ? "captions" : scene === "podcast" ? "publisher transcript" :
       origin(active ?? 0) === "Email" ? "email full text" : "feed full text";
   const groups = Array.from(new Set(order.map((i) => days[i]!))).map((day) => ({
@@ -284,7 +284,7 @@ function Preview() {
         onKeyDown={(e) => {
           if (e.key === "Escape") { setPanel(undefined); setDrawer(false); }
           if (e.target instanceof HTMLInputElement || e.altKey || e.ctrlKey || e.metaKey || panel) return;
-          if (paper && e.key === "v") setFormat(layout === "PDF" ? "Text" : "PDF");
+          if (paper && e.key === "v") setFormat(layout === "PDF" ? "Web page" : "PDF");
           if (isPreview && e.key === "k") decide("save");
           if (isPreview && e.key === "q") decide("later");
           if (isPreview && e.key === "e") decide("dismiss");
@@ -369,8 +369,8 @@ function Preview() {
                 {!isPreview && active !== undefined && <>
                   <span className="quality mr-1.5 rounded-pill bg-fill px-2 text-[11px] font-medium text-label-2">{quality}</span>
                   {paper && <Segmented aria-label="Paper layout" className="paper-switch mr-1" selectedKeys={[layout]}
-                    onSelectionChange={(keys) => setFormat(keys.has("PDF") ? "PDF" : "Text")}>
-                    <Segment id="PDF">PDF</Segment><Segment id="Text">Text</Segment>
+                    onSelectionChange={(keys) => setFormat(keys.has("PDF") ? "PDF" : "Web page")}>
+                    <Segment id="PDF">PDF</Segment><Segment id="Web page">Web page</Segment>
                   </Segmented>}
                   {!media && !paper && tools("Contents", List, "secondary-small")}
                   {tools("Info", Info, paper ? "secondary-small" : "")}

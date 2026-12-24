@@ -176,6 +176,24 @@ nav a:hover, footer a:hover, .faq a { color: var(--rust); }
   gap: 6%;
   padding-block: clamp(76px, 8vw, 125px);
 }
+.guide-link {
+  display: inline-block;
+  margin-top: 15px;
+  color: #a44320;
+  font-size: 16px;
+  font-weight: 580;
+  text-underline-offset: .22em;
+}
+.guide-link:hover { text-decoration: underline; }
+.reading-guide { width: min(87%, 680px); margin: clamp(36px, 7vw, 90px) auto 80px; }
+.reading-guide h1 { font: 490 clamp(42px, 7vw, 72px)/1.04 var(--serif); letter-spacing: -.043em; text-wrap: balance; }
+.reading-guide h2 { margin-top: 42px; font: 530 clamp(28px, 4.5vw, 35px)/1.15 var(--serif); letter-spacing: -.026em; }
+.reading-guide p { margin-top: 14px; font-size: clamp(17px, 2vw, 18px); line-height: 1.68; color: var(--soft); }
+.reading-guide h1 + p { margin-top: 22px; font: 430 clamp(23px, 3.6vw, 28px)/1.38 var(--serif); }
+.reading-guide strong { color: var(--ink); font-weight: 630; }
+.reading-guide kbd, .reading-guide code { font: .89em ui-monospace, monospace; color: var(--ink); white-space: nowrap; }
+.reading-guide kbd { padding: 1px 5px; border: 1px solid var(--line); border-radius: 5px; }
+.reading-guide aside { margin-top: 46px; padding-top: 12px; border-top: 1px solid var(--line); }
 .features { grid-template-columns: repeat(3, 1fr); }
 .features svg { color: var(--rust); width: 31px; height: 31px; stroke-width: 1.5; }
 :where(.tour-caption, .features, .faq, .closing) h2 { font: 490 34px/1.08 var(--serif); letter-spacing: -.04em; }
