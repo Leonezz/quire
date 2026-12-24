@@ -193,6 +193,7 @@ const sanitizerSchema: SanitizeOptions = {
     blockquote: appendAttributes("blockquote", ["dataCallout"]),
     code: appendAttributes("code", ["className"]),
     div: appendAttributes("div", ["className", "dataAlgorithmLine", "dataIndent", "dataLine", "role"]),
+    dl: appendAttributes("dl", ["dataVariant"]),
     figure: appendAttributes("figure", ["dataReaderAlgorithm"]),
     img: appendAttributes("img", [
       "alt",
@@ -1608,10 +1609,14 @@ function descriptionListFromElement(
   });
   if (!entries.length) return undefined;
   const anchor = sourceAnchor(element, context);
+  const rawVariant = propertyString(element, "dataVariant")?.trim().toLowerCase();
+  const variant = rawVariant === "metadata" ? ("metadata" as const) : undefined;
+  if (variant) context.outputBudget.consumeString(variant);
   return {
     ...(anchor ? { anchor } : {}),
     children: entries,
     type: "descriptionList",
+    ...(variant ? { variant } : {}),
   };
 }
 

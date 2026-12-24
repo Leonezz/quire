@@ -1,5 +1,7 @@
 import type { ReaderDocumentV2 } from "@read/normalize/contract/v2";
 
+export { READER_V2_DESCRIPTION_LIST_VARIANTS } from "@read/normalize/contract/v2";
+
 export type {
   ReaderDocumentV2,
   ReaderV2Abbreviation,
@@ -10,6 +12,7 @@ export type {
   ReaderV2Code,
   ReaderV2DescriptionDetails,
   ReaderV2DescriptionList,
+  ReaderV2DescriptionListVariant,
   ReaderV2DescriptionTerm,
   ReaderV2Figure,
   ReaderV2FlowNode,

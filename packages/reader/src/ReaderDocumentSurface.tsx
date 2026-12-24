@@ -21,6 +21,8 @@ import type {
   ReaderDocumentV2,
   ReaderV2Algorithm,
   ReaderV2CalloutKind,
+  ReaderV2DescriptionDetails,
+  ReaderV2DescriptionTerm,
   ReaderV2FlowNode,
   ReaderV2FootnoteDefinition,
   ReaderV2FootnoteReference,
@@ -951,6 +953,10 @@ function ReaderV2Children({
   ));
 }
 
+function isAbstractHeading(children: readonly ReaderV2PhrasingNode[]) {
+  return /^abstract\s*[:.]?$/iu.test(readerV2PhrasingText(children).trim());
+}
+
 function ReaderV2HeadingView({
   anchor,
   depth,
@@ -964,11 +970,187 @@ function ReaderV2HeadingView({
   const content = <ReaderV2Children children={children} />;
   const anchorProps = readerAnchorProps(index.namespace, anchor);
   if (depth === 1) return <h1 {...anchorProps}>{content}</h1>;
-  if (depth === 2) return <h2 {...anchorProps}>{content}</h2>;
+  if (depth === 2) {
+    return <h2 {...anchorProps} data-reader-abstract={isAbstractHeading(children) || undefined}>{content}</h2>;
+  }
   if (depth === 3) return <h3 {...anchorProps}>{content}</h3>;
   if (depth === 4) return <h4 {...anchorProps}>{content}</h4>;
   if (depth === 5) return <h5 {...anchorProps}>{content}</h5>;
   return <h6 {...anchorProps}>{content}</h6>;
+}
+
+type MetadataStatusTone = "positive" | "caution" | "accent" | "muted";
+
+const METADATA_STATUS_TERMS = new Set(["status", "state", "stage"]);
+const IETF_CATEGORY_PILL_RE = /^(?:standards\s+track|best\s+current\s+practice|informational|experimental|historic)$/iu;
+
+function metadataStatusTone(rawValue: string): MetadataStatusTone {
+  const value = rawValue.trim();
+  if (/^(?:final|active|accepted|living(?:\s+standard)?|published|approved|stable|complete|implemented)\b/iu.test(value)) {
+    return "positive";
+  }
+  if (/^(?:draft|experimental|proposed|review|last\s+call|candidate|provisional|tentative|stage\s*[0-3]\b|work\s+in\s+progress|beta)/iu.test(value)) {
+    return "caution";
+  }
+  if (/^(?:withdrawn|superseded|replaced|deprecated|obsoleted?|rejected|deferred|stagnant|abandoned|historic|retracted|inactive)\b/iu.test(value)) {
+    return "muted";
+  }
+  if (/^(?:standards\s+track|best\s+current\s+practice|stage\s*4\b|informational)\b/iu.test(value)) {
+    return "accent";
+  }
+  return "muted";
+}
+
+function metadataPillParagraph(dd: ReaderV2DescriptionDetails) {
+  if (dd.children.length !== 1) return undefined;
+  const first = dd.children[0];
+  if (first?.type !== "paragraph") return undefined;
+  if (!first.children.length || !first.children.every((child) => child.type === "text")) {
+    return undefined;
+  }
+  const text = first.children.map((child) => child.value).join("").trim();
+  if (!text || text.length > 48) return undefined;
+  return { detail: dd, paragraph: first, text };
+}
+
+function groupDescriptionListEntries(
+  items: readonly (ReaderV2DescriptionDetails | ReaderV2DescriptionTerm)[],
+) {
+  const groups: Array<{
+    terms: ReaderV2DescriptionTerm[];
+    details: ReaderV2DescriptionDetails[];
+  }> = [];
+  for (const item of items) {
+    if (item.type === "descriptionTerm") {
+      const current = groups[groups.length - 1];
+      if (!current || current.details.length > 0) {
+        groups.push({ terms: [item], details: [] });
+      } else {
+        current.terms.push(item);
+      }
+    } else {
+      const current = groups[groups.length - 1];
+      if (!current) {
+        groups.push({ terms: [], details: [item] });
+      } else {
+        current.details.push(item);
+      }
+    }
+  }
+  return groups.map((group) => ({
+    ...group,
+    label: group.terms.map((term) => readerV2PhrasingText(term.children).trim().replace(/:$/u, "")).join(" ").trim().toLowerCase(),
+  }));
+}
+
+function metadataValue(details: readonly ReaderV2DescriptionDetails[]) {
+  if (details.length !== 1) return "";
+  return readerV2FlowText(details[0]!.children).replace(/\s+/gu, " ").replace(/ ([,;])/gu, "$1").trim();
+}
+
+/** Only the adapter's metadata fields, never a glossary in the article. The
+ * validated resolution is shared with the surface, including for large papers. */
+export function readerDocumentOverview(schema: string, payload: string) {
+  const fields = new Map<string, string>();
+  const result = resolveReaderDocument(schema, payload);
+  if (result.status !== "ready") return { fields, abstractOnly: false };
+  const root = result.document.children;
+  const blocks = root.length === 1 && root[0]?.type === "section" ? root[0].children : root;
+  const list = blocks.find((node) => node.type === "descriptionList" && node.variant === "metadata");
+  if (list?.type === "descriptionList") {
+    for (const { label, details } of groupDescriptionListEntries(list.children)) {
+      const value = metadataValue(details);
+      if (label && value && value.length <= 200) fields.set(label, value);
+    }
+  }
+  // A complete capture of a publication landing page can still be just an abstract.
+  const first = blocks[0];
+  const abstractOnly = first?.type === "heading" && isAbstractHeading(first.children)
+    && blocks.every((node) => node === first || node === list || node.type === "paragraph");
+  return { fields, abstractOnly };
+}
+
+function metadataHighlights(groups: ReturnType<typeof groupDescriptionListEntries>) {
+  const highlights: string[] = [];
+  for (const { label, details } of groups) {
+    const value = metadataValue(details);
+    if (!value || value.length > 52) continue;
+    switch (label) {
+      case "type": highlights.push(value); break;
+      case "version": highlights.push(`Version ${value}`); break;
+      case "feature name": highlights.push(`Feature · ${value}`); break;
+      case "python-version": highlights.push(`Python ${value}`); break;
+      case "obsoletes": case "updates": case "replaces": case "requires": case "superseded-by":
+        highlights.push(`${label[0]!.toUpperCase()}${label.slice(1).replace("-", " ")} ${value}`);
+        break;
+    }
+    if (highlights.length === 2) break;
+  }
+  return highlights;
+}
+
+function ReaderV2MetadataListView({
+  anchor,
+  items,
+  namespace,
+}: {
+  anchor?: string | null;
+  items: readonly (ReaderV2DescriptionDetails | ReaderV2DescriptionTerm)[];
+  namespace: string;
+}) {
+  const groups = groupDescriptionListEntries(items);
+  const hasExplicitStatus = groups.some(({ label }) => METADATA_STATUS_TERMS.has(label));
+  let status: ReturnType<typeof metadataPillParagraph>;
+  for (const { label, details } of groups) {
+    const detail = details[0];
+    if (!detail) continue;
+    const candidate = metadataPillParagraph(detail);
+    if (candidate && (METADATA_STATUS_TERMS.has(label) || (!hasExplicitStatus && label === "category" && IETF_CATEGORY_PILL_RE.test(candidate.text)))) {
+      status = candidate;
+      break;
+    }
+  }
+  const standaloneStatus = groups.length === 1 && status?.text.toLowerCase().startsWith(`${groups[0]?.label} `);
+  const list = (
+    <dl
+      className="reader-description-list"
+      data-variant="metadata"
+      data-standalone-status={standaloneStatus || undefined}
+      {...readerAnchorProps(namespace, anchor)}
+    >
+      {groups.map((group, groupIndex) => (
+        <div className="reader-metadata-row" key={groupIndex}>
+          {group.terms.map((term, termIndex) => (
+            <dt key={`t-${termIndex}`} {...readerAnchorProps(namespace, term.anchor)}>
+              <ReaderV2Children children={term.children} />
+            </dt>
+          ))}
+          {group.details.map((dd, detailIndex) => (
+            <dd key={`d-${detailIndex}`} {...readerAnchorProps(namespace, dd.anchor)}>
+              {status?.detail === dd ? (
+                <span className="reader-metadata-pill" data-status-tone={metadataStatusTone(status.text)}>
+                  <ReaderV2Children children={status.paragraph.children} />
+                </span>
+              ) : <ReaderV2Children children={dd.children} />}
+            </dd>
+          ))}
+        </div>
+      ))}
+    </dl>
+  );
+  if (groups.length <= 1) return list;
+  const highlights = metadataHighlights(groups);
+  const publication = groups.some(({ label }) => ["anthology id", "paper", "doi", "publisher"].includes(label));
+  return (
+    <details className="reader-metadata">
+      <summary data-reader-chrome="">
+        {status ? <span className="reader-metadata-pill" data-status-tone={metadataStatusTone(status.text)}>{status.text}</span> : null}
+        {highlights.map((text, index) => <span className="reader-metadata-fact" key={index}>{text}</span>)}
+        <span className="reader-metadata-toggle">{publication ? "Publication details" : "Details"}</span>
+      </summary>
+      {list}
+    </details>
+  );
 }
 
 function ReaderV2TableCellView({ cell }: { cell: ReaderV2TableCell }) {
@@ -1324,6 +1506,15 @@ function ReaderV2NodeView({
       );
     }
     case "descriptionList":
+      if (node.variant === "metadata") {
+        return (
+          <ReaderV2MetadataListView
+            anchor={node.anchor}
+            items={node.children}
+            namespace={footnoteIndex.namespace}
+          />
+        );
+      }
       return (
         <dl
           className="reader-description-list"

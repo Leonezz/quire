@@ -20,6 +20,66 @@ html[data-render] body { overflow: visible; }
 .reader-viewport { contain: layout style; }
 /* ::highlight(read-find), ::highlight(read-find-current), and ::highlight(read-jump) are injected dynamically while active in FindBar.tsx and quoteJump.ts. */
 .reader-body { text-align: var(--reading-align, start); hyphens: var(--reading-hyphens, manual); }
+
+/* One masthead for the document reader. Only its small controls and provenance
+   use the UI typeface. The title follows the same reading prefs as the text. */
+.reader-header {
+  margin-block-end: 1.55em;
+  padding-block-end: 1.23em;
+  border-block-end: 1px solid var(--separator);
+  text-align: start;
+  hyphens: manual;
+}
+.reader-header [data-reader-chrome] { user-select: none; font: var(--t-subhead); color: var(--label-2); letter-spacing: normal; }
+.reader-header :is(.reader-kicker, .reader-origin, .reader-byline, .reader-paper-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .37rem .88rem;
+}
+.reader-header .reader-kicker { justify-content: space-between; margin-block-end: .9rem; }
+.reader-header .reader-origin { flex-wrap: nowrap; gap: .3rem .62rem; min-inline-size: 0; }
+.reader-header .reader-origin span, .reader-header .reader-award {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  min-inline-size: 0;
+}
+.reader-header .reader-origin > :first-child, .reader-header .reader-kicker > button {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.reader-header .reader-kicker svg { width: 1rem; height: 1rem; flex: none; stroke-width: var(--icon-stroke); }
+.reader-header .reader-award { color: var(--orange-text); font-weight: 550; font-size: .79rem; }
+.reader-header .reader-origin span + span { border-inline-start: 1px solid var(--separator); padding-inline-start: .62rem; line-height: 1.25; white-space: nowrap; }
+.reader-header .reader-authors { color: var(--label); font: 475 .948rem/1.55 var(--font); text-wrap: pretty; }
+.reader-header .reader-byline { margin-block-start: .42rem; color: var(--label-2); font-variant-numeric: tabular-nums; }
+.reader-header .reader-byline:empty { display: none; }
+.reader-header .reader-byline > :is(span, a) { min-width: 0; }
+.reader-header .reader-byline > button { margin-inline-start: auto; }
+.reader-header .reader-paper-actions { gap: .36rem .55rem; margin-block-start: 1rem; }
+.reader-header .reader-paper-actions > a { margin-inline-start: auto; }
+.reader-header :is(.reader-byline, .reader-kicker, .reader-paper-actions) a {
+  color: var(--label-2);
+  font-weight: 460;
+  text-decoration: none;
+}
+.reader-header :is(.reader-byline, .reader-kicker, .reader-paper-actions) a:hover,
+.reader-header .reader-kicker > button:hover { color: var(--accent-text); text-decoration: underline; text-underline-offset: .2em; }
+/* The desktop host may mount an empty banner between these two siblings. */
+.reader-header:has(~ .reader-document > :is(.reader-metadata, [data-variant="metadata"]):first-child) {
+  border: none;
+  padding-block-end: 0;
+  margin-block-end: .65em;
+}
+@container page (max-width: 519px) {
+  .reader-header { margin-block-end: 1.22em; padding-block-end: 1em; }
+  .reader-header .reader-kicker { margin-block-end: .7rem; gap: .43rem .75rem; }
+  .reader-header .reader-authors { font-size: .91rem; }
+  .reader-header .reader-byline { gap: .32rem .75rem; }
+  .reader-header .reader-paper-actions > a { margin-inline-start: 0; }
+}
+
 /* Transcript speaker turn header (CSS ::before keeps DOM text selection, copy and Find clean) and active spoken paragraph rule. */
 .reader-body p[data-speaker] { margin-top: 1.55em; }
 .reader-body p[data-speaker]::before {

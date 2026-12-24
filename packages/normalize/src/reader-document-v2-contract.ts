@@ -150,10 +150,15 @@ export type ReaderV2DescriptionDetails = {
   type: "descriptionDetails";
 };
 
+export const READER_V2_DESCRIPTION_LIST_VARIANTS = ["metadata"] as const;
+export type ReaderV2DescriptionListVariant =
+  (typeof READER_V2_DESCRIPTION_LIST_VARIANTS)[number];
+
 export type ReaderV2DescriptionList = {
   anchor?: string | null;
   children: (ReaderV2DescriptionDetails | ReaderV2DescriptionTerm)[];
   type: "descriptionList";
+  variant?: ReaderV2DescriptionListVariant;
 };
 
 export type ReaderV2Figure = {
@@ -354,6 +359,7 @@ const readerV2NodeSchema: z.ZodType<unknown> = z.lazy(() =>
       anchor: nonEmptyString.nullable().optional(),
       children: z.array(readerV2NodeSchema).min(1),
       type: z.literal("descriptionList"),
+      variant: z.enum(READER_V2_DESCRIPTION_LIST_VARIANTS).optional(),
     }).strict(),
     z.object({
       caption: z.array(readerV2NodeSchema),
@@ -799,9 +805,11 @@ function validateFlowList(value: unknown, refs: ParseRefs): boolean {
       }
       case "descriptionList": {
         const anchor = isValidOptional(child, "anchor", isNullableNonEmptyString);
+        const variant = isValidOptional(child, "variant", (v) => v === "metadata");
         if (
           anchor < 0 ||
-          Object.keys(child).length !== 2 + anchor ||
+          variant < 0 ||
+          Object.keys(child).length !== 2 + anchor + variant ||
           !Array.isArray(child.children) ||
           child.children.length < 1
         ) {

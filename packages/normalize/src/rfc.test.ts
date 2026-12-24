@@ -146,6 +146,7 @@ describe("RFC normalization suite", () => {
     expect(codes[0]?.caption?.length).toBeGreaterThan(0);
     expect(codes[1]).toMatchObject({ lang: "tls-presentation", anchor: "figure-3" });
     expect(dls).toHaveLength(1);
+    expect(dls[0]?.variant).toBeUndefined();
     expect(hasBlockquote).toBe(true);
     expect(
       doc.losses.filter(
@@ -155,6 +156,44 @@ describe("RFC normalization suite", () => {
       ),
     ).toHaveLength(0);
     expect(doc.losses.filter((l) => l.code === "FIGURE_WITHOUT_SUPPORTED_MEDIA")).toHaveLength(0);
+  });
+
+  it("extracts concise xml2rfc #internal-metadata lineage card without duplicating authors/date", () => {
+    const html = `<!doctype html><html><head>
+      <title>RFC 9562: Universally Unique IDentifiers (UUIDs)</title>
+      <meta name="generator" content="xml2rfc 3.21.0">
+      <meta name="rfc.number" content="9562">
+      <meta name="author" content="K. Davis">
+    </head><body>
+      <div id="internal-metadata" class="document-information">
+        <dl id="identifiers">
+          <dt class="label-stream">Stream:</dt><dd class="stream">Internet Engineering Task Force (IETF)</dd>
+          <dt class="label-rfc">RFC:</dt><dd class="rfc"><a href="https://www.rfc-editor.org/rfc/rfc9562">9562</a></dd>
+          <dt class="label-obsoletes">Obsoletes:</dt><dd class="obsoletes"><a href="https://www.rfc-editor.org/rfc/rfc4122" class="eref">4122</a></dd>
+          <dt class="label-category">Category:</dt><dd class="category">Standards Track</dd>
+          <dt class="label-published">Published:</dt><dd class="published"><time datetime="2024-05">May 2024</time></dd>
+          <dt class="label-issn">ISSN:</dt><dd class="issn">2070-1721</dd>
+          <dt class="label-authors">Authors:</dt><dd class="authors">K. Davis</dd>
+        </dl>
+      </div>
+      <h1 id="rfcnum">RFC 9562</h1>
+      <h1 id="title">Universally Unique IDentifiers (UUIDs)</h1>
+      <section id="section-abstract"><h2>Abstract</h2><p>This specification defines UUID versions 6, 7, and 8.</p></section>
+    </body></html>`;
+    const outcome = normalizeWebArticle(htmlCapture("https://www.rfc-editor.org/rfc/rfc9562.html", html));
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const doc = parseV2(
+      outcome.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content,
+    );
+    const firstDl = doc.children.find((n) => n.type === "descriptionList");
+    expect(firstDl?.type === "descriptionList" ? firstDl.variant : undefined).toBe("metadata");
+    const serialized = JSON.stringify(firstDl);
+    expect(serialized).toContain("Stream");
+    expect(serialized).toContain("Standards Track");
+    expect(serialized).toContain("RFC 4122");
+    expect(serialized).not.toContain("2070-1721");
+    expect(serialized).not.toContain("May 2024");
   });
 
   it("handles rfc-editor /info/ Nuxt SSR pages without parsing __NUXT_DATA__ scripts", () => {

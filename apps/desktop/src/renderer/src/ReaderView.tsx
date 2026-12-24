@@ -1200,13 +1200,24 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   }, []);
 
   const showInfoPanel = useCallback(() => setPanel("info"), []);
+  const pdfView = view === "web" ? views.views.find((entry) => entry.id === "pdf") : undefined;
+  const pdfAction = useMemo(() => pdfView ? {
+    view: pdfView,
+    disabled: views.fetching !== undefined,
+    downloading: views.fetching === "pdf",
+    failed: pdfView.status === "failed" || views.fetchError?.view === "pdf",
+    read: () => views.select("pdf"),
+  } : undefined, [pdfView, views.fetching, views.fetchError, views.select]);
+  const originalUrl = view === "web" && material.primaryView !== "web"
+    ? views.views.find((entry) => entry.id === "web")?.url
+    : material.finalUrl;
   const bylineExtra = useMemo(() => {
     if (material.origin === "agent" || material.origin === "file") return null;
-    const safe = safeExternalUrl(material.finalUrl);
+    const safe = originalUrl && safeExternalUrl(originalUrl);
     return safe ? (
       <a href={safe} target="_blank" rel="noreferrer noopener" onClick={(event) => { event.preventDefault(); onOpenLink(safe); }}>Open original ↗</a>
     ) : null;
-  }, [material.origin, material.finalUrl, onOpenLink]);
+  }, [material.origin, originalUrl, onOpenLink]);
   const heroNode = useMemo(() => (
     showInlineHero ? (
       <VideoInlineHero
@@ -1354,7 +1365,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
         <ReaderArticle material={material} content={artifactVersions.content} prefs={prefs} resolveImage={resolveImage} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} viewportRef={viewportRef} bodyRef={bodyRef} onShowSources={showInfoPanel} onFixArtifact={material.origin === "agent" ? fixArtifact : undefined}
           activeParagraphIndex={activeParagraphIndex} onSeekTime={hasMedia ? seekAndPlay : undefined} onSelectKeyframeTime={isVideo ? openVideoAt : undefined}
           eager={eagerDocument} onContentComplete={onContentComplete}
-          bylineExtra={bylineExtra}
+          bylineExtra={bylineExtra} pdfAction={pdfAction}
           hero={heroNode}
           banner={bannerNode} />
         {previousProgress !== undefined && Math.round(previousProgress * 100) !== progress ? (

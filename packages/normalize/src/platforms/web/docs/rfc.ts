@@ -401,6 +401,36 @@ export const rfcEditorAdapter: ArticlePlatformExtractor = {
     const publishedAt = formatXml2RfcDate(document, matched.container);
 
     const cloned = matched.container.cloneNode(true) as Element;
+
+    // Preserve concise lineage/track metadata from #internal-metadata before stripping chrome.
+    const RFC_META_KEEP = new Set(["stream", "category", "obsoletes", "updates", "bcp", "std", "fyi"]);
+    const metaRows: string[] = [];
+    const identifiersDl = cloned.querySelector("#internal-metadata dl#identifiers");
+    if (identifiersDl) {
+      const children = Array.from(identifiersDl.children);
+      for (let i = 0; i < children.length; i += 1) {
+        const dt = children[i]!;
+        if (dt.tagName.toLowerCase() !== "dt") continue;
+        const dd = children[i + 1];
+        if (!dd || dd.tagName.toLowerCase() !== "dd") continue;
+        i += 1;
+        const label = (dt.textContent ?? "").replace(/\s+/gu, " ").trim().replace(/:$/u, "");
+        const lower = label.toLowerCase();
+        if (!RFC_META_KEEP.has(lower)) continue;
+        const ddClone = dd.cloneNode(true) as Element;
+        for (const a of Array.from(ddClone.querySelectorAll("a"))) {
+          a.classList.remove("selfRef");
+          const txt = (a.textContent ?? "").replace(/\s+/gu, " ").trim();
+          if ((lower === "obsoletes" || lower === "updates") && /^\d+$/u.test(txt)) {
+            a.textContent = `RFC ${txt}`;
+          }
+        }
+        const valueText = (ddClone.textContent ?? "").replace(/\s+/gu, " ").trim();
+        if (!valueText) continue;
+        metaRows.push(`<dt>${escapeHtml(label)}</dt><dd>${ddClone.innerHTML.trim()}</dd>`);
+      }
+    }
+
     cloned
       .querySelectorAll(
         "script, style, nav, table.ears, #external-metadata, #internal-metadata, #rfcnum, #toc, #section-toc, .docInfo, .author-list, a.pilcrow, .toc-link-back, .noprint",
@@ -408,6 +438,12 @@ export const rfcEditorAdapter: ArticlePlatformExtractor = {
       .forEach((el) => el.remove());
 
     unwrapSelfRefs(cloned);
+    if (metaRows.length) {
+      const metaDl = document.createElement("dl");
+      metaDl.setAttribute("data-variant", "metadata");
+      metaDl.innerHTML = metaRows.join("");
+      cloned.insertBefore(metaDl, cloned.firstChild);
+    }
     for (const svg of Array.from(cloned.querySelectorAll("svg"))) {
       const img = serializeSvgToImage(document, svg);
       if (img) svg.replaceWith(img);

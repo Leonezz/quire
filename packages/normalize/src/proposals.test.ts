@@ -48,6 +48,8 @@ describe("Community proposal & RFC adapters", () => {
     const v2 = JSON.parse(out.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content);
     const headings = JSON.stringify(v2.children.filter((n: { type: string }) => n.type === "heading"));
     expect(headings).not.toContain('"type":"link"');
+    const pepDl = v2.children.find((n: { type: string }) => n.type === "descriptionList");
+    expect(pepDl?.variant).toBe("metadata");
   });
 
   it("normalizes Ethereum EIPs with split authors, badge status fallback, and sprite removal", () => {
@@ -81,6 +83,8 @@ describe("Community proposal & RFC adapters", () => {
     expect(plain).toContain("EIP-2718");
     expect(plain).not.toContain("@vbuterin");
     expect(plain).not.toContain("Table of Contents");
+    const eipV2 = JSON.parse(out.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content);
+    expect(eipV2.children.find((n: { type: string }) => n.type === "descriptionList")?.variant).toBe("metadata");
   });
 
   it("normalizes XMPP XEPs without UNSAFE_LINK_DROPPED losses for xmpp: URIs", () => {
@@ -105,6 +109,7 @@ describe("Community proposal & RFC adapters", () => {
       <nav id="toc"><h2>Table of Contents</h2></nav>
       <h2 id="intro">1. Introduction<a class="anchor-link" href="#intro"><abbr title="Link">¶</abbr></a></h2>
       <p>Contact <a href="xmpp:andy@strb.org">xmpp:andy@strb.org</a> for questions about OMEMO protocol design.</p>
+      <dl><dt>IK</dt><dd>Identity key pair.</dd></dl>
     </body></html>`;
     const out = normalizeWebArticle(htmlCapture("https://xmpp.org/extensions/xep-0384.html", html));
     expect(out.ok).toBe(true);
@@ -113,6 +118,10 @@ describe("Community proposal & RFC adapters", () => {
     expect(out.article.byline).toBe("Andreas Straub, Daniel Gultsch");
     expect(out.article.publishedAt).toBe("2026-04-06T00:00:00.000Z");
     const v2 = JSON.parse(out.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content);
+    const dls = v2.children.filter((n: { type: string }) => n.type === "descriptionList");
+    expect(dls).toHaveLength(2);
+    expect(dls[0]?.variant).toBe("metadata");
+    expect(dls[1]?.variant).toBeUndefined();
     const unsafeLosses = (v2.losses ?? []).filter((l: { code: string }) => l.code === "UNSAFE_LINK_DROPPED");
     expect(unsafeLosses).toHaveLength(0);
     const plain = out.article.materialization.representations.find((r) => r.schema === "selection.text.v1")!.content;
@@ -141,6 +150,6 @@ describe("Community proposal & RFC adapters", () => {
     expect(out.article.title).toBe("Rust RFC 2094: nll");
     expect(out.article.publishedAt).toBe("2017-08-02T00:00:00.000Z");
     const v2 = JSON.parse(out.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content);
-    expect(v2.children.some((n: { type: string }) => n.type === "descriptionList")).toBe(true);
+    expect(v2.children.find((n: { type: string }) => n.type === "descriptionList")?.variant).toBe("metadata");
   });
 });

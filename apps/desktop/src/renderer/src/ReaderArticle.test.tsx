@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MaterialRecord, MaterialViewContent } from "../../shared/contracts";
 
@@ -21,6 +21,74 @@ const material = { id: "0123456789abcdef", title: "Charts", finalUrl: "https://e
 const content = { view: "web", mediaType: "text/html", reader: { schema: "reader.document.v2", payload: JSON.stringify(payload) }, readingMinutes: 1, quality: undefined, problems: [] } as unknown as MaterialViewContent;
 
 describe("ReaderArticle", () => {
+  it("opens a stored publication PDF in the reader and leaves unrelated references external", () => {
+    const pdfUrl = "https://nvlpubs.nist.gov/nistpubs/example.pdf";
+    const link = (url: string, value: string) => ({ type: "link", title: null, url, children: [{ type: "text", value }] });
+    const paper = { ...material, meta: { kind: "report" as const }, extraction: { key: "nist-csrc", origin: "platform_adapter" as const } };
+    const pdfAction = {
+      view: { id: "pdf" as const, label: "PDF", mediaType: "application/pdf", status: "ready" as const, url: pdfUrl },
+      disabled: false, downloading: false, failed: false, read: vi.fn(),
+    };
+    const source: MaterialViewContent = { ...content, reader: { schema: "reader.document.v2", payload: JSON.stringify({
+      type: "root", losses: [], children: [
+        { type: "paragraph", children: [link(pdfUrl, "Download document"), link("https://example.org/other.pdf", "Related paper")] },
+      ],
+    }) } };
+    const onOpenLink = vi.fn();
+    const props = { material: paper, content: source, resolveImage: vi.fn(), onOpenLink, pdfAction, prefs: DEFAULT_PREFS };
+    const view = render(<ReaderArticle {...props} />);
+    fireEvent.click(view.getByRole("button", { name: "Read PDF" }));
+    fireEvent.click(view.getByText("Download document"));
+    expect(pdfAction.read).toHaveBeenCalledTimes(2);
+    expect(onOpenLink).not.toHaveBeenCalled();
+    fireEvent.click(view.getByText("Related paper"));
+    expect(onOpenLink).toHaveBeenCalledExactlyOnceWith("https://example.org/other.pdf");
+    view.rerender(<ReaderArticle {...props} pdfAction={{ ...pdfAction, disabled: true, downloading: true }} />);
+    const pending = view.getByRole("button", { name: "Downloading PDF…" }) as HTMLButtonElement;
+    expect(pending.disabled).toBe(true);
+  });
+
+  it("keeps full arXiv HTML and posts on the same reading preferences, without a second PDF prompt", () => {
+    const prefs = { ...DEFAULT_PREFS, font: "serif" as const, measure: "wide" as const, lineHeight: "loose" as const };
+    const props = { material, prefs, content, resolveImage: vi.fn(), onOpenLink: vi.fn() };
+    const view = render(<ReaderArticle {...props} />);
+    const typography = () => view.container.querySelector(".reader-viewport")?.getAttribute("style");
+    const blog = typography();
+    expect(blog).toContain("var(--font-serif)");
+    expect(blog).toContain("820px");
+    expect(view.queryByText("Cite")).toBeNull();
+    const paper = { ...material, meta: { kind: "preprint" as const, arxivId: "2401.01234" }, arxivVersion: 2 };
+    const pdfAction = {
+      view: { id: "pdf" as const, label: "PDF", mediaType: "application/pdf", status: "available" as const, url: "https://arxiv.org/pdf/2401.01234v2" },
+      disabled: false, downloading: false, failed: false, read: vi.fn(),
+    };
+    const fullText: MaterialViewContent = { ...content, reader: { schema: "reader.document.v2", payload: JSON.stringify({
+      type: "root", losses: [], children: [
+        { type: "heading", depth: 2, children: [{ type: "text", value: "Abstract" }] },
+        { type: "paragraph", children: [{ type: "text", value: "A summary." }] },
+        { type: "section", children: [{ type: "heading", depth: 2, children: [{ type: "text", value: "Methods" }] }] },
+      ],
+    }) } };
+    view.rerender(<ReaderArticle {...props} material={paper} content={fullText} pdfAction={pdfAction} />);
+    expect(typography()).toBe(blog);
+    expect(view.getByText("arXiv:2401.01234v2")).toBeTruthy();
+    expect(view.getByRole("heading", { name: "Methods" })).toBeTruthy();
+    expect(view.getByText("Cite")).toBeTruthy();
+    expect(view.queryByText("Download & read PDF")).toBeNull();
+    expect(pdfAction.read).not.toHaveBeenCalled();
+
+    // Archived /abs/ pages can predate extraction provenance and contain a
+    // separate author/comments table after their abstract.
+    const legacy = {
+      ...paper, views: [
+        { id: "web" as const, label: "Web", mediaType: "text/html", status: "ready" as const, url: "https://arxiv.org/abs/2401.01234v2" },
+        pdfAction.view,
+      ],
+    };
+    view.rerender(<ReaderArticle {...props} material={legacy} pdfAction={pdfAction} />);
+    expect(view.getByRole("button", { name: "Download & read PDF" })).toBeTruthy();
+  });
+
   it("sets the document language and respects the user's line spacing", () => {
     const props = { material: { ...material, lang: "zh-Hans" }, content, resolveImage: vi.fn(), onOpenLink: vi.fn() };
     const { container, rerender } = render(<ReaderArticle {...props} prefs={DEFAULT_PREFS} />);

@@ -176,6 +176,7 @@ export const pythonPepAdapter: ArticlePlatformExtractor = {
       }
       if (keptItems.length) {
         const replacement = document.createElement("dl");
+        replacement.setAttribute("data-variant", "metadata");
         replacement.innerHTML = keptItems.join("");
         rfcDl.replaceWith(replacement);
       } else {
@@ -288,12 +289,13 @@ export const ethereumEipAdapter: ArticlePlatformExtractor = {
     const allDlItems = [...prefixItems, ...dlItems];
 
     const dlHtml = allDlItems.length
-      ? `<dl>${allDlItems.map((it) => `<dt>${escapeHtml(it.term)}</dt><dd>${it.html}</dd>`).join("")}</dl>`
+      ? `<dl data-variant="metadata">${allDlItems.map((it) => `<dt>${escapeHtml(it.term)}</dt><dd>${it.html}</dd>`).join("")}</dl>`
       : "";
 
     if (preamble) {
       if (dlHtml) {
         const dlEl = document.createElement("dl");
+        dlEl.setAttribute("data-variant", "metadata");
         dlEl.innerHTML = allDlItems.map((it) => `<dt>${escapeHtml(it.term)}</dt><dd>${it.html}</dd>`).join("");
         preamble.replaceWith(dlEl);
       } else {
@@ -393,7 +395,7 @@ export const xmppXepAdapter: ArticlePlatformExtractor = {
     convertInlineSvgs(document, root);
 
     const headerParts: string[] = [];
-    if (dlRows.length) headerParts.push(`<dl>${dlRows.join("")}</dl>`);
+    if (dlRows.length) headerParts.push(`<dl data-variant="metadata">${dlRows.join("")}</dl>`);
     if (statusNotice) {
       headerParts.push(`<blockquote data-callout="warning"><p>${escapeHtml(statusNotice)}</p></blockquote>`);
     }
@@ -455,6 +457,7 @@ export const rustRfcAdapter: ArticlePlatformExtractor = {
         }
         if (dlItems.length) {
           const dl = document.createElement("dl");
+          dl.setAttribute("data-variant", "metadata");
           dl.innerHTML = dlItems.join("");
           firstEl.replaceWith(dl);
         }

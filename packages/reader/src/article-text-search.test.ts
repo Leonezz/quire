@@ -61,6 +61,20 @@ describe("article text search", () => {
     ).toHaveLength(3);
   });
 
+  it("indexes collapsed publication details once, without the duplicate summary or code tools", () => {
+    const root = reader(
+      '<details class="reader-metadata"><summary data-reader-chrome>Final · Details</summary><dl><dt>Status</dt><dd>Final</dd><dt>Editors</dt><dd>J. Smith</dd></dl></details><div data-reader-chrome>Python<button>Copy</button></div>',
+    );
+    for (const open of [false, true]) {
+      root.querySelector("details")!.open = open;
+      const index = indexArticleText(root);
+      expect(findArticleText(index, "Final").ranges).toHaveLength(1);
+      expect(findArticleText(index, "J. Smith").ranges[0]?.startContainer.parentElement?.tagName).toBe("DD");
+      expect(findArticleText(index, "Details").ranges).toHaveLength(0);
+      expect(findArticleText(index, "Python").ranges).toHaveLength(0);
+    }
+  });
+
   it("searches literal punctuation and Unicode with exact native UTF-16 offsets", () => {
     const root = reader("<p>😀 C++26 [a.b] 中文正文 CAFÉ</p>");
     for (const query of ["😀", "C++26", "[a.b]", "中文正文", "café"]) {
