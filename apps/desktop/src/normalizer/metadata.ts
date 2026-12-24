@@ -117,7 +117,7 @@ interface KindInput { origin: MaterialRecord["origin"]; mediaType: string; signa
 function inferKind(input: KindInput): MaterialKind {
   const { signals } = input;
   if (input.origin === "agent") return "note";
-  if (input.arxivId) return "preprint";
+  if (input.arxivId || signals.preprint) return "preprint";
   if (signals.conference) return "conferencePaper";
   if (signals.journal || (input.doi && input.publication) || (signals.scholarly && input.publication)) return "journalArticle";
   if (signals.thesis) return "thesis";

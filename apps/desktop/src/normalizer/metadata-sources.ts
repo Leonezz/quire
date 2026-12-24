@@ -9,6 +9,7 @@ import type { Creator, MaterialMeta } from "../shared/contracts";
 export interface PageSignals {
   journal?: boolean;
   conference?: boolean;
+  preprint?: boolean;
   thesis?: boolean;
   report?: boolean;
   book?: boolean;
@@ -64,24 +65,55 @@ function compact(meta: MaterialMeta): MaterialMeta {
   return Object.fromEntries(Object.entries(meta).filter(([, value]) => value !== undefined && value !== "" && !(Array.isArray(value) && value.length === 0))) as MaterialMeta;
 }
 
-function highwireOf(tags: readonly MetaTag[], signals: PageSignals): MaterialMeta {
+function highwireOf(html: string, tags: readonly MetaTag[], signals: PageSignals): MaterialMeta {
   const all = (name: string) => tags.filter((tag) => tag.name === name).map((tag) => tag.content);
   const one = (...names: string[]) => names.map((name) => all(name)[0]).find((value) => value !== undefined);
   const journal = one("citation_journal_title"); const conference = one("citation_conference_title");
+  const reportNumber = one("citation_technical_report_number");
   const report = one("citation_technical_report_institution"); const thesis = one("citation_dissertation_institution");
-  if (journal) signals.journal = true;
+  const isIacr = journal === "Cryptology ePrint Archive";
+  if (isIacr) signals.preprint = true;
+  else if (journal) signals.journal = true;
   if (conference) signals.conference = true;
-  if (report) signals.report = true;
+  if (report || reportNumber) signals.report = true;
   if (thesis) signals.thesis = true;
   const first = one("citation_firstpage"); const last = one("citation_lastpage");
+
+  let series = reportNumber;
+  let abstract = one("citation_abstract");
+  if (isIacr) {
+    const ogUrl = one("og:url") ?? "";
+    const iacrId = /eprint\.iacr\.org\/(\d{4}\/\d+)/i.exec(ogUrl)?.[1];
+    if (iacrId) series = `IACR ePrint ${iacrId}`;
+    if (!abstract) abstract = one("og:description");
+  }
+  if (!abstract && conference && html.includes("acl-abstract")) {
+    const { document } = parseHTML(html.slice(0, HEAD_BYTES));
+    const el = document.querySelector(".acl-abstract") as unknown as {
+      cloneNode: (deep: boolean) => { querySelectorAll: (s: string) => ArrayLike<{ remove: () => void }>; textContent: string | null };
+    } | null;
+    if (el) {
+      const clone = el.cloneNode(true);
+      for (const node of Array.from(clone.querySelectorAll(".card-title"))) node.remove();
+      abstract = clean(clone.textContent);
+    }
+  }
+  if (!abstract && html.includes("ltx_abstract")) {
+    const { document } = parseHTML(html.slice(0, HEAD_BYTES));
+    const el = document.querySelector(".ltx_abstract") as unknown as DomElement | null;
+    abstract = clean(el?.textContent)?.replace(/^abstract\s+/i, "");
+  }
+
   return compact({
     title: one("citation_title"), creators: creatorsOf(all("citation_author")),
     date: one("citation_publication_date", "citation_date", "citation_online_date"),
-    publication: journal ?? conference, volume: one("citation_volume"), issue: one("citation_issue"),
+    publication: isIacr ? "IACR Cryptology ePrint Archive" : (journal ?? conference),
+    series,
+    volume: one("citation_volume"), issue: one("citation_issue"),
     pages: first ? (last ? `${first}-${last}` : first) : undefined,
     doi: one("citation_doi"), isbn: one("citation_isbn"), issn: one("citation_issn"),
     publisher: one("citation_publisher") ?? report ?? thesis, language: one("citation_language"),
-    abstract: one("citation_abstract"), arxivId: one("citation_arxiv_id"),
+    abstract, arxivId: one("citation_arxiv_id"),
   });
 }
 
@@ -112,13 +144,14 @@ function rfcOf(tags: readonly MetaTag[], links: readonly LinkTag[], signals: Pag
 }
 
 function dublinCoreOf(tags: readonly MetaTag[]): MaterialMeta {
-  const dc = tags.flatMap((tag) => { const match = /^(?:dc|dcterms)\.(\w+)$/.exec(tag.name); return match ? [{ name: match[1]!, content: tag.content }] : []; });
+  const dc = tags.flatMap((tag) => { const match = /^(?:dc|dcterms)\.([\w.]+)$/.exec(tag.name); return match ? [{ name: match[1]!, content: tag.content }] : []; });
   const all = (name: string) => dc.filter((tag) => tag.name === name).map((tag) => tag.content);
   const one = (...names: string[]) => names.map((name) => all(name)[0]).find((value) => value !== undefined);
   const doi = all("identifier").map((value) => DOI_IN_TEXT.exec(value)?.[1]).find((value) => value !== undefined);
+  const creators = all("creator").map((value) => value.replace(/^author:\s*/i, ""));
   return compact({
-    title: one("title"), creators: creatorsOf(all("creator")), date: one("date", "issued", "created"),
-    publisher: one("publisher"), language: one("language"), abstract: one("abstract"), doi,
+    title: one("title"), creators: creatorsOf(creators), date: one("date", "issued", "created", "date.created"),
+    publisher: one("publisher"), language: one("language"), abstract: one("abstract", "description"), doi,
   });
 }
 
@@ -277,7 +310,7 @@ function webSpecMetaOf(html: string, tags: readonly MetaTag[], signals: PageSign
 export function readPageSources(html: string): PageSources {
   const { tags, links, scripts, lang, canonical } = parseHead(html);
   const signals: PageSignals = {};
-  const highwire = highwireOf(tags, signals);
+  const highwire = highwireOf(html, tags, signals);
   const rfc = rfcOf(tags, links, signals);
   const webSpec = webSpecMetaOf(html, tags, signals);
   const dublinCore = dublinCoreOf(tags);

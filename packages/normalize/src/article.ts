@@ -66,6 +66,9 @@ const AUTHORITATIVE_SPEC_ADAPTER_KEYS = new Set([
   "rfc-markup",
   "w3c-whatwg-spec",
   "tc39-ecmarkup",
+  "iacr-eprint",
+  "acl-anthology",
+  "nist-csrc",
 ]);
 
 const WEB_OUTPUT_BYTES = 8 * 1024 * 1024;

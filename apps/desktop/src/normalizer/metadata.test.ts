@@ -181,6 +181,73 @@ describe("extractPage", () => {
       series: "TC39 / ECMA-262",
     });
   });
+
+  it("extracts IACR ePrint as preprint, ACL Anthology abstract, and NIST dcterms fields", () => {
+    const iacrHtml = `<html><head>
+      <meta name="citation_title" content="LegRoast">
+      <meta name="citation_author" content="Ward Beullens">
+      <meta name="citation_journal_title" content="Cryptology ePrint Archive">
+      <meta property="og:url" content="https://eprint.iacr.org/2020/128">
+      <meta property="og:description" content="Post-quantum signatures from the Legendre PRF.">
+    </head></html>`;
+    const iacr = extractMetadata({
+      html: iacrHtml,
+      url: "https://eprint.iacr.org/2020/128",
+      mediaType: "text/html",
+      origin: "web",
+      fetchedAt: FETCHED,
+      fallback: { title: "What a lovely hat" },
+    });
+    expect(iacr).toMatchObject({
+      kind: "preprint",
+      title: "LegRoast",
+      series: "IACR ePrint 2020/128",
+      publication: "IACR Cryptology ePrint Archive",
+      abstract: "Post-quantum signatures from the Legendre PRF.",
+    });
+
+    const aclHtml = `<html><head>
+      <meta name="citation_title" content="BERT">
+      <meta name="citation_conference_title" content="NAACL 2019">
+      <meta name="citation_doi" content="10.18653/v1/N19-1423">
+    </head><body><div class="acl-abstract"><h5 class="card-title">Abstract</h5><p>We introduce BERT.</p></div></body></html>`;
+    const acl = extractMetadata({
+      html: aclHtml,
+      url: "https://aclanthology.org/N19-1423/",
+      mediaType: "text/html",
+      origin: "web",
+      fetchedAt: FETCHED,
+      fallback: { title: "BERT" },
+    });
+    expect(acl).toMatchObject({
+      kind: "conferencePaper",
+      doi: "10.18653/v1/n19-1423",
+      abstract: "We introduce BERT.",
+    });
+
+    const nistHtml = `<html><head>
+      <meta name="citation_title" content="ML-KEM Standard">
+      <meta name="citation_technical_report_number" content="FIPS 203">
+      <meta name="dcterms.creator" content="Author: NIST">
+      <meta name="dcterms.date.created" content="2024-08-13">
+      <meta name="dcterms.description" content="Specifies ML-KEM.">
+    </head></html>`;
+    const nist = extractMetadata({
+      html: nistHtml,
+      url: "https://csrc.nist.gov/pubs/fips/203/final",
+      mediaType: "text/html",
+      origin: "web",
+      fetchedAt: FETCHED,
+      fallback: { title: "ML-KEM Standard" },
+    });
+    expect(nist).toMatchObject({
+      kind: "report",
+      series: "FIPS 203",
+      abstract: "Specifies ML-KEM.",
+      date: "2024-08-13",
+      creators: [{ role: "author", name: "NIST" }],
+    });
+  });
 });
 
 describe("helpers", () => {

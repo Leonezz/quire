@@ -58,5 +58,5 @@ export function canonicalLinkOf(href: string | undefined, pageUrl: string): stri
 
 /** The arXiv id an arxiv.org link names (abs, html or pdf, any version); a link elsewhere that quotes one names nothing. */
 export function arxivIdOfUrl(url: URL): string | undefined {
-  return onSite(url.hostname, ["arxiv.org"]) ? arxivIdOf(url.href) : undefined;
+  return onSite(url.hostname, ["arxiv.org", "ar5iv.org"]) ? arxivIdOf(url.href) : undefined;
 }
