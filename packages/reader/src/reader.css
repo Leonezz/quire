@@ -399,6 +399,29 @@
   display:none;
 }
 
+.reader-body .reader-math[data-reader-math-status="evicted"] {
+  box-sizing:border-box;
+  contain:layout style paint;
+}
+
+.reader-body .reader-math[data-reader-math-status="evicted"]
+  .reader-math-render-host {
+  display:none;
+}
+
+.reader-body .reader-math-inline[data-reader-math-status="evicted"] {
+  width:var(--reader-math-evicted-w, auto);
+  height:var(--reader-math-evicted-h, 1em);
+}
+
+.reader-body .reader-math-display[data-reader-math-status="evicted"] {
+  height:var(--reader-math-evicted-h, 2.2em);
+}
+
+.reader-body :is(th, td) .reader-math-display[data-reader-math-status="evicted"] {
+  width:var(--reader-math-evicted-w, auto);
+}
+
 .reader-body .reader-math .katex {
   font-size:1.03em;
 }

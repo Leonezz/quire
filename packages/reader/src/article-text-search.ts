@@ -27,7 +27,7 @@ const BLOCKS = new Set([
   "HR",
 ]);
 const EXCLUDED =
-  'script, style, noscript, template, svg, math, button:not([data-reader-searchable]), input, textarea, select, [hidden], [aria-hidden="true"], .sr-only, [data-reader-chrome], [data-reader-math-status="rendered"], [data-footnote-ref], [data-footnote-backref]';
+  'script, style, noscript, template, svg, math, button:not([data-reader-searchable]), input, textarea, select, [hidden], [aria-hidden="true"], .sr-only, [data-reader-chrome], [data-reader-math-status="rendered"], [data-reader-math-status="evicted"], [data-footnote-ref], [data-footnote-backref]';
 
 /** Index visible prose/code, preserving native text offsets and inline boundaries.
  * Separate blocks never concatenate into false phrases. No DOM nodes are changed.
@@ -54,7 +54,11 @@ export function indexArticleText(root: HTMLElement): ArticleTextIndex {
     const element = node as HTMLElement;
     if (element.matches(EXCLUDED)) {
       // Invisible controls/footnote markers must not split the surrounding prose.
-      if (element.matches('[data-reader-math-status="rendered"], svg, math'))
+      if (
+        element.matches(
+          '[data-reader-math-status="rendered"], [data-reader-math-status="evicted"], svg, math',
+        )
+      )
         boundary();
       return;
     }
