@@ -65,10 +65,15 @@ function buildFilteredDl(
         n.remove();
       }
     });
-    const inner = clone.innerHTML.trim() || escapeHtml(valueText);
+    const inner =
+      clone.classList.contains("keywords") && clone.querySelectorAll("a").length > 1
+        ? Array.from(clone.querySelectorAll("a"))
+            .map((a) => a.outerHTML)
+            .join(", ")
+        : clone.innerHTML.trim() || escapeHtml(valueText);
     items.push(`<dt>${escapeHtml(term)}</dt><dd>${inner}</dd>`);
   }
-  return items.length ? `<dl>${items.join("")}</dl>` : "";
+  return items.length ? `<dl data-variant="metadata">${items.join("")}</dl>` : "";
 }
 
 export const iacrEprintAdapter: ArticlePlatformExtractor = {
@@ -114,11 +119,11 @@ export const iacrEprintAdapter: ArticlePlatformExtractor = {
     const extraDl = buildFilteredDl(rawDl, (term) =>
       /^(?:available format|bibtex|cite|citation|download)/iu.test(term),
     );
-    const metaDl = `<dl><dt>Paper</dt><dd>IACR ePrint ${escapeHtml(paperId)}</dd>${extraDl.replace(/^<dl>|<\/dl>$/gu, "")}</dl>`;
+    const metaDl = `<dl data-variant="metadata"><dt>Paper</dt><dd>IACR ePrint ${escapeHtml(paperId)}</dd>${extraDl.replace(/^<dl[^>]*>|<\/dl>$/gu, "")}</dl>`;
 
     const sections: string[] = [];
     if (abstractHtml) sections.push(`<h2>Abstract</h2>\n${abstractHtml}`);
-    sections.push(`<h2>Paper Details</h2>\n${metaDl}`);
+    sections.push(metaDl);
 
     return {
       key: IACR_KEY,
@@ -179,7 +184,7 @@ export const aclAnthologyAdapter: ArticlePlatformExtractor = {
 
     const sections: string[] = [];
     if (abstractHtml) sections.push(`<h2>Abstract</h2>\n${abstractHtml}`);
-    if (dl) sections.push(`<h2>Publication Details</h2>\n${dl}`);
+    if (dl) sections.push(dl);
     if (!sections.length) return undefined;
 
     return {
@@ -258,7 +263,9 @@ export const nistPubAdapter: ArticlePlatformExtractor = {
     const pubDate = metaAll(document, 'meta[name="citation_publication_date"]')[0];
     if (pubDate) rows.push(`<dt>Published</dt><dd>${escapeHtml(pubDate)}</dd>`);
     const keywords = metaAll(document, 'meta[name="citation_keywords"]')[0];
-    if (keywords) rows.push(`<dt>Keywords</dt><dd>${escapeHtml(keywords)}</dd>`);
+    if (keywords) {
+      rows.push(`<dt>Keywords</dt><dd>${escapeHtml(keywords.replace(/,\s*/gu, ", "))}</dd>`);
+    }
     const pdfHref = document.querySelector("#pub-local-download-link")?.getAttribute("href")?.trim();
     if (pdfHref) {
       rows.push(`<dt>PDF</dt><dd><a href="${escapeHtml(pdfHref)}">${escapeHtml(pdfHref)}</a></dd>`);
@@ -266,7 +273,7 @@ export const nistPubAdapter: ArticlePlatformExtractor = {
 
     const sections: string[] = [];
     if (abstractHtml) sections.push(`<h2>Abstract</h2>\n${abstractHtml}`);
-    if (rows.length) sections.push(`<h2>Publication Details</h2>\n<dl>${rows.join("")}</dl>`);
+    if (rows.length) sections.push(`<dl data-variant="metadata">${rows.join("")}</dl>`);
     if (!sections.length) return undefined;
 
     return {

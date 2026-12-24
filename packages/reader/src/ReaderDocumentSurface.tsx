@@ -21,6 +21,8 @@ import type {
   ReaderDocumentV2,
   ReaderV2Algorithm,
   ReaderV2CalloutKind,
+  ReaderV2DescriptionDetails,
+  ReaderV2DescriptionTerm,
   ReaderV2FlowNode,
   ReaderV2FootnoteDefinition,
   ReaderV2FootnoteReference,
@@ -971,6 +973,146 @@ function ReaderV2HeadingView({
   return <h6 {...anchorProps}>{content}</h6>;
 }
 
+type MetadataStatusTone = "positive" | "caution" | "accent" | "muted";
+
+const METADATA_STATUS_TERMS = new Set(["status", "state", "stage"]);
+const IETF_CATEGORY_PILL_RE = /^(?:standards\s+track|best\s+current\s+practice|informational|experimental|historic)$/iu;
+
+function metadataStatusTone(rawValue: string): MetadataStatusTone {
+  const value = rawValue.trim();
+  if (/^(?:final|active|accepted|living(?:\s+standard)?|published|approved|stable|complete|implemented)\b/iu.test(value)) {
+    return "positive";
+  }
+  if (/^(?:draft|experimental|proposed|review|last\s+call|candidate|provisional|tentative|stage\s*[0-3]\b|work\s+in\s+progress|beta)/iu.test(value)) {
+    return "caution";
+  }
+  if (/^(?:withdrawn|superseded|replaced|deprecated|obsoleted?|rejected|deferred|stagnant|abandoned|historic|retracted|inactive)\b/iu.test(value)) {
+    return "muted";
+  }
+  if (/^(?:standards\s+track|best\s+current\s+practice|stage\s*4\b|informational)\b/iu.test(value)) {
+    return "accent";
+  }
+  return "muted";
+}
+
+function metadataPillParagraph(dd: ReaderV2DescriptionDetails) {
+  if (dd.children.length !== 1) return undefined;
+  const first = dd.children[0];
+  if (first?.type !== "paragraph") return undefined;
+  if (!first.children.length || !first.children.every((child) => child.type === "text")) {
+    return undefined;
+  }
+  const text = first.children.map((child) => child.value).join("").trim();
+  if (!text || text.length > 48) return undefined;
+  return { paragraph: first, text };
+}
+
+function groupDescriptionListEntries(
+  items: readonly (ReaderV2DescriptionDetails | ReaderV2DescriptionTerm)[],
+) {
+  const groups: Array<{
+    terms: ReaderV2DescriptionTerm[];
+    details: ReaderV2DescriptionDetails[];
+  }> = [];
+  for (const item of items) {
+    if (item.type === "descriptionTerm") {
+      const current = groups[groups.length - 1];
+      if (!current || current.details.length > 0) {
+        groups.push({ terms: [item], details: [] });
+      } else {
+        current.terms.push(item);
+      }
+    } else {
+      const current = groups[groups.length - 1];
+      if (!current) {
+        groups.push({ terms: [], details: [item] });
+      } else {
+        current.details.push(item);
+      }
+    }
+  }
+  return groups;
+}
+
+function ReaderV2MetadataListView({
+  anchor,
+  items,
+  namespace,
+}: {
+  anchor?: string | null;
+  items: readonly (ReaderV2DescriptionDetails | ReaderV2DescriptionTerm)[];
+  namespace: string;
+}) {
+  const groups = groupDescriptionListEntries(items);
+  const termLabel = (group: (typeof groups)[number]) =>
+    group.terms
+      .map((term) => readerV2PhrasingText(term.children).trim().replace(/:$/u, ""))
+      .join(" ")
+      .trim()
+      .toLowerCase();
+  const hasExplicitStatus = groups.some((group) => METADATA_STATUS_TERMS.has(termLabel(group)));
+
+  let pillRendered = false;
+  return (
+    <dl
+      className="reader-description-list"
+      data-variant="metadata"
+      {...readerAnchorProps(namespace, anchor)}
+    >
+      {groups.map((group, groupIndex) => {
+        const label = termLabel(group);
+        const allowPill =
+          !pillRendered &&
+          (METADATA_STATUS_TERMS.has(label) || (!hasExplicitStatus && label === "category"));
+
+        return (
+          <div className="reader-metadata-row" key={groupIndex}>
+            {group.terms.map((term, termIndex) => (
+              <dt
+                key={`t-${termIndex}`}
+                {...readerAnchorProps(namespace, term.anchor)}
+              >
+                <ReaderV2Children children={term.children} />
+              </dt>
+            ))}
+            {group.details.map((dd, detailIndex) => {
+              const candidate =
+                allowPill && !pillRendered && detailIndex === 0
+                  ? metadataPillParagraph(dd)
+                  : undefined;
+              const usePill =
+                candidate !== undefined &&
+                (METADATA_STATUS_TERMS.has(label) || IETF_CATEGORY_PILL_RE.test(candidate.text));
+              if (usePill && candidate) {
+                pillRendered = true;
+                const tone = metadataStatusTone(candidate.text);
+                return (
+                  <dd
+                    key={`d-${detailIndex}`}
+                    {...readerAnchorProps(namespace, dd.anchor)}
+                  >
+                    <span className="reader-metadata-pill" data-status-tone={tone}>
+                      <ReaderV2Children children={candidate.paragraph.children} />
+                    </span>
+                  </dd>
+                );
+              }
+              return (
+                <dd
+                  key={`d-${detailIndex}`}
+                  {...readerAnchorProps(namespace, dd.anchor)}
+                >
+                  <ReaderV2Children children={dd.children} />
+                </dd>
+              );
+            })}
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
 function ReaderV2TableCellView({ cell }: { cell: ReaderV2TableCell }) {
   const content = <ReaderV2Children children={cell.children} />;
   const props = {
@@ -1324,6 +1466,15 @@ function ReaderV2NodeView({
       );
     }
     case "descriptionList":
+      if (node.variant === "metadata") {
+        return (
+          <ReaderV2MetadataListView
+            anchor={node.anchor}
+            items={node.children}
+            namespace={footnoteIndex.namespace}
+          />
+        );
+      }
       return (
         <dl
           className="reader-description-list"

@@ -4,6 +4,14 @@ import { normalizeRfcDate, serializeSvgToImage } from "./rfc";
 const WEB_SPEC_KEY = "w3c-whatwg-spec";
 const ECMARKUP_KEY = "tc39-ecmarkup";
 
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
 function squeeze(value: string | null | undefined): string {
   return value?.replace(/\s+/gu, " ").trim() ?? "";
 }
@@ -386,13 +394,20 @@ export const ecmarkupAdapter: ArticlePlatformExtractor = {
       unwrapElement(document, el);
     }
 
+    const stageMatch = versionText
+      ? /^(?:Stage\s+\d+(?:\.\d+)?(?:\s+Draft)?|Draft\b[^/]*)/iu.exec(versionText.split("/")[0]?.trim() ?? "")
+      : null;
+    const stageCardHtml = stageMatch
+      ? `<dl data-variant="metadata"><dt>Stage</dt><dd>${escapeHtml(stageMatch[0].trim())}</dd></dl>\n`
+      : "";
+
     return {
       key: ECMARKUP_KEY,
       version: "1",
       skipTailPrune: true,
       ...(title ? { title } : {}),
       ...(publishedAt ? { publishedAt } : {}),
-      content: `<article data-source-format="ecmarkup">${cloned.innerHTML}</article>`,
+      content: `<article data-source-format="ecmarkup">${stageCardHtml}${cloned.innerHTML}</article>`,
     };
   },
 };

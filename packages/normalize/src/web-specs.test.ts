@@ -101,6 +101,8 @@ describe("Web & language specification adapters", () => {
     expect(
       doc.losses.filter((l) => l.code === "UNSUPPORTED_ELEMENT" && (l.sourceTag === "dfn" || l.sourceTag === "var")),
     ).toHaveLength(0);
+    const biblioDl = doc.children.find((n) => n.type === "descriptionList");
+    expect(biblioDl?.type === "descriptionList" ? biblioDl.variant : undefined).toBeUndefined();
   });
 
   it("matches static ReSpec documents", () => {
@@ -175,6 +177,9 @@ describe("Web & language specification adapters", () => {
     expect(headingDepths).toEqual([2, 3]);
     expect(hasNote).toBe(true);
     expect(hasInlineCode).toBe(true);
+    const stageDl = doc.children.find((n) => n.type === "descriptionList");
+    expect(stageDl?.type === "descriptionList" ? stageDl.variant : undefined).toBe("metadata");
+    expect(JSON.stringify(stageDl)).toContain("Stage 3 Draft");
     expect(
       doc.losses.filter((l) => l.code === "UNSUPPORTED_ELEMENT" && l.sourceTag.startsWith("emu-")),
     ).toHaveLength(0);

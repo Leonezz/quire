@@ -9,7 +9,7 @@
   line-break: strict;
   text-autospace: normal;
 }
-.reader-body :is(h1, h2, h3, h4, h5, h6, pre, figcaption, [data-reader-chrome]) { text-align: start; }
+.reader-body :is(h1, h2, h3, h4, h5, h6, pre, figcaption, [data-reader-chrome], .reader-description-list[data-variant="metadata"]) { text-align: start; }
 .reader-body :is(h2, h3, h4, h5, h6) { text-wrap: pretty; }
 /* Pretty, not balance: balance halves a title that just overflows (a 22-character CJK title became two 386px
    lines in the 680px column, so it read as a narrow block). Pretty fills the first line (667px + 105px) and
@@ -210,6 +210,108 @@
 
 .reader-body .reader-description-list dd > :last-child {
   margin-bottom:0;
+}
+
+.reader-body .reader-description-list[data-variant="metadata"] {
+  display:grid;
+  grid-template-columns:minmax(7.25rem, max-content) minmax(0, 1fr);
+  margin-block:0 1.45em;
+  padding-block:2px;
+  padding-inline:14px;
+  border:1px solid var(--separator);
+  border-radius:10px;
+  background:var(--content-2);
+  font:400 13.5px/1.48 var(--font);
+  font-variant-numeric:tabular-nums;
+  letter-spacing:normal;
+}
+
+.reader-body .reader-metadata-row {
+  display:grid;
+  grid-column:1 / -1;
+  grid-template-columns:minmax(7.25rem, max-content) minmax(0, 1fr);
+  grid-template-columns:subgrid;
+  align-items:baseline;
+  column-gap:16px;
+  row-gap:3px;
+  padding-block:8px;
+  border-block-end:1px solid var(--separator-soft);
+}
+
+.reader-body .reader-metadata-row:last-child {
+  border-block-end:0;
+}
+
+.reader-body .reader-description-list[data-variant="metadata"] dt {
+  grid-column:1;
+  margin:0;
+  color:var(--label-2);
+  font-weight:550;
+}
+
+.reader-body .reader-description-list[data-variant="metadata"] dd {
+  grid-column:2;
+  min-inline-size:0;
+  margin:0;
+  padding-inline-start:0;
+  color:var(--label);
+  overflow-wrap:anywhere;
+}
+
+.reader-body .reader-description-list[data-variant="metadata"] dd > p {
+  margin-block:0;
+}
+
+.reader-body .reader-description-list[data-variant="metadata"] dd > p + p {
+  margin-block-start:0.35em;
+}
+
+.reader-body .reader-metadata-pill {
+  --pill-fg:var(--label-2);
+  --pill-bg:var(--fill);
+  --pill-ring:var(--separator);
+  display:inline-flex;
+  align-items:center;
+  padding-block:1px;
+  padding-inline:8px;
+  border-radius:999px;
+  color:var(--pill-fg);
+  background:var(--pill-bg);
+  box-shadow:inset 0 0 0 1px var(--pill-ring);
+  font:600 12px/1.4 var(--font);
+  letter-spacing:0.01em;
+}
+
+.reader-body .reader-metadata-pill[data-status-tone="positive"] {
+  --pill-fg:light-dark(#156d3b, #6de29c);
+  --pill-bg:color-mix(in srgb, var(--green) 13%, transparent);
+  --pill-ring:color-mix(in srgb, var(--green) 32%, transparent);
+}
+
+.reader-body .reader-metadata-pill[data-status-tone="caution"] {
+  --pill-fg:var(--orange-text);
+  --pill-bg:var(--orange-soft);
+  --pill-ring:color-mix(in srgb, var(--orange-text) 26%, transparent);
+}
+
+.reader-body .reader-metadata-pill[data-status-tone="accent"] {
+  --pill-fg:var(--accent-text);
+  --pill-bg:var(--accent-soft);
+  --pill-ring:color-mix(in srgb, var(--accent-text) 24%, transparent);
+}
+
+@container (max-width:460px) {
+  .reader-body .reader-description-list[data-variant="metadata"],
+  .reader-body .reader-metadata-row {
+    grid-template-columns:minmax(0, 1fr);
+  }
+  .reader-body .reader-description-list[data-variant="metadata"] :is(dt, dd) {
+    grid-column:1;
+  }
+  .reader-body .reader-metadata-row {
+    padding-block:7px;
+    row-gap:2px;
+  }
 }
 
 .reader-body blockquote {

@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { ReaderDocumentSurface } from "./index";
+import { renderedTextQuoteSelection, resolveTextQuoteRange } from "./text-quote-selection";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -2810,5 +2811,83 @@ describe("ReaderDocumentSurface", () => {
     expect(fig?.getAttribute("data-reader-anchor")).toBe("figure-1");
     expect(fig?.querySelector("pre")?.getAttribute("data-meta")).toBe("artwork");
     expect(fig?.querySelector("figcaption")?.textContent).toBe("Figure 1: Frame");
+  });
+
+  it("renders metadata descriptionList cards with one focal status pill, no false category pills, and intact text quotes", () => {
+    const surface = renderSurface({
+      fallback: { content: "Fallback", format: "plain" },
+      schema: "reader.document.v2",
+      payload: {
+        type: "root",
+        losses: [],
+        children: [
+          {
+            type: "descriptionList",
+            variant: "metadata",
+            children: [
+              { type: "descriptionTerm", children: [{ type: "text", value: "Status" }] },
+              {
+                type: "descriptionDetails",
+                children: [{ type: "paragraph", children: [{ type: "text", value: "Final" }] }],
+              },
+              { type: "descriptionTerm", children: [{ type: "text", value: "Category" }] },
+              {
+                type: "descriptionDetails",
+                children: [
+                  {
+                    type: "paragraph",
+                    children: [{ type: "text", value: "Public-key cryptography" }],
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            type: "descriptionList",
+            variant: "metadata",
+            children: [
+              { type: "descriptionTerm", children: [{ type: "text", value: "Category" }] },
+              {
+                type: "descriptionDetails",
+                children: [
+                  {
+                    type: "paragraph",
+                    children: [{ type: "text", value: "Standards Track" }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    const cards = surface.querySelectorAll('dl.reader-description-list[data-variant="metadata"]');
+    expect(cards).toHaveLength(2);
+    expect(cards[0]?.querySelectorAll(".reader-metadata-row")).toHaveLength(2);
+    const firstPill = cards[0]?.querySelector(".reader-metadata-pill");
+    expect(firstPill?.getAttribute("data-status-tone")).toBe("positive");
+    expect(firstPill?.textContent).toBe("Final");
+    expect(firstPill?.querySelector("p")).toBeNull();
+    expect(cards[0]?.querySelectorAll(".reader-metadata-pill")).toHaveLength(1);
+
+    const rfcPill = cards[1]?.querySelector(".reader-metadata-pill");
+    expect(rfcPill?.getAttribute("data-status-tone")).toBe("accent");
+    expect(rfcPill?.textContent).toBe("Standards Track");
+
+    const range = document.createRange();
+    const textNode = firstPill!.firstChild!;
+    range.setStart(textNode, 0);
+    range.setEnd(textNode, 5);
+    const selection = {
+      rangeCount: 1,
+      isCollapsed: false,
+      getRangeAt: () => range,
+    } as unknown as Selection;
+    const captured = renderedTextQuoteSelection(surface, selection);
+    expect(captured.kind).toBe("capture");
+    if (captured.kind !== "capture") return;
+    const resolved = resolveTextQuoteRange(surface, captured.capture.locator, captured.capture.quote);
+    expect(resolved?.toString()).toBe("Final");
   });
 });
