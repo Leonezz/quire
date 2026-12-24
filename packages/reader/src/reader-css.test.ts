@@ -34,4 +34,12 @@ describe("reader.css", () => {
     expect(css).toContain('html[data-resizing="true"] .reader-body :is(h1, h2, h3, h4, h5, h6) {');
     expect(css).toContain("text-wrap: wrap;");
   });
+
+  it("sizes and contains evicted math placeholders without forcing block display widths", () => {
+    expect(css).toMatch(/\.reader-body \.reader-math\[data-reader-math-status="evicted"\] \{\s*box-sizing:border-box;\s*contain:layout style paint;\s*\}/u);
+    expect(css).toMatch(/\.reader-body \.reader-math\[data-reader-math-status="evicted"\]\s+\.reader-math-render-host \{\s*display:none;\s*\}/u);
+    expect(css).toMatch(/\.reader-body \.reader-math-inline\[data-reader-math-status="evicted"\] \{\s*width:var\(--reader-math-evicted-w, auto\);\s*height:var\(--reader-math-evicted-h, 1em\);\s*\}/u);
+    expect(css).toMatch(/\.reader-body \.reader-math-display\[data-reader-math-status="evicted"\] \{\s*height:var\(--reader-math-evicted-h, 2\.2em\);\s*\}/u);
+    expect(css).toMatch(/\.reader-body :is\(th, td\) \.reader-math-display\[data-reader-math-status="evicted"\] \{\s*width:var\(--reader-math-evicted-w, auto\);\s*\}/u);
+  });
 });

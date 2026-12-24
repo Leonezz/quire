@@ -1,4 +1,5 @@
 import {
+  type CSSProperties,
   createElement,
   memo,
   type ReactNode,
@@ -8,9 +9,12 @@ import {
 } from "react";
 
 const MAX_MATH_CHARACTERS = 10_000;
-const MAX_KATEX_CACHE_ENTRIES = 512;
+const MAX_KATEX_CACHE_ENTRIES = 2_048;
 const MATH_FRAME_BUDGET_MS = 10;
 const FORMULA_RESIZE_DEBOUNCE_MS = 100;
+const RENDER_ROOT_MARGIN = "900px 600px";
+const EVICT_ROOT_MARGIN = "2400px 1200px";
+const MAX_EVICTIONS_PER_FRAME = 64;
 // Ignore subpixel rounding, but allow scrolling even for a short clipped suffix.
 const MATH_OVERFLOW_TOLERANCE_PX = 1;
 
@@ -37,18 +41,32 @@ function loadKatex() {
   return katexLoaderPromise;
 }
 
-function renderKatexHtml(
-  katex: typeof import("katex")["default"],
+function katexCacheKey(value: string, display: boolean): string {
+  return `${display ? "1" : "0"}\0${value}`;
+}
+
+function getCachedKatexHtml(
   value: string,
   display: boolean,
-): string {
-  const key = `${display ? "1" : "0"}\0${value}`;
+): string | undefined {
+  const key = katexCacheKey(value, display);
   const cached = katexHtmlCache.get(key);
   if (cached !== undefined) {
     katexHtmlCache.delete(key);
     katexHtmlCache.set(key, cached);
     return cached;
   }
+  return undefined;
+}
+
+function renderKatexHtml(
+  katex: typeof import("katex")["default"],
+  value: string,
+  display: boolean,
+): string {
+  const cached = getCachedKatexHtml(value, display);
+  if (cached !== undefined) return cached;
+  const key = katexCacheKey(value, display);
   const html = katex.renderToString(texSourceForKatex(value), {
     displayMode: display,
     maxExpand: 1_000,
@@ -105,6 +123,247 @@ function enqueueMathTask(run: () => void): () => void {
   };
 }
 
+type FormulaSize = Readonly<{ width: number; height: number }>;
+
+function positiveSizeFromRect(
+  rect: { width: number; height: number } | null | undefined,
+): FormulaSize | undefined {
+  if (!rect) return undefined;
+  const { width, height } = rect;
+  if (
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    return undefined;
+  }
+  return {
+    width: Number(width.toFixed(2)),
+    height: Number(height.toFixed(2)),
+  };
+}
+
+function rangeIntersectsElement(
+  range: AbstractRange,
+  element: Element,
+): boolean {
+  try {
+    if (
+      element.contains(range.startContainer) ||
+      element.contains(range.endContainer)
+    ) {
+      return true;
+    }
+    if (typeof (range as Range).intersectsNode === "function") {
+      return (range as Range).intersectsNode(element);
+    }
+    if (typeof element.ownerDocument.createRange === "function") {
+      const live = element.ownerDocument.createRange();
+      live.setStart(range.startContainer, range.startOffset);
+      live.setEnd(range.endContainer, range.endOffset);
+      if (typeof live.intersectsNode === "function") {
+        return live.intersectsNode(element);
+      }
+    }
+    const startPos = element.compareDocumentPosition(range.startContainer);
+    const endPos = element.compareDocumentPosition(range.endContainer);
+    const startsBeforeOrInside = Boolean(
+      startPos === 0 ||
+        startPos &
+          (Node.DOCUMENT_POSITION_PRECEDING |
+            Node.DOCUMENT_POSITION_CONTAINED_BY),
+    );
+    const endsAfterOrInside = Boolean(
+      endPos === 0 ||
+        endPos &
+          (Node.DOCUMENT_POSITION_FOLLOWING |
+            Node.DOCUMENT_POSITION_CONTAINED_BY),
+    );
+    return startsBeforeOrInside && endsAfterOrInside;
+  } catch {
+    return false;
+  }
+}
+
+type HighlightRegistryIterable = {
+  [Symbol.iterator]?: () => Iterator<[string, unknown]>;
+};
+
+function collectProtectedRanges(doc: Document): AbstractRange[] {
+  const ranges: AbstractRange[] = [];
+  const view = doc.defaultView as
+    | (Window & { CSS?: { highlights?: HighlightRegistryIterable } })
+    | null;
+  const selection = view?.getSelection?.();
+  if (selection && selection.rangeCount > 0 && !selection.isCollapsed) {
+    for (let i = 0; i < selection.rangeCount; i += 1) {
+      ranges.push(selection.getRangeAt(i));
+    }
+  }
+  const highlights = view?.CSS?.highlights;
+  if (highlights && typeof highlights[Symbol.iterator] === "function") {
+    try {
+      for (const [name, highlight] of highlights as Iterable<
+        [string, unknown]
+      >) {
+        // Search excludes both rendered and evicted math and splits segments at math boundaries.
+        if (name === "read-find" || name === "read-find-current") continue;
+        if (
+          highlight &&
+          typeof (highlight as Iterable<AbstractRange>)[Symbol.iterator] ===
+            "function"
+        ) {
+          for (const range of highlight as Iterable<AbstractRange>) {
+            ranges.push(range);
+          }
+        }
+      }
+    } catch {
+      // Ignore unsupported or mocked highlight registries.
+    }
+  }
+  return ranges;
+}
+
+function isFormulaProtected(
+  element: Element,
+  protectedRanges: readonly AbstractRange[],
+): boolean {
+  if (element.ownerDocument.documentElement.hasAttribute("data-render")) {
+    return true;
+  }
+  const activeElement = element.ownerDocument.activeElement;
+  if (
+    activeElement &&
+    (element === activeElement || element.contains(activeElement))
+  ) {
+    return true;
+  }
+  for (const range of protectedRanges) {
+    if (rangeIntersectsElement(range, element)) return true;
+  }
+  return false;
+}
+
+type EvictionEntry = {
+  element: Element;
+  getMeasuredSize: () => FormulaSize | undefined;
+  onMeasure: (size: FormulaSize) => void;
+  onEvict: (size: FormulaSize | undefined) => void;
+};
+
+const mathEvictionObservers = new Map<
+  Element | null,
+  { observer: IntersectionObserver; entries: Map<Element, EvictionEntry> }
+>();
+const pendingEvictions = new Set<EvictionEntry>();
+let evictionFlushFrame: number | undefined;
+
+function flushMathEvictions() {
+  evictionFlushFrame = undefined;
+  const batch: EvictionEntry[] = [];
+  for (const entry of pendingEvictions) {
+    pendingEvictions.delete(entry);
+    batch.push(entry);
+    if (batch.length >= MAX_EVICTIONS_PER_FRAME) break;
+  }
+  if (pendingEvictions.size > 0 && typeof window !== "undefined") {
+    evictionFlushFrame = window.requestAnimationFrame(flushMathEvictions);
+  }
+
+  // Pass 1: read protected ranges and fallback dimensions before any DOM writes.
+  const protectedByDoc = new Map<Document, AbstractRange[]>();
+  const approved: Array<{
+    entry: EvictionEntry;
+    size: FormulaSize | undefined;
+  }> = [];
+  for (const entry of batch) {
+    if (!entry.element.isConnected) continue;
+    const doc = entry.element.ownerDocument;
+    let protectedRanges = protectedByDoc.get(doc);
+    if (!protectedRanges) {
+      protectedRanges = collectProtectedRanges(doc);
+      protectedByDoc.set(doc, protectedRanges);
+    }
+    if (isFormulaProtected(entry.element, protectedRanges)) continue;
+    let size = entry.getMeasuredSize();
+    if (!size) {
+      size = positiveSizeFromRect(entry.element.getBoundingClientRect());
+    }
+    approved.push({ entry, size });
+  }
+
+  // Pass 2: apply all evictions together after reads complete.
+  for (const { entry, size } of approved) {
+    entry.onEvict(size);
+  }
+}
+
+function enqueueMathEviction(entry: EvictionEntry) {
+  pendingEvictions.add(entry);
+  if (
+    evictionFlushFrame === undefined &&
+    typeof window !== "undefined" &&
+    typeof window.requestAnimationFrame === "function"
+  ) {
+    evictionFlushFrame = window.requestAnimationFrame(flushMathEvictions);
+  }
+}
+
+function observeMathEviction(
+  element: Element,
+  handlers: Omit<EvictionEntry, "element">,
+): () => void {
+  const scrollRoot = element.closest(".reader-viewport");
+  let observerEntry = mathEvictionObservers.get(scrollRoot);
+  if (!observerEntry) {
+    const entries = new Map<Element, EvictionEntry>();
+    const observer = new IntersectionObserver(
+      (records) => {
+        for (const record of records) {
+          const entry = entries.get(record.target);
+          if (!entry) continue;
+          const size = positiveSizeFromRect(record.boundingClientRect);
+          if (size) entry.onMeasure(size);
+          if (record.isIntersecting) {
+            pendingEvictions.delete(entry);
+          } else {
+            enqueueMathEviction(entry);
+          }
+        }
+      },
+      { root: scrollRoot, rootMargin: EVICT_ROOT_MARGIN },
+    );
+    observerEntry = { observer, entries };
+    mathEvictionObservers.set(scrollRoot, observerEntry);
+  }
+  const activeObserverEntry = observerEntry;
+  const entry: EvictionEntry = { element, ...handlers };
+  activeObserverEntry.entries.set(element, entry);
+  activeObserverEntry.observer.observe(element);
+  return () => {
+    pendingEvictions.delete(entry);
+    if (
+      pendingEvictions.size === 0 &&
+      evictionFlushFrame !== undefined &&
+      typeof window !== "undefined" &&
+      typeof window.cancelAnimationFrame === "function"
+    ) {
+      window.cancelAnimationFrame(evictionFlushFrame);
+      evictionFlushFrame = undefined;
+    }
+    activeObserverEntry.entries.delete(element);
+    activeObserverEntry.observer.unobserve(element);
+    if (activeObserverEntry.entries.size === 0) {
+      activeObserverEntry.observer.disconnect();
+      if (mathEvictionObservers.get(scrollRoot) === activeObserverEntry) {
+        mathEvictionObservers.delete(scrollRoot);
+      }
+    }
+  };
+}
+
 const mathVisibilityObservers = new Map<
   Element | null,
   { observer: IntersectionObserver; callbacks: Map<Element, () => void> }
@@ -140,7 +399,7 @@ function observeMathVisibility(element: Element, onVisible: () => void): () => v
           mathVisibilityObservers.delete(scrollRoot);
         }
       },
-      { root: scrollRoot, rootMargin: "900px 600px" },
+      { root: scrollRoot, rootMargin: RENDER_ROOT_MARGIN },
     );
     entry = { observer, callbacks };
     mathVisibilityObservers.set(scrollRoot, entry);
@@ -423,20 +682,35 @@ export const MathFormula = memo(function MathFormula({
   const containerRef = useRef<HTMLElement | null>(null);
   const formulaRef = useRef<HTMLElement | null>(null);
   const renderKey = `${format}:${display ? "display" : "inline"}:${value}`;
-  const [mathMl, setMathMl] = useState<{
-    key: string;
-    node: ReactNode;
-  }>();
-  const [texState, setTexState] = useState<{
-    key: string;
-    status: "rendered" | "failed";
-  }>();
+  const [mathMl, setMathMl] = useState<
+    | { key: string; status: "rendered"; node: ReactNode }
+    | { key: string; status: "evicted"; size?: FormulaSize }
+    | undefined
+  >();
+  const [texState, setTexState] = useState<
+    | { key: string; status: "rendered" | "failed" }
+    | { key: string; status: "evicted"; size?: FormulaSize }
+    | undefined
+  >();
   const Element = display ? "div" : "span";
-  const currentMathMl = mathMl?.key === renderKey ? mathMl.node : undefined;
+  const currentMathMl =
+    mathMl?.key === renderKey && mathMl.status === "rendered"
+      ? mathMl.node
+      : undefined;
+  const mathMlIsEvicted =
+    mathMl?.key === renderKey && mathMl.status === "evicted";
   const texIsRendered =
     texState?.key === renderKey && texState.status === "rendered";
+  const texIsEvicted =
+    texState?.key === renderKey && texState.status === "evicted";
   const texIsSettled = texState?.key === renderKey;
   const contentIsRendered = Boolean(currentMathMl || texIsRendered);
+  const contentIsEvicted = Boolean(mathMlIsEvicted || texIsEvicted);
+  const evictedSize = mathMlIsEvicted
+    ? mathMl?.size
+    : texIsEvicted
+      ? texState?.size
+      : undefined;
   const [hasOverflow, setHasOverflow] = useState(false);
 
   useEffect(() => {
@@ -445,20 +719,83 @@ export const MathFormula = memo(function MathFormula({
     if (value.length > MAX_MATH_CHARACTERS) return;
     let active = true;
     let cancelVisibility: (() => void) | undefined;
+    let cancelEviction: (() => void) | undefined;
     let cancelTask: (() => void) | undefined;
+    let measuredSize: FormulaSize | undefined;
+    const eager = shouldRenderMathEagerly(formulaRef.current);
+
+    const stopVisibility = () => {
+      cancelVisibility?.();
+      cancelVisibility = undefined;
+    };
+
+    const stopEviction = () => {
+      cancelEviction?.();
+      cancelEviction = undefined;
+    };
+
+    const startVisibility = () => {
+      if (!active || eager || !formulaRef.current || cancelVisibility) return;
+      cancelVisibility = observeMathVisibility(formulaRef.current, activate);
+    };
+
+    const startEviction = () => {
+      if (!active || eager || !formulaRef.current || cancelEviction) return;
+      cancelEviction = observeMathEviction(formulaRef.current, {
+        getMeasuredSize: () => measuredSize,
+        onMeasure: (size) => {
+          measuredSize = size;
+        },
+        onEvict: (size) => {
+          if (!active) return;
+          if (size) measuredSize = size;
+          stopEviction();
+          cancelTask?.();
+          cancelTask = undefined;
+          if (format === "tex") {
+            containerRef.current?.replaceChildren();
+            setTexState({
+              key: renderKey,
+              status: "evicted",
+              ...(measuredSize ? { size: measuredSize } : {}),
+            });
+          } else {
+            setMathMl({
+              key: renderKey,
+              status: "evicted",
+              ...(measuredSize ? { size: measuredSize } : {}),
+            });
+          }
+          startVisibility();
+        },
+      });
+    };
 
     const runMathMl = () => {
+      cancelTask = undefined;
       if (!active) return;
       const parsed = parseMathMl(value);
-      if (parsed) setMathMl({ key: renderKey, node: parsed });
+      if (parsed) {
+        setMathMl({ key: renderKey, status: "rendered", node: parsed });
+        startEviction();
+      }
+    };
+
+    const applyTexHtml = (html: string) => {
+      cancelTask = undefined;
+      const container = containerRef.current;
+      if (!active || !container) return;
+      container.innerHTML = html;
+      setTexState({ key: renderKey, status: "rendered" });
+      startEviction();
     };
 
     const runTexWith = (katex: typeof import("katex")["default"]) => {
+      cancelTask = undefined;
       const container = containerRef.current;
       if (!active || !container) return;
       try {
-        container.innerHTML = renderKatexHtml(katex, value, display);
-        setTexState({ key: renderKey, status: "rendered" });
+        applyTexHtml(renderKatexHtml(katex, value, display));
       } catch {
         container.replaceChildren();
         setTexState({ key: renderKey, status: "failed" });
@@ -467,8 +804,14 @@ export const MathFormula = memo(function MathFormula({
 
     const activate = () => {
       if (!active) return;
+      stopVisibility();
       if (format === "mathml") {
         cancelTask = enqueueMathTask(runMathMl);
+        return;
+      }
+      const cachedHtml = getCachedKatexHtml(value, display);
+      if (cachedHtml !== undefined) {
+        cancelTask = enqueueMathTask(() => applyTexHtml(cachedHtml));
         return;
       }
       if (loadedKatex) {
@@ -488,7 +831,7 @@ export const MathFormula = memo(function MathFormula({
         });
     };
 
-    if (shouldRenderMathEagerly(formulaRef.current)) {
+    if (eager) {
       if (typeof IntersectionObserver === "undefined") {
         if (format === "mathml") {
           runMathMl();
@@ -505,12 +848,13 @@ export const MathFormula = memo(function MathFormula({
         activate();
       }
     } else if (formulaRef.current) {
-      cancelVisibility = observeMathVisibility(formulaRef.current, activate);
+      startVisibility();
     }
 
     return () => {
       active = false;
-      cancelVisibility?.();
+      stopVisibility();
+      stopEviction();
       cancelTask?.();
     };
   }, [display, format, renderKey, value]);
@@ -558,18 +902,35 @@ export const MathFormula = memo(function MathFormula({
       data-reader-math-overflow={
         display && contentIsRendered ? String(hasOverflow) : undefined
       }
-      data-reader-math-status={contentIsRendered ? "rendered" : "source"}
+      data-reader-math-status={
+        contentIsRendered
+          ? "rendered"
+          : contentIsEvicted
+            ? "evicted"
+            : "source"
+      }
       ref={(element) => {
         formulaRef.current = element;
       }}
       role="math"
-      tabIndex={display && hasOverflow ? 0 : undefined}
+      style={
+        contentIsEvicted && evictedSize
+          ? ({
+              "--reader-math-evicted-w": `${evictedSize.width}px`,
+              "--reader-math-evicted-h": `${evictedSize.height}px`,
+            } as CSSProperties)
+          : undefined
+      }
+      tabIndex={display && contentIsRendered && hasOverflow ? 0 : undefined}
     >
       {format === "mathml" ? (
-        (currentMathMl ?? <code className="reader-math-source">{value}</code>)
+        currentMathMl ??
+        (mathMlIsEvicted ? null : (
+          <code className="reader-math-source">{value}</code>
+        ))
       ) : (
         <>
-          {texIsRendered ? null : (
+          {texIsRendered || texIsEvicted ? null : (
             <code className="reader-math-source">{value}</code>
           )}
           {value.length <= MAX_MATH_CHARACTERS ? (

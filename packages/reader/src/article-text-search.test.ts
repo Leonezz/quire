@@ -84,6 +84,17 @@ describe("article text search", () => {
     }
   });
 
+  it("ignores evicted math placeholders and keeps segment boundaries around them", () => {
+    const root = reader(
+      '<p>alpha <span data-reader-math-status="evicted">ignored</span> beta</p>',
+    );
+    const index = indexArticleText(root);
+    expect(findArticleText(index, "alpha").ranges).toHaveLength(1);
+    expect(findArticleText(index, "beta").ranges).toHaveLength(1);
+    expect(findArticleText(index, "alpha beta").ranges).toHaveLength(0);
+    expect(findArticleText(index, "ignored").ranges).toHaveLength(0);
+  });
+
   it("reports an explicit result limit only when additional matches exist", () => {
     const index = indexArticleText(reader("<p>match match match</p>"));
     expect(findArticleText(index, "   ")).toEqual({
