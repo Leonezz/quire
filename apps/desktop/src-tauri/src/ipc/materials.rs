@@ -10,7 +10,7 @@ use quire_engine::materials::model::{
     MaterialSummary, MaterialViewContent, OpenUrlResult, TagCount,
 };
 use quire_engine::materials::{
-    delete_materials, is_material_view_id, query_library, FeedMaterialInput,
+    delete_materials, is_material_view_id, query_library, FeedMaterialInput, ReaderLink,
 };
 use quire_engine::{EngineError, EngineResult};
 use tauri::State;
@@ -31,6 +31,34 @@ pub async fn material_open_url(
     let res = state.store.open_url(&u, "web", None).await;
     spawn_prefetch(&state.images, &res);
     Ok(res)
+}
+
+#[tauri::command]
+pub async fn material_preview_url(
+    state: State<'_, AppState>,
+    url: String,
+) -> EngineResult<ReaderLink> {
+    let url = bounded_str(&url, 4096, "IPC_INVALID_URL")?;
+    state.reader_previews.open(&state.store, &url).await
+}
+
+#[tauri::command]
+pub async fn material_save_preview(
+    state: State<'_, AppState>,
+    preview_id: String,
+    id: String,
+) -> EngineResult<MaterialRecord> {
+    let material = state
+        .reader_previews
+        .save(&state.store, &preview_id, &id)
+        .await?;
+    state.publisher.library_changed();
+    Ok(material)
+}
+
+#[tauri::command]
+pub fn material_discard_preview(state: State<'_, AppState>, preview_id: String) {
+    state.reader_previews.discard(&preview_id);
 }
 
 #[tauri::command]
@@ -115,6 +143,7 @@ pub fn material_bytes(
     state: State<'_, AppState>,
     id: String,
     view: Option<String>,
+    preview_id: Option<String>,
 ) -> EngineResult<tauri::ipc::Response> {
     let cid = bounded_str(&id, 64, "IPC_INVALID_ID")?;
     if let Some(ref v) = view {
@@ -122,10 +151,11 @@ pub fn material_bytes(
             return Err(EngineError::code("IPC_INVALID_VIEW"));
         }
     }
-    let bytes = state
-        .store
-        .bytes(&cid, view.as_deref())?
-        .unwrap_or_default();
+    let bytes = match preview_id {
+        Some(token) => state.reader_previews.bytes(&token, &cid, view.as_deref())?,
+        None => state.store.bytes(&cid, view.as_deref())?,
+    }
+    .unwrap_or_default();
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -257,9 +287,19 @@ pub async fn material_refresh_meta(
 }
 
 #[tauri::command]
-pub fn material_bibtex(state: State<'_, AppState>, ids: Vec<String>) -> EngineResult<String> {
+pub fn material_bibtex(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    preview_id: Option<String>,
+) -> EngineResult<String> {
     if ids.is_empty() || ids.len() > 500 || ids.iter().any(|id| !valid_hex_16(id)) {
         return Err(EngineError::code("IPC_INVALID_IDS"));
+    }
+    if let Some(token) = preview_id {
+        let [id] = ids.as_slice() else {
+            return Err(EngineError::code("IPC_INVALID_IDS"));
+        };
+        return state.reader_previews.bibtex(&token, id);
     }
     state.store.export_bibtex(&ids)
 }
@@ -342,12 +382,16 @@ pub async fn material_fetch_view(
     state: State<'_, AppState>,
     id: String,
     view: String,
+    preview_id: Option<String>,
 ) -> EngineResult<OpenUrlResult> {
     if !valid_hex_16(&id) {
         return Err(EngineError::code("IPC_INVALID_ID"));
     }
     if !is_material_view_id(&view) {
         return Err(EngineError::code("IPC_INVALID_VIEW"));
+    }
+    if let Some(token) = preview_id {
+        return state.reader_previews.fetch_view(&token, &id, &view).await;
     }
     let res = state.store.fetch_view(&id, &view).await;
     state.publisher.library_changed();
@@ -359,6 +403,7 @@ pub fn material_get_view(
     state: State<'_, AppState>,
     id: String,
     view: String,
+    preview_id: Option<String>,
 ) -> EngineResult<Option<MaterialViewContent>> {
     if !valid_hex_16(&id) {
         return Err(EngineError::code("IPC_INVALID_ID"));
@@ -366,7 +411,10 @@ pub fn material_get_view(
     if !is_material_view_id(&view) {
         return Err(EngineError::code("IPC_INVALID_VIEW"));
     }
-    state.store.get_view(&id, &view)
+    match preview_id {
+        Some(token) => state.reader_previews.view(&token, &id, &view),
+        None => state.store.get_view(&id, &view),
+    }
 }
 
 #[tauri::command]

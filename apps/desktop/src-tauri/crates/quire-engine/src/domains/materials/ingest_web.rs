@@ -922,12 +922,17 @@ impl MaterialStore {
             if let Some(ref mut ext) = normalized.extraction {
                 if ext.origin == "learned_recipe" {
                     if let Some(ref hit_id) = ext.key {
-                        let _ = recipe_store.record_hit(hit_id);
+                        if !self.preview {
+                            let _ = recipe_store.record_hit(hit_id);
+                        }
                         if let Some(matched) = learned_rows.iter().find(|r| &r.id == hit_id) {
                             ext.provisional = matched.is_provisional();
                         }
                     }
-                } else if ext.origin == "generic_fallback" && !learned_rows.is_empty() {
+                } else if !self.preview
+                    && ext.origin == "generic_fallback"
+                    && !learned_rows.is_empty()
+                {
                     let _ = recipe_store.record_miss_all("host", &host_key);
                 }
             }

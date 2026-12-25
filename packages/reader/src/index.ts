@@ -14,5 +14,6 @@ export type { TextQuoteAnchor } from "./text-quote-selection";
 export { installTextAnnotationHighlights, textAnnotationHighlightStyles } from "./text-annotation-highlights";
 export type { TextAnnotationPlacement } from "./text-annotation-highlights";
 export { useDocumentReadingPosition, useDocumentReadingReturn, readDocumentReadingPosition, documentReadingPositionKey } from "./useDocumentReadingPosition";
+export type { StoredDocumentReadingPosition } from "./useDocumentReadingPosition";
 export type { TextAnnotation, TextAnnotationColor, TextAnnotationKind } from "./types";
 export type { ReaderDocument } from "./model";

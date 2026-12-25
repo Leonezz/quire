@@ -11,6 +11,7 @@ pub mod ingest_youtube;
 pub mod library;
 pub mod meta_store;
 pub mod model;
+mod preview;
 pub mod recipe_store;
 pub mod store;
 pub mod stored;
@@ -34,6 +35,7 @@ pub use model::{
     is_material_view_id, view_label, ARTIFACT_TYPES, MATERIAL_VIEW_IDS, MAX_ARTIFACT_SOURCE,
     SHOWNOTES_VIEW_MEDIA_TYPE, TRANSCRIPT_VIEW_MEDIA_TYPE,
 };
+pub use preview::{ReaderLink, ReaderPreviews};
 pub use recipe_store::{LearnedRecipeRecord, RecipeStore};
 pub use store::MaterialStore;
 pub use stored::{

@@ -62,16 +62,16 @@ export function ListToolbar({ title, count, inset, onShowSidebar, sort, trailing
 }
 
 /** Compact-mode leading cluster for content toolbars: keeps macOS traffic lights clear, offers sidebar drawer + back to list. */
-export function CompactNavCluster() {
+export function CompactNavCluster({ hideListBack = false }: { hideListBack?: boolean } = {}) {
   const { contentInset, listTitle, showList, toggleSidebar } = useLayout();
   if (!contentInset) return <span />;
   return (
     <ToolbarGroup className="shrink-0">
       <ToolbarButton aria-label={"Show sidebar (⌘\\)"} isSelected={false} onChange={toggleSidebar}><PanelLeft /></ToolbarButton>
-      <ToolbarButton aria-label={`Back to ${listTitle} (⌘[)`} isSelected={false} onChange={showList} className="px-1.5">
+      {!hideListBack ? <ToolbarButton aria-label={`Back to ${listTitle} (⌘[)`} isSelected={false} onChange={showList} className="px-1.5">
         <ChevronLeft />
         <span className="max-w-[96px] truncate text-[12.5px] font-medium @max-[460px]/content:hidden">{listTitle}</span>
-      </ToolbarButton>
+      </ToolbarButton> : null}
     </ToolbarGroup>
   );
 }

@@ -19,9 +19,9 @@ export function canRefresh(material: Pick<MaterialRecord, "capture" | "origin" |
 type Status = { tone: "ok" | "error"; text: string };
 
 /** Keep the reader's Cite menu and the inspector on the same export path. */
-export async function copyReference(material: MaterialRecord, format: "citation" | "bibtex"): Promise<string> {
+export async function copyReference(material: MaterialRecord, format: "citation" | "bibtex", previewId?: string): Promise<string> {
   const text = format === "bibtex"
-    ? await read.exportBibtex([material.id])
+    ? await (previewId ? read.exportBibtex([material.id], previewId) : read.exportBibtex([material.id]))
     : citationMarkdown(material.meta, { title: material.title, url: material.origin === "file" ? "" : material.finalUrl || material.url });
   await navigator.clipboard.writeText(text);
   return format === "bibtex" ? "BibTeX copied" : "Citation copied";

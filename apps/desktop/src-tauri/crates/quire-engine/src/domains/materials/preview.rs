@@ -1,0 +1,414 @@
+use super::identity::identity_keys_of;
+use super::model::{MaterialRecord, MaterialViewContent, OpenUrlResult};
+use super::store::{atomic_write, MaterialStore};
+use super::stored::{is_unreadable_page, primary_view_of, upsert_view, views_of, StoredRecord};
+use crate::domains::feeds::{is_audio_stream_url, parse_apple_podcast_url};
+use crate::domains::youtube::parse_youtube_video_id;
+use crate::error::{EngineError, EngineResult};
+use crate::infra::ids::random_hex_16;
+use crate::infra::net::assert_public_http_url;
+use serde::Serialize;
+use std::collections::VecDeque;
+use std::fs;
+use std::sync::{Arc, Mutex};
+use tempfile::TempDir;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReaderLink {
+    pub material: MaterialRecord,
+    /// Absent for a match in the library, including a match discovered after a redirect.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_id: Option<String>,
+}
+
+impl ReaderLink {
+    fn saved(library: &MaterialStore, record: &StoredRecord) -> EngineResult<Self> {
+        Ok(Self {
+            material: library.decorate(record)?,
+            preview_id: None,
+        })
+    }
+}
+
+// The renderer releases a preview when its history entry is discarded. Also bound
+// abandoned sessions (e.g. the webview was reloaded without running its cleanup).
+const MAX_PREVIEWS: usize = 32;
+
+#[derive(Default)]
+pub struct ReaderPreviews(Mutex<VecDeque<Arc<Preview>>>);
+
+struct Preview {
+    token: String,
+    id: String,
+    store: MaterialStore,
+    _dir: TempDir,
+    // A save must include a companion view already being downloaded.
+    write: tokio::sync::Mutex<()>,
+}
+
+fn existing(library: &MaterialStore, record: &StoredRecord) -> EngineResult<Option<StoredRecord>> {
+    if let Some(found) = library.read_stored(&record.id)? {
+        return Ok(Some(found));
+    }
+    let mut keys = identity_keys_of(record);
+    if let Some(can) = &record.canonical_url {
+        keys.push(format!("url:{can}"));
+    }
+    for url in [&record.url, &record.final_url] {
+        if let Ok(url) = url::Url::parse(url) {
+            keys.extend(super::request_keys_of(&url));
+        }
+    }
+    library.lookup_keys(&keys)
+}
+
+impl ReaderPreviews {
+    pub async fn open(&self, library: &MaterialStore, raw: &str) -> EngineResult<ReaderLink> {
+        let mut url =
+            assert_public_http_url(raw).map_err(|e| EngineError::coded(e.code, e.message))?;
+        url.set_fragment(None);
+        if let Some(found) = library.find_by_url(&url)? {
+            return ReaderLink::saved(library, &found);
+        }
+        if parse_youtube_video_id(url.as_str()).is_some()
+            || parse_apple_podcast_url(url.as_str()).is_some()
+            || is_audio_stream_url(&url)
+        {
+            return Err(EngineError::validation("This link opens a media player."));
+        }
+        // Reuse the full web, paper and PDF pipeline, but keep every file (including
+        // captures and alternate views) outside the user's library and search index.
+        let dir = tempfile::Builder::new().prefix("quire-reader-").tempdir()?;
+        let mut store = MaterialStore::new(
+            dir.path(),
+            library.http.clone(),
+            library.meta.clone(),
+            library.normalizer.clone(),
+            library.settings.clone(),
+        );
+        store.preview = true;
+        let material = match store.open_url(url.as_str(), "web", None).await {
+            OpenUrlResult::Ok { material, .. } => *material,
+            OpenUrlResult::Err { code, message, .. } => {
+                return Err(EngineError::coded(code, message))
+            }
+        };
+        self.keep(library, dir, store, material)
+    }
+
+    fn keep(
+        &self,
+        library: &MaterialStore,
+        dir: TempDir,
+        store: MaterialStore,
+        material: MaterialRecord,
+    ) -> EngineResult<ReaderLink> {
+        let record = store.require_stored(&material.id)?;
+        if let Some(found) = existing(library, &record)? {
+            return ReaderLink::saved(library, &found);
+        }
+        if record.pdf.is_none() && is_unreadable_page(&record) {
+            return Err(EngineError::validation(
+                "No readable article was found on this page.",
+            ));
+        }
+        let token = random_hex_16();
+        let preview = Preview {
+            token: token.clone(),
+            id: material.id.clone(),
+            store,
+            _dir: dir,
+            write: Default::default(),
+        };
+        let mut previews = self
+            .0
+            .lock()
+            .map_err(|_| EngineError::LockPoisoned("Previews"))?;
+        if previews.len() >= MAX_PREVIEWS {
+            previews.pop_front();
+        }
+        previews.push_back(Arc::new(preview));
+        Ok(ReaderLink {
+            material,
+            preview_id: Some(token),
+        })
+    }
+
+    fn get(&self, token: &str, id: &str) -> EngineResult<Arc<Preview>> {
+        self.0
+            .lock()
+            .map_err(|_| EngineError::LockPoisoned("Previews"))?
+            .iter()
+            .find(|p| p.token == token && p.id == id)
+            .cloned()
+            .ok_or_else(|| EngineError::not_found("This preview has expired. Open the link again."))
+    }
+
+    pub fn discard(&self, token: &str) {
+        if let Ok(mut previews) = self.0.lock() {
+            previews.retain(|p| p.token != token);
+        }
+    }
+
+    pub fn clear(&self) {
+        if let Ok(mut previews) = self.0.lock() {
+            previews.clear();
+        }
+    }
+
+    pub fn bytes(
+        &self,
+        token: &str,
+        id: &str,
+        view: Option<&str>,
+    ) -> EngineResult<Option<Vec<u8>>> {
+        self.get(token, id)?.store.bytes(id, view)
+    }
+
+    pub fn view(
+        &self,
+        token: &str,
+        id: &str,
+        view: &str,
+    ) -> EngineResult<Option<MaterialViewContent>> {
+        self.get(token, id)?.store.get_view(id, view)
+    }
+
+    pub fn bibtex(&self, token: &str, id: &str) -> EngineResult<String> {
+        let preview = self.get(token, id)?;
+        preview
+            .store
+            .export_bibtex(std::slice::from_ref(&preview.id))
+    }
+
+    pub async fn fetch_view(
+        &self,
+        token: &str,
+        id: &str,
+        view: &str,
+    ) -> EngineResult<OpenUrlResult> {
+        let preview = self.get(token, id)?;
+        let _guard = preview.write.lock().await;
+        Ok(preview.store.fetch_view(id, view).await)
+    }
+
+    pub async fn save(
+        &self,
+        library: &MaterialStore,
+        token: &str,
+        id: &str,
+    ) -> EngineResult<MaterialRecord> {
+        let preview = self.get(token, id)?;
+        let _guard = preview.write.lock().await;
+        preview.promote(library)
+    }
+}
+
+impl Preview {
+    /// Only accept native-owned data. Publish the record last, after its exact
+    /// bytes and ready views, so the first annotation targets the text the user saw.
+    fn promote(&self, library: &MaterialStore) -> EngineResult<MaterialRecord> {
+        let source = self.store.require_stored(&self.id)?;
+        let _guard = library
+            .index_lock
+            .lock()
+            .map_err(|_| EngineError::LockPoisoned("Index"))?;
+        let found = existing(library, &source)?;
+        let is_new = found.is_none();
+        let mut target = found.unwrap_or_else(|| source.clone());
+        fs::create_dir_all(library.dir())?;
+        if is_new {
+            if source.pdf.is_some() {
+                let bytes = fs::read(self.store.pdf_path(&source.id))?;
+                atomic_write(&library.pdf_path(&target.id), &bytes)?;
+            }
+            if source.capture.is_some() && library.settings.get().keep_capture {
+                let bytes = fs::read(self.store.html_path(&source.id))?;
+                atomic_write(&library.html_path(&target.id), &bytes)?;
+            } else {
+                target.capture = None;
+            }
+        }
+        // A separate import may have finished since the link was opened. Preserve
+        // its metadata and existing views, adding only missing ready versions.
+        let mut views = views_of(&target);
+        let mut changed = is_new;
+        for view in views_of(&source) {
+            if view.status != "ready"
+                || view.id == primary_view_of(&target)
+                || (!is_new && views.iter().any(|v| v.id == view.id && v.status == "ready"))
+            {
+                continue;
+            }
+            let content = self
+                .store
+                .get_view(&source.id, &view.id)?
+                .ok_or_else(|| EngineError::not_found("The preview is missing a view."))?;
+            let bytes = self.store.bytes(&source.id, Some(&view.id))?;
+            if content.pdf.is_some() && bytes.is_none() {
+                return Err(EngineError::not_found("The preview is missing its PDF."));
+            }
+            library.write_view_content(&target.id, &content, bytes.as_deref())?;
+            views = upsert_view(&views, view);
+            changed = true;
+        }
+        if changed {
+            target.views = Some(views);
+            target = library.save_stored(target)?;
+        }
+        library.decorate(&target)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infra::db::Db;
+    use crate::materials::{primary_content_of, MetaStore};
+    use crate::normalizer::RpcNormalizerBridge;
+    use crate::settings::{SecretEncryptor, SettingsStore};
+
+    struct NoSecrets;
+    impl SecretEncryptor for NoSecrets {
+        fn available(&self) -> bool {
+            false
+        }
+        fn encrypt(&self, _: &str) -> EngineResult<String> {
+            unreachable!()
+        }
+        fn decrypt(&self, _: &str) -> EngineResult<String> {
+            unreachable!()
+        }
+    }
+
+    fn fixture() -> (TempDir, MaterialStore) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let settings = SettingsStore::open(
+            root.join("settings.json"),
+            root.display().to_string(),
+            root.to_str().unwrap(),
+            Arc::new(NoSecrets),
+        )
+        .unwrap();
+        let store = MaterialStore::new(
+            root,
+            Default::default(),
+            MetaStore::new(Arc::new(Db::open_in_memory().unwrap())),
+            Arc::new(RpcNormalizerBridge::new()),
+            Arc::new(settings),
+        );
+        (dir, store)
+    }
+
+    const ID: &str = "0123456789abcdef";
+    fn article() -> StoredRecord {
+        serde_json::from_value(serde_json::json!({
+            "id": ID, "url":"https://example.org/article", "finalUrl":"https://example.org/post",
+            "aliases":["https://example.org/alias"], "canonicalUrl":"https://example.org/canonical",
+            "fetchedAt":"2026-12-10", "title":"A title", "origin":"web", "readingMinutes":1,
+            "mediaType":"text/html", "plain":"The paragraph I highlighted."
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn links_resolve_offline_without_editing_or_importing() {
+        let (_dir, library) = fixture();
+        let previews = ReaderPreviews::default();
+        library.save_stored(article()).unwrap();
+        let file = library.dir().join(format!("{ID}.json"));
+        let before = fs::read(&file).unwrap();
+        for path in ["article", "alias#note", "canonical", "post?utm_source=test"] {
+            let link = previews
+                .open(&library, &format!("https://example.org/{path}"))
+                .await
+                .unwrap();
+            assert!(link.preview_id.is_none());
+            assert_eq!(link.material.id, ID);
+        }
+        for bad in [
+            "file:///etc",
+            "https://127.0.0.1/",
+            "https://example.org/track.mp3",
+        ] {
+            assert!(previews.open(&library, bad).await.is_err());
+        }
+        assert_eq!(fs::read(file).unwrap(), before);
+        assert!(previews.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn temporary_views_are_isolated_then_saved_verbatim_and_released() {
+        let (_dir, library) = fixture();
+        let (temp, store) = fixture();
+        let root = temp.path().to_owned();
+        let previews = ReaderPreviews::default();
+        let mut record = store.save_stored(article()).unwrap();
+        let mut content = primary_content_of(&record);
+        content.view = "pdf".into();
+        content.media_type = "application/pdf".into();
+        content.pdf = Some(
+            serde_json::from_value(serde_json::json!({
+                "pages": 1, "byteLength": 4, "textLayer": "present"
+            }))
+            .unwrap(),
+        );
+        store
+            .write_view_content(ID, &content, Some(b"%PDF"))
+            .unwrap();
+        let mut views = views_of(&record);
+        let mut pdf = views[0].clone();
+        pdf.id = "pdf".into();
+        pdf.media_type = content.media_type.clone();
+        pdf.pdf = content.pdf.clone();
+        views.push(pdf);
+        record.views = Some(views);
+        let saved = store.save_stored(record).unwrap();
+        let material = store.decorate(&saved).unwrap();
+        let token = previews
+            .keep(&library, temp, store, material)
+            .unwrap()
+            .preview_id
+            .unwrap();
+        assert!(!library.has(ID));
+        assert!(library.bytes(ID, Some("pdf")).unwrap().is_none());
+        assert!(previews.view(&token, "ffffffffffffffff", "pdf").is_err());
+        assert_eq!(
+            previews.bytes(&token, ID, Some("pdf")).unwrap().unwrap(),
+            b"%PDF"
+        );
+        let promoted = previews.save(&library, &token, ID).await.unwrap();
+        assert!(promoted.ready_views.contains(&"pdf".into()));
+        assert_eq!(promoted.plain, article().plain);
+        assert_eq!(previews.save(&library, &token, ID).await.unwrap().id, ID);
+        previews.discard(&token);
+        assert!(!root.exists());
+        assert!(previews.save(&library, &token, ID).await.is_err());
+        assert_eq!(library.bytes(ID, Some("pdf")).unwrap().unwrap(), b"%PDF");
+        assert!(library.get_view(ID, "pdf").unwrap().unwrap().pdf.is_some());
+    }
+
+    #[tokio::test]
+    async fn saves_recheck_identity_and_preserve_a_concurrent_import() {
+        let (_dir, library) = fixture();
+        let (temp, store) = fixture();
+        let previews = ReaderPreviews::default();
+        let saved = store.save_stored(article()).unwrap();
+        let material = store.decorate(&saved).unwrap();
+        let token = previews
+            .keep(&library, temp, store, material)
+            .unwrap()
+            .preview_id
+            .unwrap();
+        let mut concurrent = article();
+        concurrent.id = "abcdefffffff1234".into();
+        concurrent.title = "Already saved".into();
+        library.save_stored(concurrent.clone()).unwrap();
+        let promoted = previews.save(&library, &token, ID).await.unwrap();
+        assert_eq!(promoted.id, concurrent.id);
+        assert_eq!(promoted.title, concurrent.title);
+        assert!(!library.has(ID));
+    }
+}

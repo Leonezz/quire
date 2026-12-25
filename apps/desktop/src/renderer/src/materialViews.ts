@@ -41,6 +41,12 @@ export function isPdfContent(content: Pick<MaterialViewContent, "mediaType" | "p
   return content.pdf !== undefined || content.mediaType === "application/pdf";
 }
 
+/** PDF open parameters are in the fragment, which is never sent to the source. */
+export function linkedPdfPage(url: string): number | undefined {
+  const page = Number(new URLSearchParams(url.split("#")[1]).get("page"));
+  return Number.isSafeInteger(page) && page > 0 ? page : undefined;
+}
+
 export function viewOf(views: readonly MaterialView[], id: MaterialViewId): MaterialView | undefined {
   return views.find((view) => view.id === id);
 }

@@ -10,7 +10,7 @@ use quire_engine::infra::db::{Db, DbOpenError, DATABASE_FILE};
 use quire_engine::infra::logging;
 use quire_engine::infra::net::build_http_client;
 use quire_engine::mail::{self, MailIngest};
-use quire_engine::materials::{AnnotationStore, MaterialStore, MetaStore};
+use quire_engine::materials::{AnnotationStore, MaterialStore, MetaStore, ReaderPreviews};
 use quire_engine::media::{ImageCache, MediaCache, MediaStateStore};
 use quire_engine::normalizer::RpcNormalizerBridge;
 use quire_engine::ports::{EventPublisher, HostShell, SystemShell, YoutubeCookieProvider};
@@ -349,6 +349,7 @@ pub struct AppState {
     pub youtube_cookies: Arc<dyn YoutubeCookieProvider>,
     pub meta: MetaStore,
     pub store: Arc<MaterialStore>,
+    pub reader_previews: ReaderPreviews,
     pub images: ImageCache,
     pub media_cache: MediaCache,
     pub media_states: MediaStateStore,
@@ -571,6 +572,7 @@ impl AppState {
             youtube_cookies,
             meta,
             store,
+            reader_previews: ReaderPreviews::default(),
             images,
             media_cache,
             media_states,
@@ -591,6 +593,7 @@ impl AppState {
     }
 
     pub fn shutdown(&self) {
+        self.reader_previews.clear();
         self.sync_coord.stop();
         self.updates.stop();
         self.agent.shutdown();

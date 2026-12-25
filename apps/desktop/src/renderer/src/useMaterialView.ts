@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MaterialRecord, MaterialView, MaterialViewContent, MaterialViewId } from "../../shared/contracts";
 import { read } from "./api";
 import { contentOfRecord, initialViewOf, rememberView, viewOf } from "./materialViews";
+import { useReaderNavigation } from "./ReaderNavigation";
 
 export type ViewContentState = { status: "loading" } | { status: "ready"; content: MaterialViewContent } | { status: "error"; message: string };
 export interface ViewFetchError { view: MaterialViewId; message: string }
@@ -35,8 +36,15 @@ const messageOf = (cause: unknown, fallback: string) => (cause instanceof Error 
  * the statuses (and, after "make primary", the record's own content) update without waiting for library:changed.
  */
 export function useMaterialView(material: MaterialRecord, onMaterialChanged?: ((record: MaterialRecord) => void) | undefined): MaterialViewController {
-  const [chosen, setChosen] = useState<{ id: string; view: MaterialViewId } | undefined>(undefined);
-  const view = chosen?.id === material.id ? chosen.view : initialViewOf(material);
+  const entry = useReaderNavigation()?.entry;
+  const previewId = entry?.link?.previewId;
+  const place = entry?.place;
+  // Restore once on entry. While reading, an updated record may acquire a new
+  // primary view (for example, a newly available transcript).
+  const [chosen, setChosen] = useState<{ id: string; view: MaterialViewId } | undefined>(() =>
+    place?.view && viewOf(material.views, place.view)?.status === "ready" ? { id: material.id, view: place.view } : undefined,
+  );
+  const view = chosen?.id === material.id ? chosen.view : previewId ? material.primaryView : initialViewOf(material);
   const [fetching, setFetching] = useState<MaterialViewId | undefined>(undefined);
   const [fetchError, setFetchError] = useState<ViewFetchError | undefined>(undefined);
   const cacheRef = useRef<Map<string, ViewContentState>>(new Map());
@@ -62,7 +70,8 @@ export function useMaterialView(material: MaterialRecord, onMaterialChanged?: ((
     let cancelled = false;
     cacheRef.current.set(remoteKey, { status: "loading" });
     bumpCache((n) => n + 1);
-    read.getMaterialView(material.id, view)
+    const request = previewId ? read.getMaterialView(material.id, view, previewId) : read.getMaterialView(material.id, view);
+    request
       .then((loaded) => {
         if (cancelled) return;
         cacheRef.current.set(
@@ -82,10 +91,11 @@ export function useMaterialView(material: MaterialRecord, onMaterialChanged?: ((
         bumpCache((n) => n + 1);
       });
     return () => { cancelled = true; };
-  }, [isPrimary, label, material.id, remoteKey, view]);
+  }, [isPrimary, label, material.id, previewId, remoteKey, view]);
 
   // Warm ready companion text views (`shownotes` / `transcript`) in the background so switching tabs is synchronous (0ms).
   useEffect(() => {
+    if (previewId) return;
     let cancelled = false;
     for (const candidate of material.views) {
       if (
@@ -114,24 +124,25 @@ export function useMaterialView(material: MaterialRecord, onMaterialChanged?: ((
         });
     }
     return () => { cancelled = true; };
-  }, [material.id, material.primaryView, material.views, versionStamp, view]);
+  }, [material.id, material.primaryView, material.views, previewId, versionStamp, view]);
 
   const content: ViewContentState = isPrimary
     ? { status: "ready", content: primaryContent }
     : cachedEntry ?? { status: "loading" };
 
   const switchTo = useCallback((target: MaterialViewId) => {
-    rememberView(material.id, target);
+    if (place) place.view = target;
+    if (!previewId) rememberView(material.id, target);
     setChosen({ id: material.id, view: target });
     setFetchError(undefined);
-  }, [material.id]);
+  }, [material.id, place, previewId]);
 
   /** Runs fetchMaterialView for `target`; true when the engine stored it. */
   const fetchView = useCallback(async (target: MaterialViewId): Promise<boolean> => {
     if (!viewOf(material.views, target)) { setFetchError({ view: target, message: "This material has no such view." }); return false; }
     setFetching(target); setFetchError(undefined);
     try {
-      const result = await read.fetchMaterialView(material.id, target);
+      const result = await (previewId ? read.fetchMaterialView(material.id, target, previewId) : read.fetchMaterialView(material.id, target));
       if (!result.ok) { setFetchError({ view: target, message: result.message }); return false; }
       onMaterialChanged?.(result.material);
       return true;
@@ -139,7 +150,7 @@ export function useMaterialView(material: MaterialRecord, onMaterialChanged?: ((
       setFetchError({ view: target, message: messageOf(cause, "Could not fetch this view.") });
       return false;
     } finally { setFetching(undefined); }
-  }, [material.id, material.views, onMaterialChanged]);
+  }, [material.id, material.views, onMaterialChanged, previewId]);
 
   const select = useCallback((target: MaterialViewId) => {
     if (target === view || fetching !== undefined) return;
@@ -149,12 +160,23 @@ export function useMaterialView(material: MaterialRecord, onMaterialChanged?: ((
     void fetchView(target).then((stored) => { if (stored) switchTo(target); });
   }, [fetchView, fetching, material.views, switchTo, view]);
 
+  // A link can name a paper's PDF before it has been downloaded. Start on its
+  // stored version and switch only after the requested view is ready.
+  const initialTarget = useRef(place?.view);
+  useEffect(() => {
+    const target = initialTarget.current;
+    initialTarget.current = undefined;
+    if (target && target !== view) select(target);
+    else if (place) place.view = view;
+  }, [place, select, view]);
+
   const fetch = useCallback(async (target: MaterialViewId) => { await fetchView(target); }, [fetchView]);
 
   const makePrimary = useCallback(async (target: MaterialViewId) => {
+    if (previewId) throw new Error("Save to your library before changing the primary view.");
     const record = await read.setPrimaryView(material.id, target);
     onMaterialChanged?.(record);
-  }, [material.id, onMaterialChanged]);
+  }, [material.id, onMaterialChanged, previewId]);
 
   const dismissFetchError = useCallback(() => setFetchError(undefined), []);
 

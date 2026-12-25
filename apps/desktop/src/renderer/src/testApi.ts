@@ -4,6 +4,7 @@ import type { ReadApi } from "../../shared/contracts";
 /** A `read` whose every method is a vi.fn rejecting by default: a test stubs what it exercises, and anything else fails loudly. */
 export function mockRead(overrides: Partial<ReadApi> = {}): ReadApi {
   const names: (keyof ReadApi)[] = [
+    "previewUrl", "savePreview", "discardPreview",
     "onLibraryChanged", "importCorpus", "setTheme", "openUrl", "openFile", "getMaterial", "resolveImage", "listAnnotations", "queryAnnotations", "saveAnnotation", "deleteAnnotation", "getMaterialBytes", "listMaterials",
     "detectSource", "addSource", "listSources", "syncSource", "syncAllSources", "pauseSource", "removeSource", "onSourcesChanged", "listSourceItems", "listInbox", "listQueue", "getItem", "readItem", "decideItem", "reorderQueue", "recordReadingEvent", "readingStats", "search",
     "agentStatus", "agentModels", "agentAsk", "agentInterrupt", "listAgentRuns", "agentLogin", "onAgentEvent", "onAgentOpenSession",

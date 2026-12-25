@@ -21,7 +21,7 @@ const material = { id: "0123456789abcdef", title: "Charts", finalUrl: "https://e
 const content = { view: "web", mediaType: "text/html", reader: { schema: "reader.document.v2", payload: JSON.stringify(payload) }, readingMinutes: 1, quality: undefined, problems: [] } as unknown as MaterialViewContent;
 
 describe("ReaderArticle", () => {
-  it("opens a stored publication PDF in the reader and leaves unrelated references external", () => {
+  it("distinguishes the publication PDF and its page links from unrelated references", () => {
     const pdfUrl = "https://nvlpubs.nist.gov/nistpubs/example.pdf";
     const link = (url: string, value: string) => ({ type: "link", title: null, url, children: [{ type: "text", value }] });
     const paper = { ...material, meta: { kind: "report" as const }, extraction: { key: "nist-csrc", origin: "platform_adapter" as const } };
@@ -31,7 +31,7 @@ describe("ReaderArticle", () => {
     };
     const source: MaterialViewContent = { ...content, reader: { schema: "reader.document.v2", payload: JSON.stringify({
       type: "root", losses: [], children: [
-        { type: "paragraph", children: [link(pdfUrl, "Download document"), link("https://example.org/other.pdf", "Related paper")] },
+        { type: "paragraph", children: [link(pdfUrl, "Download document"), link(pdfUrl + "#page=3", "Figure"), link("https://example.org/other.pdf", "Related paper")] },
       ],
     }) } };
     const onOpenLink = vi.fn();
@@ -43,6 +43,13 @@ describe("ReaderArticle", () => {
     expect(onOpenLink).not.toHaveBeenCalled();
     fireEvent.click(view.getByText("Related paper"));
     expect(onOpenLink).toHaveBeenCalledExactlyOnceWith("https://example.org/other.pdf");
+    const onReadLink = vi.fn();
+    view.rerender(<ReaderArticle {...props} onReadLink={onReadLink} />);
+    fireEvent.click(view.getByText("Figure"));
+    expect(pdfAction.read).toHaveBeenLastCalledWith(3);
+    fireEvent.click(view.getByText("Related paper"));
+    expect(onReadLink).toHaveBeenCalledExactlyOnceWith("https://example.org/other.pdf");
+    expect(onOpenLink).toHaveBeenCalledTimes(1);
     view.rerender(<ReaderArticle {...props} pdfAction={{ ...pdfAction, disabled: true, downloading: true }} />);
     const pending = view.getByRole("button", { name: "Downloading PDF…" }) as HTMLButtonElement;
     expect(pending.disabled).toBe(true);

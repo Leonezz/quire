@@ -116,6 +116,15 @@ const browserPreview: ReadApi = {
   setTheme: async () => undefined,
   importCorpus: async () => { throw new Error("The evaluation corpus is imported by the desktop app (Developer menu); the browser preview lists it directly."); },
   openUrl: async () => unavailable,
+  previewUrl: async (url) => {
+    const target = url.split("#")[0];
+    const sample = samples.find((m) => [m.url, m.finalUrl, m.canonicalUrl, ...m.aliases ?? []].includes(target));
+    const match = sample ?? (await previewListMaterials()).find((m) => m.url === target);
+    if (!match) throw new Error("Reading new links requires the desktop app.");
+    return { material: await requirePreviewMaterial(match.id) };
+  },
+  savePreview: async () => { throw new Error("Saving new links requires the desktop app."); },
+  discardPreview: async () => undefined,
   openFile: async () => unavailable,
   getMaterial: previewGetMaterial,
   // Preview annotations live in localStorage so the reading flow can be exercised without the engine.

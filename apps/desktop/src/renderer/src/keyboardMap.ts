@@ -46,6 +46,8 @@ export const KEYBOARD_MAP: ShortcutGroup[] = [
     { keys: "↵", action: "Send · Shift+Enter for a new line" },
   ] },
   { title: "Reader", shortcuts: [
+    { keys: "⌘[ · ⌘]", action: "Go back or forward through linked articles" },
+    { keys: "⌘Click", action: "Open a link in the browser" },
     { keys: "v", action: "Switch view (Web · PDF · Markdown · Text · Transcript · Show notes) when the material has more than one; a view not stored yet is fetched (the Text view built) first" },
     { keys: "t", action: "Pin the contents rail" },
     { keys: "i", action: "Info panel (title, author, tags, note); i again closes it" },

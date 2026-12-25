@@ -245,6 +245,12 @@ export interface MaterialRecord extends MaterialSummary {
   artifactSource?: string;
 }
 
+/** A body link resolves to a library record or a native-owned, temporary snapshot. */
+export interface ReaderLink {
+  material: MaterialRecord;
+  previewId?: string;
+}
+
 export type OpenUrlResult =
   /** `existing`: the page or file was in the library already and comes back as stored, not fetched again. */
   | { ok: true; material: MaterialRecord; existing?: true }
@@ -316,6 +322,9 @@ export interface ReadApi extends ReadApiM1, ReadApiM2, ReadApiM3, ReadApiViews, 
   /** Sync the window's native appearance (vibrancy, menus) with the reading theme. */
   setTheme: (theme: ThemeSource) => Promise<void>;
   openUrl: (url: string) => Promise<OpenUrlResult>;
+  previewUrl: (url: string) => Promise<ReaderLink>;
+  savePreview: (previewId: string, id: string) => Promise<MaterialRecord>;
+  discardPreview: (previewId: string) => Promise<void>;
   openFile: (input: OpenFileInput) => Promise<OpenUrlResult>;
   getMaterial: (id: string) => Promise<MaterialRecord | undefined>;
   /**
@@ -330,7 +339,7 @@ export interface ReadApi extends ReadApiM1, ReadApiM2, ReadApiM3, ReadApiViews, 
   saveAnnotation: (annotation: Annotation) => Promise<Annotation>;
   deleteAnnotation: (materialId: string, id: string) => Promise<void>;
   /** Raw bytes of a stored PDF; undefined when the material has none. With a view id, that view's bytes. */
-  getMaterialBytes: (id: string, view?: MaterialViewId) => Promise<Uint8Array | undefined>;
+  getMaterialBytes: (id: string, view?: MaterialViewId, previewId?: string) => Promise<Uint8Array | undefined>;
   listMaterials: () => Promise<MaterialSummary[]>;
 }
 
@@ -806,7 +815,7 @@ export interface ReadApiM3 {
   /** Re-runs extraction on the stored capture (or the record) and replaces `extracted`; overrides stay. */
   refreshMetadata: (id: string) => Promise<MaterialRecord>;
   /** BibTeX entries for the given materials, from their effective metadata. */
-  exportBibtex: (ids: string[]) => Promise<string>;
+  exportBibtex: (ids: string[], previewId?: string) => Promise<string>;
   listTags: () => Promise<TagCount[]>;
   updateMaterialsTags: (ids: string[], patch: { add?: string[]; remove?: string[] }) => Promise<number>;
   renameTag: (from: string, to: string) => Promise<number>;
@@ -868,9 +877,9 @@ export interface MaterialViewContent {
 
 export interface ReadApiViews {
   /** Fetches an `available` view (e.g. the arXiv PDF) and stores it. */
-  fetchMaterialView: (id: string, view: MaterialViewId) => Promise<OpenUrlResult>;
+  fetchMaterialView: (id: string, view: MaterialViewId, previewId?: string) => Promise<OpenUrlResult>;
   /** Content of a ready view; undefined when the view is not stored. The primary view's content is also on the record itself. */
-  getMaterialView: (id: string, view: MaterialViewId) => Promise<MaterialViewContent | undefined>;
+  getMaterialView: (id: string, view: MaterialViewId, previewId?: string) => Promise<MaterialViewContent | undefined>;
   /** What an agent artifact showed at an earlier version; undefined when that version is not kept. */
   getArtifactVersion: (id: string, version: number) => Promise<MaterialViewContent | undefined>;
   /** Makes an earlier version of an agent artifact its newest (a new version with that content). */

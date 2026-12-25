@@ -45,6 +45,8 @@ pub(super) fn record_id(name: &str) -> Option<&str> {
 
 pub struct MaterialStore {
     pub(super) root: PathBuf,
+    /// A linked article uses the same extractors in an isolated, short-lived directory.
+    pub(super) preview: bool,
     pub(super) http: reqwest::Client,
     pub(super) meta: MetaStore,
     pub(super) normalizer: Arc<dyn Normalizer>,
@@ -68,6 +70,7 @@ impl MaterialStore {
         let figures = FigureStore::new(&root_path);
         Self {
             root: root_path,
+            preview: false,
             http,
             meta,
             normalizer,

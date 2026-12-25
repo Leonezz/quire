@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { formatMediaClock } from "@read/ui";
 import type { Annotation, AnnotationColor, AnnotationKind, MaterialRecord, MaterialViewId } from "../../shared/contracts";
 import { read } from "./api";
+import { useReaderNavigation } from "./ReaderNavigation";
 import { creatorsText, displayDate } from "./materialMeta";
 import { deepLinkWithTimestamp } from "./transcriptAnchors";
 
@@ -75,23 +76,45 @@ export function retryNoteSave(annotation: Annotation) {
 
 /** The material's annotations, loaded once and kept in sync with every save and delete. */
 export function useAnnotations(materialId: string) {
+  const navigation = useReaderNavigation();
+  const savePreview = navigation?.save;
+  const reportSaveError = navigation?.reportSaveError;
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [error, setError] = useState<string | undefined>(undefined);
   const deleting = useRef(new Set<string>());
 
   useEffect(() => {
+    if (savePreview) return;
     let cancelled = false;
     waitForNoteWrites(materialId).then(() => read.listAnnotations(materialId))
-      .then((list) => { if (!cancelled) setAnnotations(list); })
+      .then((list) => {
+        if (cancelled) return;
+        // The first save can finish before the initial list request returns.
+        setAnnotations((current) => {
+          if (!current.length) return list;
+          const ids = new Set(list.map((row) => row.id));
+          const added = current.filter((a) => a.materialId === materialId && !ids.has(a.id));
+          return added.length ? [...list, ...added] : list;
+        });
+      })
       .catch((cause: unknown) => { if (!cancelled) setError(cause instanceof Error ? cause.message : "Could not load notes."); });
     return () => { cancelled = true; };
-  }, [materialId]);
+  }, [materialId, savePreview]);
 
   /** `view` names the view the locator belongs to (the one being read); an annotation without it counts as the primary view's. */
-  const add = useCallback(async (input: { locator: string; quote: string; kind: AnnotationKind; color: AnnotationColor; note?: string; view?: MaterialViewId; timeRange?: [number, number] }) => {
+  const add = useCallback(async function create(
+    input: { locator: string; quote: string; kind: AnnotationKind; color: AnnotationColor; note?: string; view?: MaterialViewId; timeRange?: [number, number] },
+    onSaved?: (annotation: Annotation) => void,
+  ) {
+    const savedMaterial = savePreview ? await savePreview(() => void create(input, onSaved)) : undefined;
+    if (savePreview && !savedMaterial) return;
+    if (savedMaterial && input.view && !savedMaterial.readyViews.includes(input.view)) {
+      setError("This view could not be saved. Reopen it before annotating.");
+      return;
+    }
     const draft: Annotation = {
       id: newId(),
-      materialId,
+      materialId: savedMaterial?.id ?? materialId,
       locator: input.locator,
       quote: input.quote,
       kind: input.kind,
@@ -102,10 +125,24 @@ export function useAnnotations(materialId: string) {
       createdAt: "",
       updatedAt: "",
     };
-    const saved = await read.saveAnnotation(draft);
-    setAnnotations((current) => [...current, saved]);
-    return saved;
-  }, [materialId]);
+    // Retrying a failed write reuses the same annotation id and never promotes twice.
+    async function write() {
+      let saved: Annotation;
+      try {
+        saved = await read.saveAnnotation(draft);
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : "Could not save the annotation.";
+        if (reportSaveError) reportSaveError(message, () => void write());
+        else setError(message);
+        return;
+      }
+      setAnnotations((current) => current.some((item) => item.id === saved.id) ? current : [...current, saved]);
+      setError(undefined);
+      onSaved?.(saved);
+      return saved;
+    }
+    return write();
+  }, [materialId, reportSaveError, savePreview]);
 
   const updateNote = useCallback((id: string, note: string) => {
     const current = annotations.find((item) => item.id === id);

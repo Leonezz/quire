@@ -8,7 +8,7 @@ import {
 import { rememberRevisionReadingProgress } from "./reading-progress";
 import type { HorizontalReadingPosition } from "./reveal-article-range";
 
-type StoredDocumentReadingPosition = Readonly<{
+export type StoredDocumentReadingPosition = Readonly<{
   progress: number;
   scrollHeight: number;
   top: number;
@@ -107,9 +107,12 @@ export function useDocumentReadingPosition(
     representationIdentity?: string | undefined;
     /** Earlier readers could replace the saved location with the top of a quoted passage. */
     resumeProgress?: number | undefined;
+    /** The current place in this navigation entry, including non-durable passage jumps. */
+    positions?: Map<string, StoredDocumentReadingPosition> | undefined;
+    persist?: boolean;
   } = {},
 ): DocumentReadingReturn & { readingIntent: RefObject<boolean> } {
-  const { resourceRevisionId, representationIdentity, resumeProgress } = options;
+  const { resourceRevisionId, representationIdentity, resumeProgress, positions, persist = true } = options;
   const readingReturn = useDocumentReadingReturn(viewportRef, identity);
   const { previewing, clear } = readingReturn;
   const readingIntent = useRef(false);
@@ -118,8 +121,9 @@ export function useDocumentReadingPosition(
     const viewport = viewportRef.current;
     if (!viewport || !identity) return;
 
-    const stored = readDocumentReadingPosition(identity);
-    const recover = stored?.top === 0 && stored.progress === 0 &&
+    const current = positions?.get(identity);
+    const stored = current ?? (persist ? readDocumentReadingPosition(identity) : undefined);
+    const recover = !current && stored?.top === 0 && stored.progress === 0 &&
       resumeProgress !== undefined && resumeProgress > 0 && resumeProgress < 1;
     let initialized = false;
     let userMoved = false;
@@ -137,7 +141,7 @@ export function useDocumentReadingPosition(
         : stored ? restoredTop(stored, viewport) : 0;
       latestPosition = positionFor(viewport);
       initialized = true;
-      if (stored && resourceRevisionId && representationIdentity)
+      if (persist && stored && resourceRevisionId && representationIdentity)
         rememberRevisionReadingProgress(
           resourceRevisionId,
           representationIdentity,
@@ -153,7 +157,7 @@ export function useDocumentReadingPosition(
     secondRestoreFrame = window.requestAnimationFrame(restore);
 
     const save = () => {
-      if (!initialized) return;
+      if (!initialized || !persist) return;
       if (latestPosition) {
         storeDocumentReadingPosition(identity, latestPosition);
         if (resourceRevisionId && representationIdentity)
@@ -176,9 +180,13 @@ export function useDocumentReadingPosition(
       restoring = false;
     };
     const handleScroll = () => {
-      if (!initialized || restoring || previewing.current) return;
+      if (!initialized) return;
+      const position = positionFor(viewport);
+      positions?.set(identity, position);
+      if (restoring || previewing.current) return;
       userMoved = true;
-      latestPosition = positionFor(viewport);
+      latestPosition = position;
+      if (!persist) return;
       if (saveTimer !== undefined) window.clearTimeout(saveTimer);
       saveTimer = window.setTimeout(save, saveDelayMs);
     };
@@ -203,7 +211,7 @@ export function useDocumentReadingPosition(
       if (saveTimer !== undefined) window.clearTimeout(saveTimer);
       if (userMoved) save();
     };
-  }, [identity, representationIdentity, resourceRevisionId, viewportRef, resumeProgress, previewing, clear]);
+  }, [identity, representationIdentity, resourceRevisionId, viewportRef, resumeProgress, previewing, clear, positions, persist]);
   return { ...readingReturn, readingIntent };
 }
 

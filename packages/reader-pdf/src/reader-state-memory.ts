@@ -144,12 +144,21 @@ export function pdfReadingProgress(
  * `onReaderStateChange` and writes it back after a short debounce, flushing
  * on unmount or when the identity changes.
  */
-export function usePdfReaderStateMemory(identity: string, pageCount?: number) {
+export function usePdfReaderStateMemory(identity: string, pageCount?: number, options: {
+  persist?: boolean;
+  position?: { current: PdfReaderState | undefined } | undefined;
+  initialPage?: number | undefined;
+} = {}) {
+  const { persist = true, position, initialPage } = options;
   const key = useMemo(() => readerStateKey(identity), [identity]);
-  const initialState = useMemo(
-    () => loadReaderState(key, pageCount),
-    [key, pageCount],
-  );
+  const initialState = useMemo(() => {
+    if (position?.current) return position.current;
+    const state = persist ? loadReaderState(key, pageCount) : defaultPdfReaderState;
+    if (initialPage && initialPage > 0 && initialPage <= (pageCount ?? 0)) {
+      return { ...state, page: initialPage, pageOffset: 0 };
+    }
+    return state;
+  }, [key, pageCount, persist, position, initialPage]);
   const latestStateRef = useRef(initialState);
   const timerRef = useRef<number | undefined>(undefined);
 
@@ -160,20 +169,21 @@ export function usePdfReaderStateMemory(identity: string, pageCount?: number) {
         window.clearTimeout(timerRef.current);
         timerRef.current = undefined;
       }
-      saveReaderState(key, latestStateRef.current);
+      if (persist) saveReaderState(key, latestStateRef.current);
     };
-  }, [initialState, key]);
+  }, [initialState, key, persist]);
 
   const remember = useCallback(
     (state: PdfReaderState) => {
       latestStateRef.current = state;
+      if (!persist) return;
       if (timerRef.current !== undefined) window.clearTimeout(timerRef.current);
       timerRef.current = window.setTimeout(() => {
         saveReaderState(key, latestStateRef.current);
         timerRef.current = undefined;
       }, SAVE_DELAY_MS);
     },
-    [key],
+    [key, persist],
   );
 
   return { initialState, remember };
