@@ -41,6 +41,7 @@ function extractionChanged(before: MaterialRecord, after: MaterialRecord): boole
 
 export interface UseMaterialExtractionOptions {
   material: MaterialRecord;
+  temporary?: boolean;
   panelSession: string | undefined;
   onRevealAgentPanel: () => void;
   onMaterialSaved: (record: MaterialRecord) => void;
@@ -62,6 +63,7 @@ export interface MaterialExtractionController {
  */
 export function useMaterialExtraction({
   material,
+  temporary,
   panelSession,
   onRevealAgentPanel,
   onMaterialSaved,
@@ -129,6 +131,7 @@ export function useMaterialExtraction({
   useEffect(() => {
     const agentSignedIn = Boolean(agentStatus?.available && agentStatus.account);
     if (
+      temporary ||
       !needsAgentExtraction(material) ||
       !agentSignedIn ||
       rebuild !== "idle" ||
@@ -161,6 +164,7 @@ export function useMaterialExtraction({
     material.origin,
     material.quality.safety,
     material.rebuiltAs,
+    temporary,
     rebuild,
     startRebuild,
   ]);

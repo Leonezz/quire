@@ -11,6 +11,7 @@ import { IMAGE_SCHEME, type ArtifactInfo, type ArtifactType, type MaterialRecord
 import { ArtifactSurface } from "./ArtifactCitations";
 import { ArtifactCanvas } from "./ArtifactFrame";
 import { ReaderArticleHeader, type ArticlePdfAction } from "./ReaderArticleHeader";
+import { linkedPdfPage } from "./materialViews";
 import { prefsStyle, type ReadingPrefs } from "./readingPrefs";
 
 const ignoreMaterial = () => undefined;
@@ -40,6 +41,8 @@ export interface ReaderArticleProps {
   /** Must be stable (useCallback or module-level): the surface keys its image cache by resolver identity. */
   resolveImage: ImageResolver;
   onOpenLink: (url: string) => void;
+  /** Only links in the document body enter the reader's navigation history. */
+  onReadLink?: ((url: string) => void) | undefined;
   /** The app's viewport scrolls itself (and hides its bar); the render harness lets the page grow with the article instead. */
   scrolls?: boolean | undefined;
   viewportRef?: Ref<HTMLDivElement> | undefined;
@@ -111,7 +114,7 @@ function offsetTopWithin(el: HTMLElement, ancestor: HTMLElement): number {
  * The article column as a reader sees it: host, title, byline and the document surface, laid out with the reading prefs.
  * ReaderView wraps it with the reader's chrome; RenderHarness.tsx renders it alone for the eval capture, so the two never drift.
  */
-export const ReaderArticle = memo(function ReaderArticle({ material, content, prefs, resolveImage, onOpenLink, onOpenMaterial, scrolls = true, viewportRef, bodyRef, onShowSources, bylineExtra, pdfAction, hero, banner, onFixArtifact, activeParagraphIndex, onSeekTime, onSelectKeyframeTime, eager, onContentComplete }: ReaderArticleProps) {
+export const ReaderArticle = memo(function ReaderArticle({ material, content, prefs, resolveImage, onOpenLink, onOpenMaterial, scrolls = true, viewportRef, bodyRef, onShowSources, bylineExtra, pdfAction, hero, banner, onFixArtifact, activeParagraphIndex, onSeekTime, onSelectKeyframeTime, eager, onContentComplete, onReadLink }: ReaderArticleProps) {
   const articleRef = useRef<HTMLElement | null>(null);
   const setBodyRefs = useCallback((node: HTMLElement | null) => {
     articleRef.current = node;
@@ -258,9 +261,10 @@ export const ReaderArticle = memo(function ReaderArticle({ material, content, pr
   // A source may repeat the companion in its publication fields (e.g. CSRC).
   // Only that exact link belongs to this record, never a PDF in its references.
   const onDocumentLink = useCallback((url: string) => {
-    if (pdfAction && url === pdfAction.view.url) pdfAction.read();
+    if (pdfAction && url.split("#")[0] === pdfAction.view.url.split("#")[0]) pdfAction.read(linkedPdfPage(url));
+    else if (onReadLink && /^https?:/i.test(url)) onReadLink(url);
     else onOpenLink(url);
-  }, [onOpenLink, pdfAction]);
+  }, [onOpenLink, onReadLink, pdfAction]);
   const surface = {
     schema: useFallbackForShowNotes ? "none" : (content.reader?.schema ?? "none"),
     payload: useFallbackForShowNotes ? "" : (content.reader?.payload ?? ""),

@@ -3,6 +3,7 @@ import { Copy, Flag, MessageSquarePlus, Play, Sparkles } from "lucide-react";
 import { Button, Icon } from "@read/ui";
 import type { AnnotationColor } from "../../shared/contracts";
 import { ANNOTATION_COLORS } from "./annotations";
+import { useReaderNavigation } from "./ReaderNavigation";
 
 export interface SelectionCapture { locator: string; quote: string }
 
@@ -54,6 +55,7 @@ export function SelectionToolbar({ root, viewport, capture, onHighlight, onNote,
   /** Media transcripts: previews the spoken audio snippet covering this selection. */
   onListen?: ((capture: SelectionCapture) => void) | undefined;
 }) {
+  const temporary = Boolean(useReaderNavigation()?.save);
   const [placement, setPlacement] = useState<Placement | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
   // The bar's own size, measured once it is on screen; the placement is redone when it changes.
@@ -137,8 +139,12 @@ export function SelectionToolbar({ root, viewport, capture, onHighlight, onNote,
       {onListen ? <Button variant="quiet" size="sm" aria-label="Play selection" className="size-8 shrink-0" onPress={() => { onListen(placement.capture); done(); }}><Play /></Button> : null}
       <Button variant="quiet" size="sm" aria-label="Add a note" className="size-8 shrink-0" onPress={() => { onNote(placement.capture); done(); }}><MessageSquarePlus /></Button>
       <Button variant="quiet" size="sm" aria-label="Copy citation" className="size-8 shrink-0" onPress={() => { onCopy(placement.capture); done(); }}><Copy /></Button>
-      <Button variant="quiet" size="sm" aria-label="Ask about this" className="size-8 shrink-0" onPress={() => { onAsk(placement.capture); done(); }}><Sparkles /></Button>
-      <Button variant="quiet" size="sm" aria-label="Report" className="size-8 shrink-0" onPress={() => { onReport(placement.capture, placement.rect); done(); }}><Icon of={Flag} /></Button>
+      {temporary ? (
+        <span className="max-w-[104px] px-1.5 text-[10.5px] leading-tight text-label-2">Annotating saves this article</span>
+      ) : <>
+        <Button variant="quiet" size="sm" aria-label="Ask about this" className="size-8 shrink-0" onPress={() => { onAsk(placement.capture); done(); }}><Sparkles /></Button>
+        <Button variant="quiet" size="sm" aria-label="Report" className="size-8 shrink-0" onPress={() => { onReport(placement.capture, placement.rect); done(); }}><Icon of={Flag} /></Button>
+      </>}
     </div>
   );
 }

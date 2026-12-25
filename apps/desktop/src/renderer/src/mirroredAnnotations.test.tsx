@@ -29,6 +29,7 @@ vi.mock("./pdfQuoteSearch", () => ({ revealPdfQuote: async ({ goToPage }: { goTo
 
 import { resolveViewAnnotations } from "./mirroredAnnotations";
 import { PdfReaderView } from "./PdfReaderView";
+import { MaterialReader } from "./MaterialReader";
 import { contentOfRecord } from "./materialViews";
 import { useMaterialView } from "./useMaterialView";
 import { clearQuoteJumpReport } from "./quoteJump";
@@ -78,6 +79,54 @@ describe("PDF reading position during passage lookup", () => {
     expect(props.onProgress).not.toHaveBeenCalled();
     view.unmount();
     expect(loadReaderState(key)).toMatchObject({ page: 8, pageOffset: 0.42 });
+  });
+
+  it("reads a linked PDF from its temporary bytes and restores its page only inside the history entry", async () => {
+    vi.stubGlobal("URL", class extends URL {
+      static override createObjectURL() { return "blob:linked-paper"; }
+      static override revokeObjectURL() {}
+    });
+    const url = "https://example.org/blog";
+    const source: MaterialRecord = {
+      ...record([{ id: "web", label: "Web", url, mediaType: "text/html", status: "ready" }]),
+      id: "aaaa2222bbbb3333", url, finalUrl: url, title: "Blog", primaryView: "web", mediaType: "text/html",
+      markdown: `[Page three](${pdfReady.url}#page=3)`,
+    };
+    const target = { ...record([pdfReady]), pdf: pdfReady.pdf! };
+    const getMaterialBytes = vi.fn(async () => new Uint8Array([1]));
+    const discardPreview = vi.fn(async () => undefined);
+    api.read = mockRead({
+      getMaterial: async (id) => id === source.id ? source : target,
+      getMaterialBytes, discardPreview, listAnnotations: vi.fn(async () => []),
+      previewUrl: vi.fn(async () => ({ material: target, previewId: "token" })),
+      savePreview: vi.fn(async () => target),
+    });
+    const external = vi.fn();
+    const viewer = render(<MaterialReader id={source.id} onOpenLink={external} onOpenMaterial={vi.fn()} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByText("Page three"));
+    await act(async () => {});
+    expect(currentPage().value).toBe("3");
+    expect(getMaterialBytes).toHaveBeenCalledExactlyOnceWith(ID, "pdf", "token");
+    expect(api.read.listAnnotations).not.toHaveBeenCalledWith(ID);
+    turnPage(10);
+    fireEvent.keyDown(document.body, { metaKey: true, key: "[" });
+    await act(async () => {});
+    expect(screen.getByText("Page three")).toBeTruthy();
+    expect(localStorage.getItem(key)).toBeNull();
+    fireEvent.keyDown(document.body, { metaKey: true, key: "]" });
+    await act(async () => {});
+    expect(currentPage().value).toBe("10");
+    expect(api.read.previewUrl).toHaveBeenCalledTimes(1);
+    expect(api.read.recordReadingEvent).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Save to library" }));
+    await act(async () => {});
+    expect(currentPage().value).toBe("10");
+    expect(discardPreview).toHaveBeenCalledExactlyOnceWith("token");
+    expect(getMaterialBytes).toHaveBeenCalledTimes(2);
+    expect(external).not.toHaveBeenCalled();
+    viewer.unmount();
+    expect(loadReaderState(key).page).toBe(10);
   });
 
   it("keeps the last page read and the new zoom when opening a citation after reading", async () => {

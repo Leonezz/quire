@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { Button } from "@read/ui";
 import type { Annotation, MaterialRecord, MaterialViewContent } from "../../shared/contracts";
@@ -9,6 +9,7 @@ import { mediaStore } from "./mediaStore";
 import { rememberReadingProgress, undoReadingFinish } from "./readingProgress";
 import { PdfReaderView } from "./PdfReaderView";
 import type { ReaderPanel } from "./ReaderInspector";
+import { ReaderNavigation, useReaderNavigation } from "./ReaderNavigation";
 import { ReaderView } from "./ReaderView";
 import { useMaterialView } from "./useMaterialView";
 import type { MaterialQuoteJump } from "./quoteJump";
@@ -71,23 +72,44 @@ export interface MaterialReaderProps {
  * Loads a material by id and renders the reader for its chosen view inside a pane.
  * A metadata save from the Info panel replaces the record here, so the header, body and inspector show the new values at once.
  */
-export function MaterialReader({ id, initialMaterial, onOpenLink, onOpenMaterial, jumpToQuote, onBack, onOpenSettings, trailing }: MaterialReaderProps) {
+export function MaterialReader(props: MaterialReaderProps) {
+  return (
+    <ReaderNavigation key={props.id} id={props.id} onOpenLink={props.onOpenLink}>
+      <ActiveMaterialReader {...props} />
+    </ReaderNavigation>
+  );
+}
+
+function ActiveMaterialReader({ initialMaterial, onOpenLink, onOpenMaterial, jumpToQuote, onBack, onOpenSettings, trailing }: MaterialReaderProps) {
+  const { entry, back, dismiss, updatePreview } = useReaderNavigation()!;
+  const { id, link, place } = entry;
+  const temporary = Boolean(link?.previewId);
   const loaderKey = read.getMaterial;
-  const validInitial = initialMaterial?.id === id && Array.isArray(initialMaterial.views) ? initialMaterial : undefined;
+  const validInitial = link?.material ?? (initialMaterial?.id === id && Array.isArray(initialMaterial.views) ? initialMaterial : undefined);
   const initialRef = useRef<MaterialRecord | undefined>(validInitial);
   initialRef.current = validInitial;
-  const [material, setMaterial] = useState<MaterialRecord | undefined>(
+  const [stored, setMaterial] = useState<MaterialRecord | undefined>(
     () => validInitial ?? readCachedMaterial(loaderKey, id),
   );
+  const material = useMemo<MaterialRecord | undefined>(() => {
+    if (!temporary) return stored?.id === id ? stored : validInitial;
+    // An article with embedded audio can be read without starting a media session.
+    if (!validInitial?.media) return validInitial;
+    const { media: _media, ...article } = validInitial;
+    return article;
+  }, [id, stored, temporary, validInitial]);
+  useEffect(() => { if (material) place.title = material.title; }, [material, place]);
   const [error, setError] = useState<string | undefined>(undefined);
   const [eventError, setEventError] = useState<string | undefined>(undefined);
   useEffect(() => {
-    mediaStore.setMountedReader(id);
-  }, [id]);
+    mediaStore.setMountedReader(temporary ? undefined : id);
+  }, [id, temporary]);
   useEffect(() => () => {
     mediaStore.setMountedReader(undefined);
   }, []);
   useEffect(() => {
+    // Invalidate earlier entries even while the visible preview has no library record.
+    if (temporary) return read.onLibraryChanged(() => clearCachedMaterials(loaderKey));
     let cancelled = false;
     const cached = readCachedMaterial(loaderKey, id);
     const fromInitial = initialRef.current?.id === id && Array.isArray(initialRef.current.views) ? initialRef.current : undefined;
@@ -106,22 +128,23 @@ export function MaterialReader({ id, initialMaterial, onOpenLink, onOpenMaterial
         }
       })
       .catch((cause: unknown) => { if (!cancelled) setError(cause instanceof Error ? cause.message : "Could not load the material."); });
-    if (!cached) void load();
+    if (!cached || (fromInitial && fromInitial !== cached)) void load();
     // The record is reloaded in place when the library changes (a rebuild set `rebuiltAs`, a view was fetched or made primary): no "Opening…" flash.
     const unsubscribe = read.onLibraryChanged(() => {
       clearCachedMaterials(loaderKey);
       void load();
     });
     return () => { cancelled = true; unsubscribe(); };
-  }, [id, loaderKey]);
+  }, [id, loaderKey, temporary]);
 
   const handleMaterialChanged = useCallback((record: MaterialRecord) => {
+    if (temporary) { updatePreview(record); return; }
     writeCachedMaterial(loaderKey, record);
     setMaterial(record);
-  }, [loaderKey]);
+  }, [loaderKey, temporary, updatePreview]);
 
   const onProgress = useCallback((fraction: number) => {
-    if (!material || material.id !== id) return;
+    if (temporary || !material || material.id !== id) return;
     const entry = rememberReadingProgress(id, "document", fraction, fraction >= FINISHED_AT);
     // "finished" can remove downloaded media. Only the player may send that event for an episode or video.
     if (!entry?.finished || material.media) return;
@@ -130,13 +153,13 @@ export function MaterialReader({ id, initialMaterial, onOpenLink, onOpenMaterial
       undoReadingFinish(id, entry);
       setEventError(cause instanceof Error ? cause.message : "Could not record that you finished reading.");
     });
-  }, [id, material]);
+  }, [id, material, temporary]);
 
-  if (error) return <div role="alert" className="grid flex-1 place-items-center p-10 text-center text-[13px] text-red-text">{error}</div>;
+  if (error) return <div role="alert" className="grid flex-1 place-content-center justify-items-center gap-3 p-10 text-center text-[13px] text-red-text">{error}{back ? <Button size="sm" onPress={back}>Back to article</Button> : null}</div>;
   if (!material || material.id !== id) return <div className="grid flex-1 place-items-center text-[13px] text-label-3">Opening…</div>;
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <LoadedMaterialReader material={material} onMaterialChanged={handleMaterialChanged} onBack={onBack} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} jumpToQuote={jumpToQuote} onProgress={onProgress} onOpenSettings={onOpenSettings} trailing={trailing} />
+      <LoadedMaterialReader material={material} onMaterialChanged={handleMaterialChanged} onBack={dismiss ?? back ?? onBack} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} jumpToQuote={entry.key === 0 ? jumpToQuote : undefined} onProgress={onProgress} onOpenSettings={onOpenSettings} trailing={trailing} />
       {eventError ? <div role="alert" className="t-toast absolute bottom-3 left-1/2 -translate-x-1/2 rounded-pill bg-red-soft px-3.5 py-1.5 text-[12.5px] text-red-text shadow-float">{eventError}</div> : null}
     </div>
   );
@@ -152,7 +175,8 @@ interface LoadedProps extends Omit<MaterialReaderProps, "id"> {
 function LoadedMaterialReader({ material, onMaterialChanged, onBack, onOpenLink, onOpenMaterial, jumpToQuote, onProgress, onOpenSettings, trailing }: LoadedProps) {
   const views = useMaterialView(material, onMaterialChanged);
   // A citation belongs to this opening of the material, even when changing views remounts the reader.
-  const handledQuoteJump = useRef<number | undefined>(undefined);
+  const { entry, back } = useReaderNavigation()!;
+  const handledQuoteJump = entry.place.handledQuote;
   // A note on another view: the reader switches first, then the next reader jumps to it once its body is up.
   const [pendingJump, setPendingJump] = useState<Annotation | undefined>(undefined);
   const onJumpDone = useCallback(() => setPendingJump(undefined), []);
@@ -181,6 +205,7 @@ function LoadedMaterialReader({ material, onMaterialChanged, onBack, onOpenLink,
     return (
       <div role="alert" className="grid flex-1 place-content-center gap-3 p-10 text-center text-[13px]">
         <span className="text-red-text">{content.message}</span>
+        {back ? <Button size="sm" className="justify-self-center" onPress={back}>Back to article</Button> : null}
         {views.view !== material.primaryView && primary ? <Button size="sm" className="justify-self-center" onPress={() => views.select(material.primaryView)}>Read the {primary.label} view</Button> : null}
       </div>
     );
@@ -197,7 +222,7 @@ function LoadedMaterialReader({ material, onMaterialChanged, onBack, onOpenLink,
   const failedView = fetchError ? viewOf(material.views, fetchError.view) : undefined;
   return (
     <>
-      <Reader key={`${material.id}:${pdfMode ? "pdf" : "doc"}`} material={material} content={activeContent} views={views} onBack={onBack} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onProgress={onProgress} handledQuoteJump={handledQuoteJump}
+      <Reader material={material} content={activeContent} views={views} onBack={onBack} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onProgress={onProgress} handledQuoteJump={handledQuoteJump}
         onMaterialSaved={onMaterialChanged} onOpenSettings={onOpenSettings} onReport={onReport} trailing={trailing} pendingJump={pendingJump} onJumpDone={onJumpDone} onJumpAcross={jumpAcross} jumpToQuote={jumpToQuote} initialPanel={panelRef.current} onPanelChange={onPanelChange} />
       {reporting ? <FeedbackSheet isOpen={reporting.open} material={material} view={views.view} request={reporting.request} nonce={reporting.nonce} onClose={closeReport} /> : null}
       {fetchError ? (

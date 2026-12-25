@@ -3,6 +3,7 @@ import { Presence, SplitGroup, SplitPanel, TocRail, useSplitSizes } from "@read/
 import { ColumnSeparator, OverlayDrawer, PAGE_MIN, PANEL_DEFAULT, PANEL_MAX, PANEL_MIN } from "./ContentPane";
 import { OVERLAY_PANEL_BREAKPOINT, useElementBelowBreakpoint } from "./useLayoutMode";
 import { ReaderToolbar } from "./ReaderToolbar";
+import { isLibraryAction, useReaderNavigation } from "./ReaderNavigation";
 import { PdfCanvasViewer, parsePdfRegionsLocator, pdfReadingProgress, pdfRegionLocatorForSelection, pdfSelectionText, usePdfReaderStateMemory, type PdfCanvasViewerHandle, type PdfOutlineEntry, type PdfReaderState, type PdfRegionOverlay } from "@read/reader-pdf";
 import { ANNOTATION_COLORS, citationFor, useAnnotations } from "./annotations";
 import type { NoteDraft } from "./NotesPanel";
@@ -27,6 +28,9 @@ type Loaded = { status: "loading" } | { status: "ready"; url: string } | { statu
 
 /** PDF reading: the same toolbar contract as the article reader, the pages rendered by pdf.js. */
 export function PdfReaderView({ material, content, views, pendingJump, onJumpDone, onJumpAcross, jumpToQuote, handledQuoteJump, initialPanel, onPanelChange, onBack, onOpenLink, onOpenMaterial, onProgress, onMaterialSaved, onOpenSettings, onReport, trailing }: ReaderProps) {
+  const navigation = useReaderNavigation();
+  const place = navigation?.entry.place;
+  const temporary = Boolean(navigation?.save);
   const pdf = content.pdf;
   const view = content.view;
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
@@ -54,18 +58,24 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
   const [tocPinned, setTocPinned] = useState(false);
   const viewerRef = useRef<PdfCanvasViewerHandle>(null);
   const identity = `${material.id}:${view}`;
-  const { initialState, remember } = usePdfReaderStateMemory(identity, pdf?.pages ?? 0);
+  const { initialState, remember } = usePdfReaderStateMemory(identity, pdf?.pages ?? 0, {
+    persist: !temporary, position: place?.pdf, initialPage: place?.page,
+  });
   // Looking up a passage can move the viewport while the reading position stays put.
   const resumePosition = useRef(initialState);
   const readingIntent = useRef(false);
   const resumeReading = useCallback(() => { readingIntent.current = true; }, []);
   const urlRef = useRef<string | undefined>(undefined);
+  // Promotion keeps the same bytes. Don't tear down PDF.js or its selection on save.
+  const previewId = useRef(navigation?.entry.link?.previewId);
+  previewId.current = navigation?.entry.link?.previewId;
 
   // The bytes cross the bridge once and become a blob: URL that pdf.js reads with range requests.
   useEffect(() => {
     let cancelled = false;
     setLoaded({ status: "loading" });
-    read.getMaterialBytes(material.id, view)
+    const request = previewId.current ? read.getMaterialBytes(material.id, view, previewId.current) : read.getMaterialBytes(material.id, view);
+    request
       .then((bytes) => {
         if (cancelled) return;
         if (!bytes) { setLoaded({ status: "error", message: "The PDF bytes are missing from the library. Add the file again." }); return; }
@@ -130,6 +140,7 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (blocksBackgroundShortcut(event)) return;
+      if (temporary && isLibraryAction(event)) { event.preventDefault(); return; }
       const typing = isTypingTarget(event.target);
       // ⌥⌘R reports from anywhere in the reader, a note being typed included; a selected passage goes along.
       if (isReportShortcut(event)) { event.preventDefault(); report(takeLiveSelection(mainRef.current, captureSelection)); return; }
@@ -142,13 +153,14 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [panel, onBack, report, captureSelection, toggleTags, tagsOpen]);
+  }, [panel, onBack, report, captureSelection, toggleTags, tagsOpen, temporary]);
 
   // The current section is the last outline entry that starts on or before the visible page.
   const activeEntry = useMemo(() => outline.filter((entry) => entry.page <= page).at(-1)?.id, [outline, page]);
   const tocEntries = useMemo(() => outline.map((entry) => ({ id: entry.id, label: entry.title, level: entry.level })), [outline]);
 
   const onReaderStateChange = useCallback((state: PdfReaderState) => {
+    if (place) place.pdf.current = state;
     if (readingIntent.current) resumePosition.current = state;
     const { page, pageOffset } = resumePosition.current;
     remember({ ...state, page, pageOffset });
@@ -158,13 +170,14 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
     fractionRef.current = fraction;
     setProgress(Math.round(fraction * 100));
     if (readingIntent.current) onProgress?.(fraction);
-  }, [onProgress, pdf?.pages, remember]);
+  }, [onProgress, pdf?.pages, remember, place]);
 
   const regions = useMemo<PdfRegionOverlay[]>(() => viewAnnotations.map((annotation) => ({ id: annotation.id, locator: annotation.locator, color: annotation.color, kind: annotation.kind })), [viewAnnotations]);
   const sectionFor = (annotation: Annotation) => { const shown = shownAnnotation(annotation); const page = shown ? parsePdfRegionsLocator(shown.locator)[0]?.page : undefined; return page ? `p. ${page}` : undefined; };
-  const onNote = async (capture: SelectionCapture) => {
-    const saved = await add({ ...capture, kind: "comment", color: ANNOTATION_COLORS[0]!.color, view });
-    setPanel("notes"); setActiveAnnotation(saved.id); setNoteDraft({ id: saved.id, value: "" });
+  const onNote = (capture: SelectionCapture) => {
+    void add({ ...capture, kind: "comment", color: ANNOTATION_COLORS[0]!.color, view }, (saved) => {
+      setPanel("notes"); setActiveAnnotation(saved.id); setNoteDraft({ id: saved.id, value: "" });
+    });
   };
   const panelOpen = panel !== null;
   const badge = qualityLabel(material, content);

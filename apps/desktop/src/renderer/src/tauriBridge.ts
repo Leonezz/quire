@@ -115,6 +115,9 @@ if (isTauriRuntime() && !window.read) {
     onLibraryChanged: (listener) => subscribeVoid("library:changed", listener),
     importCorpus: () => call("material_import_corpus"),
     openUrl: (url) => call("material_open_url", { url }),
+    previewUrl: (url) => call("material_preview_url", { url }),
+    savePreview: (previewId, id) => call("material_save_preview", { previewId, id }),
+    discardPreview: (previewId) => call("material_discard_preview", { previewId }),
     openFile: (input) =>
       call("material_open_file", {
         name: input.name,
@@ -122,8 +125,8 @@ if (isTauriRuntime() && !window.read) {
         bytesBase64: toBase64(input.bytes),
       }),
     getMaterial: async (id) => (await call<MaterialRecord | null>("material_get", { id })) ?? undefined,
-    getMaterialBytes: async (id, view) => {
-      const buf = await call<ArrayBuffer>("material_bytes", { id, ...(view ? { view } : {}) });
+    getMaterialBytes: async (id, view, previewId) => {
+      const buf = await call<ArrayBuffer>("material_bytes", { id, view, previewId });
       return buf.byteLength === 0 ? undefined : new Uint8Array(buf);
     },
     resolveImage: async (url) => (await call<string | null>("image_resolve", { url })) ?? undefined,
@@ -168,7 +171,7 @@ if (isTauriRuntime() && !window.read) {
     queryLibrary: (filter) => call("library_query", { filter }),
     updateMaterialMeta: (id, patch) => call("material_update_meta", { id, patch }),
     refreshMetadata: (id) => call("material_refresh_meta", { id }),
-    exportBibtex: (ids) => call("material_bibtex", { ids }),
+    exportBibtex: (ids, previewId) => call("material_bibtex", { ids, previewId }),
     listTags: () => call("material_tags"),
     updateMaterialsTags: (ids, patch) => call("material_batch_tags", { ids, add: patch.add ?? [], remove: patch.remove ?? [] }),
     renameTag: (from, to) => call("material_rename_tag", { from, to }),
@@ -184,9 +187,9 @@ if (isTauriRuntime() && !window.read) {
     onAgentSessionsChanged: (listener) => subscribeVoid("agent:sessions:changed", listener),
 
     // Views & Artifact versions
-    fetchMaterialView: (id, view) => call("material_fetch_view", { id, view }),
-    getMaterialView: async (id, view) =>
-      (await call<MaterialViewContent | null>("material_get_view", { id, view })) ?? undefined,
+    fetchMaterialView: (id, view, previewId) => call("material_fetch_view", { id, view, previewId }),
+    getMaterialView: async (id, view, previewId) =>
+      (await call<MaterialViewContent | null>("material_get_view", { id, view, previewId })) ?? undefined,
     getArtifactVersion: async (id, version) =>
       (await call<MaterialViewContent | null>("artifact_version", { id, version })) ?? undefined,
     restoreArtifactVersion: (id, version) => call("artifact_restore", { id, version }),

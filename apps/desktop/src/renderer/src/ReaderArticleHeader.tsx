@@ -6,6 +6,7 @@ import type { MaterialRecord, MaterialView, MaterialViewContent } from "../../sh
 import { hostLabel } from "./ArtifactLineage";
 import { materialOriginBadge } from "./format";
 import { copyReference } from "./InfoActions";
+import { useReaderNavigation } from "./ReaderNavigation";
 import { creatorsText, displayDate, doiUrl, KIND_LABELS } from "./materialMeta";
 
 // These adapters capture the publication page even when the capture itself
@@ -27,10 +28,11 @@ export interface ArticlePdfAction {
   disabled: boolean;
   downloading: boolean;
   failed: boolean;
-  read: () => void;
+  read: (page?: number) => void;
 }
 
 function CiteMenu({ material }: { material: MaterialRecord }) {
+  const previewId = useReaderNavigation()?.entry.link?.previewId;
   const [result, setResult] = useState<"pending" | "error" | "copied">();
   useEffect(() => {
     if (result !== "copied" && result !== "error") return;
@@ -40,7 +42,7 @@ function CiteMenu({ material }: { material: MaterialRecord }) {
   const copy = async (format: "citation" | "bibtex") => {
     setResult("pending");
     try {
-      await copyReference(material, format);
+      await copyReference(material, format, previewId);
       setResult("copied");
     } catch {
       setResult("error");
@@ -66,7 +68,7 @@ function ReadPdfButton({ action }: { action: ArticlePdfAction }) {
   const Glyph = saved ? FileText : action.failed ? RotateCw : Download;
   const label = action.downloading ? "Downloading PDF…" : saved ? "Read PDF" : action.failed ? "Retry PDF" : "Download & read PDF";
   return (
-    <Button variant="primary" isDisabled={action.disabled} onPress={action.read}>
+    <Button variant="primary" isDisabled={action.disabled} onPress={() => action.read()}>
       <Glyph /><span aria-live="polite">{label}</span>
     </Button>
   );

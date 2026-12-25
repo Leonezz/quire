@@ -30,6 +30,7 @@ import { bytesLabel } from "./InfoFacts";
 import { QualityBanner } from "./RebuildBanner";
 import { agentStore } from "./agentStore";
 import { useMaterialExtraction } from "./useMaterialExtraction";
+import { isLibraryAction, useReaderNavigation } from "./ReaderNavigation";
 import { transcribeStore, useTranscriptionJob } from "./transcribeStore";
 import type { SettingsSection } from "./SettingsSheet";
 import { SelectionToolbar, type SelectionCapture } from "./SelectionToolbar";
@@ -158,6 +159,10 @@ export interface ReaderProps {
 }
 
 export function ReaderView({ material, content, views, pendingJump, onJumpDone, onJumpAcross, jumpToQuote, handledQuoteJump, initialPanel, onPanelChange, onBack, onOpenLink, onOpenMaterial, onProgress, onMaterialSaved, onOpenSettings, onReport, trailing }: ReaderProps) {
+  const navigation = useReaderNavigation();
+  const temporary = Boolean(navigation?.save);
+  const place = navigation?.entry.place;
+  const positions = place?.documents;
   const viewportRef = useRef<HTMLDivElement>(null);
   const onProgressRef = useRef(onProgress);
   onProgressRef.current = onProgress;
@@ -257,6 +262,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     onRevertRebuild,
   } = useMaterialExtraction({
     material,
+    temporary,
     panelSession,
     onRevealAgentPanel: revealAgentPanel,
     onMaterialSaved,
@@ -368,9 +374,10 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const identity = content.reader ? `${material.id}:${view}:${content.reader.schema}` : `${material.id}:${view}`;
 
   // A material-wide summary can only repair a lost position when the view is unambiguous.
-  const [initialProgress] = useState(() => unfinishedDocumentProgress(material.id));
+  const [initialProgress] = useState(() => temporary ? undefined : unfinishedDocumentProgress(material.id));
   const { rememberCurrent, returnToPrevious, previousProgress, previewing, readingIntent, clear: leavePreview } =
     useDocumentReadingPosition(viewportRef, identity, {
+      positions, persist: !temporary,
       resumeProgress: !hasMedia && material.readyViews.length === 1 && view === material.primaryView ? initialProgress : undefined,
     });
   const previewPassage = useCallback((root: HTMLElement, range: Range) => {
@@ -439,12 +446,13 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     const timeRange = transcriptContent ? timeRangeForQuote(transcriptContent, capture) : undefined;
     void add({ ...capture, kind: "highlight", color, view, ...(timeRange ? { timeRange } : {}) });
   };
-  const onNote = async (capture: SelectionCapture) => {
+  const onNote = (capture: SelectionCapture) => {
     const timeRange = transcriptContent ? timeRangeForQuote(transcriptContent, capture) : undefined;
-    const saved = await add({ ...capture, kind: "comment", color: ANNOTATION_COLORS[0]!.color, view, ...(timeRange ? { timeRange } : {}) });
-    setPanel("notes");
-    setActiveAnnotation(saved.id);
-    setNoteDraft({ id: saved.id, value: "" });
+    void add({ ...capture, kind: "comment", color: ANNOTATION_COLORS[0]!.color, view, ...(timeRange ? { timeRange } : {}) }, (saved) => {
+      setPanel("notes");
+      setActiveAnnotation(saved.id);
+      setNoteDraft({ id: saved.id, value: "" });
+    });
   };
   const onCopyCapture = (capture: SelectionCapture) => {
     const range = bodyRef.current ? resolveTextQuoteRange(bodyRef.current, capture.locator, capture.quote) : undefined;
@@ -488,9 +496,9 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
         pendingJump ||
           jumpToQuote ||
           content.view === "transcript" ||
-          (readDocumentReadingPosition(identity)?.top ?? 0) > 0,
+          (positions?.get(identity)?.top ?? (temporary ? 0 : readDocumentReadingPosition(identity)?.top) ?? 0) > 0,
       ),
-    [content.view, identity, jumpToQuote, pendingJump],
+    [content.view, identity, jumpToQuote, pendingJump, positions, temporary],
   );
 
   useEffect(() => {
@@ -597,6 +605,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (blocksBackgroundShortcut(event)) return;
+      if (temporary && isLibraryAction(event)) { event.preventDefault(); return; }
       // ⌥⌘R reports from anywhere in the reader, a note being typed included; a selected passage goes along.
       if (isReportShortcut(event)) { event.preventDefault(); report(takeLiveSelection(bodyRef.current, captureSelection)); return; }
       if (isTypingTarget(event.target)) return;
@@ -622,7 +631,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [panel, onBack, report, captureSelection, hasMedia, material, toggleTags, tagsOpen]);
+  }, [panel, onBack, report, captureSelection, hasMedia, material, toggleTags, tagsOpen, temporary]);
 
   // A stable resolver: the surface keys its image cache by resolver identity, so a new function per render
   // would re-request every image on each scroll tick (flicker and layout jumps).
@@ -1206,8 +1215,14 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     disabled: views.fetching !== undefined,
     downloading: views.fetching === "pdf",
     failed: pdfView.status === "failed" || views.fetchError?.view === "pdf",
-    read: () => views.select("pdf"),
-  } : undefined, [pdfView, views.fetching, views.fetchError, views.select]);
+    read: (page?: number) => {
+      if (place && page) {
+        place.page = page;
+        place.pdf.current = undefined;
+      }
+      views.select("pdf");
+    },
+  } : undefined, [pdfView, place, views.fetching, views.fetchError, views.select]);
   const originalUrl = view === "web" && material.primaryView !== "web"
     ? views.views.find((entry) => entry.id === "web")?.url
     : material.finalUrl;
@@ -1362,12 +1377,12 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
             }} />
           </div>
         ) : null}
-        <ReaderArticle material={material} content={artifactVersions.content} prefs={prefs} resolveImage={resolveImage} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} viewportRef={viewportRef} bodyRef={bodyRef} onShowSources={showInfoPanel} onFixArtifact={material.origin === "agent" ? fixArtifact : undefined}
+        <ReaderArticle material={material} content={artifactVersions.content} prefs={prefs} resolveImage={resolveImage} onOpenLink={onOpenLink} onReadLink={navigation?.open} onOpenMaterial={onOpenMaterial} viewportRef={viewportRef} bodyRef={bodyRef} onShowSources={showInfoPanel} onFixArtifact={material.origin === "agent" ? fixArtifact : undefined}
           activeParagraphIndex={activeParagraphIndex} onSeekTime={hasMedia ? seekAndPlay : undefined} onSelectKeyframeTime={isVideo ? openVideoAt : undefined}
           eager={eagerDocument} onContentComplete={onContentComplete}
           bylineExtra={bylineExtra} pdfAction={pdfAction}
           hero={heroNode}
-          banner={bannerNode} />
+          banner={temporary ? undefined : bannerNode} />
         {previousProgress !== undefined && Math.round(previousProgress * 100) !== progress ? (
           <Button size="sm" className={`absolute left-1/2 z-20 -translate-x-1/2 rounded-pill bg-content px-3 shadow-float ${hasMedia ? "bottom-28" : "bottom-4"}`}
             onPress={() => { readingIntent.current = false; returnToPrevious(); }}>
