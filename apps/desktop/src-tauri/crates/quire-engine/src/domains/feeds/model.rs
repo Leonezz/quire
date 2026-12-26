@@ -1,5 +1,5 @@
 use crate::domains::materials::model::{
-    MaterialMeta, MediaChapter, ReaderPayload, TranscriptTrackRef,
+    ExtractionInfo, MaterialMeta, MediaChapter, ReaderPayload, TranscriptTrackRef,
 };
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +42,10 @@ pub struct SourceRecord {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemSignals {
+    /// Persist the extraction that produced this issue alongside its content.
+    /// Opening a successfully normalized issue must not run the extractor again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extraction: Option<ExtractionInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -114,6 +118,12 @@ pub struct ItemContent {
     pub markdown: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plain: Option<String>,
+}
+
+impl ItemContent {
+    pub(crate) fn has_body(&self) -> bool {
+        self.reader.as_ref().is_some_and(ReaderPayload::has_body)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

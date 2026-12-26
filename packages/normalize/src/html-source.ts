@@ -12,7 +12,7 @@ import rehypeSanitize, {
 import { unified } from "unified";
 
 import {
-  isInlineImageUrl, isWebUrl, type Block, type Dest, type Image, type Inline,
+  isInlineImageUrl, isWebUrl, walkContent, type Block, type ContentNode, type Dest, type Image, type Inline,
   type ResourceVariant, type SourceLoc,
 } from "@read/content";
 import { ContentDraft, type SourceInput } from "./content-draft";
@@ -155,6 +155,7 @@ const sanitizerSchema: SanitizeOptions = {
     time: ["dateTime"],
     li: appendAttributes("li", ["value", "dataChecked"]),
     article: appendAttributes("article", ["dataSourceFormat"]),
+    aside: appendAttributes("aside", ["dataGroup"]),
     abbr: appendAttributes("abbr", ["title"]),
     annotation: ["encoding"],
     blockquote: appendAttributes("blockquote", ["dataCallout"]),
@@ -204,9 +205,14 @@ export interface HtmlInput extends Partial<SourceInput> {
   title?: string;
   inlineParts?: readonly InlinePart[];
   inlinePartIssues?: readonly InlinePartIssue[];
+  artifact?: boolean;
+  showNotes?: boolean;
+  mediaKind?: "audio" | "video";
+  durationSec?: number;
 }
 
 export class Context extends ContentDraft {
+  readonly citations = new Map<string, number>();
   readonly referencedAnchors = new Set<string>();
   readonly footnoteTargets = new Set<string>();
   readonly targets = new Map<string, string | null>();
@@ -232,27 +238,45 @@ export class Context extends ContentDraft {
     this.outputBudget = new Utf8Budget(input.maxOutputBytes, input.outputBudgetErrorCode);
     this.parts = new Map(input.inlineParts?.map((part) => [part.contentId, part]));
     this.partIssues = new Map(input.inlinePartIssues?.map(({ contentId, reason }) => [contentId, reason]));
+    if (input.artifact) this.doc.meta.workKind = "artifact";
+    if (input.showNotes) {
+      const media = input.mediaKind ?? "audio";
+      this.doc.meta.primaryMedia = this.resource(media, [{
+        mime: media + "/*", locator: { kind: "missing", reason: "host-player" },
+      }]);
+      const ms = Math.round((input.durationSec ?? 0) * 1000);
+      if (Number.isSafeInteger(ms) && ms > 0) this.doc.resources[0]!.durationMs = ms;
+    }
   }
 
   loc(path: string): SourceLoc {
     return this.doc.sources[0]?.kind === "markdown" ? { kind: "path", path } : { kind: "dom", path };
   }
 
-  anchor(element: Element, node: { id: string }) {
+  anchor(element: Element, node: { id: string; label?: string }) {
     const name = sourceAnchor(element, this, true);
     if (name) {
+      node.label ??= name;
       const previous = this.targets.get(name);
       this.targets.set(name, previous === undefined || previous === node.id ? node.id : null);
     }
   }
 
-  resolveAnchors() {
+  resolveAnchors(body: Block[]) {
+    if (!this.pending.length) return;
+    // Paragraph splitting, layout removal and whitespace normalization can
+    // discard a source target. Only link to nodes in the final containment tree.
+    const emitted = new Map<string, ContentNode["func"]>();
+    walkContent(body, (node) => { emitted.set(node.id, node.func); });
     for (const { node, anchor } of this.pending) {
+      if (!emitted.has(node.id)) continue;
       const target = this.targets.get(anchor);
-      if (target) node.dest = { kind: "node", target };
+      const kind = target && emitted.get(target);
+      const wrongKind = node.func === "ref" && node.kind === "footnote" && kind && kind !== "q.footnote";
+      if (target && kind && !wrongKind) node.dest = { kind: "node", target };
       else this.doc.diagnostics.push({
         stage: "normalize", severity: "warning", node: node.id, code: "UNRESOLVED_FRAGMENT",
-        detail: target === null ? "Multiple local targets" : "No local target",
+        detail: target === null ? "Multiple local targets" : wrongKind ? "Wrong local target kind" : "No local target",
       });
     }
   }
@@ -781,11 +805,11 @@ function auditTree(
   return hasImages;
 }
 
-export function parseSource(context: Context): Root {
+export function parseSource(context: Context, tree?: Root): Root {
   const { html, maxDepth, maxNodes, outputBudgetErrorCode } = context.input;
   if (!htmlStructureWithinBudget(html, maxDepth, maxNodes)) throw new Error(outputBudgetErrorCode);
   const processor = unified().use(rehypeParse, { fragment: true }).use(rehypeSanitize, sanitizerSchema);
-  const parsed = processor.parse(html) as Root;
+  const parsed = tree ?? processor.parse(html) as Root;
   const hasImages = auditTree(parsed, maxDepth, maxNodes, context);
   preserveAuthoredImageDisplayWidths(parsed, hasImages);
   return processor.runSync(parsed) as Root;
@@ -813,15 +837,15 @@ function imageVariants(raw: string, context: Context): Omit<ResourceVariant, "id
   return url && isWebUrl(url) ? [{ mime: "image/*", locator: { kind: "remote", url } }] : [];
 }
 
-export function imageFromElement(element: Element, path: string, context: Context): Image | undefined {
+export function imageFromElement(element: Element, path: string, context: Context): Inline | undefined {
   const src = propertyString(element, "src")?.trim() ?? "";
   const alt = propertyString(element, "alt");
   const title = propertyString(element, "title")?.trim();
   const variants = imageVariants(src, context);
   const variant = variants[0];
   if (!variant) {
-    loss(context, { code: "UNSAFE_IMAGE_DROPPED", fallback: alt ? "text" : "omitted", sourcePath: path, sourceTag: "img" });
-    return undefined;
+    loss(context, { code: "UNSAFE_IMAGE_DROPPED", fallback: alt?.trim() ? "text" : "omitted", sourcePath: path, sourceTag: "img" });
+    return alt?.trim() ? context.text(bounded(context, alt.trim())) : undefined;
   }
   const url = variant.locator.kind === "remote" ? variant.locator.url : src;
   const tracking = trackingPixelRule({
@@ -848,8 +872,7 @@ export function imageFromElement(element: Element, path: string, context: Contex
   const role: Image["role"] = /(?:^|\s)(?:emoji|emoticon|twemoji)(?:$|\s)/iu.test(classes) ? "emoji"
     : /(?:^|\s)(?:avatar|gravatar)(?:$|\s)/iu.test(classes) ? "avatar"
     : /(?:^|\s)(?:logo|brand-logo)(?:$|\s)/iu.test(classes) ? "logo"
-    : /(?:^|\s)(?:icon|social-icon)(?:$|\s)/iu.test(classes) ? "icon"
-    : widthPx && heightPx && widthPx <= 32 && heightPx <= 32 ? "icon" : "unknown";
+    : /(?:^|\s)(?:icon|social-icon)(?:$|\s)/iu.test(classes) ? "icon" : "unknown";
   if (role !== "unknown") context.assess(id, "role", "html.image-role", context.loc(path), "medium");
   if (variant.locator.kind === "missing") {
     const evidence = context.record(context.loc(path), [], "deferred", variant.locator.reason);

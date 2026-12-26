@@ -1,5 +1,10 @@
 import { PLAN_LIMITS, type Op, type ReaderPlan } from "./plan";
 
+/** Source whitespace has a position, but cannot label a control on its own. */
+export function hasVisibleCopy(value: string | undefined): boolean {
+  return !!value?.trim();
+}
+
 function isBoundary(text: string, index: number) {
   if (index < 0 || index > text.length) return false;
   const previous = text.charCodeAt(index - 1);
@@ -53,7 +58,7 @@ export function validateReaderPlan(plan: ReaderPlan): string[] {
         break;
       case "text":
         requireCopy(op.copy);
-        visibleOnFailure = !!copy.get(op.copy)?.trim();
+        visibleOnFailure = hasVisibleCopy(copy.get(op.copy));
         break;
       case "control":
         if (interactiveParent) errors.add("nested");
@@ -61,7 +66,7 @@ export function validateReaderPlan(plan: ReaderPlan): string[] {
         usedActions.add(op.action);
         requireCopy(op.name);
         requireCopy(op.title);
-        if (!copy.get(op.name)?.trim()) errors.add("missing-name");
+        if (!hasVisibleCopy(copy.get(op.name))) errors.add("missing-name");
         interactive = op;
         visibleOnFailure = op.nameDisplay === "after";
         break;
@@ -79,7 +84,7 @@ export function validateReaderPlan(plan: ReaderPlan): string[] {
           requireCopy(op.onError.copy);
           if (op.onError.kind === "label" && interactiveParent?.op === "control" &&
               copy.get(op.onError.copy) !== copy.get(interactiveParent.name)) errors.add("loss");
-          visibleOnFailure = !!copy.get(op.onError.copy)?.trim();
+          visibleOnFailure = hasVisibleCopy(copy.get(op.onError.copy));
         }
         break;
       case "surface":
@@ -89,7 +94,7 @@ export function validateReaderPlan(plan: ReaderPlan): string[] {
         requireAsset(op.asset);
         if (op.poster) requireAsset(op.poster);
         if (interactiveParent && ["audio", "video", "code-highlighter"].includes(op.adapter)) errors.add("nested");
-        visibleOnFailure = !!copy.get(op.failure)?.trim();
+        visibleOnFailure = hasVisibleCopy(copy.get(op.failure));
         break;
       case "cell":
         if (!table || parent?.op !== "box" || parent.element !== "tr") errors.add("cell-parent");

@@ -9,7 +9,7 @@ import {
   fallbackTitleOf,
   normalizedIsoDate,
   type ParsedAgentCaptureContext,
-  summarizeReaderV2,
+  summarizeContent,
 } from "../report";
 import type { AgentExtractionApplyOutcome, GuardedMarkdownSpec } from "../types";
 
@@ -89,6 +89,7 @@ export function executeMarkdownMode(
 
   const repResult = createMarkdownRepresentations({
     baseUri: ctx.safeBaseUrl,
+    ...(ctx.sourceId ? { sourceId: ctx.sourceId } : {}),
     content: spec.markdown,
     maxDepth: ctx.budget.maxDepth,
     maxNodes: ctx.budget.maxNodes,
@@ -96,7 +97,7 @@ export function executeMarkdownMode(
     outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
   });
 
-  const report = summarizeReaderV2(repResult.representations, {
+  const report = summarizeContent(repResult.representations, {
     origin: "agent_markdown",
     reusableForDomain: false,
     title,
@@ -107,6 +108,7 @@ export function executeMarkdownMode(
     rawPreCount: ctx.rawPreCount,
     rawDataTableCount: ctx.rawDataTableCount,
   });
+  if (!report.ok) return failAgentExtraction(report.error ?? "Invalid content document.");
 
   return {
     ok: true,

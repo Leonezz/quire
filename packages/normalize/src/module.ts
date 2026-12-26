@@ -21,7 +21,7 @@ import {
 } from "./feed-media";
 import { detectProducer, rssDescriptionRole } from "./profiles";
 import { hasValidIriReferenceLexicalForm } from "./iri";
-import { createRepresentations, sha256Identity } from "./representations";
+import { createMarkdownRepresentations, createRepresentations, sha256Identity } from "./representations";
 import {
   ATOM_NAMESPACE,
   attribute,
@@ -42,6 +42,7 @@ export { normalizeEmail, preprocessEmailHtml } from "./email";
 export type { EmailNormalizeBudget, EmailNormalizeInput, EmailNormalizeResult } from "./email";
 export { normalizePdfCapture } from "./pdf";
 export { createMarkdownRepresentations } from "./representations";
+export { contentFromText } from "./content-html";
 export type {
   NormalizedPdf,
   PdfCaptureInput,
@@ -834,11 +835,16 @@ function normalizeEntry(input: {
   };
   const candidates = [...rankedCandidates(candidateResult.values), fallbackCandidate];
   const candidateWarnings: NormalizationProblem[] = [];
+  const mediaOf = (candidate: Candidate) => extractEntryMedia({
+    descriptionSource: candidate.mediaType === "text/uri-list" ? "" : candidate.content,
+    dialect, entry, feed, link, safeHttpUrl,
+  });
 
   const buildEntry = (
     selectedCandidate: Candidate,
     representationResult: ReturnType<typeof createRepresentations>,
     degradedProblem: NormalizationProblem | undefined,
+    media: ReturnType<typeof mediaOf>,
   ): NormalizedFeedEntry => {
     const identityKind = declaredIdentity ? (dialect === "atom" ? "atom:id" : "rss:guid") : link ? "link" : "derived";
     const fallbackIdentity = `${title}\n${publishedAt ?? ""}\n${selectedCandidate.content}`;
@@ -905,14 +911,6 @@ function normalizeEntry(input: {
       representations: representationResult.representations,
       sourceIdentity,
     };
-    const media = extractEntryMedia({
-      descriptionSource: selectedCandidate.mediaType === "text/uri-list" ? "" : selectedCandidate.content,
-      dialect,
-      entry,
-      feed,
-      link,
-      safeHttpUrl,
-    });
     return {
       externalId: canonicalExternalId,
       legacyExternalIds,
@@ -929,7 +927,19 @@ function normalizeEntry(input: {
   let lastError: unknown = new Error("SOURCE_SAFE_REPRESENTATION_MISSING");
   for (const selectedCandidate of candidates) {
     try {
-      const representationResult = createRepresentations({
+      const media = mediaOf(selectedCandidate);
+      const sourceId = declaredIdentity || link || undefined;
+      const extent = selectedCandidate.role === "full" ? "full" : selectedCandidate.role === "summary" ? "summary" : "unknown";
+      const plainNotes = media && selectedCandidate.mediaType === "text/plain" && selectedCandidate !== fallbackCandidate;
+      const representationResult = plainNotes ? createMarkdownRepresentations({
+        kind: dialect, raw: selectedCandidate.content, sourceId, extent, showNotes: true,
+        mediaKind: media.kind, durationSec: media.durationSec, baseUri: selectedCandidate.baseUri,
+        content: formatShowNotesMarkdown(selectedCandidate.content),
+        maxDepth, maxNodes, maxOutputBytes: maxEntryOutputBytes, outputBudgetErrorCode: "SOURCE_ENTRY_OUTPUT_BUDGET_EXCEEDED",
+      }) : createRepresentations({
+        kind: dialect,
+        sourceId, extent, showNotes: !!media, mediaKind: media?.kind, durationSec: media?.durationSec,
+        coverage: selectedCandidate.role === "external" ? "unknown" : "full",
         baseUri: selectedCandidate.baseUri,
         content: selectedCandidate.mediaType === "text/uri-list" ? "" : selectedCandidate.content,
         maxDepth,
@@ -946,7 +956,7 @@ function normalizeEntry(input: {
         candidateWarnings.push(problem("SOURCE_CONTENT_CANDIDATE_EMPTY", "warning", "generic-fallback", "candidate"));
         continue;
       }
-      const normalized = buildEntry(selectedCandidate, representationResult, undefined);
+      const normalized = buildEntry(selectedCandidate, representationResult, undefined, media);
       if (serializedBytes(normalized) <= maxEntryOutputBytes) return normalized;
       lastError = new Error("SOURCE_ENTRY_OUTPUT_BUDGET_EXCEEDED");
       candidateWarnings.push(problem("SOURCE_CONTENT_CANDIDATE_REJECTED", "warning", "generic-fallback", "representation"));
@@ -961,6 +971,7 @@ function normalizeEntry(input: {
   const selectedCandidate = candidates[0] ?? fallbackCandidate;
   const degradedProblem = representationProblem(lastError);
   const representationResult = createRepresentations({
+    kind: dialect, sourceId: declaredIdentity || link || undefined, extent: "partial", coverage: "partial",
     content: "This item exceeded safe rendering limits. Open the source to read it.",
     maxDepth,
     maxNodes,
@@ -971,7 +982,7 @@ function normalizeEntry(input: {
     title,
   });
   representationResult.rulesApplied.push("generic.plain-text-fallback");
-  const normalized = buildEntry(selectedCandidate, representationResult, degradedProblem);
+  const normalized = buildEntry(selectedCandidate, representationResult, degradedProblem, mediaOf(selectedCandidate));
   if (serializedBytes(normalized) <= maxEntryOutputBytes) return normalized;
   throw new Error("SOURCE_ENTRY_OUTPUT_BUDGET_EXCEEDED");
 }

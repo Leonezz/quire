@@ -79,8 +79,8 @@
 }
 .reader-body .reader-host { margin-bottom: 12px; }
 .reader-body .reader-byline { margin-bottom: 27px; }
-.reader-body .reader-document img { display: block; width: 100%; }
-.reader-body .reader-document p { text-wrap: pretty; }
+.reader-body .reader-plan img { display: block; width: 100%; }
+.reader-body .reader-plan p { text-wrap: pretty; }
 .reader-body mark, .window aside mark {
   background: linear-gradient(var(--mark-soft) 0 0) left / 100% 100% no-repeat;
   color: inherit;

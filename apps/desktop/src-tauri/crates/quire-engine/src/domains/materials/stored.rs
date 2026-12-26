@@ -5,12 +5,10 @@ use super::model::{
     SHOWNOTES_VIEW_MEDIA_TYPE, TRANSCRIPT_VIEW_MEDIA_TYPE,
 };
 use crate::domains::feeds::{
-    arxiv_id_of_url, parse_arxiv_paper_url, parse_rfc_url, parse_scholarly_url, ArxivUrlKind,
+    arxiv_id_of_url, parse_arxiv_paper_url, ArxivUrlKind,
 };
-use crate::normalizer::TranscriptKeyframeDto;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::sync::LazyLock;
 use url::Url;
 
@@ -52,79 +50,6 @@ pub fn view_id_for_media_type(media_type: &str) -> &'static str {
         "artifact"
     } else {
         "web"
-    }
-}
-
-/// Plain text of reader-v2 phrasing when it holds only text-like nodes (no link, image or break);
-/// `None` as soon as anything else appears.
-fn plain_phrasing_text(nodes: &[serde_json::Value], out: &mut String) -> Option<()> {
-    for node in nodes {
-        match node.get("type").and_then(|t| t.as_str())? {
-            "text" | "inlineCode" => out.push_str(node.get("value").and_then(|v| v.as_str())?),
-            "emphasis" | "strong" | "delete" => {
-                plain_phrasing_text(node.get("children")?.as_array()?, out)?
-            }
-            _ => return None,
-        }
-    }
-    Some(())
-}
-
-fn squeeze_ws(value: &str) -> String {
-    value.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// Markdown documents stored before the title became metadata still begin their reader document with
-/// the `# H1` the title was read from. Lift that heading out on read so every Markdown record meets the
-/// same invariant (the body never repeats the title). Exact: only a plain-text H1 equal to the stored
-/// title, never one that a local link targets.
-pub fn lift_legacy_markdown_title(record: &mut StoredRecord) {
-    if view_id_for_media_type(&record.media_type) != "markdown"
-        || record.origin == "agent"
-        || record.artifact.is_some()
-    {
-        return;
-    }
-    let title = squeeze_ws(&record.title);
-    if title.is_empty() {
-        return;
-    }
-    let Some(reader) = record.reader.as_mut() else {
-        return;
-    };
-    if reader.schema != "reader.document.v2" {
-        return;
-    }
-    let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(&reader.payload) else {
-        return;
-    };
-    let Some(children) = doc.get_mut("children").and_then(|c| c.as_array_mut()) else {
-        return;
-    };
-    let Some(first) = children.first() else {
-        return;
-    };
-    let is_h1 = first.get("type").and_then(|t| t.as_str()) == Some("heading")
-        && first.get("depth").and_then(|d| d.as_u64()) == Some(1);
-    if !is_h1 {
-        return;
-    }
-    let mut text = String::new();
-    let plain = first
-        .get("children")
-        .and_then(|c| c.as_array())
-        .and_then(|c| plain_phrasing_text(c, &mut text));
-    if plain.is_none() || squeeze_ws(&text) != title {
-        return;
-    }
-    if let Some(anchor) = first.get("anchor").and_then(|a| a.as_str()) {
-        if reader.payload.contains(&format!("\"targetAnchor\":\"{anchor}\"")) {
-            return;
-        }
-    }
-    children.remove(0);
-    if let Ok(payload) = serde_json::to_string(&doc) {
-        reader.payload = payload;
     }
 }
 
@@ -201,7 +126,7 @@ pub struct StoredRecord {
     pub lang: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dir: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "read_cached_reader", skip_serializing_if = "Option::is_none")]
     pub reader: Option<ReaderPayload>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub markdown: Option<String>,
@@ -215,6 +140,30 @@ pub struct StoredRecord {
     pub artifact_source: Option<String>,
 }
 
+// Only persisted projections are optional. A malformed record, missing source
+// field or filesystem error must never be treated as a missing reader.
+fn read_cached_reader<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ReaderPayload>, D::Error> {
+    Ok(ReaderPayload::cached_value(serde_json::Value::deserialize(d)?))
+}
+
+pub(super) fn cached_view(mut value: serde_json::Value) -> serde_json::Result<MaterialViewContent> {
+    let reader = value.as_object_mut()
+        .and_then(|v| v.remove("reader"))
+        .and_then(ReaderPayload::cached_value);
+    let mut content: MaterialViewContent = serde_json::from_value(value)?;
+    content.reader = reader;
+    Ok(content)
+}
+
+fn read_revision_content<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<MaterialViewContent>, D::Error> {
+    let snapshot = Option::<serde_json::Value>::deserialize(d)?;
+    // The author's source is independent of this derived snapshot. A missing
+    // or unusable snapshot is regenerated only by an explicit restore.
+    Ok(snapshot.and_then(|value| cached_view(value).ok()).filter(|view| {
+        view.reader.is_some() || view.artifact_body.is_some() || view.pdf.is_some()
+    }))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtifactRevision {
@@ -222,25 +171,19 @@ pub struct ArtifactRevision {
     pub updated_at: String,
     pub title: String,
     pub source: String,
+    #[serde(default, deserialize_with = "read_revision_content", skip_serializing_if = "Option::is_none")]
+    pub content: Option<MaterialViewContent>,
 }
 
 pub fn artifact_info_of(record: &StoredRecord) -> Option<ArtifactInfo> {
     if record.origin != "agent" {
         return None;
     }
-    Some(record.artifact.clone().unwrap_or_else(|| ArtifactInfo {
-        artifact_type: "markdown".into(),
-        language: None,
-        version: 1,
-        updated_at: record.fetched_at.clone(),
-    }))
+    record.artifact.clone()
 }
 
 pub fn artifact_source_of(record: &StoredRecord) -> Option<String> {
-    record
-        .artifact_source
-        .clone()
-        .or_else(|| record.markdown.clone())
+    record.artifact_source.clone()
 }
 
 pub fn byline_of(creators: Option<&[Creator]>) -> Option<String> {
@@ -349,34 +292,6 @@ pub fn fallback_extracted_for(record: &StoredRecord) -> MaterialMeta {
     meta
 }
 
-pub fn is_bare_url_host(candidate: &str, urls: &[&str]) -> bool {
-    let trimmed = candidate.trim().trim_start_matches("www.").to_lowercase();
-    if trimmed.is_empty() {
-        return false;
-    }
-    urls.iter().any(|u| {
-        Url::parse(u)
-            .ok()
-            .and_then(|parsed| parsed.host_str().map(|h| h.trim_start_matches("www.").to_lowercase()))
-            .is_some_and(|h| h == trimmed)
-    })
-}
-
-fn effective_origin_of(record: &StoredRecord) -> String {
-    if record.origin == "feed"
-        && (record.url.starts_with("quire-mail://")
-            || record.final_url.starts_with("quire-mail://")
-            || record
-                .item_meta
-                .as_ref()
-                .and_then(|m| m.kind.as_deref())
-                == Some("newsletter"))
-    {
-        return "email".into();
-    }
-    record.origin.clone()
-}
-
 pub fn extracted_of(record: &StoredRecord) -> MaterialMeta {
     let mut ext = record
         .extracted
@@ -408,19 +323,6 @@ pub fn extracted_of(record: &StoredRecord) -> MaterialMeta {
             }
         }
     }
-    if let Some(ref current_title) = ext.title {
-        if is_bare_url_host(current_title, &[&record.final_url, &record.url]) {
-            if let Some(item_title) = record
-                .item_meta
-                .as_ref()
-                .and_then(|m| m.title.as_deref())
-                .map(str::trim)
-                .filter(|t| !t.is_empty() && !is_bare_url_host(t, &[&record.final_url, &record.url]))
-            {
-                ext.title = Some(item_title.to_string());
-            }
-        }
-    }
     ext
 }
 
@@ -447,32 +349,12 @@ pub fn apply_overrides(
 }
 
 pub fn primary_view_of(record: &StoredRecord) -> String {
-    if let Some(ref pv) = record.primary_view {
-        if pv != "text" {
-            return pv.clone();
-        }
-        if record.pdf.is_some()
-            || record
-                .views
-                .as_ref()
-                .is_some_and(|vs| vs.iter().any(|v| v.id == "pdf"))
-        {
-            return "pdf".into();
-        }
-    }
-    view_id_for_media_type(&record.media_type).to_string()
+    record.primary_view.clone().unwrap_or_else(|| view_id_for_media_type(&record.media_type).into())
 }
 
 fn stored_views(record: &StoredRecord) -> Vec<MaterialView> {
-    if let Some(v) = &record.views {
-        let filtered: Vec<MaterialView> = v
-            .iter()
-            .filter(|view| view.id != "text")
-            .cloned()
-            .collect();
-        if !filtered.is_empty() {
-            return filtered;
-        }
+    if let Some(views) = record.views.as_ref().filter(|views| !views.is_empty()) {
+        return views.clone();
     }
     let id = view_id_for_media_type(&record.media_type);
     let byte_length = record
@@ -493,61 +375,29 @@ fn stored_views(record: &StoredRecord) -> Vec<MaterialView> {
     }]
 }
 
-// CSRC gives the actual edition's download URL in a labelled field. Do not pick
-// an arbitrary PDF from the bibliography or try to construct one from the DOI.
-fn nist_pdf_url(reader: &ReaderPayload) -> Option<String> {
-    if reader.schema != "reader.document.v2" {
+// A PDF is a companion only when the producer has explicitly identified it.
+// CSRC's official downloads are restricted to the NIST publications host.
+fn companion_pdf_url(record: &StoredRecord) -> Option<String> {
+    let source = Url::parse(&record.final_url).ok()?;
+    if !matches!(source.scheme(), "http" | "https") {
         return None;
     }
-    let root: serde_json::Value = serde_json::from_str(&reader.payload).ok()?;
-    root["children"].as_array()?.iter().find_map(|list| {
-        if list["type"] != "descriptionList" {
+    let is_csrc = source.host_str() == Some("csrc.nist.gov");
+    record.reader.as_ref()?.pdfs().iter().find_map(|link| {
+        let url = crate::infra::net::assert_public_http_url(link).ok()?;
+        if is_csrc && !(source.path().starts_with("/pubs/")
+            && url.scheme() == "https"
+            && url.host_str() == Some("nvlpubs.nist.gov")
+            && url.port().is_none()
+            && url.path().starts_with("/nistpubs/")
+            && url.path().to_ascii_lowercase().ends_with(".pdf"))
+        {
             return None;
         }
-        list["children"].as_array()?.windows(2).find_map(|pair| {
-            let (term, details) = (&pair[0], &pair[1]);
-            if term["type"] != "descriptionTerm"
-                || term["children"][0]["value"] != "PDF"
-                || details["type"] != "descriptionDetails"
-            {
-                return None;
-            }
-            let link = &details["children"][0]["children"][0];
-            if link["type"] != "link" {
-                return None;
-            }
-            let url = crate::infra::net::assert_public_http_url(link["url"].as_str()?).ok()?;
-            (url.scheme() == "https"
-                && url.host_str() == Some("nvlpubs.nist.gov")
-                && url.port().is_none()
-                && url.path().starts_with("/nistpubs/")
-                && url.path().to_ascii_lowercase().ends_with(".pdf"))
-            .then(|| url.to_string())
-        })
+        Some(url.to_string())
     })
 }
 
-fn companion_pdf_url(record: &StoredRecord) -> Option<String> {
-    let url = Url::parse(&record.final_url).ok()?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return None;
-    }
-    if url.host_str() == Some("csrc.nist.gov") && url.path().starts_with("/pubs/") {
-        return nist_pdf_url(record.reader.as_ref()?);
-    }
-    if let Some(mut paper) = parse_arxiv_paper_url(&url) {
-        paper.version = paper.version.or(record.arxiv_version);
-        return Some(paper.pdf_url());
-    }
-    if let Some(paper) = parse_scholarly_url(&url) {
-        return Some(paper.pdf_url());
-    }
-    parse_rfc_url(&url)?.pdf_url()
-}
-
-/// Older captures may only have the web view. Offer the same companion when
-/// displaying and fetching the record, without changing its identity or writing
-/// anything on read. A stored view (including a failed attempt) always wins.
 pub fn views_of(record: &StoredRecord) -> Vec<MaterialView> {
     let mut views = stored_views(record);
     if !matches!(record.origin.as_str(), "web" | "feed")
@@ -574,17 +424,6 @@ pub fn views_of(record: &StoredRecord) -> Vec<MaterialView> {
 }
 
 pub fn with_primary_view(mut record: StoredRecord) -> StoredRecord {
-    let has_valid_views = record
-        .views
-        .as_ref()
-        .is_some_and(|v| !v.is_empty() && v.iter().all(|view| view.id != "text"));
-    let has_valid_primary = record
-        .primary_view
-        .as_deref()
-        .is_some_and(|pv| pv != "text");
-    if has_valid_views && has_valid_primary {
-        return record;
-    }
     let views = views_of(&record);
     let primary = primary_view_of(&record);
     record.views = Some(views);
@@ -614,10 +453,8 @@ pub fn merge_views(previous: &StoredRecord, mut next: StoredRecord) -> StoredRec
     let primary = primary_view_of(&next);
     let prev_primary = primary_view_of(previous);
     let mut views = views_of(&next);
-    // Inferred links belong to the capture that produced them. A newer
-    // revision can have a different download URL, especially on arXiv.
     for carried in stored_views(previous) {
-        if carried.id != primary && carried.id != prev_primary {
+        if carried.id != primary && carried.id != prev_primary && (carried.status != "available" || !views.iter().any(|view| view.id == carried.id)) {
             views = upsert_view(&views, carried);
         }
     }
@@ -673,22 +510,8 @@ pub fn effective_of(record: &StoredRecord, overrides: Option<MaterialMeta>) -> M
         .map(|v| v.id.clone())
         .collect();
     let artifact = artifact_info_of(record);
-    let origin = effective_origin_of(record);
-    let raw_title = meta.title.clone().unwrap_or_else(|| record.title.clone());
-    let title = if overrides.as_ref().and_then(|o| o.title.as_ref()).is_none()
-        && is_bare_url_host(&raw_title, &[&record.final_url, &record.url])
-    {
-        record
-            .item_meta
-            .as_ref()
-            .and_then(|m| m.title.as_deref())
-            .map(str::trim)
-            .filter(|t| !t.is_empty() && !is_bare_url_host(t, &[&record.final_url, &record.url]))
-            .map(String::from)
-            .unwrap_or(raw_title)
-    } else {
-        raw_title
-    };
+    let origin = record.origin.clone();
+    let title = meta.title.clone().unwrap_or_else(|| record.title.clone());
     MaterialRecord {
         id: record.id.clone(),
         url: record.url.clone(),
@@ -790,46 +613,7 @@ pub fn search_fields_of(record: &MaterialRecord) -> String {
 }
 
 pub fn reader_image_urls(reader: Option<&ReaderPayload>, limit: usize) -> Option<Vec<String>> {
-    let r = reader?;
-    let root: serde_json::Value = serde_json::from_str(&r.payload).ok()?;
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    fn visit(
-        node: &serde_json::Value,
-        limit: usize,
-        seen: &mut HashSet<String>,
-        out: &mut Vec<String>,
-    ) {
-        if out.len() >= limit {
-            return;
-        }
-        match node {
-            serde_json::Value::Array(arr) => {
-                for item in arr {
-                    visit(item, limit, seen, out);
-                }
-            }
-            serde_json::Value::Object(map) => {
-                if map.get("type").and_then(|v| v.as_str()) == Some("image") {
-                    if let Some(url) = map.get("url").and_then(|v| v.as_str()) {
-                        if (url.starts_with("http://")
-                            || url.starts_with("https://")
-                            || url.starts_with("data:"))
-                            && seen.insert(url.to_string())
-                        {
-                            out.push(url.to_string());
-                        }
-                    }
-                }
-                for val in map.values() {
-                    visit(val, limit, seen, out);
-                }
-            }
-            _ => {}
-        }
-    }
-    visit(&root, limit, &mut seen, &mut out);
-    Some(out)
+    Some(reader?.images().iter().take(limit).cloned().collect())
 }
 
 pub fn image_urls_of_record(record: &MaterialRecord) -> Vec<String> {
@@ -837,9 +621,9 @@ pub fn image_urls_of_record(record: &MaterialRecord) -> Vec<String> {
 }
 
 pub(super) fn has_empty_body(record: &StoredRecord) -> bool {
-    record.reader.is_none()
-        && record.markdown.as_deref().unwrap_or("").trim().is_empty()
-        && record.plain.as_deref().unwrap_or("").trim().is_empty()
+    record.pdf.is_none()
+        && !is_artifact_media_type(&record.media_type)
+        && !record.reader.as_ref().is_some_and(ReaderPayload::has_body)
 }
 
 pub(super) fn is_unreadable_page(record: &StoredRecord) -> bool {
@@ -865,134 +649,6 @@ pub(super) fn is_arxiv_abs_stub(record: &StoredRecord) -> bool {
             .is_some_and(|target| target.kind == ArxivUrlKind::Abs)
 }
 
-fn parse_caption_clock_sec(caption: &str) -> Option<f64> {
-    let token = caption.split_whitespace().next()?;
-    let parts: Vec<&str> = token.split(':').collect();
-    match parts.as_slice() {
-        [m, s] => Some((m.parse::<u32>().ok()? * 60 + s.parse::<u32>().ok()?) as f64),
-        [h, m, s] => Some(
-            (h.parse::<u32>().ok()? * 3600
-                + m.parse::<u32>().ok()? * 60
-                + s.parse::<u32>().ok()?) as f64,
-        ),
-        _ => None,
-    }
-}
-
-fn collect_keyframes_from_node(node: &serde_json::Value, out: &mut Vec<TranscriptKeyframeDto>) {
-    match node {
-        serde_json::Value::Array(arr) => {
-            for item in arr {
-                collect_keyframes_from_node(item, out);
-            }
-        }
-        serde_json::Value::Object(map) => {
-            if map.get("type").and_then(|t| t.as_str()) == Some("figure") {
-                if let Some(img) = map
-                    .get("media")
-                    .and_then(|m| m.as_array())
-                    .and_then(|a| a.first())
-                {
-                    let url = img.get("url").and_then(|u| u.as_str()).unwrap_or("");
-                    if url.starts_with("quire-figure://") {
-                        let caption: String = map
-                            .get("caption")
-                            .and_then(|c| c.as_array())
-                            .map(|arr| {
-                                arr.iter()
-                                    .filter_map(|n| n.get("value").and_then(|v| v.as_str()))
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        if let Some(time_sec) = parse_caption_clock_sec(&caption) {
-                            out.push(TranscriptKeyframeDto {
-                                time_sec,
-                                url: url.to_string(),
-                                caption: if caption.trim().is_empty() {
-                                    None
-                                } else {
-                                    Some(caption)
-                                },
-                                width: img.get("width").and_then(|w| w.as_u64()).map(|n| n as u32),
-                                height: img.get("height").and_then(|h| h.as_u64()).map(|n| n as u32),
-                            });
-                        }
-                    }
-                }
-            }
-            for v in map.values() {
-                collect_keyframes_from_node(v, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-pub(super) fn extract_keyframes_from_reader(
-    reader: Option<&ReaderPayload>,
-) -> Vec<TranscriptKeyframeDto> {
-    let Some(rp) = reader else {
-        return Vec::new();
-    };
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(&rp.payload) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    collect_keyframes_from_node(&val, &mut out);
-    out
-}
-
-pub(super) fn is_single_paragraph_reader(reader: &Option<ReaderPayload>) -> bool {
-    let Some(ref rp) = reader else {
-        return true;
-    };
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(&rp.payload) else {
-        return true;
-    };
-    let Some(children) = val.get("children").and_then(|c| c.as_array()) else {
-        return true;
-    };
-    if children.is_empty() {
-        return true;
-    }
-    let has_rich = children.iter().any(|c| {
-        matches!(
-            c.get("type").and_then(|t| t.as_str()),
-            Some("heading" | "list" | "blockquote" | "table")
-        )
-    });
-    !has_rich && children.len() <= 1
-}
-
-pub(super) fn is_legacy_collapsed_shownotes(record: &StoredRecord) -> bool {
-    let is_absent_tx = record
-        .media
-        .as_ref()
-        .is_some_and(|m| m.transcript_origin == "absent");
-    if !is_absent_tx || primary_view_of(record) != "shownotes" {
-        return false;
-    }
-    let t = record.title.trim();
-    if t.eq_ignore_ascii_case("- youtube")
-        || t.eq_ignore_ascii_case("youtube")
-        || t.starts_with("YouTube video ")
-    {
-        return true;
-    }
-    if record.media.as_ref().is_some_and(|m| m.provider == "youtube")
-        && record.byline.is_none()
-        && record.plain.as_deref() == Some("No video description was provided.")
-    {
-        return true;
-    }
-    let text_len = record
-        .markdown
-        .as_deref()
-        .or(record.plain.as_deref())
-        .map_or(0, |s| s.chars().count());
-    text_len >= 80 && is_single_paragraph_reader(&record.reader)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1007,159 +663,64 @@ mod tests {
     }
 
     #[test]
-    fn offers_missing_paper_pdfs_without_creating_or_promoting_a_copy() {
-        for (web, pdf) in [
-            (
-                "https://aclanthology.org/N19-1423/",
-                "https://aclanthology.org/N19-1423.pdf",
-            ),
-            (
-                "https://arxiv.org/html/2401.01234v2",
-                "https://arxiv.org/pdf/2401.01234v2",
-            ),
-            (
-                "https://ar5iv.labs.arxiv.org/html/2401.01234",
-                "https://arxiv.org/pdf/2401.01234v3",
-            ),
-            (
-                "https://eprint.iacr.org/2020/128",
-                "https://eprint.iacr.org/2020/128.pdf",
-            ),
-            (
-                "https://www.rfc-editor.org/rfc/rfc9562.html",
-                "https://www.rfc-editor.org/rfc/rfc9562.pdf",
-            ),
-        ] {
-            let mut record = paper_record(web);
-            record.arxiv_version = Some(3);
-            let keys = super::super::identity::identity_keys_of(&record);
-            record.views = Some(stored_views(&record));
-            record.primary_view = Some("web".into());
-            let material = effective_of(&record, None);
-            assert_eq!(material.views.len(), 2);
-            assert_eq!(material.views[1].url, pdf);
-            assert_eq!(material.views[1].status, "available");
-            assert_eq!(material.ready_views, ["web"]);
-            assert_eq!(material.primary_view, "web");
-            assert_eq!(material.id, record.id);
-            let mut views = material.views;
-            for status in ["failed", "ready"] {
-                views[1].status = status.into();
-                views[1].url = "https://example.org/stored.pdf".into();
-                record.views = Some(views.clone());
-                assert_eq!(views_of(&record), views);
-            }
-            assert_eq!(super::super::identity::identity_keys_of(&record), keys);
-        }
-        for url in [
-            "https://www.rfc-editor.org/rfc/rfc4122.html",
-            "https://aclanthology.org/venues/naacl/",
-        ] {
-            assert_eq!(views_of(&paper_record(url)).len(), 1);
-        }
-    }
-
-    #[test]
-    fn an_inferred_link_does_not_replace_a_newer_revision_on_refresh() {
-        let previous = paper_record("https://arxiv.org/html/2401.01234v1");
-        let next = paper_record("https://arxiv.org/html/2401.01234v2");
-        let refreshed = merge_views(&previous, next);
-        assert_eq!(
-            views_of(&refreshed)[1].url,
-            "https://arxiv.org/pdf/2401.01234v2"
-        );
-    }
-
-    #[test]
-    fn csrc_uses_only_the_official_download_in_the_pdf_field() {
+    fn only_an_explicit_pdf_companion_offers_a_download() {
         let page = "https://csrc.nist.gov/pubs/fips/203/final";
         let pdf = "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf";
-        for (source, term, url, expected) in [
-            (page, "PDF", pdf, true),
-            (page, "References", pdf, false),
-            ("https://example.org/pubs/203", "PDF", pdf, false),
-            (page, "PDF", "https://example.org/nistpubs/file.pdf", false),
-            (
-                page,
-                "PDF",
-                "https://nvlpubs.nist.gov/nistpubs/file.html",
-                false,
-            ),
+        for (kind, url, expected) in [
+            ("pdf", pdf, true),
+            ("supplement", pdf, false),
+            ("pdf", "https://example.org/nistpubs/file.pdf", false),
+            ("pdf", "https://nvlpubs.nist.gov/nistpubs/file.html", false),
+            ("pdf", "https://nvlpubs.nist.gov:9000/nistpubs/file.pdf", false),
         ] {
-            let mut record = paper_record(source);
-            record.reader = Some(ReaderPayload {
-                schema: "reader.document.v2".into(),
-                payload: serde_json::json!({"type":"root", "children":[
-                    {"type":"descriptionList","variant":"metadata","children":[
-                        {"type":"descriptionTerm","children":[{"type":"text","value":term}]},
-                        {"type":"descriptionDetails","children":[{"type":"paragraph","children":[
-                            {"type":"link","url":url}
-                        ]}]}
-                    ]}
-                ]})
-                .to_string(),
-            });
-            let saved = with_primary_view(record);
-            let views = views_of(&saved);
+            let mut record = paper_record(page);
+            let mut doc = ReaderPayload::test_document("An article about FIPS 203");
+            doc["meta"]["companions"] = serde_json::json!([
+                {"kind":kind, "dest":{"kind":"url","url":url}, "name":"Publication"}
+            ]);
+            record.reader = Some(ReaderPayload::test_from_doc(doc));
+            let mut saved = with_primary_view(record);
+            let mut views = views_of(&saved);
             assert_eq!(views.len(), if expected { 2 } else { 1 });
             if expected {
                 assert_eq!(views[1].url, pdf);
                 assert_eq!(views[1].status, "available");
+                assert_eq!(effective_of(&saved, None).ready_views, ["web"]);
+                for status in ["failed", "ready"] {
+                    views[1].status = status.into();
+                    views[1].url = "https://example.org/stored.pdf".into();
+                    saved.views = Some(views.clone());
+                    assert_eq!(views_of(&saved), views);
+                }
             }
         }
     }
 
-    fn markdown_record(title: &str, origin: &str, children: serde_json::Value) -> StoredRecord {
-        let payload = serde_json::json!({ "type": "root", "losses": [], "children": children });
-        serde_json::from_value(serde_json::json!({
-            "id": "0123456789abcdef", "origin": origin, "mediaType": "text/markdown",
-            "url": "https://github.com/ruanyf/weekly/blob/master/docs/issue-350.md",
-            "finalUrl": "https://raw.githubusercontent.com/ruanyf/weekly/master/docs/issue-350.md",
-            "title": title, "readingMinutes": 1, "fetchedAt": "2026-12-12T00:00:00Z",
-            "reader": { "schema": "reader.document.v2", "payload": payload.to_string() }
-        }))
-        .unwrap()
-    }
-
-    fn first_child_type(rec: &StoredRecord) -> Option<String> {
-        let doc: serde_json::Value =
-            serde_json::from_str(&rec.reader.as_ref().unwrap().payload).unwrap();
-        doc["children"][0]["type"].as_str().map(String::from)
+    #[test]
+    fn no_pdf_or_title_is_inferred_from_body_text_or_address() {
+        let mut record = paper_record("https://arxiv.org/html/2401.01234v2");
+        let mut doc = ReaderPayload::test_document("Paper");
+        doc["body"][0]["func"] = "heading".into();
+        doc["body"][0]["level"] = 1.into();
+        doc["meta"]["titleNode"] = "paragraph".into();
+        record.reader = Some(ReaderPayload::test_from_doc(doc));
+        let read = effective_of(&record, None);
+        assert_eq!(read.views.len(), 1);
+        assert_eq!(read.reader, record.reader);
     }
 
     #[test]
-    fn lifts_the_legacy_markdown_title_heading_out_of_the_reader_document() {
-        let title = "科技爱好者周刊（第 350 期）：Java 三十周年";
-        let heading = serde_json::json!({ "type": "heading", "depth": 1, "children": [{ "type": "text", "value": title }] });
-        let para = serde_json::json!({ "type": "paragraph", "children": [{ "type": "text", "value": "Body" }] });
-
-        let mut rec = markdown_record(title, "feed", serde_json::json!([heading, para]));
-        lift_legacy_markdown_title(&mut rec);
-        assert_eq!(first_child_type(&rec).as_deref(), Some("paragraph"));
-
-        // Idempotent on a record that already meets the invariant.
-        lift_legacy_markdown_title(&mut rec);
-        assert_eq!(first_child_type(&rec).as_deref(), Some("paragraph"));
-
-        // A different heading, a linked heading, a targeted anchor or an agent note are kept.
-        let mut other = markdown_record("Edited", "web", serde_json::json!([heading, para]));
-        lift_legacy_markdown_title(&mut other);
-        assert_eq!(first_child_type(&other).as_deref(), Some("heading"));
-
-        let linked = serde_json::json!({ "type": "heading", "depth": 1, "children": [{ "type": "link", "url": "https://x.example/", "title": null, "children": [{ "type": "text", "value": title }] }] });
-        let mut rec = markdown_record(title, "web", serde_json::json!([linked, para]));
-        lift_legacy_markdown_title(&mut rec);
-        assert_eq!(first_child_type(&rec).as_deref(), Some("heading"));
-
-        let anchored = serde_json::json!({ "type": "heading", "depth": 1, "anchor": "top", "children": [{ "type": "text", "value": title }] });
-        let back = serde_json::json!({ "type": "paragraph", "children": [{ "type": "link", "url": "https://x.example/#top", "title": null, "targetAnchor": "top", "children": [{ "type": "text", "value": "Top" }] }] });
-        let mut rec = markdown_record(title, "file", serde_json::json!([anchored, back]));
-        lift_legacy_markdown_title(&mut rec);
-        assert_eq!(first_child_type(&rec).as_deref(), Some("heading"));
-
-        let mut note = markdown_record(title, "agent", serde_json::json!([heading, para]));
-        lift_legacy_markdown_title(&mut note);
-        assert_eq!(first_child_type(&note).as_deref(), Some("heading"));
+    fn a_projection_cannot_create_a_readable_view() {
+        let mut record = paper_record("https://example.org/article");
+        record.plain = Some("Index text".into());
+        record.markdown = Some("Agent text".into());
+        assert!(has_empty_body(&record));
+        let mut doc = ReaderPayload::test_document("Body");
+        doc["body"] = serde_json::json!([]);
+        record.reader = Some(ReaderPayload::test_from_doc(doc));
+        assert!(has_empty_body(&record));
+        record.reader = Some(ReaderPayload::test_text("Body"));
+        assert!(!has_empty_body(&record));
     }
 
     #[test]
@@ -1180,63 +741,6 @@ mod tests {
             rec.title = "A + B".into();
             assert_eq!(effective_of(&rec, None).title, "A + B");
         }
-    }
-
-    #[test]
-    fn promotes_legacy_newsletter_origin_to_email_and_recovers_hostname_clobbered_title() {
-        let rec = StoredRecord {
-            id: "7a9e27f64eb3af40".into(),
-            url: "https://javascriptweekly.com/issues/814".into(),
-            final_url: "https://javascriptweekly.com/issues/814".into(),
-            title: "javascriptweekly.com".into(),
-            byline: None,
-            published_at: Some("2026-12-08T19:41:07Z".into()),
-            fetched_at: "2026-12-09T13:11:12.373Z".into(),
-            reading_minutes: 5,
-            origin: "feed".into(),
-            media_type: "text/html".into(),
-            quality: ContentNormalizationQuality::default(),
-            lineage: None,
-            rebuilt_as: None,
-            artifact: None,
-            extraction: None,
-            aliases: None,
-            canonical_url: None,
-            pdf: None,
-            media: None,
-            capture: None,
-            arxiv_version: None,
-            extracted: Some(MaterialMeta {
-                kind: Some("newsletter".into()),
-                title: Some("javascriptweekly.com".into()),
-                publication: Some("JavaScript Weekly".into()),
-                ..Default::default()
-            }),
-            item_meta: Some(MaterialMeta {
-                kind: Some("newsletter".into()),
-                title: Some("Why ESLint isn't being rewritten in Rust".into()),
-                publication: Some("JavaScript Weekly".into()),
-                ..Default::default()
-            }),
-            views: None,
-            primary_view: None,
-            lang: Some("en".into()),
-            dir: None,
-            reader: None,
-            markdown: Some("Body".into()),
-            plain: Some("Body".into()),
-            time_anchors: None,
-            problems: Vec::new(),
-            artifact_source: None,
-        };
-
-        let effective = effective_of(&rec, None);
-        assert_eq!(effective.origin, "email");
-        assert_eq!(effective.title, "Why ESLint isn't being rewritten in Rust");
-        assert_eq!(
-            effective.meta.title.as_deref(),
-            Some("Why ESLint isn't being rewritten in Rust")
-        );
     }
 
     #[test]

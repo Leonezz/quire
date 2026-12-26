@@ -3,7 +3,7 @@ import { Sparkles } from "lucide-react";
 import { safeExternalUrl } from "@read/reader";
 import { Button } from "@read/ui";
 import type { MaterialRecord, MaterialViewContent } from "../../shared/contracts";
-import { ArtifactSources, useArtifactCitations } from "./ArtifactCitations";
+import { ArtifactReferences } from "./ArtifactCitations";
 
 // An agent artifact that is not a text document. HTML, React and Mermaid run in the sandbox Tauri
 // serves on quire-artifact:// (protocols/artifact.rs): an opaque-origin frame whose only way out is
@@ -114,10 +114,7 @@ export function ArtifactError({ message, onFix }: { message: string; onFix?: ((m
  * column's full width, then its sources. Text artifacts (Markdown, code) render through the reader
  * instead (ArtifactCitations).
  */
-export function ArtifactCanvas({ material, artifact, onOpenLink, onOpenMaterial, onFix }: { material: Pick<MaterialRecord, "id" | "title" | "lineage">; artifact: NonNullable<MaterialViewContent["artifactBody"]>; onOpenLink: (url: string) => void; onOpenMaterial: OpenMaterial; onFix?: ((message: string) => void) | undefined }) {
-  // The materials the artifact names (a quire:material/<id> link, a <Cite id>, a Figure source) are its citations, numbered in the order they first appear.
-  const cited = useMemo(() => [...artifact.source.matchAll(/(?:quire:material\/|\bid\s*[:=]\s*\{?\s*["'])([a-f0-9]{16})/g)].map((match) => `[${match[1]}]`).join(" "), [artifact.source]);
-  const { sources, loaded } = useArtifactCitations(material, cited, onOpenMaterial);
+export function ArtifactCanvas({ material, artifact, onOpenLink, onOpenMaterial, onFix, materialIds = [] }: { materialIds?: readonly string[]; material: Pick<MaterialRecord, "id" | "title" | "lineage">; artifact: NonNullable<MaterialViewContent["artifactBody"]>; onOpenLink: (url: string) => void; onOpenMaterial: OpenMaterial; onFix?: ((message: string) => void) | undefined }) {
   const [error, setError] = useState<{ version: number; message: string } | undefined>(undefined);
   // An error belongs to the version that hit it; a new version starts clean.
   const shown = error?.version === artifact.version ? error.message : undefined;
@@ -128,7 +125,7 @@ export function ArtifactCanvas({ material, artifact, onOpenLink, onOpenMaterial,
         ? <img className="mx-auto block h-auto max-w-full" alt={material.title} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(artifact.source)}`} />
         : <ArtifactFrame id={material.id} version={artifact.version} title={material.title} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onError={(message) => setError({ version: artifact.version, message })} />}
       <div className="reader-body">
-        <ArtifactSources sources={sources} loaded={loaded} onOpenMaterial={onOpenMaterial} />
+        <ArtifactReferences material={material} ids={materialIds} onOpenMaterial={onOpenMaterial} />
       </div>
     </div>
   );

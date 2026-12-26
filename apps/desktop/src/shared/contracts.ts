@@ -232,11 +232,11 @@ export interface MaterialRecord extends MaterialSummary {
   primaryView: MaterialViewId;
   lang?: string;
   dir?: "ltr" | "rtl";
-  /** Reader representation: schema id (`reader.document.v2`) and JSON payload. */
-  reader?: { schema: "reader.document.v2"; payload: string };
-  /** GitHub-flavoured Markdown for the agent and as the reader fallback. */
+  /** Serialized canonical content for this exact material view. */
+  reader?: { schema: "content.document.v1"; payload: string };
+  /** GitHub-flavoured Markdown projection for the agent and export. */
   markdown?: string;
-  /** Plain text when nothing richer could be produced. */
+  /** Plain text projection for selection, indexing and transcript offsets. */
   plain?: string;
   /** transcript primary view: paragraph anchors mapping `plain` character spans to `[startSec, endSec]` media timestamps. */
   timeAnchors?: TranscriptAnchor[];

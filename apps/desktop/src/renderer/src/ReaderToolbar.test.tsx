@@ -22,6 +22,13 @@ function renderToolbar(views: ReaderToolbarProps["views"], extra: Partial<Pick<R
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("ReaderToolbar view switch", () => {
+  it("keeps projection controls out of the PDF toolbar", async () => {
+    renderToolbar({ view: "pdf", views: [web, pdf], fetching: undefined, onSelect: () => undefined });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Reading settings" })); await flush(); });
+    expect(screen.getByLabelText("Line height")).toBeTruthy();
+    expect(screen.queryByLabelText("Article content")).toBeNull();
+  });
+
   it("shows one segment per view, the active one selected, only when there are at least two", () => {
     renderToolbar({ view: "web", views: [web, pdf, failed], fetching: undefined, onSelect: () => undefined });
     const group = screen.getByRole("radiogroup", { name: "View (v)" });

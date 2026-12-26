@@ -1,5 +1,6 @@
 import type { Dest, Inline, Link, Span, XRef } from "../document";
 import type { Box, Style } from "../plan";
+import { hasVisibleCopy } from "../plan-validation";
 import type { ReaderBinding } from "../projection";
 import { walkContent } from "../semantic";
 import { emitEquation, emitImage, type EnclosingControl } from "./media";
@@ -49,11 +50,13 @@ function linkContent(node: Link | XRef) {
   let hasText = false;
   walkContent(node.body, (child) => {
     if (child.func === "image") firstImage ??= child.id;
-    if (child.func === "text" || child.func === "raw") hasText = true;
+    // Keep every leaf in the output, including spaces around linked images.
+    // Only a visible label can replace the image fallback on failure.
+    if (child.func === "text" || child.func === "raw") hasText ||= hasVisibleCopy(child.text);
     if (child.func === "math.equation") {
       const first = child.forms[0];
       if (first?.format === "image") firstImage ??= first.id;
-      else hasText = true;
+      else hasText ||= hasVisibleCopy(first?.value);
     }
   });
   return { hasText, firstImage };

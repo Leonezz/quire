@@ -206,12 +206,15 @@ function staleHighlightStyles(
 export function installTextAnnotationHighlights({
   annotations,
   emphasis,
+  fallbackRange,
   environment,
   namePrefix,
   onActivate,
   root,
 }: {
   annotations: readonly AnnotationView[];
+  /** A known target in this same rendered view, e.g. an explicit media cue. */
+  fallbackRange?: (id: string) => Range | undefined;
   emphasis?: Readonly<{ locator: string; quote: string }>;
   environment?: HighlightEnvironment;
   namePrefix: string;
@@ -228,7 +231,13 @@ export function installTextAnnotationHighlights({
     if (!/^text-quote:v(?:1|2):/.test(annotation.locator)) continue;
     const kind = textKind(annotation);
     if (!kind) continue;
-    const anchor = anchorOf(annotation.locator, annotation.quote);
+    let anchor = anchorOf(annotation.locator, annotation.quote);
+    if (!anchor && fallbackRange) {
+      const range = fallbackRange(annotation.id);
+      if (range && !range.collapsed && root.contains(range.commonAncestorContainer)) {
+        anchor = { range, match: "approximate" };
+      }
+    }
     if (!anchor) {
       placements.set(annotation.id, { status: "unplaced" });
       unresolved += 1;

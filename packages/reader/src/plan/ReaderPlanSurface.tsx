@@ -3,6 +3,7 @@ import {
   type KeyboardEvent, type MouseEvent, type ReactNode,
 } from "react";
 import { PLAN_ELEMENTS, type Box, type Control, type Fold } from "@read/content/plan";
+import { resumePlanJump } from "./targets";
 import { LoadMode, PlanImage, PlanSurface } from "./media";
 import { flowSchedule, indexPlan, PlanAssets, targetProps, type ReaderPlanSurfaceProps, type Runtime } from "./runtime";
 
@@ -146,9 +147,11 @@ function PlanView({
   const [through, setThrough] = useState(INITIAL_BLOCKS);
   const complete = schedule.count <= MIN_CHUNKED_BLOCKS || through >= schedule.count;
   const completed = useRef(false);
+  const surface = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!complete || completed.current) return;
     completed.current = true;
+    if (surface.current) resumePlanJump(surface.current);
     onContentComplete?.();
   }, [complete, onContentComplete]);
   useEffect(() => {
@@ -160,7 +163,7 @@ function PlanView({
   }, [complete, through]);
 
   return (
-    <div className="reader-document reader-plan" data-reader-plan={namespace}
+    <div ref={surface} className="reader-document reader-plan" data-reader-plan={namespace}
       data-reader-schema={plan.schema} aria-busy={!complete || undefined}>
       <LoadMode.Provider value={immediate ? "eager" : "nearby"}>
         <Operation runtime={runtime} id={plan.root} through={complete ? undefined : through} />

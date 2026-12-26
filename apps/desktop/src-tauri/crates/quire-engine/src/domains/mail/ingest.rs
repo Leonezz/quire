@@ -32,8 +32,6 @@ fn is_opaque_list_name(name: &str) -> bool {
     stripped.len() >= 12 && stripped.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-pub use super::archive::{heal_email_item, read_archived_email_html};
-
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WireSender {
@@ -101,6 +99,12 @@ impl MailIngest<'_> {
             m.sender.display_name.clone()
         };
         let source = self.source_for(&m.sender, &display_name)?;
+        let external_id = m
+            .message_id
+            .clone()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| m.id.clone());
+        let item_id = item_id_for(&source.id, &external_id);
         let publication = display_name.clone();
         let title = clean_subject(&m.subject, &publication);
         let initial_web = find_best_web_version(parsed.html.as_deref(), parsed.text.as_deref());
@@ -115,7 +119,7 @@ impl MailIngest<'_> {
         let learned_vals = (!learned_rows.is_empty())
             .then(|| learned_rows.iter().map(|r| r.recipe.clone()).collect());
         let mut issue =
-            normalize_parsed_mail(self.normalizer, &parsed, &title, base_url, learned_vals).await;
+            normalize_parsed_mail(self.normalizer, &item_id, &parsed, &title, base_url, learned_vals).await;
         super::archive::record_email_recipe_outcome(
             self.db,
             &domains,
@@ -145,11 +149,6 @@ impl MailIngest<'_> {
             ..Default::default()
         };
 
-        let external_id = m
-            .message_id
-            .clone()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| m.id.clone());
         let input = ItemInput {
             external_id: external_id.clone(),
             title,
@@ -159,13 +158,13 @@ impl MailIngest<'_> {
             reading_minutes: issue.reading_minutes,
             signals: ItemSignals {
                 lang: issue.lang,
+                extraction: issue.extraction,
                 ..Default::default()
             },
             summary_only: false,
             content: Some(issue.content),
             meta: Some(meta),
         };
-        let item_id = item_id_for(&source.id, &external_id);
         let raw_path = save_raw_eml_gz(self.data_dir, &m.id, &raw)?;
         let auth_json = m.auth.to_string();
         let flags_json = serde_json::to_string(&m.flags)?;
@@ -230,6 +229,7 @@ mod tests {
     impl Normalizer for NoWebView {
         fn normalize_html<'a>(
             &'a self,
+            _: &'a str,
             _: &'a [u8],
             _: &'a str,
             _: &'a str,
@@ -249,6 +249,8 @@ mod tests {
             &'a self,
             _: &'a str,
             _: &'a str,
+            _: &'a str,
+            _: crate::normalizer::MarkdownSource,
         ) -> BoxFuture<'a, EngineResult<NormalizedMarkdown>> {
             Box::pin(async { Err(EngineError::msg("no")) })
         }
@@ -429,6 +431,7 @@ mod tests {
     impl Normalizer for StubEmailNormalizer {
         fn normalize_html<'a>(
             &'a self,
+            _: &'a str,
             _: &'a [u8],
             _: &'a str,
             _: &'a str,
@@ -448,6 +451,8 @@ mod tests {
             &'a self,
             _: &'a str,
             _: &'a str,
+            _: &'a str,
+            _: crate::normalizer::MarkdownSource,
         ) -> BoxFuture<'a, EngineResult<NormalizedMarkdown>> {
             Box::pin(async { Err(EngineError::msg("unused")) })
         }
@@ -456,12 +461,15 @@ mod tests {
             input: NormalizeEmailInput,
         ) -> BoxFuture<'a, EngineResult<crate::normalizer::NormalizedEmail>> {
             Box::pin(async move {
-                assert!(input.html.as_deref().unwrap_or("").contains("Hello reader"));
+                assert!(
+                    input.html.as_deref().is_some_and(|html| html.contains("Hello reader"))
+                        || input.text.as_deref().is_some_and(|text| text.contains("Hello reader"))
+                );
+                assert!(input.source_id.as_ref().is_some_and(|id| !id.is_empty()));
                 Ok(crate::normalizer::NormalizedEmail {
-                    reader: Some(crate::domains::materials::model::ReaderPayload {
-                        schema: "reader.document.v2".into(),
-                        payload: r#"{"version":2,"children":[{"type":"paragraph","children":[{"type":"text","value":"Hello reader, this is the issue."}]}]}"#.into(),
-                    }),
+                    reader: Some(crate::domains::materials::model::ReaderPayload::test_text(
+                        "Hello reader, this is the issue.",
+                    )),
                     markdown: Some("Hello reader, this is the issue.".into()),
                     plain: Some("Hello reader, this is the issue.".into()),
                     reading_minutes: 2,
@@ -470,7 +478,13 @@ mod tests {
                     web_url: Some("https://stratechery.com/2026/x".into()),
                     quality: crate::domains::materials::model::ContentNormalizationQuality::default(),
                     problems: vec![],
-                    extraction: None,
+                    extraction: Some(crate::materials::model::ExtractionInfo {
+                        origin: "platform_adapter".into(),
+                        key: Some("newsletter".into()),
+                        updated_at: None,
+                        has_previous: false,
+                        provisional: false,
+                    }),
                 })
             })
         }
@@ -498,6 +512,100 @@ mod tests {
         ) -> BoxFuture<'a, EngineResult<NormalizedTranscriptResult>> {
             Box::pin(async { Err(EngineError::msg("unused")) })
         }
+    }
+
+    #[tokio::test]
+    async fn explicit_reextraction_recovers_plain_email_by_material_id_without_html() {
+        use crate::domains::feeds::{read_item, EventStore};
+        use crate::materials::model::OpenUrlResult;
+        use crate::materials::{MaterialStore, MetaStore};
+        use crate::settings::{SecretEncryptor, SettingsStore};
+        use std::fs;
+
+        struct NoSecrets;
+        impl SecretEncryptor for NoSecrets {
+            fn available(&self) -> bool {
+                false
+            }
+            fn encrypt(&self, _: &str) -> EngineResult<String> {
+                unreachable!()
+            }
+            fn decrypt(&self, _: &str) -> EngineResult<String> {
+                unreachable!()
+            }
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let sources = SourceStore::new(db.clone());
+        let items = ItemStore::new(db.clone());
+        let events = EventStore::new(db.clone());
+        let ingest = MailIngest {
+            normalizer: &NoWebView,
+            sources: &sources,
+            items: &items,
+            db: &db,
+            data_dir: tmp.path(),
+        };
+        let mut message = wire("m1", 1, "<a@x>");
+        message.raw = base64::engine::general_purpose::STANDARD.encode(
+            "From: Ben Thompson <email@stratechery.com>\r\nSubject: A plain issue\r\n\
+             Message-ID: <a@x>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n\
+             Hello reader, this is the issue.\r\n",
+        );
+        assert!(ingest.ingest(&message).await.unwrap());
+        let item = items.inbox().unwrap().remove(0);
+        let raw_path = MailMessageStore::latest_raw_path_for_item_on(&db, &item.id)
+            .unwrap().unwrap();
+        let original = fs::read(&raw_path).unwrap();
+        let settings = SettingsStore::open(
+            tmp.path().join("settings.json"),
+            tmp.path().display().to_string(),
+            tmp.path().to_str().unwrap(),
+            Arc::new(NoSecrets),
+        ).unwrap();
+        let store = MaterialStore::new(
+            tmp.path(),
+            Default::default(),
+            MetaStore::new(db.clone()),
+            Arc::new(StubEmailNormalizer),
+            Arc::new(settings),
+        );
+        let open = || read_item(&item.id, false, &items, &events, &store, &crate::ports::NoopEvents);
+        let OpenUrlResult::Ok { material, .. } = open().await else {
+            panic!("first open should retry normalization from the MIME archive");
+        };
+        assert!(material.reader.is_some());
+        let id = material.id.clone();
+        // A text-only issue can have no separate HTML capture. Simulate an
+        // obsolete derived cache while keeping the original message intact.
+        let path = store.dir().join(format!("{id}.json"));
+        let html = store.dir().join(format!("{id}.html"));
+        if html.exists() {
+            fs::remove_file(html).unwrap();
+        }
+        let mut wire: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        wire["reader"]["schema"] = serde_json::json!("other");
+        wire["capture"] = serde_json::Value::Null;
+        let before = serde_json::to_vec(&wire).unwrap();
+        fs::write(&path, &before).unwrap();
+        let OpenUrlResult::Ok { material, .. } = open().await else {
+            panic!("reopening a saved issue should retain its identity");
+        };
+        assert_eq!(material.id, id);
+        assert!(material.reader.is_none());
+        assert_eq!(fs::read(&path).unwrap(), before);
+
+        let rebuilt = store.revert_material_extraction(&id).await.unwrap();
+        assert_eq!(rebuilt.id, id);
+        assert!(rebuilt.reader.is_some());
+        assert_eq!(store.list().unwrap().len(), 1);
+        assert_eq!(fs::read(&raw_path).unwrap(), original);
+
+        let valid = fs::read(&path).unwrap();
+        fs::write(&raw_path, b"not a gzip file").unwrap();
+        assert!(matches!(store.revert_material_extraction(&id).await, Err(EngineError::Io(_))));
+        assert_eq!(fs::read(path).unwrap(), valid);
     }
 
     #[tokio::test]
@@ -529,6 +637,7 @@ mod tests {
                     markdown: None,
                     plain: Some(String::new()),
                 },
+                &item.signals,
                 None,
             )
             .unwrap();
@@ -536,9 +645,12 @@ mod tests {
         assert_eq!(broken.link, "quire-mail://stratechery.com/m1");
         assert!(items.content(&item.id).unwrap().unwrap().reader.is_none());
 
+        use crate::domains::mail::{heal_email_item, read_archived_email_for_item};
+        let parsed = read_archived_email_for_item(&db, &broken.id).unwrap().unwrap();
         let (healed_content, healed_link, _healed_title, healed_meta, _) =
-            heal_email_item(&broken, &items, &StubEmailNormalizer)
+            heal_email_item(&broken, &items, &StubEmailNormalizer, &parsed)
                 .await
+                .unwrap()
                 .expect("should heal from archived .eml.gz");
 
         assert_eq!(healed_link, "https://stratechery.com/2026/x");
@@ -549,10 +661,37 @@ mod tests {
         );
         let stored = items.content(&item.id).unwrap().unwrap();
         assert!(stored.reader.is_some());
+        let signals = items.get(&item.id).unwrap().unwrap().signals;
+        assert_eq!(signals.extraction.unwrap().origin, "platform_adapter");
         assert_eq!(
             items.get(&item.id).unwrap().unwrap().link,
             "https://stratechery.com/2026/x"
         );
+        // A failed retry keeps the successful result, including the original
+        // serialized document and its external projections.
+        assert!(heal_email_item(&broken, &items, &NoWebView, &parsed).await.unwrap().is_none());
+        let unchanged = items.content(&item.id).unwrap().unwrap();
+        assert_eq!(unchanged.reader, stored.reader);
+        assert_eq!(unchanged.markdown, stored.markdown);
+
+        // SQLite stores the same envelope in two columns. A valid projection
+        // cannot make either a mismatched or incomplete envelope readable.
+        use crate::infra::db::schema::items as rows;
+        use diesel::prelude::*;
+        for schema in [Some("other"), None] {
+            db.with_conn(|conn| {
+                diesel::update(rows::table.find(&item.id))
+                    .set(rows::content_reader_schema.eq(schema))
+                    .execute(conn)?;
+                Ok(())
+            }).unwrap();
+            let stale = items.content(&item.id).unwrap().unwrap();
+            assert!(stale.reader.is_none());
+            assert_eq!(stale.markdown, stored.markdown);
+            assert_eq!(stale.plain, stored.plain);
+        }
+        heal_email_item(&broken, &items, &StubEmailNormalizer, &parsed).await.unwrap().unwrap();
+        assert_eq!(items.content(&item.id).unwrap().unwrap().reader, stored.reader);
     }
 
     #[test]

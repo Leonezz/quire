@@ -1,3 +1,4 @@
+import { decodeDocument, DOCUMENT_SCHEMA, walkContent, type ContentDocument } from "@read/content";
 import { describe, expect, it } from "vitest";
 import {
   alignImageSources, buildReferenceImages, buildRenderedImages, imageKeys, imageNodesOf, innermostImageUrl, linkImages, matchImages, parseSrcset,
@@ -107,14 +108,57 @@ describe("parseSrcset", () => {
 });
 
 describe("imageNodesOf and alignImageSources", () => {
-  it("lists image nodes in document order with duplicates", () => {
-    const payload = JSON.stringify({ type: "root", children: [{ type: "image", url: "https://e.com/a.png", alt: "A" }, { type: "paragraph", children: [{ type: "image", url: "https://e.com/b.png" }] }, { type: "image", url: "https://e.com/a.png", alt: "" }] });
-    expect(imageNodesOf(payload)).toEqual([{ url: "https://e.com/a.png", alt: "A" }, { url: "https://e.com/b.png", alt: "" }, { url: "https://e.com/a.png", alt: "" }]);
+  it("resolves occurrences, formulas and posters without trusting extension data or unused resources", () => {
+    const doc: ContentDocument = {
+      schema: DOCUMENT_SCHEMA, documentId: "doc", revision: "r1", profiles: ["article"],
+      meta: { id: "meta", extent: "full" },
+      sources: [{ id: "capture", kind: "html", coverage: "full", retention: "stored" }],
+      body: [
+        { id: "f", func: "figure", kind: "image", body: [
+          { id: "p", func: "par", body: [{ id: "a", func: "image", source: "pic", alt: "A", role: "photo" }] },
+        ] },
+        { id: "b", func: "math.equation", block: true, agreement: "single", alt: "x squared",
+          forms: [{ id: "eq", format: "image", source: "inline" }] },
+        { id: "c", func: "q.media", source: "clip", poster: "pic", name: "Recording" },
+        { id: "d", func: "q.ext", name: "test", version: 1,
+          data: { func: "image", source: "unused" },
+          fallback: [{ id: "p2", func: "par", body: [
+            { id: "e", func: "link", purpose: "navigate", name: "Details", dest: { kind: "url", url: "https://e.com/" },
+              body: [{ id: "i", func: "image", source: "pic", role: "icon" }] },
+          ] }] },
+      ],
+      resources: [
+        { id: "pic", kind: "image", variants: [
+          { id: "v1", mime: "image/png", locator: { kind: "remote", url: "https://e.com/a.png" } },
+          { id: "v2", mime: "image/png", locator: { kind: "remote", url: "https://e.com/b.png" } },
+        ] },
+        { id: "inline", kind: "image", variants: [
+          { id: "v3", mime: "image/gif", locator: { kind: "inline", data: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" } },
+        ] },
+        { id: "clip", kind: "video", variants: [{ id: "v4", mime: "video/mp4", locator: { kind: "remote", url: "https://e.com/video.mp4" } }] },
+        { id: "unused", kind: "image", variants: [{ id: "v5", mime: "image/png", locator: { kind: "remote", url: "https://e.com/never.png" } }] },
+      ],
+      relations: [], assessments: [], provenance: [], diagnostics: [],
+    };
+    expect(decodeDocument(JSON.stringify(doc))).toMatchObject({ ok: true });
+    const images = imageNodesOf(doc, walkContent);
+    const picture = { url: "https://e.com/a.png", variants: ["https://e.com/b.png"] };
+    expect(images).toEqual([
+      { ...picture, role: "photo", alt: "A" },
+      { url: expect.stringMatching(/^data:image\/gif;base64,…\(\d+ chars\)$/), role: "formula", alt: "x squared" },
+      { ...picture, role: "poster", alt: "Recording" },
+      { ...picture, role: "icon", alt: "" },
+    ]);
+    const mapped = imageNodesOf(doc, walkContent, new Map([["a", "photo"], ["eq", "formula"]]));
+    expect(mapped).toHaveLength(2);
+    expect(alignImageSources([{ op: "photo", original: "https://e.com/b.png" }, { op: "formula", original: "" }], mapped))
+      .toEqual(["https://e.com/b.png", images[1]?.url]);
   });
 
-  it("names placeholders by the next payload node after the last known source", () => {
-    const payload = [{ url: "https://e.com/a.png", alt: "" }, { url: "https://e.com/b.png", alt: "" }, { url: "https://e.com/c.png", alt: "" }, { url: "https://e.com/d.png", alt: "" }];
-    expect(alignImageSources([{ original: "" }, { original: "https://e.com/c.png" }, { original: "" }, { original: "" }], payload)).toEqual(["https://e.com/a.png", "https://e.com/c.png", "https://e.com/d.png", ""]);
+  it("uses the operation ID when previous images are folded and never guesses an unknown source", () => {
+    const payload = [{ op: "folded", url: "https://e.com/hidden.png", alt: "" }, { op: "visible", url: "https://e.com/b.png", alt: "" }];
+    expect(alignImageSources([{ op: "visible", original: "" }, { op: "unknown", original: "" }, { original: "" }], payload))
+      .toEqual(["https://e.com/b.png", "", ""]);
   });
 });
 
@@ -122,10 +166,10 @@ describe("buildRenderedImages", () => {
   it("ids, clips captions and shortens data URIs", () => {
     const facts = [
       { original: "https://e.com/a.png", broken: false, alt: "  A  cat ", caption: "x".repeat(200), tile: 1 },
-      { original: "", broken: true, alt: "", caption: "", tile: null },
+      { op: "b", original: "", broken: true, alt: "", caption: "", tile: null },
       { original: `data:image/png;base64,${"A".repeat(500)}`, broken: false, alt: "", caption: "", tile: 2 },
     ];
-    const images = buildRenderedImages(facts, [{ url: "https://e.com/a.png", alt: "" }, { url: "https://e.com/b.png", alt: "" }]);
+    const images = buildRenderedImages(facts, [{ url: "https://e.com/a.png", alt: "" }, { op: "b", url: "https://e.com/b.png", alt: "" }]);
     expect(images.map((image) => [image.id, image.src.slice(0, 40), image.tile, image.broken])).toEqual([["r1", "https://e.com/a.png", 1, false], ["r2", "https://e.com/b.png", null, true], ["r3", "data:image/png;base64,…(522 chars)", 2, false]]);
     expect(images[0]?.alt).toBe("A cat");
     expect(images[0]?.caption).toHaveLength(160);

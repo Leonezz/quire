@@ -8,10 +8,23 @@ import {
   applyArticleSiteAdapter,
   articleSiteAdapterRule,
 } from "./article-site-adapters";
-import { readerDocumentV2Schema } from "./reader-document-v2-contract";
-import { readerDocumentV2FromHtml } from "./reader-document-v2";
-import { readerDocumentV2ToGfm, readerDocumentV2ToPlainText } from "./reader-document-v2-serialize";
+import { decodeDocument, writeMarkdown, writePlainText, type ContentDocument, type ContentNode } from "@read/content";
+import { contentFromHtml } from "./content-html";
+import { contentNodes, readDocument } from "./content-test";
 import { parseXmlDocument, rawText } from "./xml";
+
+function paragraph(text: string) {
+  return { func: "par", body: [{ func: "text", text }] };
+}
+
+function tex(value: string, block = true) {
+  return { func: "math.equation", block, forms: [{ format: "tex", value }] };
+}
+
+function imageUrls(document: ContentDocument) {
+  return document.resources.filter((resource) => resource.kind === "image")
+    .flatMap((resource) => resource.variants.flatMap(({ locator }) => locator.kind === "remote" ? [locator.url] : []));
+}
 
 function sha256(value: string | Uint8Array): `sha256:${string}` {
   return `sha256:${createHash("sha256").update(value).digest("hex")}`;
@@ -209,7 +222,7 @@ describe("ContentNormalizationModule", () => {
   });
 
   it("preserves mixed prose while extracting TeX environments and conservative dollar math", () => {
-    const result = readerDocumentV2FromHtml({
+    const result = contentFromHtml({
       baseUri: "https://example.test/article",
       html: `<p>模型如下：<br />
         \\begin{equation}\\begin{aligned}<br />
@@ -223,50 +236,19 @@ describe("ContentNormalizationModule", () => {
       outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
     });
 
-    expect(result.document.children).toEqual([
-      {
-        children: [{ type: "text", value: "模型如下：" }],
-        type: "paragraph",
-      },
-      expect.objectContaining({
-        display: true,
-        format: "tex",
-        type: "math",
-        value: expect.stringContaining("\\begin{equation}"),
-      }),
-      expect.objectContaining({
-        children: expect.arrayContaining([
-          expect.objectContaining({
-            display: false,
-            format: "tex",
-            type: "math",
-            value: "\\phi",
-          }),
-          expect.objectContaining({
-            display: false,
-            format: "tex",
-            type: "math",
-            value: "x^2",
-          }),
-          expect.objectContaining({
-            type: "text",
-            value: expect.stringContaining("价格 $20 and $30 不是公式。"),
-          }),
-        ]),
-        type: "paragraph",
-      }),
+    expect(result.document.body).toMatchObject([
+      paragraph("模型如下："),
+      tex(expect.stringMatching(/\\begin\{equation\}[\s\S]*\n[\s\S]*\\end\{aligned\}\\end\{equation\}/u)),
+      { func: "par", body: expect.arrayContaining([
+        expect.objectContaining({ ...tex("\\phi", false), forms: [expect.objectContaining({ value: "\\phi" })] }),
+        expect.objectContaining({ ...tex("x^2", false), forms: [expect.objectContaining({ value: "x^2" })] }),
+        expect.objectContaining({ func: "text", text: expect.stringContaining("价格 $20 and $30 不是公式。") }),
+      ]) },
     ]);
-    const displayMath = result.document.children[1];
-    expect(displayMath?.type === "math" ? displayMath.value : "").toContain(
-      "\\end{aligned}\\end{equation}",
-    );
-    expect(displayMath?.type === "math" ? displayMath.value : "").toContain(
-      "\n",
-    );
   });
 
   it("preserves canonical section and heading anchors for structured specifications", () => {
-    const result = readerDocumentV2FromHtml({
+    const result = contentFromHtml({
       baseUri: "https://www.rfc-editor.org/rfc/rfc9110.html",
       html: `<section id="section-7.1">
         <h2 id="section-7.1-1">7.1. Field Lines</h2>
@@ -279,35 +261,21 @@ describe("ContentNormalizationModule", () => {
       outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
     });
 
-    expect(result.document.children).toContainEqual({
-      anchor: "section-7.1",
-      children: expect.arrayContaining([
-        expect.objectContaining({
-          anchor: "section-7.1-1",
-          depth: 2,
-          type: "heading",
-        }),
-        expect.objectContaining({
-          children: expect.arrayContaining([
-            expect.objectContaining({
-              targetAnchor: "section-7.1-1",
-              type: "link",
-            }),
-          ]),
-          type: "paragraph",
-        }),
-      ]),
-      type: "section",
-    });
-    expect(
-      JSON.stringify(result.document).match(
-        /"targetAnchor":"section-7\.1-1"/gu,
-      ),
-    ).toHaveLength(2);
+    expect(result.document.body).toMatchObject([{
+      func: "q.section", label: "section-7.1", body: [
+        { func: "heading", level: 2, label: "section-7.1-1" },
+        { func: "par", label: "section-7.1-2" },
+      ],
+    }]);
+    const nodes = contentNodes(result.document.body);
+    const heading = nodes.find((node) => node.func === "heading")!;
+    expect(nodes.filter((node) => node.func === "link").map((link) => link.dest)).toEqual([
+      { kind: "node", target: heading.id }, { kind: "node", target: heading.id },
+    ]);
   });
 
   it("keeps referenced list items, code figures and inline targets while missing fragments retain their source", () => {
-    const { document } = readerDocumentV2FromHtml({
+    const { document } = contentFromHtml({
       baseUri: "https://example.test/paper",
       html: `<p><a href="#bib.1">Paper</a> <a href="#fig">Code</a>
         <a href="#%E9%9B%AA">Note</a> <a href="#interactive">Interactive</a></p>
@@ -316,22 +284,56 @@ describe("ContentNormalizationModule", () => {
         <p>Before <a name="雪">inline target</a> after</p>`,
       maxDepth: 40, maxNodes: 1000, maxOutputBytes: 100_000, outputBudgetErrorCode: "TOO_LONG",
     });
-    const paragraph = document.children[0];
-    const links = paragraph?.type === "paragraph" ? paragraph.children.filter((node) => node.type === "link") : [];
-    expect(links.map((link) => link.targetAnchor)).toEqual(["bib.1", "fig", "雪", undefined]);
-    expect(links[3]?.url).toBe("https://example.test/paper#interactive");
-    expect(document.children[1]).toMatchObject({ type: "list", children: [{ anchor: "bib.1" }] });
-    expect(document.children[2]).toMatchObject({
-      type: "code",
-      anchor: "fig",
-      caption: [{ type: "text", value: "Listing" }],
+    const nodes = contentNodes(document.body);
+    const links = nodes.filter((node) => node.func === "link");
+    expect(links.map((link) => link.dest)).toEqual([
+      ...["bib.1", "fig", "雪"].map((label) => ({
+        kind: "node", target: nodes.find((node) => "label" in node && node.label === label)!.id,
+      })),
+      { kind: "unresolved", original: "#interactive", fallbackUrl: "https://example.test/paper#interactive" },
+    ]);
+    expect(document.body[1]).toMatchObject({ func: "enum", items: [{ label: "bib.1" }] });
+    expect(document.body[2]).toMatchObject({
+      func: "figure", kind: "listing", label: "fig",
+      body: [{ func: "raw", text: "fn main() {}" }], caption: [paragraph("Listing")],
     });
-    expect(readerDocumentV2ToGfm(document)).toContain("Before inline target after");
-    expect(readerDocumentV2ToPlainText(document)).toContain("Before inline target after");
+    const target = nodes.find((node) => "label" in node && node.label === "雪")!;
+    const markdown = writeMarkdown(document).text;
+    expect(markdown).toContain(`[Note](#q-${target.id})`);
+    expect(markdown).toContain(`Before <a id="q-${target.id}"></a>inline target after`);
+    expect(writePlainText(document).text).toContain("Before inline target after");
+  });
+
+  it("keeps readable unresolved references when layout cleanup removed or retyped the target", () => {
+    const { document } = contentFromHtml({
+      baseUri: "https://example.test/paper",
+      html: `<p><a href="#empty">See here</a> <a role="doc-noteref" href="#section">[1]</a></p>
+        <p><br id="empty">Text after a leading break</p><h2 id="section">Section</h2>`,
+      maxDepth: 40, maxNodes: 1000, maxOutputBytes: 100_000, outputBudgetErrorCode: "TOO_LONG",
+    });
+    expect(contentNodes(document.body).filter((n) => n.func === "ref" || n.func === "link")).toMatchObject([
+      { func: "link", dest: { kind: "unresolved", original: "#empty" } },
+      { func: "ref", dest: { kind: "unresolved", original: "#section" } },
+    ]);
+    expect(document.diagnostics.filter((d) => d.code === "UNRESOLVED_FRAGMENT")).toHaveLength(2);
+    expect(writePlainText(document).text).toContain("Text after a leading break");
+  });
+
+  it("keeps the order and wrapping link of a credit that cannot be isolated", () => {
+    const { document } = contentFromHtml({
+      baseUri: "https://example.test/paper",
+      html: `<figure><img src="/photo.jpg" alt="Photo"><figcaption>From
+        <a href="/archive"><span class="credit">Archive</span></a> in 2025.</figcaption></figure>
+        <figure><img src="/photo2.jpg" alt="Photo 2"><figcaption><span class="credit">Another</span> caption</figcaption></figure>`,
+      maxDepth: 40, maxNodes: 1000, maxOutputBytes: 100_000, outputBudgetErrorCode: "TOO_LONG",
+    });
+    expect(document.body.every((n) => n.func === "figure" && !n.credit)).toBe(true);
+    expect(writeMarkdown(document).text).toContain("From [Archive](https://example.test/archive) in 2025.");
+    expect(writePlainText(document).text).toContain("Another caption");
   });
 
   it("resolves MediaWiki and secondary WordPress notes without turning unrelated superscripts into citations", () => {
-    const { document } = readerDocumentV2FromHtml({
+    const { document } = contentFromHtml({
       baseUri: "https://example.test/paper",
       html: `<p>A<sup id="cite_ref-1"><a href="#cite_note-:0-1">[1]</a></sup>
         B<sup><a href="#footnote2-1-100">1</a></sup> C<sup id="cell.1">†</sup>
@@ -340,19 +342,22 @@ describe("ContentNormalizationModule", () => {
         <div class="footnotes2"><ol><li id="footnote2-1-100">Two</li></ol></div>`,
       maxDepth: 40, maxNodes: 1000, maxOutputBytes: 100_000, outputBudgetErrorCode: "TOO_LONG",
     });
-    const [p, ...definitions] = document.children;
-    const notes = p?.type === "paragraph" ? p.children.filter((node) => node.type === "footnoteReference") : [];
-    expect(notes.map((node) => node.identifier)).toEqual(["cite_note-:0-1", "2-1-100"]);
-    expect(definitions.map((node) => node.type === "footnoteDefinition" && node.identifier)).toEqual(["cite_note-:0-1", "2-1-100"]);
-    const markdown = readerDocumentV2ToGfm(document);
-    expect(markdown).toContain("C†");
+    const [p, ...definitions] = document.body;
+    expect(definitions).toMatchObject([
+      { func: "q.footnote", label: "cite_note-:0-1", body: [paragraph("One")] },
+      { func: "q.footnote", label: "footnote2-1-100", body: [paragraph("Two")] },
+    ]);
+    const notes = contentNodes([p!]).filter((node) => node.func === "ref" && node.kind === "footnote");
+    expect(notes).toMatchObject(definitions.map((note) => ({ dest: { kind: "node", target: note.id } })));
+    const markdown = writeMarkdown(document).text;
+    expect(markdown).toContain("C<sup>†</sup>");
     expect(markdown).not.toContain("cell.1");
     expect(markdown).toContain("[4](https://example.test/paper#fn404)");
-    expect(readerDocumentV2ToPlainText(document)).toContain("A[1]");
+    expect(writePlainText(document).text).toContain("A[1]");
   });
 
   it("extracts TeX environments from generic flow containers", () => {
-    const result = readerDocumentV2FromHtml({
+    const result = contentFromHtml({
       html: `<div>Before<br>\\begin{align*}x &amp;= y<br>z &amp;= 1\\end{align*}<br>After</div>`,
       maxDepth: 40,
       maxNodes: 10_000,
@@ -360,19 +365,13 @@ describe("ContentNormalizationModule", () => {
       outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
     });
 
-    expect(result.document.children).toEqual([
-      { children: [{ type: "text", value: "Before" }], type: "paragraph" },
-      expect.objectContaining({
-        display: true,
-        type: "math",
-        value: "\\begin{align*}x &= y\nz &= 1\\end{align*}",
-      }),
-      { children: [{ type: "text", value: "After" }], type: "paragraph" },
+    expect(result.document.body).toMatchObject([
+      paragraph("Before"), tex("\\begin{align*}x &= y\nz &= 1\\end{align*}"), paragraph("After"),
     ]);
   });
 
   it("reads back-to-back \\[ \\] formulas as one display formula each (eugeneyan)", () => {
-    const result = readerDocumentV2FromHtml({
+    const result = contentFromHtml({
       html: `<div><p>Intro</p>\n\\[R = \\frac{1}{|r|}\\]\n\n\\[F = \\frac{2PR}{P + R}\\]\n<p>\\[a = 1\\] $$b = 2$$</p></div>`,
       maxDepth: 40,
       maxNodes: 10_000,
@@ -380,17 +379,13 @@ describe("ContentNormalizationModule", () => {
       outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
     });
 
-    expect(result.document.children).toEqual([
-      { children: [{ type: "text", value: "Intro" }], type: "paragraph" },
-      expect.objectContaining({ display: true, type: "math", value: "R = \\frac{1}{|r|}" }),
-      expect.objectContaining({ display: true, type: "math", value: "F = \\frac{2PR}{P + R}" }),
-      expect.objectContaining({ display: true, type: "math", value: "a = 1" }),
-      expect.objectContaining({ display: true, type: "math", value: "b = 2" }),
+    expect(result.document.body).toMatchObject([
+      paragraph("Intro"), tex("R = \\frac{1}{|r|}"), tex("F = \\frac{2PR}{P + R}"), tex("a = 1"), tex("b = 2"),
     ]);
   });
 
   it("reads Pandoc display math inside a paragraph as a display formula (harvard-annotated-transformer)", () => {
-    const result = readerDocumentV2FromHtml({
+    const result = contentFromHtml({
       html: `<p><span class="math display">\\mathrm{FFN}(x)=\\max(0, xW_1 + b_1) W_2 + b_2</span></p><p>where <span class="math inline">\\(pos\\)</span> is <span class="math display">\\[PE_{pos}\\]</span> the position.</p>`,
       maxDepth: 40,
       maxNodes: 10_000,
@@ -398,23 +393,15 @@ describe("ContentNormalizationModule", () => {
       outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
     });
 
-    expect(result.document.children).toEqual([
-      expect.objectContaining({ display: true, format: "tex", type: "math", value: "\\mathrm{FFN}(x)=\\max(0, xW_1 + b_1) W_2 + b_2" }),
-      {
-        children: [
-          { type: "text", value: "where " },
-          expect.objectContaining({ display: false, type: "math", value: "pos" }),
-          { type: "text", value: " is" },
-        ],
-        type: "paragraph",
-      },
-      expect.objectContaining({ display: true, type: "math", value: "PE_{pos}" }),
-      { children: [{ type: "text", value: "the position." }], type: "paragraph" },
+    expect(result.document.body).toMatchObject([
+      tex("\\mathrm{FFN}(x)=\\max(0, xW_1 + b_1) W_2 + b_2"),
+      { func: "par", body: [{ text: "where " }, tex("pos", false), { text: " is" }] },
+      tex("PE_{pos}"), paragraph("the position."),
     ]);
   });
 
   it("absorbs the \\( \\) or $$ wrapper around a TeX environment instead of printing it (ruder-optim)", () => {
-    const result = readerDocumentV2FromHtml({
+    const result = contentFromHtml({
       html: `<p>\\(<br>\n\\begin{align}<br>\nv_t &amp;= \\gamma v_{t-1}<br>\n\\end{align}<br>\n\\)</p><p>Before $$<br>\\begin{equation}y = 1\\end{equation}<br>$$ after</p>`,
       maxDepth: 40,
       maxNodes: 10_000,
@@ -422,11 +409,9 @@ describe("ContentNormalizationModule", () => {
       outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
     });
 
-    expect(result.document.children).toEqual([
-      expect.objectContaining({ display: true, type: "math", value: "\\begin{align}\n v_t &= \\gamma v_{t-1}\n \\end{align}" }),
-      { children: [{ type: "text", value: "Before" }], type: "paragraph" },
-      expect.objectContaining({ display: true, type: "math", value: "\\begin{equation}y = 1\\end{equation}" }),
-      { children: [{ type: "text", value: "after" }], type: "paragraph" },
+    expect(result.document.body).toMatchObject([
+      tex("\\begin{align}\n v_t &= \\gamma v_{t-1}\n \\end{align}"), paragraph("Before"),
+      tex("\\begin{equation}y = 1\\end{equation}"), paragraph("after"),
     ]);
   });
 
@@ -436,7 +421,7 @@ describe("ContentNormalizationModule", () => {
     const wrapped = `${png.slice(0, 30)}\n${png.slice(30)}`;
     const svg = `data:image/svg+xml;base64,${Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>").toString("base64")}`;
     const huge = `data:image/png;base64,${"A".repeat(3 * 1024 * 1024)}`;
-    const result = readerDocumentV2FromHtml({
+    const result = contentFromHtml({
       html: `<p><img src="${wrapped}" alt="Model architecture"></p><p><img src="${svg}" alt="Vector"></p><p><img src="${huge}" alt="Too big"></p><p><img src="data:text/html;base64,PGI+eDwvYj4=" alt="Not an image"></p><p><img src="${placeholder}" alt="Loading"></p>`,
       maxDepth: 40,
       maxNodes: 10_000,
@@ -444,14 +429,13 @@ describe("ContentNormalizationModule", () => {
       outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
     });
 
-    const images = JSON.stringify(result.document).match(/"type":"image","url":"[^"]+"/gu) ?? [];
-    expect(images).toEqual([`"type":"image","url":"${png}"`]);
-    expect(readerDocumentV2Schema.safeParse(result.document).success).toBe(true);
-    expect(result.document.losses.filter((entry) => entry.code === "UNSAFE_IMAGE_DROPPED")).toHaveLength(4);
+    expect(result.document.resources).toMatchObject([{ kind: "image", variants: [{ locator: { kind: "inline", data: png } }] }]);
+    expect(decodeDocument(result.document).ok).toBe(true);
+    expect(result.document.diagnostics.filter((entry) => entry.code === "UNSAFE_IMAGE_DROPPED")).toHaveLength(4);
   });
 
   it("drops paragraphs with nothing to read, which would only print as blank gaps (anthropic-mapping, jalammar-transformer)", () => {
-    const result = readerDocumentV2FromHtml({
+    const result = contentFromHtml({
       html: `<p>First.</p><p></p><p><br></p><p>&nbsp;</p><p> <br> <br> </p><p><img src="https://x.test/a.png" alt="A"></p><p>Last.</p>`,
       maxDepth: 40,
       maxNodes: 10_000,
@@ -459,12 +443,13 @@ describe("ContentNormalizationModule", () => {
       outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
     });
 
-    expect(result.document.children.map((node) => node.type)).toEqual(["paragraph", "paragraph", "paragraph"]);
-    expect(JSON.stringify(result.document.children[1])).toContain('"type":"image"');
+    expect(result.document.body).toMatchObject([
+      paragraph("First."), { func: "par", body: [{ func: "image", alt: "A" }] }, paragraph("Last."),
+    ]);
   });
 
   it("reads \\( \\) standing on lines of their own around a formula as display math, and leaves inline \\( \\) inline (ruder-optim)", () => {
-    const result = readerDocumentV2FromHtml({
+    const result = contentFromHtml({
       html: `<p>\\(<br>\nv_t = \\beta_2 v_{t-1} + (1 - \\beta_2) g_t^2<br>\n\\)</p><p>Instead of using \\(v_t\\) directly, we employ \\(v_{t-1}\\):</p>`,
       maxDepth: 40,
       maxNodes: 10_000,
@@ -472,14 +457,15 @@ describe("ContentNormalizationModule", () => {
       outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
     });
 
-    expect(result.document.children[0]).toEqual(expect.objectContaining({ display: true, type: "math", value: "v_t = \\beta_2 v_{t-1} + (1 - \\beta_2) g_t^2" }));
-    expect(result.document.children[1]).toEqual(expect.objectContaining({ type: "paragraph" }));
-    expect(JSON.stringify(result.document.children[1])).toContain('"display":false');
-    expect(result.document.children).toHaveLength(2);
+    expect(result.document.body).toMatchObject([
+      tex("v_t = \\beta_2 v_{t-1} + (1 - \\beta_2) g_t^2"), { func: "par" },
+    ]);
+    expect(contentNodes(result.document.body).filter((n) => n.func === "math.equation" && !n.block))
+      .toMatchObject([tex("v_t", false), tex("v_{t-1}", false)]);
   });
 
   it("does not mistake currency, malformed delimiters, or escaped TeX environments for math", () => {
-    const result = readerDocumentV2FromHtml({
+    const result = contentFromHtml({
       html: `<p>Math $x^2$ and $x + \\$5$. Currency $20 and $30, $20$, $20/$year, shell $PATH/$HOME, $ x$, $x $, $x$2, and inline $$x$$ stay prose.</p>
         <p>\\\\begin{equation}literal\\\\end{equation}</p>`,
       maxDepth: 40,
@@ -488,21 +474,10 @@ describe("ContentNormalizationModule", () => {
       outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
     });
 
-    const firstParagraph = result.document.children[0];
-    expect(firstParagraph).toMatchObject({ type: "paragraph" });
-    expect(
-      firstParagraph?.type === "paragraph"
-        ? firstParagraph.children.filter((node) => node.type === "math")
-        : [],
-    ).toEqual([
-      expect.objectContaining({ type: "math", value: "x^2" }),
-      expect.objectContaining({ type: "math", value: "x + \\$5" }),
+    expect(result.document.body[0]?.func).toBe("par");
+    expect(contentNodes(result.document.body).filter((n) => n.func === "math.equation")).toMatchObject([
+      tex("x^2", false), tex("x + \\$5", false),
     ]);
-    expect(result.document.children).not.toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ display: true, type: "math" }),
-      ]),
-    );
     expect(JSON.stringify(result.document)).toContain("Currency $20 and $30");
     expect(JSON.stringify(result.document)).toContain("$20/$year, shell $PATH/$HOME");
     expect(JSON.stringify(result.document)).toContain("\\\\begin{equation}literal");
@@ -518,19 +493,14 @@ describe("ContentNormalizationModule", () => {
 
     const result = normalizeArticleCapture(articleCapture(html));
 
-    expect(result.ok).toBe(true);
+    expect(result.ok, result.ok ? "" : JSON.stringify(result.problems)).toBe(true);
     if (!result.ok) return;
-    const readerV2 = result.article.materialization.representations.find(
-      (value) => value.schema === "reader.document.v2",
-    );
-    expect(readerV2).toBeDefined();
-    expect(JSON.parse(readerV2?.content ?? "{}")).toEqual(
-      expect.objectContaining({ children: expect.any(Array) }),
-    );
+    const doc = readDocument(result.article.materialization.representations);
+    expect(contentNodes(doc.body).filter((n) => n.func === "math.equation")).toMatchObject([tex("x^2", false)]);
   }, 10_000);
 
-  it("keeps figure body content as adjacent flow when it is not media or caption", () => {
-    const result = readerDocumentV2FromHtml({
+  it("preserves non-media figure content in its original order with the caption attached", () => {
+    const result = contentFromHtml({
       baseUri: "https://example.test/article",
       html: `<figure><img src="/plot.png" alt="Latency plot"><p>Method detail stays readable.</p><figcaption>Latency by batch.</figcaption></figure>`,
       maxDepth: 40,
@@ -539,29 +509,17 @@ describe("ContentNormalizationModule", () => {
       outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
     });
 
-    expect(result.document.children).toEqual([
-      expect.objectContaining({
-        caption: [{ type: "text", value: "Latency by batch." }],
-        type: "figure",
-      }),
-      {
-        children: [{ type: "text", value: "Method detail stays readable." }],
-        type: "paragraph",
-      },
-    ]);
-    expect(result.document.losses).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          code: "FIGURE_CONTENT_FLATTENED",
-          fallback: "children",
-          sourceTag: "figure",
-        }),
-      ]),
-    );
+    expect(result.document.body).toMatchObject([{
+      func: "figure", body: [
+        { func: "par", body: [{ func: "image", alt: "Latency plot" }] },
+        paragraph("Method detail stays readable."),
+      ], caption: [paragraph("Latency by batch.")],
+    }]);
+    expect(result.document.diagnostics).toEqual([]);
   });
 
   it("keeps the alt fallback for a rejected image beside supported figure media", () => {
-    const result = readerDocumentV2FromHtml({
+    const result = contentFromHtml({
       baseUri: "https://example.test/article",
       html: `<figure><img src="/plot.png" alt="Latency plot"><img src="javascript:alert(1)" alt="Unavailable appendix plot"><figcaption>Latency by batch.</figcaption></figure>`,
       maxDepth: 40,
@@ -570,29 +528,18 @@ describe("ContentNormalizationModule", () => {
       outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
     });
 
-    expect(result.document.children).toEqual([
-      expect.objectContaining({
-        caption: [{ type: "text", value: "Latency by batch." }],
-        media: [expect.objectContaining({ alt: "Latency plot", type: "image" })],
-        type: "figure",
-      }),
-      {
-        children: [{ type: "text", value: "Unavailable appendix plot" }],
-        type: "paragraph",
-      },
-    ]);
-    expect(result.document.losses).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          code: "UNSAFE_IMAGE_DROPPED",
-          fallback: "text",
-        }),
-      ]),
+    expect(result.document.body).toMatchObject([{
+      func: "figure", body: [{ func: "par", body: [
+        { func: "image", alt: "Latency plot" }, { func: "text", text: "Unavailable appendix plot" },
+      ] }], caption: [paragraph("Latency by batch.")],
+    }]);
+    expect(result.document.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "UNSAFE_IMAGE_DROPPED", detail: "img.text" }),
     );
   });
 
   it("preserves MathML multiscript structure instead of flattening prescripts", () => {
-    const result = readerDocumentV2FromHtml({
+    const result = contentFromHtml({
       html: `<math display="block"><mmultiscripts><mi>A</mi><mi>i</mi><none></none><mprescripts><mi>j</mi><none></none></mprescripts></mmultiscripts></math>`,
       maxDepth: 40,
       maxNodes: 10_000,
@@ -600,21 +547,17 @@ describe("ContentNormalizationModule", () => {
       outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
     });
 
-    const math = result.document.children.find((node) => node.type === "math");
-    expect(math).toMatchObject({
-      display: true,
-      format: "mathml",
-      type: "math",
-    });
-    expect(math?.type === "math" ? math.value : "").toContain(
-      "<mmultiscripts>",
-    );
-    expect(math?.type === "math" ? math.value : "").toContain("<mprescripts>");
-    expect(math?.type === "math" ? math.value : "").toContain("<none>");
+    const math = result.document.body[0];
+    expect(math).toMatchObject({ func: "math.equation", block: true, forms: [{ format: "mathml" }] });
+    const form = math?.func === "math.equation" && math.forms[0];
+    const value = form && form.format === "mathml" ? form.value : "";
+    expect(value).toContain("<mmultiscripts>");
+    expect(value).toContain("<mprescripts>");
+    expect(value).toContain("<none>");
   });
 
   it("keeps inline and default-display <math> inline inside non-<p> flow containers", () => {
-    const result = readerDocumentV2FromHtml({
+    const result = contentFromHtml({
       html: `
         <div>1: Student <math display="inline"><semantics><annotation encoding="application/x-tex">\\theta</annotation></semantics></math>, bare <math><semantics><annotation encoding="application/x-tex">n</annotation></semantics></math> teachers</div>
         <div><math display="block"><semantics><annotation encoding="application/x-tex">E = mc^2</annotation></semantics></math></div>
@@ -630,93 +573,23 @@ describe("ContentNormalizationModule", () => {
       outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
     });
 
-    const [divInline, divBlock, list, table] = result.document.children;
-    expect(divInline).toEqual({
-      children: [
-        { type: "text", value: "1: Student " },
-        { display: false, format: "tex", label: null, type: "math", value: "\\theta" },
-        { type: "text", value: ", bare " },
-        { display: false, format: "tex", label: null, type: "math", value: "n" },
-        { type: "text", value: " teachers" },
-      ],
-      type: "paragraph",
-    });
-    expect(divBlock).toEqual({
-      display: true,
-      format: "tex",
-      label: null,
-      type: "math",
-      value: "E = mc^2",
-    });
-    expect(list).toMatchObject({
-      type: "list",
-      children: [
-        {
-          type: "listItem",
-          children: [
-            {
-              type: "paragraph",
-              children: [
-                { type: "text", value: "Step " },
-                { display: false, format: "tex", label: null, type: "math", value: "k=1" },
-                { type: "text", value: " done." },
-              ],
-            },
-          ],
-        },
-      ],
-    });
-    expect(table).toMatchObject({
-      type: "table",
-      head: {
-        children: [
-          {
-            children: [
-              {
-                header: true,
-                children: [
-                  {
-                    type: "paragraph",
-                    children: [
-                      { type: "text", value: "AJB (" },
-                      { display: false, format: "tex", label: null, type: "math", value: "K=4" },
-                      { type: "text", value: ")" },
-                    ],
-                  },
-                ],
-              },
-            ],
-          },
-        ],
-      },
-      bodies: [
-        {
-          children: [
-            {
-              children: [
-                {
-                  header: false,
-                  children: [
-                    {
-                      type: "paragraph",
-                      children: [
-                        { type: "text", value: "Value " },
-                        { display: false, format: "tex", label: null, type: "math", value: "10^{-4}" },
-                        { type: "text", value: " ok" },
-                      ],
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    });
+    expect(result.document.body).toMatchObject([
+      { func: "par", body: [
+        { text: "1: Student " }, tex("\\theta", false), { text: ", bare " }, tex("n", false), { text: " teachers" },
+      ] },
+      tex("E = mc^2"),
+      { func: "list", items: [{ func: "list.item", body: [{ func: "par", body: [
+        { text: "Step " }, tex("k=1", false), { text: " done." },
+      ] }] }] },
+      { func: "table", headRows: 1, rows: 2, columns: 1, cells: [
+        { header: true, body: [{ func: "par", body: [{ text: "AJB (" }, tex("K=4", false), { text: ")" }] }] },
+        { header: false, body: [{ func: "par", body: [{ text: "Value " }, tex("10^{-4}", false), { text: " ok" }] }] },
+      ] },
+    ]);
   });
 
   it("preserves tables wrapped inside inline containers without table losses", () => {
-    const result = readerDocumentV2FromHtml({
+    const result = contentFromHtml({
       html: `<div><span><table><thead><tr><th>Model</th><th align="right">Score</th></tr></thead><tbody><tr><td>HOPD</td><td align="right">95.2</td></tr></tbody></table></span></div>`,
       maxDepth: 40,
       maxNodes: 10_000,
@@ -724,18 +597,19 @@ describe("ContentNormalizationModule", () => {
       outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
     });
 
-    expect(result.document.losses.filter((l) => l.sourceTag === "table")).toEqual([]);
-    expect(result.document.children).toEqual([
-      expect.objectContaining({
-        type: "table",
-        head: expect.objectContaining({ type: "tableSection" }),
-        bodies: [expect.objectContaining({ type: "tableSection" })],
-      }),
-    ]);
+    expect(result.document.diagnostics).toEqual([]);
+    expect(result.document.body).toMatchObject([{
+      func: "table", headRows: 1, rows: 2, columns: 2, cells: [
+        { header: true, body: [paragraph("Model")] },
+        { header: true, align: "right", body: [paragraph("Score")] },
+        { header: false, body: [paragraph("HOPD")] },
+        { header: false, align: "right", body: [paragraph("95.2")] },
+      ],
+    }]);
   });
 
   it("parses, validates, links, and serializes data-reader-algorithm figures", () => {
-    const result = readerDocumentV2FromHtml({
+    const result = contentFromHtml({
       baseUri: "https://example.test/paper",
       html: `
         <p>See <a href="#alg1">Algorithm 1</a>.</p>
@@ -751,59 +625,36 @@ describe("ContentNormalizationModule", () => {
       outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
     });
 
-    expect(readerDocumentV2Schema.safeParse(result.document).success).toBe(true);
-    const [intro, algorithm] = result.document.children;
+    expect(decodeDocument(result.document).ok).toBe(true);
+    const [intro, algorithm] = result.document.body;
     expect(intro).toMatchObject({
-      type: "paragraph",
-      children: [
-        { type: "text", value: "See " },
-        expect.objectContaining({ type: "link", targetAnchor: "alg1" }),
-        { type: "text", value: "." },
+      func: "par", body: [
+        { text: "See " }, { func: "link", dest: { kind: "node", target: algorithm?.id } }, { text: "." },
       ],
     });
-    expect(algorithm).toEqual({
-      anchor: "alg1",
-      caption: [
-        { type: "strong", children: [{ type: "text", value: "Algorithm 1" }] },
-        { type: "text", value: " Demo" },
+    expect(algorithm).toMatchObject({
+      func: "figure", kind: "algorithm", label: "alg1",
+      caption: [{ func: "par", body: [{ func: "strong", body: [{ text: "Algorithm 1" }] }, { text: " Demo" }] }],
+      body: [
+        { func: "par", role: "algorithm-line", numberText: "1:", indent: 0, body: [
+          { func: "strong", body: [{ text: "while" }] }, { text: " active " }, { func: "strong", body: [{ text: "do" }] },
+        ] },
+        { func: "par", role: "algorithm-line", numberText: "2:", indent: 2, body: [{ text: "step " }, tex("x_t", false)] },
       ],
-      children: [
-        {
-          type: "algorithmLine",
-          number: "1:",
-          indent: 0,
-          children: [
-            { type: "strong", children: [{ type: "text", value: "while" }] },
-            { type: "text", value: " active " },
-            { type: "strong", children: [{ type: "text", value: "do" }] },
-          ],
-        },
-        {
-          type: "algorithmLine",
-          number: "2:",
-          indent: 2,
-          children: [
-            { type: "text", value: "step " },
-            { display: false, format: "tex", label: null, type: "math", value: "x_t" },
-          ],
-        },
-      ],
-      type: "algorithm",
     });
+    const gfm = writeMarkdown(result.document).text;
+    expect(gfm).toContain("**Algorithm 1** Demo");
+    expect(gfm).toContain("1: **while** active **do**");
+    expect(gfm).toContain("2:     step $x_t$");
 
-    const gfm = readerDocumentV2ToGfm(result.document);
-    expect(gfm).toContain("> **Algorithm 1** Demo");
-    expect(gfm).toContain("> 1: **while** active **do**");
-    expect(gfm).toContain("> 2:     step $x_t$");
-
-    const plain = readerDocumentV2ToPlainText(result.document);
+    const plain = writePlainText(result.document).text;
     expect(plain).toContain("Algorithm 1 Demo");
     expect(plain).toContain("1: while active do");
     expect(plain).toContain("2:     step x_t");
   });
 
   it("maps a direct doc-noteref anchor to a navigable footnote reference", () => {
-    const result = readerDocumentV2FromHtml({
+    const result = contentFromHtml({
       html: `<p>Prior work<a role="doc-noteref" href="#fn1">1</a>.</p><section role="doc-endnotes"><ol><li id="fn1"><p>Prior work details.</p></li></ol></section>`,
       maxDepth: 40,
       maxNodes: 10_000,
@@ -811,31 +662,18 @@ describe("ContentNormalizationModule", () => {
       outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
     });
 
-    expect(result.document.children).toEqual([
-      {
-        children: [
-          { type: "text", value: "Prior work" },
-          { identifier: "1", label: "1", type: "footnoteReference" },
-          { type: "text", value: "." },
-        ],
-        type: "paragraph",
-      },
-      {
-        children: [
-          {
-            children: [{ type: "text", value: "Prior work details." }],
-            type: "paragraph",
-          },
-        ],
-        identifier: "1",
-        label: "1",
-        type: "footnoteDefinition",
-      },
+    expect(result.document.body).toMatchObject([
+      { func: "par", body: [
+        { text: "Prior work" },
+        { func: "ref", kind: "footnote", dest: { kind: "node", target: result.document.body[1]!.id }, body: [{ text: "1" }] },
+        { text: "." },
+      ] },
+      { func: "q.footnote", label: "fn1", numberText: "1", body: [paragraph("Prior work details.")] },
     ]);
   });
 
   it("pairs #fn1, #footnote-N and same-page URL footnote references with their notes", () => {
-    const result = readerDocumentV2FromHtml({
+    const result = contentFromHtml({
       baseUri: "https://example.test/post",
       html:
         `<p>A<sup class="footnote-ref"><a href="#fn1" id="fnref1">[1]</a></sup> B<sup><a href="https://example.test/post#fn2">2</a></sup> C<sup><a data-footnote-ref href="#footnote-3">3</a></sup>` +
@@ -847,28 +685,24 @@ describe("ContentNormalizationModule", () => {
       outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
     });
 
-    const [paragraph, ...definitions] = result.document.children;
-    expect(paragraph).toEqual({
-      children: [
-        { type: "text", value: "A" },
-        { identifier: "1", label: "[1]", type: "footnoteReference" },
-        { type: "text", value: " B" },
-        { identifier: "2", label: "2", type: "footnoteReference" },
-        { type: "text", value: " C" },
-        { identifier: "3", label: "3", type: "footnoteReference" },
-        { type: "text", value: " D" },
-        { identifier: "4", label: "4", type: "footnoteReference" },
-        { type: "text", value: " E" },
-        // A note on another page is a link, not a footnote of this one.
-        { children: [{ children: [{ type: "text", value: "5" }], title: null, type: "link", url: "https://other.test/post#fn5" }], type: "superscript" },
-      ],
-      type: "paragraph",
+    const [p, ...definitions] = result.document.body;
+    const ref = (index: number, text: string) => ({
+      func: "ref", kind: "footnote", dest: { kind: "node", target: definitions[index]!.id }, body: [{ text }],
     });
-    expect(definitions.map((node) => node.type === "footnoteDefinition" && node.identifier)).toEqual(["1", "2", "3", "4"]);
+    expect(p).toMatchObject({ func: "par", body: [
+      { text: "A" }, ref(0, "[1]"), { text: " B" }, ref(1, "2"),
+      { text: " C" }, ref(2, "3"), { text: " D" }, ref(3, "4"), { text: " E" },
+      { func: "super", body: [
+        { func: "link", dest: { kind: "url", url: "https://other.test/post#fn5" }, body: [{ text: "5" }] },
+      ] },
+    ] });
+    expect(definitions).toMatchObject(["fn1", "fn2", "footnote-3", "fn4"].map((label, index) => ({
+      func: "q.footnote", numberText: String(index + 1), label,
+    })));
   });
 
   it("carries a callout's kind on its blockquote and keeps plain quotes plain", () => {
-    const result = readerDocumentV2FromHtml({
+    const result = contentFromHtml({
       html: `<blockquote data-callout="key-point"><b>Key point:</b> Stable metrics are not permanent.</blockquote><blockquote data-callout="sidebar"><p>A side note.</p></blockquote><blockquote><p>A quotation.</p></blockquote>`,
       maxDepth: 40,
       maxNodes: 10_000,
@@ -876,20 +710,18 @@ describe("ContentNormalizationModule", () => {
       outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
     });
 
-    expect(result.document.children).toEqual([
-      {
-        callout: "key-point",
-        children: [{ children: [{ children: [{ type: "text", value: "Key point:" }], type: "strong" }, { type: "text", value: " Stable metrics are not permanent." }], type: "paragraph" }],
-        type: "blockquote",
-      },
-      { callout: "note", children: [{ children: [{ type: "text", value: "A side note." }], type: "paragraph" }], type: "blockquote" },
-      { children: [{ children: [{ type: "text", value: "A quotation." }], type: "paragraph" }], type: "blockquote" },
+    expect(result.document.body).toMatchObject([
+      { func: "q.callout", kind: "key-point", body: [{ func: "par", body: [
+        { func: "strong", body: [{ text: "Key point:" }] }, { text: " Stable metrics are not permanent." },
+      ] }] },
+      { func: "q.callout", kind: "note", body: [paragraph("A side note.")] },
+      { func: "quote", block: true, body: [paragraph("A quotation.")] },
     ]);
-    // Stored documents from before the field still validate; a kind outside the vocabulary does not.
-    const quote = (extra: object) => ({ children: [{ children: [], type: "blockquote", ...extra }], losses: [], type: "root" });
-    expect(readerDocumentV2Schema.safeParse(quote({})).success).toBe(true);
-    expect(readerDocumentV2Schema.safeParse(quote({ callout: "warning" })).success).toBe(true);
-    expect(readerDocumentV2Schema.safeParse(quote({ callout: "sidebar" })).success).toBe(false);
+    const withKind = (kind: string) => ({
+      ...result.document, body: [{ ...result.document.body[0], kind }, ...result.document.body.slice(1)],
+    });
+    expect(decodeDocument(withKind("warning")).ok).toBe(true);
+    expect(decodeDocument(withKind("sidebar")).ok).toBe(false);
   });
 
   it("accepts a bounded article when a malformed TOC leaves a stray list item", () => {
@@ -910,7 +742,7 @@ describe("ContentNormalizationModule", () => {
     expect(result.ok, JSON.stringify(result)).toBe(true);
   });
 
-  it("extracts a cluttered rich webpage with Defuddle and normalizes the candidate through Reader v2", () => {
+  it("extracts a cluttered rich webpage with Defuddle and preserves the candidate in a semantic document", () => {
     const substantialBody =
       "The experiment compares deterministic schedulers under bursty load and records every input, runtime parameter, and observed latency. ".repeat(
         8,
@@ -962,51 +794,24 @@ describe("ContentNormalizationModule", () => {
       role: "full",
       sourcePath: "article.extractor.defuddle",
     });
-    const readerV2 = result.article.materialization.representations.find(
-      (value) => value.schema === "reader.document.v2",
-    );
-    expect(readerV2).toBeDefined();
-    const document = JSON.parse(readerV2?.content ?? "{}");
-    const serializedDocument = JSON.stringify(document);
-    expect(serializedDocument).toContain("Latency across batches.");
-    expect(serializedDocument).toContain('\"type\":\"figure\"');
-    expect(serializedDocument).toContain('\"type\":\"math\"');
-    expect(serializedDocument).toContain('\"type\":\"table\"');
-    expect(serializedDocument).toContain('\"type\":\"footnoteReference\"');
-    expect(serializedDocument).toContain('\"type\":\"footnoteDefinition\"');
-    expect(serializedDocument).toContain("https://example.test/latency.png");
-    expect(document.children).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ lang: "rust", type: "code" }),
-        expect.objectContaining({
-          children: [{ type: "text", value: "Method" }],
-          depth: 2,
-          type: "heading",
-        }),
-      ]),
-    );
-    expect(document.children).not.toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          children: [
-            {
-              type: "text",
-              value: "Deterministic scheduling under bursty load",
-            },
-          ],
-          type: "heading",
-        }),
-      ]),
-    );
-    // The duplicate is removed before conversion now (article.prune), so the
-    // document simply does not start with the title heading.
-    expect(result.article.materialization.provenance.rulesApplied).toContain("article.prune.duplicate-title@1");
-    expect(readerDocumentV2Schema.safeParse(document).success).toBe(true);
+    const document = readDocument(result.article.materialization.representations);
+    const nodes = contentNodes(document.body);
+    expect(nodes.map((n) => n.func)).toEqual(expect.arrayContaining([
+      "figure", "math.equation", "table", "q.footnote",
+    ]));
+    expect(nodes).toContainEqual(expect.objectContaining({ func: "ref", kind: "footnote" }));
+    expect(writePlainText(document).text).toContain("Latency across batches.");
+    expect(imageUrls(document)).toContain("https://example.test/latency.png");
+    expect(nodes).toContainEqual(expect.objectContaining({ func: "raw", syntax: "rust" }));
+    const headings = nodes.filter((n) => n.func === "heading");
+    expect(headings).toContainEqual(expect.objectContaining({
+      level: 2, body: [expect.objectContaining({ text: "Method" })],
+    }));
+    expect(JSON.stringify(headings)).not.toContain("Deterministic scheduling under bursty load");
     expect(result.article.materialization.provenance.rulesApplied).toContain(
       "article.prune.duplicate-title@1",
     );
-    expect(readerV2?.content).not.toContain("newsletter signup");
-    expect(readerV2?.content).not.toContain("compromised");
+    expect(JSON.stringify(document)).not.toMatch(/newsletter signup|compromised/u);
   });
 
   it("normalizes syntax highlighter tables into fenced code without consuming line-number gutters", () => {
@@ -1034,32 +839,17 @@ describe("ContentNormalizationModule", () => {
 
     expect(result.ok, JSON.stringify(result)).toBe(true);
     if (!result.ok) return;
-    const readerV2 = result.article.materialization.representations.find(
-      (value) => value.schema === "reader.document.v2",
-    );
+    const document = readDocument(result.article.materialization.representations);
     const agent = result.article.materialization.representations.find(
       (value) => value.schema === "agent.gfm.v1",
     );
-    const document = JSON.parse(readerV2?.content ?? "{}");
     const expectedCode =
       "template <class T>\nclass SharedQueue {\n  void push();\n};";
 
-    expect(document.children).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          lang: "cpp",
-          type: "code",
-          value: expectedCode,
-        }),
-        expect.objectContaining({ type: "table" }),
-      ]),
-    );
-    expect(
-      document.children.filter(
-        (node: { type: string }) => node.type === "table",
-      ),
-    ).toHaveLength(1);
-    expect(readerV2?.content).not.toContain("1234");
+    const nodes = contentNodes(document.body);
+    expect(nodes).toContainEqual(expect.objectContaining({ syntax: "cpp", func: "raw", text: expectedCode }));
+    expect(nodes.filter((node) => node.func === "table")).toHaveLength(1);
+    expect(writePlainText(document).text).not.toContain("1234");
     expect(agent?.content).toContain(`\`\`\`cpp\n${expectedCode}\n\`\`\``);
     expect(agent?.content).not.toContain("1234");
     expect(result.article.materialization.provenance.rulesApplied).toContain(
@@ -1087,9 +877,7 @@ describe("ContentNormalizationModule", () => {
     expect(result.ok, JSON.stringify(result)).toBe(true);
     if (!result.ok) return;
     const representations = result.article.materialization.representations;
-    const document = JSON.parse(
-      representations.find((value) => value.schema === "reader.document.v2")?.content ?? "{}",
-    );
+    const document = readDocument(representations);
     const agent = representations.find((value) => value.schema === "agent.gfm.v1");
     const expectedCode = [
       "def clipped_error(x): ",
@@ -1098,12 +886,9 @@ describe("ContentNormalizationModule", () => {
       "                   tf.abs(x) - 0.5)",
     ].join("\n");
 
-    expect(document.children).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ type: "code", value: expectedCode }),
-        expect.objectContaining({ lang: "python", type: "code", value: "z = np.maximum(0, x)\ndW = np.outer(z > 0, x)" }),
-      ]),
-    );
+    expect(contentNodes(document.body).filter((node) => node.func === "raw" && node.block)).toMatchObject([
+      { text: expectedCode }, { syntax: "python", text: "z = np.maximum(0, x)\ndW = np.outer(z > 0, x)" },
+    ]);
     expect(agent?.content).toContain(`\`\`\`\n${expectedCode}\n\`\`\``);
     expect(agent?.content).toContain("```python\nz = np.maximum(0, x)\ndW = np.outer(z > 0, x)\n```");
   });
@@ -1149,23 +934,12 @@ describe("ContentNormalizationModule", () => {
     expect(result.ok, JSON.stringify(result)).toBe(true);
     if (!result.ok) return;
     expect(result.article.title).toBe("动量的新理解：逼近特征层面的梯度下降");
-    const readerV2 = result.article.materialization.representations.find(
-      (value) => value.schema === "reader.document.v2",
-    );
-    expect(readerV2).toBeDefined();
-    const document = JSON.parse(readerV2?.content ?? "{}");
-    expect(JSON.stringify(document.children)).toContain(
-      "The study compares momentum updates at the feature level",
-    );
-    expect(document.children).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          display: true,
-          type: "math",
-          value: expect.stringContaining("\\begin{equation}"),
-        }),
-      ]),
-    );
+    const document = readDocument(result.article.materialization.representations);
+    expect(writePlainText(document).text).toContain("The study compares momentum updates at the feature level");
+    const equations = contentNodes(document.body).filter((node) => node.func === "math.equation");
+    expect(equations.some((eq) => eq.block && eq.forms.some(
+      (form) => form.format === "tex" && form.value.includes("\\begin{equation}"),
+    ))).toBe(true);
     for (const representation of result.article.materialization
       .representations) {
       expect(representation.content).not.toMatch(/MobileSideBar|SEARCH|MENU/u);
@@ -1327,12 +1101,13 @@ describe("ContentNormalizationModule", () => {
       expect(result.article.materialization.provenance.rulesApplied).toContain(
         "article.site-adapter.rfc-editor-xml2rfc@1",
       );
-      const reader = result.article.materialization.representations.find(
-        (value) => value.schema === "reader.document.v2",
-      );
-      expect(reader?.content).toContain('"anchor":"section-1"');
-      expect(reader?.content).toContain('"targetAnchor":"section-2"');
-      expect(reader?.content).not.toContain("Generated by xml2rfc");
+      const doc = readDocument(result.article.materialization.representations);
+      const nodes = contentNodes(doc.body);
+      expect(nodes).toContainEqual(expect.objectContaining({ label: "section-1" }));
+      const section = nodes.find((node) => "label" in node && node.label === "section-2")!;
+      expect(nodes.filter((node) => node.func === "link").map((link) => link.dest))
+        .toContainEqual({ kind: "node", target: section.id });
+      expect(writePlainText(doc).text).not.toContain("Generated by xml2rfc");
     });
 
     it("does not match an RFC-looking page without matching xml2rfc evidence", () => {
@@ -1399,13 +1174,8 @@ describe("ContentNormalizationModule", () => {
         }),
       ]),
     );
-    const readerV2 = result.article.materialization.representations.find(
-      (value) => value.schema === "reader.document.v2",
-    );
-    expect(readerV2).toBeDefined();
-    expect(JSON.stringify(JSON.parse(readerV2?.content ?? "{}"))).toContain(
-      '"type":"table"',
-    );
+    const document = readDocument(result.article.materialization.representations);
+    expect(contentNodes(document.body).some((node) => node.func === "table")).toBe(true);
     for (const representation of result.article.materialization
       .representations) {
       expect(representation.content).not.toMatch(
@@ -1482,19 +1252,11 @@ describe("ContentNormalizationModule", () => {
         }),
       ]),
     );
-    const readerV2 = result.article.materialization.representations.find(
-      (value) => value.schema === "reader.document.v2",
-    );
-    const document = JSON.parse(readerV2?.content ?? "{}");
-    expect(document.children).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: "code",
-          value: "const sample0 = 0;",
-        }),
-        expect.objectContaining({ type: "table" }),
-      ]),
-    );
+    const document = readDocument(result.article.materialization.representations);
+    expect(contentNodes(document.body)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ func: "raw", block: true, text: "const sample0 = 0;" }),
+      expect.objectContaining({ func: "table" }),
+    ]));
   });
 
   it("keeps article media, citations and disclosure content whichever candidate wins", () => {
@@ -1516,16 +1278,11 @@ describe("ContentNormalizationModule", () => {
 
     expect(result.ok, JSON.stringify(result)).toBe(true);
     if (!result.ok) return;
-    const readerV2 = result.article.materialization.representations.find(
-      (value) => value.schema === "reader.document.v2",
-    );
-    const document = JSON.parse(readerV2?.content ?? "{}");
-    const serialized = JSON.stringify(document.children);
-    expect(serialized).toContain('"type":"image"');
-    expect(serialized).toContain('"type":"cite"');
-    expect(serialized).toContain(
-      "Hidden protocol details remain part of the article.",
-    );
+    const document = readDocument(result.article.materialization.representations);
+    const nodes = contentNodes(document.body);
+    expect(nodes).toContainEqual(expect.objectContaining({ func: "image" }));
+    expect(nodes).toContainEqual(expect.objectContaining({ func: "q.span", meaning: "cite" }));
+    expect(writePlainText(document).text).toContain("Hidden protocol details remain part of the article.");
   });
 
   it("keeps an article's callouts as callouts through extraction and still drops its pull quotes", () => {
@@ -1543,11 +1300,9 @@ describe("ContentNormalizationModule", () => {
 
     expect(result.ok, JSON.stringify(result)).toBe(true);
     if (!result.ok) return;
-    const readerV2 = result.article.materialization.representations.find((value) => value.schema === "reader.document.v2");
-    const children = JSON.parse(readerV2?.content ?? "{}").children as { type: string; callout?: string }[];
-    const quotes = children.filter((node) => node.type === "blockquote");
-    expect(quotes).toHaveLength(1);
-    expect(quotes[0]?.callout).toBe("note");
+    const document = readDocument(result.article.materialization.representations);
+    const quotes = contentNodes(document.body).filter((node) => node.func === "q.callout" || node.func === "quote");
+    expect(quotes).toMatchObject([{ func: "q.callout", kind: "note" }]);
     expect(JSON.stringify(quotes[0])).toContain("Lab tools cannot measure input delay");
     expect(result.article.materialization.provenance.rulesApplied).toContain("article.preextract.callouts@1");
   });
@@ -1572,19 +1327,16 @@ describe("ContentNormalizationModule", () => {
 
     expect(result.ok, JSON.stringify(result)).toBe(true);
     if (!result.ok) return;
-    const readerV2 = result.article.materialization.representations.find((value) => value.schema === "reader.document.v2");
-    const nodes: { type: string; identifier?: string; children?: unknown[] }[] = [];
-    const walk = (node: { type: string; identifier?: string; children?: unknown[] }) => {
-      nodes.push(node);
-      for (const child of node.children ?? []) walk(child as typeof node);
-    };
-    walk(JSON.parse(readerV2?.content ?? "{}"));
-    expect(nodes.filter((node) => node.type === "heading").map((node) => JSON.stringify(node.children))).toEqual([
-      JSON.stringify([{ type: "text", value: "Simple is a lie" }]),
-      JSON.stringify([{ type: "text", value: "Parting words" }]),
+    const nodes = contentNodes(readDocument(result.article.materialization.representations).body);
+    expect(nodes.filter((node) => node.func === "heading")).toMatchObject([
+      { body: [{ func: "text", text: "Simple is a lie" }] },
+      { body: [{ func: "text", text: "Parting words" }] },
     ]);
-    expect(nodes.filter((node) => node.type === "footnoteReference").map((node) => node.identifier)).toEqual(["1", "2"]);
-    expect(nodes.filter((node) => node.type === "footnoteDefinition").map((node) => node.identifier)).toEqual(["1", "2"]);
+    const notes = nodes.filter((node) => node.func === "q.footnote");
+    expect(notes).toHaveLength(2);
+    expect(nodes.filter((node) => node.func === "ref")).toMatchObject(notes.map((note) => ({
+      kind: "footnote", dest: { kind: "node", target: note.id },
+    })));
   });
 
   it("removes a duplicate page title even when Readability demotes the source h1", () => {
@@ -1597,12 +1349,8 @@ describe("ContentNormalizationModule", () => {
     expect(
       result.article.materialization.provenance.selectedCandidate.sourcePath,
     ).toBe("article.extractor.readability");
-    const readerV2 = result.article.materialization.representations.find(
-      (value) => value.schema === "reader.document.v2",
-    );
-    expect(readerV2).toBeDefined();
-    const document = JSON.parse(readerV2?.content ?? "{}");
-    expect(JSON.stringify(document.children)).not.toContain('"value":"T"');
+    const document = readDocument(result.article.materialization.representations);
+    expect(contentNodes(document.body)).not.toContainEqual(expect.objectContaining({ func: "text", text: "T" }));
     // The duplicate is removed before conversion now (article.prune), so the
     // document simply does not start with the title heading.
     expect(result.article.materialization.provenance.rulesApplied).toContain("article.prune.duplicate-title@1");
@@ -1839,7 +1587,7 @@ describe("ContentNormalizationModule", () => {
     });
   });
 
-  it("preserves rich article semantics in Reader Document v2 without replacing compatibility projections", () => {
+  it("preserves rich feed semantics and derives both text projections from that document", () => {
     const xml = `<?xml version="1.0"?>
       <rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
         <channel>
@@ -1884,9 +1632,7 @@ describe("ContentNormalizationModule", () => {
     if (!result.ok) return;
     const representations =
       result.feed.entries[0].materialization.representations;
-    const readerV2 = representations.find(
-      (value) => value.schema === "reader.document.v2",
-    );
+    const document = readDocument(representations);
     const agent = representations.find(
       (value) => value.schema === "agent.gfm.v1",
     );
@@ -1896,123 +1642,51 @@ describe("ContentNormalizationModule", () => {
 
     expect(agent).toBeDefined();
     expect(selection).toBeDefined();
-    expect(readerV2).toBeDefined();
-    const document = JSON.parse(readerV2?.content ?? "{}");
-    expect(readerDocumentV2Schema.safeParse(document).success).toBe(true);
-    expect(document).toMatchObject({
-      children: [
-        {
-          children: expect.arrayContaining([
-            {
-              children: [{ type: "text", value: "Results" }],
-              depth: 2,
-              type: "heading",
-            },
-            expect.objectContaining({
-              caption: [{ type: "text", value: "Latency by batch." }],
-              media: [
-                {
-                  alt: "Latency plot",
-                  title: "Experiment output",
-                  type: "image",
-                  url: "https://example.test/plot.png",
-                },
-              ],
-              type: "figure",
-            }),
-            {
-              lang: "typescript",
-              meta: null,
-              type: "code",
-              value: "const samples = 32;",
-            },
-            {
-              display: true,
-              format: "tex",
-              label: null,
-              type: "math",
-              value: "\\sum_i x_i",
-            },
-            expect.objectContaining({
-              caption: [{ type: "text", value: "Latency measurements" }],
-              head: expect.objectContaining({ type: "tableSection" }),
-              bodies: [expect.objectContaining({ type: "tableSection" })],
-              type: "table",
-            }),
-            expect.objectContaining({
-              identifier: "1",
-              label: "1",
-              type: "footnoteDefinition",
-            }),
-          ]),
-          type: "section",
-        },
-      ],
-      losses: expect.arrayContaining([
-        expect.objectContaining({
-          code: "DUPLICATE_PAGE_TITLE_REMOVED",
-          fallback: "omitted",
-          sourceTag: "h1",
-        }),
-        expect.objectContaining({
-          fallback: "children",
-          sourceTag: "custom-safe",
-        }),
-      ]),
-      type: "root",
-    });
-    const section = document.children[0];
-    const paragraph = section.children.find(
-      (node: { type: string }) => node.type === "paragraph",
+    expect(agent?.content).toBe(writeMarkdown(document).text);
+    expect(selection?.content).toBe(writePlainText(document).text);
+    expect(document.body).toMatchObject([{ func: "q.section" }]);
+    const nodes = contentNodes(document.body);
+    const headings = nodes.filter((node) => node.func === "heading");
+    expect(headings).toMatchObject([
+      { id: document.meta.titleNode, level: 1, body: [{ text: "Rich systems result" }] },
+      { level: 2, body: [{ text: "Results" }] },
+    ]);
+    expect(nodes.filter((node) => node.func === "figure")).toMatchObject([
+      { kind: "image", caption: [paragraph("Latency by batch.")], body: [
+        { func: "par", body: [{ func: "image", alt: "Latency plot", title: "Experiment output" }] },
+      ] },
+      { kind: "table", caption: [paragraph("Latency measurements")], body: [{
+        func: "table", headRows: 1, rows: 2, columns: 2, cells: [
+          { header: true, scope: "col", body: [paragraph("Batch")] },
+          { header: true, scope: "col", align: "right", body: [paragraph("Time")] },
+          { header: true, scope: "row", body: [paragraph("32")] },
+          { header: false, align: "right", body: [paragraph("18 ms")] },
+        ],
+      }] },
+    ]);
+    expect(imageUrls(document)).toEqual(["https://example.test/plot.png"]);
+    expect(nodes.filter((node) => node.func === "raw")).toMatchObject([
+      { block: false, text: "alpha()" }, { block: true, syntax: "typescript", text: "const samples = 32;" },
+    ]);
+    expect(nodes.filter((node) => node.func === "math.equation")).toMatchObject([
+      tex("E=mc^2", false), tex("\\sum_i x_i"),
+    ]);
+    expect(nodes.filter((node) => node.func === "highlight")).toMatchObject([{ body: [{ text: "evidence" }] }]);
+    const notes = nodes.filter((node) => node.func === "q.footnote");
+    expect(notes).toMatchObject([{ label: "fn-1", numberText: "1", body: [paragraph("Measured on A100.")] }]);
+    expect(nodes.filter((node) => node.func === "ref")).toMatchObject([
+      { kind: "footnote", dest: { kind: "node", target: notes[0]!.id }, body: [{ text: "1" }] },
+    ]);
+    expect(document.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "UNSUPPORTED_ELEMENT", detail: "custom-safe.children" }),
     );
-    expect(paragraph.children).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          children: [{ type: "text", value: "evidence" }],
-          type: "mark",
-        }),
-        { type: "inlineCode", value: "alpha()" },
-        {
-          display: false,
-          format: "tex",
-          label: null,
-          type: "math",
-          value: "E=mc^2",
-        },
-        { identifier: "1", label: "1", type: "footnoteReference" },
-      ]),
-    );
-    const table = section.children.find(
-      (node: { type: string }) => node.type === "table",
-    );
-    expect(table.head.children[0].children[1]).toMatchObject({
-      align: "right",
-      header: true,
-      scope: "col",
-    });
-    expect(table.bodies[0].children[0].children[0]).toMatchObject({
-      header: true,
-      scope: "row",
-    });
-    // The iframe itself never survives: only an inert link to what it showed does, without its fallback text.
-    expect(readerV2?.content).not.toContain("active fallback must not survive");
-    expect(section.children).toContainEqual({
-      children: [
-        {
-          children: [{ type: "text", value: "Embedded content · attacker.test" }],
-          title: null,
-          type: "link",
-          url: "https://attacker.test/embed",
-        },
-      ],
-      type: "paragraph",
-    });
-    expect(document.losses).not.toContainEqual(
-      expect.objectContaining({ sourceTag: "iframe" }),
-    );
-    expect(
-      result.feed.entries[0].materialization.provenance.rulesApplied,
-    ).toContain("generic.remove-duplicate-page-title");
+    expect(selection?.content).toContain("Fallback survives.");
+    expect(JSON.stringify(document)).not.toContain("active fallback must not survive");
+    expect(nodes.filter((node) => node.func === "link")).toMatchObject([{
+      dest: { kind: "url", url: "https://attacker.test/embed" }, body: [{ text: "Embedded content · attacker.test" }],
+    }]);
+    expect(document.diagnostics.some((d) => d.detail?.startsWith("iframe."))).toBe(false);
+    expect(result.feed.entries[0].materialization.provenance.rulesApplied).toContain("generic.bind-page-title");
   });
 
   it("warns on a feed entry whose embedded content had to be dropped", () => {
@@ -2068,46 +1742,23 @@ describe("ContentNormalizationModule", () => {
 
     expect(result.ok, JSON.stringify(result)).toBe(true);
     if (!result.ok) return;
-    const reader = result.feed.entries[0].materialization.representations.find(
-      (representation) => representation.schema === "reader.document.v2",
-    );
-    const document = JSON.parse(reader?.content ?? "{}");
+    const document = readDocument(result.feed.entries[0].materialization.representations);
     const serialized = JSON.stringify(document);
-    const paragraph = document.children.find(
-      (node: { type: string }) => node.type === "paragraph",
-    );
-    const figure = document.children.find(
-      (node: { type: string }) => node.type === "figure",
-    );
-    const definition = document.children.find(
-      (node: { type: string }) => node.type === "footnoteDefinition",
-    );
-
-    expect(JSON.stringify(paragraph)).toContain("Critical diagram");
-    expect(paragraph.children).toEqual(
-      expect.arrayContaining([
-        { identifier: "1", label: "1", type: "footnoteReference" },
-      ]),
-    );
-    expect(figure).toMatchObject({
-      caption: [{ type: "text", value: "Latency by batch." }],
-      credit: [{ type: "text", value: "Source: NASA" }],
-      type: "figure",
-    });
-    expect(definition).toMatchObject({
-      identifier: "1",
-      type: "footnoteDefinition",
+    const nodes = contentNodes(document.body);
+    const definition = nodes.find((node) => node.func === "q.footnote");
+    expect(definition).toMatchObject({ numberText: "1", body: [paragraph("Saved evidence.")] });
+    expect(writePlainText(document).text).toContain("Critical diagram");
+    expect(nodes.filter((node) => node.func === "ref")).toMatchObject([
+      { kind: "footnote", dest: { kind: "node", target: definition?.id }, body: [{ text: "1" }] },
+    ]);
+    expect(nodes.find((node) => node.func === "figure")).toMatchObject({
+      caption: [paragraph("Latency by batch.")], credit: [{ func: "text", text: "Source: NASA" }],
     });
     expect(serialized.match(/Source: NASA/gu)).toHaveLength(1);
     expect(serialized).not.toContain("javascript:");
     expect(serialized).not.toContain("Back");
-    expect(document.losses).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          code: "UNSAFE_IMAGE_DROPPED",
-          fallback: "text",
-        }),
-      ]),
+    expect(document.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "UNSAFE_IMAGE_DROPPED", detail: "img.text" }),
     );
   });
 
@@ -2172,11 +1823,8 @@ describe("ContentNormalizationModule", () => {
     expect(agent?.content).toContain("unsafe destination");
     expect(agent?.content).not.toContain("javascript:");
     expect(agent?.content).not.toContain("alert");
-    expect(reader).toMatchObject({ schema: "reader.document.v2" });
-    expect(() => JSON.parse(reader?.content ?? "")).not.toThrow();
-    expect(
-      readerDocumentV2Schema.safeParse(JSON.parse(reader?.content ?? "")).success,
-    ).toBe(true);
+    expect(reader).toMatchObject({ schema: "content.document.v1" });
+    expect(decodeDocument(reader?.content).ok).toBe(true);
     expect(selection).toMatchObject({ schema: "selection.text.v1" });
     expect(selection?.content).toContain("Hello paper");
     expect(entry.materialization.identity).toMatch(/^sha256:[a-f0-9]{64}$/);
@@ -3699,13 +3347,10 @@ describe("ContentNormalizationModule", () => {
       const selection = entry.materialization.representations.find(
         (value) => value.purpose === "selection",
       );
-      expect(JSON.parse(reader?.content ?? "")).toMatchObject({
-        children: [
-          { children: [{ type: "text", value: literal }], type: "paragraph" },
-        ],
-        type: "root",
-      });
-      expect(agent?.content).toContain("\\# Not a heading and \\[label]");
+      const doc = readDocument(entry.materialization.representations);
+      expect(reader?.schema).toBe(doc.schema);
+      expect(doc.body).toMatchObject([paragraph(literal)]);
+      expect(agent?.content).toContain("\\# Not a heading and \\[label\\]");
       expect(agent?.content).not.toContain(
         "[label](https://example.test/not-a-link)",
       );
@@ -3758,13 +3403,11 @@ describe("ContentNormalizationModule", () => {
     const agent = profiledMaterialization.representations.find(
       (value) => value.purpose === "agent",
     )?.content;
-    const readerV2 = profiledMaterialization.representations.find(
-      (value) => value.schema === "reader.document.v2",
-    )?.content;
+    const readerContent = JSON.stringify(readDocument(profiledMaterialization.representations));
     expect(agent).not.toContain("event=post.clientViewed");
     expect(agent).toContain("event=other");
-    expect(readerV2).not.toContain("event=post.clientViewed");
-    expect(readerV2).toContain("event=other");
+    expect(readerContent).not.toContain("event=post.clientViewed");
+    expect(readerContent).toContain("event=other");
     expect(generic.feed.producer).toEqual({
       evidence: [],
       key: "generic",
@@ -3791,19 +3434,9 @@ describe("ContentNormalizationModule", () => {
     expect(materialization.provenance.rulesApplied).toContain(
       "generic.remove-tracking-pixel",
     );
-    const readerV2 = JSON.parse(
-      materialization.representations.find(
-        (representation) => representation.schema === "reader.document.v2",
-      )?.content ?? "{}",
-    );
-    expect(readerV2.losses).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          code: "TRACKING_PIXEL_DROPPED",
-          fallback: "omitted",
-          sourceTag: "img",
-        }),
-      ]),
+    const doc = readDocument(materialization.representations);
+    expect(doc.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "TRACKING_PIXEL_DROPPED", detail: "img.omitted" }),
     );
   });
 
@@ -3946,29 +3579,24 @@ describe("block code without <pre>", () => {
     const result = normalizeArticleCapture(articleCapture(html));
     expect(result.ok, JSON.stringify(result)).toBe(true);
     if (!result.ok) return;
-    const v2 = result.article.materialization.representations.find((r) => r.schema === "reader.document.v2")?.content ?? "";
-    const root = JSON.parse(v2) as { children: { type: string; value?: string; lang?: string | null }[] };
-    const walk = (nodes: unknown[]): { type: string; value?: string; lang?: string | null }[] => nodes.flatMap((node) => { const n = node as { type: string; children?: unknown[] }; return [n as { type: string }, ...walk(n.children ?? [])]; });
-    const nodes = walk(root.children);
-    const block = nodes.find((node) => node.type === "code");
-    expect(block?.value).toBe('func main() {\n\tfmt.Println("hi")\n}');
-    expect(block?.lang).toBe("go");
-    expect(nodes.filter((node) => node.type === "inlineCode").map((node) => node.value)).toEqual(["fmt.Println"]);
+    const nodes = contentNodes(readDocument(result.article.materialization.representations).body);
+    expect(nodes.filter((node) => node.func === "raw")).toMatchObject([
+      { block: true, syntax: "go", text: 'func main() {\n\tfmt.Println("hi")\n}\n' },
+      { block: false, text: "fmt.Println" },
+    ]);
   });
 });
 
 describe("visible content the extractors would read as hidden", () => {
   const prose = "Field tools record what real users experience, while lab tools load the page under fixed device and network conditions. ".repeat(8);
-  type V2Node = { type: string; value?: string; children?: V2Node[]; bodies?: V2Node[] };
-  const textOf = (node: V2Node): string => (node.type === "text" || node.type === "inlineCode" ? (node.value ?? "") : (node.children ?? []).map(textOf).join(""));
-  const walk = (nodes: V2Node[]): V2Node[] => nodes.flatMap((node) => [node, ...walk(node.children ?? [])]);
+  const textOf = (node: ContentNode) => contentNodes([node])
+    .map((n) => n.func === "text" || n.func === "raw" ? n.text : "").join("");
   const representation = (result: ReturnType<typeof normalizeArticleCapture>, schema: string) =>
     result.ok ? (result.article.materialization.representations.find((r) => r.schema === schema)?.content ?? "") : "";
-  const readerV2Nodes = (result: ReturnType<typeof normalizeArticleCapture>) => walk((JSON.parse(representation(result, "reader.document.v2")) as V2Node).children ?? []);
-  const bodyCellTexts = (nodes: V2Node[]) =>
-    nodes
-      .filter((node) => node.type === "table")
-      .flatMap((table) => (table.bodies ?? []).flatMap((section) => (section.children ?? []).map((row) => (row.children ?? []).map((cell) => textOf(cell).trim()))));
+  const bodyCellTexts = (nodes: ContentNode[]) => nodes.filter((node) => node.func === "table").flatMap((table) =>
+    Array.from({ length: table.rows - table.headRows - table.footRows }, (_, i) =>
+      table.cells.filter((cell) => cell.y === i + table.headRows).map(textOf).map((s) => s.trim()),
+    ));
 
   it("keeps icon-font check and cross marks in table cells as text glyphs", () => {
     const icon = (ligature: string) => `<span class="material-icons" aria-hidden="true" translate="no">${ligature}</span>`;
@@ -3989,13 +3617,13 @@ describe("visible content the extractors would read as hidden", () => {
     if (!result.ok) return;
     expect(result.article.materialization.provenance.selectedCandidate.sourcePath).toBe("article.extractor.defuddle");
     // An unknown ligature is not guessed at: that cell stays as the extractor leaves it.
-    const nodes = readerV2Nodes(result);
+    const nodes = contentNodes(readDocument(result.article.materialization.representations).body);
     expect(bodyCellTexts(nodes)).toEqual([
       ["Field monitor", "✓", "✗ (use TBT instead)", "–"],
       ["Lab runner", "✗", "", "✓"],
     ]);
     // Outside a table an aria-hidden icon is decoration and still goes.
-    expect(nodes.filter((node) => node.type === "paragraph").map(textOf)).toContain("DECORATIVE_ICON_SENTENCE closes the comparison.");
+    expect(nodes.filter((node) => node.func === "par").map(textOf)).toContain("DECORATIVE_ICON_SENTENCE closes the comparison.");
     const rules = result.article.materialization.provenance.rulesApplied;
     expect(rules).toContain("article.preextract.icon-cells@1");
     expect(rules).not.toContain("article.preextract.pseudo-element-classes@1");
@@ -4030,8 +3658,6 @@ describe("visible content the extractors would read as hidden", () => {
 
 describe("article images Defuddle would clean up", () => {
   const prose = "The first year was mostly meetings about meetings, with the actual engineering squeezed into the gaps between them. ".repeat(6);
-  type V2Node = { type: string; url?: string; children?: V2Node[]; media?: V2Node[] };
-  const walk = (nodes: V2Node[]): V2Node[] => nodes.flatMap((node) => [node, ...walk([...(node.media ?? []), ...(node.children ?? [])])]);
 
   it("keeps the og:image copy in the body and every panel of a multi-image figure", () => {
     const html = `<!doctype html><html lang="en"><head><title>Why I quit</title>
@@ -4054,8 +3680,7 @@ describe("article images Defuddle would clean up", () => {
     if (!result.ok) return;
     const { provenance, representations } = result.article.materialization;
     expect(provenance.selectedCandidate.sourcePath).toBe("article.extractor.defuddle");
-    const readerV2 = JSON.parse(representations.find((value) => value.schema === "reader.document.v2")?.content ?? "{}") as V2Node;
-    expect(walk(readerV2.children ?? []).filter((node) => node.type === "image").map((node) => node.url)).toEqual([
+    expect(imageUrls(readDocument(representations))).toEqual([
       "https://example.test/research/badge.png",
       "https://example.test/research/typical-day.webp",
       "https://example.test/research/panels/neuron.png",
@@ -4068,14 +3693,8 @@ describe("article images Defuddle would clean up", () => {
 
 describe("deferred image sources", () => {
   const prose = "Backpropagation sends each gradient back through the graph one local derivative at a time, so every step stays cheap. ".repeat(6);
-  type V2Node = { type: string; url?: string; children?: V2Node[]; media?: V2Node[] };
   type Representations = readonly { schema: string; content: string }[];
-  const walk = (nodes: V2Node[]): V2Node[] => nodes.flatMap((node) => [node, ...walk([...(node.media ?? []), ...(node.children ?? [])])]);
   const content = (representations: Representations, schema: string) => representations.find((value) => value.schema === schema)?.content ?? "";
-  const readerV2ImageUrls = (representations: Representations) =>
-    walk((JSON.parse(content(representations, "reader.document.v2")) as V2Node).children ?? [])
-      .filter((node) => node.type === "image")
-      .map((node) => node.url);
 
   it("gives lazy-loaded and JPEG XL article images a source every representation keeps", () => {
     const html = `<!doctype html><html lang="en"><head><title>Backprop by hand</title></head><body><main><article>
@@ -4098,7 +3717,7 @@ describe("deferred image sources", () => {
     if (!result.ok) return;
     const { provenance, representations } = result.article.materialization;
     const expected = ["https://cdn.example.test/attention.png", "https://cdn.example.test/bear.avif"];
-    expect(readerV2ImageUrls(representations)).toEqual(expected);
+    expect(imageUrls(readDocument(representations))).toEqual(expected);
     const agent = content(representations, "agent.gfm.v1");
     for (const url of expected) expect(agent).toContain(`](${url})`);
     expect(agent).not.toContain(".jxl");
@@ -4128,7 +3747,7 @@ describe("deferred image sources", () => {
     expect(result.ok, JSON.stringify(result)).toBe(true);
     if (!result.ok) return;
     const { provenance, representations } = result.feed.entries[0].materialization;
-    expect(readerV2ImageUrls(representations)).toEqual(["https://cdn.example.test/fit:1400/format:webp/batchnorm.png"]);
+    expect(imageUrls(readDocument(representations))).toEqual(["https://cdn.example.test/fit:1400/format:webp/batchnorm.png"]);
     expect(content(representations, "agent.gfm.v1")).toContain("![Batch norm graph](https://cdn.example.test/fit:1400/format:webp/batchnorm.png)");
     expect(provenance.rulesApplied).toContain("generic.deferred-image-source@1");
   });
@@ -4137,7 +3756,7 @@ describe("deferred image sources", () => {
     `<p><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="https://cdn.example.test/chart.png" class="lazyload" alt="Chart">` +
     `<noscript><img src="https://cdn.example.test/chart.png" alt="Chart"></noscript></p>`;
   const expectSingleChartImage = (representations: Representations) => {
-    expect(readerV2ImageUrls(representations)).toEqual(["https://cdn.example.test/chart.png"]);
+    expect(imageUrls(readDocument(representations))).toEqual(["https://cdn.example.test/chart.png"]);
     expect(content(representations, "agent.gfm.v1").split("](https://cdn.example.test/chart.png)")).toHaveLength(2);
   };
 
@@ -4185,7 +3804,7 @@ describe("deferred image sources", () => {
     expect(result.ok, JSON.stringify(result)).toBe(true);
     if (!result.ok) return;
     const { provenance, representations } = result.article.materialization;
-    expect(readerV2ImageUrls(representations)).toEqual(["https://cdn.example.test/graph.png"]);
+    expect(imageUrls(readDocument(representations))).toEqual(["https://cdn.example.test/graph.png"]);
     expect(provenance.rulesApplied).not.toContain("generic.deferred-image-source@1");
   });
 });

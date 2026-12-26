@@ -1,9 +1,15 @@
+const pending = new WeakMap<HTMLElement, string>();
+
+function surfaceOf(root: HTMLElement) {
+  return root.closest<HTMLElement>("[data-reader-plan]") ?? root.querySelector<HTMLElement>("[data-reader-plan]");
+}
+
 /**
  * Targets identify instructions within one projection. The DOM namespace is
  * local to this surface, including when two views show the same plan.
  */
 export function findPlanTarget(root: HTMLElement, target: string): HTMLElement | undefined {
-  const surface = root.closest<HTMLElement>("[data-reader-plan]") ?? root.querySelector<HTMLElement>("[data-reader-plan]");
+  const surface = surfaceOf(root);
   const namespace = surface?.dataset.readerPlan;
   if (!namespace || !surface) return undefined;
   const owner = surface.getRootNode() as Document | DocumentFragment | HTMLElement;
@@ -16,8 +22,13 @@ export function findPlanTarget(root: HTMLElement, target: string): HTMLElement |
 
 /** Reveal an explicit target, even when the user has closed its containing folds. */
 export function revealPlanTarget(root: HTMLElement, target: string): HTMLElement | undefined {
+  const surface = surfaceOf(root);
   const el = findPlanTarget(root, target);
-  if (!el) return undefined;
+  if (!el) {
+    if (surface?.getAttribute("aria-busy") === "true") pending.set(surface, target);
+    return undefined;
+  }
+  if (surface) pending.delete(surface);
   for (let parent = el.parentElement; parent && !parent.hasAttribute("data-reader-plan"); parent = parent.parentElement) {
     if (parent.localName === "details") parent.setAttribute("open", "");
   }
@@ -25,4 +36,12 @@ export function revealPlanTarget(root: HTMLElement, target: string): HTMLElement
   el.focus({ preventScroll: true });
   el.scrollIntoView?.({ block: "center", inline: "nearest" });
   return el;
+}
+
+/** A link or outline entry can be activated before its target has mounted. */
+export function resumePlanJump(surface: HTMLElement) {
+  const target = pending.get(surface);
+  if (target === undefined) return;
+  pending.delete(surface);
+  revealPlanTarget(surface, target);
 }

@@ -4,10 +4,14 @@ import { createImageFetcher, imageUrlsOf, maxImageBytes, proxiedSource, sniffIma
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("imageUrlsOf", () => {
-  it("collects every image node's url once, from the payload string or tree", () => {
-    const tree = { type: "root", children: [{ type: "figure", media: { type: "image", url: "https://e.com/a.png" } }, { type: "paragraph", children: [{ type: "image", url: "https://e.com/b.png" }, { type: "link", url: "https://e.com/page" }, { type: "image", url: "https://e.com/a.png" }] }] };
-    expect(imageUrlsOf(JSON.stringify(tree))).toEqual(["https://e.com/a.png", "https://e.com/b.png"]);
-    expect(imageUrlsOf(tree)).toEqual(["https://e.com/a.png", "https://e.com/b.png"]);
+  it("requests only remote variants, once per URL", () => {
+    const images = [
+      { url: "https://e.com/a.png", alt: "A", variants: ["https://e.com/b.png", "data:image/png;base64,AAAA"] },
+      { url: "https://e.com/a.png", alt: "A" },
+      { url: "quire-figure://0000000000000001/1.png", alt: "frame" },
+      { url: "", alt: "not captured" },
+    ];
+    expect(imageUrlsOf(images)).toEqual(["https://e.com/a.png", "https://e.com/b.png"]);
   });
 });
 

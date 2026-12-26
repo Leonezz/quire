@@ -175,6 +175,25 @@ afterEach(() => {
 });
 
 describe("MathFormula off-screen eviction and fast re-hydration", () => {
+  it("passes TeX verbatim to KaTeX and uses the planned fallback for rejected input", async () => {
+    const root = createRoot(document.body.appendChild(document.createElement("div")));
+    const renderSpy = vi.spyOn(katex, "renderToString");
+    const value = "\\newcommand{tr}{\\mathrm{tr}}\\tr \\undefinedOrdered";
+    try {
+      await act(async () => {
+        root.render(<MathFormula display={false} format="tex" label="Trace" value={value} failure="See the source equation" />);
+      });
+      await waitForCondition(
+        () => Boolean(document.querySelector("[data-plan-failure]")), async () => {}, "TeX failure",
+      );
+      expect(renderSpy).toHaveBeenCalledWith(value, expect.objectContaining({ trust: false, throwOnError: true }));
+      expect(document.querySelector("[role=math]")?.textContent).toBe("See the source equation");
+      expect(document.querySelector("[role=math]")?.getAttribute("data-reader-math-enhancement")).toBe("settled");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it("evicts off-screen inline and display TeX formulas, stores measured dimensions, clears overflow focus, and re-observes for render", async () => {
     const io = installMockIntersectionObserver();
     const raf = installManualRaf();

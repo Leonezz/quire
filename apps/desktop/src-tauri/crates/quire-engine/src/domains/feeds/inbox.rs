@@ -2,7 +2,7 @@ use super::arxiv::arxiv_id_of;
 use super::event_store::EventStore;
 use super::item_store::ItemStore;
 use super::model::ItemRecord;
-use crate::domains::mail::{heal_email_item, EMAIL_KIND};
+use crate::domains::mail::{heal_email_item, read_archived_email_for_item, EMAIL_KIND};
 use crate::domains::materials::model::{MaterialMeta, MaterialRecord, OpenUrlResult};
 use crate::domains::materials::{FeedMaterialInput, MaterialStore};
 use crate::ports::EventPublisher;
@@ -55,7 +55,7 @@ async fn materialize_feed_item(
 }
 
 /// A newsletter issue is read from the mail itself, never re-fetched: the "view in browser"
-/// page is often tracked, paywalled or missing. If an earlier ingest stored no reader AST,
+/// page is often tracked, paywalled or missing. If normalization failed during ingest,
 /// re-extract from the archived `.eml.gz` on disk before materializing.
 async fn materialize_email_item(
     item: &ItemRecord,
@@ -70,15 +70,29 @@ async fn materialize_email_item(
     let mut current_url = item.link.clone();
     let mut current_title = item.title.clone();
     let mut current_meta = meta;
-    let capture_html = crate::domains::mail::read_archived_email_html(&item.id, items);
-    let mut current_extraction = None;
-
-    let needs_heal =
-        capture_html.is_some() || current_content.as_ref().is_none_or(|c| c.reader.is_none());
-    if needs_heal {
-        if let Some((healed, link, healed_title, healed_meta, healed_extraction)) =
-            heal_email_item(item, items, store.normalizer()).await
+    let archived = match read_archived_email_for_item(items.db(), &item.id) {
+        Ok(parsed) => parsed,
+        Err(crate::error::EngineError::Io(error))
+            if current_content.as_ref().is_some_and(|c| c.has_body()) =>
         {
+            tracing::warn!(%error, item_id = %item.id, "Could not attach the email archive to a readable issue");
+            None
+        }
+        Err(error) => return OpenUrlResult::failure("ITEM_READ_FAILED", error.to_string()),
+    };
+    let mut extraction = item.signals.extraction.clone();
+
+    if current_content.as_ref().is_none_or(|c| !c.has_body()) {
+        if let Some(parsed) = &archived {
+            let (healed, link, healed_title, healed_meta, healed_extraction) =
+                match heal_email_item(item, items, store.normalizer(), parsed).await {
+                    Ok(Some(value)) => value,
+                    Ok(None) => return OpenUrlResult::failure(
+                        "CONTENT_DOCUMENT_MISSING",
+                        "Could not extract a readable document from the archived email.",
+                    ),
+                    Err(error) => return OpenUrlResult::failure("ITEM_SAVE_FAILED", error.to_string()),
+                };
             current_content = Some(healed);
             current_url = link;
             if let Some(title) = healed_title {
@@ -87,14 +101,14 @@ async fn materialize_email_item(
             if healed_meta.is_some() {
                 current_meta = healed_meta;
             }
-            current_extraction = healed_extraction;
+            extraction = healed_extraction;
         }
     }
 
-    let Some(content) = current_content else {
+    let Some(content) = current_content.filter(|c| c.has_body()) else {
         return OpenUrlResult::failure(
-            "ITEM_NOT_FOUND",
-            "This newsletter issue has no stored content.",
+            "CONTENT_DOCUMENT_MISSING",
+            "This issue has no readable document or archived message to extract.",
         );
     };
     let byline = current_meta
@@ -102,17 +116,6 @@ async fn materialize_email_item(
         .and_then(|m| m.creators.as_ref())
         .and_then(|c| c.first())
         .map(|c| c.name.clone());
-    let extraction = current_extraction.or_else(|| {
-        capture_html
-            .as_ref()
-            .map(|_| crate::domains::materials::model::ExtractionInfo {
-                origin: "generic_fallback".into(),
-                key: None,
-                updated_at: None,
-                has_previous: false,
-                provisional: false,
-            })
-    });
     match store.save_from_feed(FeedMaterialInput {
         existing_id: item.material_id.clone(),
         is_email: true,
@@ -123,7 +126,7 @@ async fn materialize_email_item(
         lang: item.signals.lang.clone(),
         meta: current_meta,
         content,
-        capture_html,
+        capture_html: archived.and_then(|mail| mail.html).map(String::into_bytes),
         extraction,
     }) {
         Ok(mat) => OpenUrlResult::success(mat, false),
@@ -141,13 +144,10 @@ async fn material_of_item(
             .get(mid)
             .map_err(|e| e.into_coded_pair("MATERIAL_READ_FAILED"))?
         {
-            let empty_email = item.source_kind == EMAIL_KIND
-                && existing.reader.is_none()
-                && existing.markdown.as_deref().unwrap_or("").trim().is_empty()
-                && existing.plain.as_deref().unwrap_or("").trim().is_empty();
-            if !empty_email {
-                return Ok((existing, false));
-            }
+            // An existing material belongs to the user. Its stored metadata,
+            // notes and capture survive even when a projection is unavailable.
+            // Only an explicit re-extraction may replace that material's body.
+            return Ok((existing, false));
         }
     }
     let read_error = |e: crate::error::EngineError| e.into_coded_pair("ITEM_READ_FAILED");

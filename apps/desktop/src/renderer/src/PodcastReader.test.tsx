@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createMarkdownRepresentations, formatShowNotesMarkdown, normalizeTranscript } from "@read/normalize";
+import { readerText } from "./testContent";
 import type { MaterialRecord } from "../../shared/contracts";
 import { flush, mockRead } from "./testApi";
 
@@ -17,14 +19,10 @@ const p0 = "Welcome back to the podcast where we discuss scaling laws.";
 const p1 = "Pretraining compute grew faster than tokens until the internet became finite.";
 const plain = `${p0}\n\n${p1}`;
 
-const docPayload = JSON.stringify({
-  type: "root",
-  losses: [],
-  children: [
-    { type: "paragraph", children: [{ type: "text", value: p0 }] },
-    { type: "paragraph", children: [{ type: "text", value: p1 }] },
-  ],
-});
+const transcript = normalizeTranscript([
+  { startSec: 0, endSec: 278, text: p0, speaker: "Dwarkesh Patel" },
+  { startSec: 278, endSec: 600, text: p1, speaker: "Ilya Sutskever" },
+], { sourceId: ID, mediaKind: "audio", preserveParagraphs: true });
 
 const podcastMaterial: MaterialRecord = {
   id: ID,
@@ -76,13 +74,9 @@ const podcastMaterial: MaterialRecord = {
     },
   ],
   primaryView: "transcript",
-  reader: { schema: "reader.document.v2", payload: docPayload },
+  reader: transcript.reader,
   markdown: `[00:00] **Dwarkesh**: ${p0}\n\n[04:38] **Ilya**: ${p1}`,
   plain,
-  timeAnchors: [
-    { paragraphIndex: 0, start: 0, end: p0.length, startSec: 0, endSec: 278, speaker: "Dwarkesh Patel" },
-    { paragraphIndex: 1, start: p0.length + 2, end: plain.length, startSec: 278, endSec: 600, speaker: "Ilya Sutskever" },
-  ],
   problems: [],
   media: {
     kind: "audio",
@@ -118,7 +112,7 @@ afterEach(() => {
 });
 
 describe("Podcast reading and companion player", () => {
-  it("renders margin timestamps in aria-hidden slots, syncs speaker turns and active paragraph, binds k/j/l without touching Space, and keeps NowPlayingBar in sidebar when navigating away", async () => {
+  it("renders accessible playback controls, syncs speaker turns and active cues, binds k/j/l without touching Space, and keeps NowPlayingBar in sidebar when navigating away", async () => {
     api.read = mockRead({
       getMaterial: vi.fn(async () => podcastMaterial),
       listAnnotations: vi.fn(async () => []),
@@ -146,25 +140,23 @@ describe("Podcast reading and companion player", () => {
     fireEvent.scroll(viewport);
     expect(api.read.recordReadingEvent).not.toHaveBeenCalled();
 
-    // Margin timestamps sit inside an aria-hidden container so text selection & copy stay unpolluted
-    const stampBtn = screen.getByText("04:38");
-    expect(stampBtn.closest("[aria-hidden='true']")).toBeTruthy();
+    const stampBtn = screen.getByRole("button", { name: "04:38" });
+    const turn0 = screen.getByText(p0).closest("section")!;
+    const turn1 = screen.getByText(p1).closest("section")!;
+    expect(within(turn0).getByText("Dwarkesh Patel")).toBeTruthy();
+    expect(within(turn1).getByText("Ilya Sutskever")).toBeTruthy();
+    expect(within(turn1).getByRole("button", { name: "04:38" })).toBe(stampBtn);
+    expect(turn1.querySelector("p")?.textContent).toBe(p1);
 
-    // Speaker turns are set via data-speaker attribute (rendered with CSS ::before, not DOM text)
-    const paragraphs = document.querySelectorAll<HTMLParagraphElement>(".reader-document > p");
-    expect(paragraphs).toHaveLength(2);
-    expect(paragraphs[0]!.getAttribute("data-speaker")).toBe("Dwarkesh Patel");
-    expect(paragraphs[1]!.getAttribute("data-speaker")).toBe("Ilya Sutskever");
-    expect(paragraphs[1]!.textContent).toBe(p1);
-
-    // Clicking margin timestamp seeks to 04:38 (278s), starts playback, and marks paragraph 1 active
+    // This utterance carries the same clock as the player's primary stream.
     await act(async () => {
       fireEvent.click(stampBtn);
       await flush();
     });
     expect(mediaStore.getState().playing).toBe(true);
     expect(mediaStore.getState().positionSec).toBe(278);
-    expect(paragraphs[1]!.getAttribute("data-active-turn")).toBe("true");
+    expect(turn1.getAttribute("data-active-turn")).toBe("true");
+    expect(turn0.hasAttribute("data-active-turn")).toBe(false);
 
     // Space does NOT pause playback (reserved for scrolling)
     const spaceEvent = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
@@ -209,9 +201,13 @@ describe("Podcast reading and companion player", () => {
     expect(onOpenMaterial).toHaveBeenCalledWith(ID);
   });
 
-  it("upgrades collapsed podcast show notes into headings and clickable timestamp outline items while deduplicating identical host/publication", async () => {
+  it("renders headings and seek links from the show-notes importer and leaves undeclared roles empty", async () => {
     const collapsedNotes =
       "本期嘉宾 Oliver Schusser 负责 Apple Music 副总裁 赛博对话官 电动Emma 节目介绍 从iPod到AI音乐创作。 核心议题01:14 AI生成音乐浪潮下如何应对挑战 04:08 音乐行业真正稀缺的价值是什么";
+    const { document: notes } = createMarkdownRepresentations({
+      content: formatShowNotesMarkdown(collapsedNotes), showNotes: true, mediaKind: "audio", durationSec: 1635,
+      maxDepth: 100, maxNodes: 100_000, maxOutputBytes: 8_000_000, outputBudgetErrorCode: "TEST_BUDGET",
+    });
     const showNotesOnly: MaterialRecord = {
       ...podcastMaterial,
       id: "b2c3d4e5f6071829",
@@ -234,27 +230,17 @@ describe("Podcast reading and companion player", () => {
         kind: "podcastEpisode",
         title: "vol.62 | 播客到底怎么赚钱？",
         publication: "赛博对话",
-        creators: [{ role: "host", name: "赛博对话" }],
         date: "2026-11-24",
       },
       meta: {
         kind: "podcastEpisode",
         title: "vol.62 | 播客到底怎么赚钱？",
         publication: "赛博对话",
-        creators: [{ role: "host", name: "赛博对话" }],
         date: "2026-11-24",
       },
-      reader: {
-        schema: "reader.document.v2",
-        payload: JSON.stringify({
-          type: "root",
-          losses: [],
-          children: [{ type: "paragraph", children: [{ type: "text", value: collapsedNotes }] }],
-        }),
-      },
+      reader: { schema: notes.schema, payload: JSON.stringify(notes) },
       markdown: collapsedNotes,
       plain: collapsedNotes,
-      timeAnchors: undefined,
       media: {
         kind: "audio",
         provider: "podcast",
@@ -281,7 +267,7 @@ describe("Podcast reading and companion player", () => {
       await flush();
     });
 
-    // Host and publication ("赛博对话") appear once in the header byline, not twice
+    // There is one declared publication and no creator slot.
     expect(screen.getAllByText("赛博对话")).toHaveLength(1);
     expect(api.read.recordReadingEvent).not.toHaveBeenCalled();
 
@@ -290,7 +276,7 @@ describe("Podcast reading and companion player", () => {
     expect(screen.getByRole("heading", { name: "节目介绍" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "核心议题" })).toBeTruthy();
 
-    const jumpBtn = screen.getByRole("button", { name: "Jump to 04:08" });
+    const jumpBtn = screen.getByRole("button", { name: "04:08" });
     await act(async () => {
       fireEvent.click(jumpBtn);
       await flush();
@@ -299,44 +285,19 @@ describe("Podcast reading and companion player", () => {
     expect(mediaStore.getState().positionSec).toBe(248);
   });
 
-  it("renders margin timestamps and speaker labels inside sectioned agent-refined transcripts and protects cached media behind a confirmation menu", async () => {
+  it("renders seek actions and speaker labels inside sectioned agent-refined transcripts and protects cached media behind a confirmation menu", async () => {
     const refinedP0 = "今天我们聊聊双十一最早是怎么从校园光棍节变成线上促销的。";
     const refinedP1 = "其实最早做打折专场的并不是电商平台，而是盛大游戏的点卡充值活动。";
     const refinedPlain = `促销起源\n\n${refinedP0}\n\n${refinedP1}`;
     const refinedMaterial: MaterialRecord = {
       ...podcastMaterial,
       id: "c3d4e5f60718293a",
-      reader: {
-        schema: "reader.document.v2",
-        payload: JSON.stringify({
-          type: "root",
-          losses: [],
-          children: [
-            {
-              type: "section",
-              anchor: "t-0",
-              children: [
-                { type: "heading", depth: 2, anchor: "t-0", children: [{ type: "text", value: "促销起源" }] },
-                { type: "paragraph", children: [{ type: "text", value: refinedP0 }] },
-                { type: "paragraph", children: [{ type: "text", value: refinedP1 }] },
-              ],
-            },
-          ],
-        }),
-      },
+      reader: normalizeTranscript([
+        { startSec: 12, endSec: 45, text: refinedP0, speaker: "主持人" },
+        { startSec: 45, endSec: 90, text: refinedP1, speaker: "嘉宾" },
+      ], { mediaKind: "audio", preserveParagraphs: true, chapters: [{ title: "促销起源", startSec: 0 }] }).reader,
       markdown: `## 促销起源\n\n[00:12] **主持人**: ${refinedP0}\n\n[00:45] **嘉宾**: ${refinedP1}`,
       plain: refinedPlain,
-      timeAnchors: [
-        { paragraphIndex: 0, start: 6, end: 6 + refinedP0.length, startSec: 12, endSec: 45, speaker: "主持人" },
-        {
-          paragraphIndex: 1,
-          start: refinedPlain.length - refinedP1.length,
-          end: refinedPlain.length,
-          startSec: 45,
-          endSec: 90,
-          speaker: "嘉宾",
-        },
-      ],
       media: {
         kind: "audio",
         provider: "podcast",
@@ -359,6 +320,7 @@ describe("Podcast reading and companion player", () => {
           ? {
               view: "shownotes" as const,
               mediaType: "text/x-quire-shownotes",
+              reader: readerText("本期简介"),
               markdown: "本期简介",
               plain: "本期简介",
               readingMinutes: 1,
@@ -384,16 +346,13 @@ describe("Podcast reading and companion player", () => {
       await flush();
     });
 
-    // Sectioned `<section> > <p>` paragraphs receive margin timestamps flush with speaker header (`0px` extra offset) and `data-speaker` attributes
-    const stamp0 = screen.getByText("00:12") as HTMLElement;
-    const stamp1 = screen.getByText("00:45") as HTMLElement;
-    expect(stamp0).toBeTruthy();
-    expect(stamp1).toBeTruthy();
-    expect(stamp0.style.top).toBe("0px");
-    const speakerParas = container.querySelectorAll("p[data-speaker]");
-    expect(speakerParas).toHaveLength(2);
-    expect(speakerParas[0]?.getAttribute("data-speaker")).toBe("主持人");
-    expect(speakerParas[1]?.getAttribute("data-speaker")).toBe("嘉宾");
+    const article = container.querySelector<HTMLElement>("[data-reader-plan]")!;
+    expect(within(article).getByRole("heading", { name: "促销起源" })).toBeTruthy();
+    for (const [label, speaker, text] of [["00:12", "主持人", refinedP0], ["00:45", "嘉宾", refinedP1]] as const) {
+      const turn = within(article).getByRole("button", { name: label }).closest("section")!;
+      expect(within(turn).getByText(speaker)).toBeTruthy();
+      expect(within(turn).getByText(text)).toBeTruthy();
+    }
 
     // Clicking the cached checkmark opens a menu instead of immediately deleting the offline file
     const cachedBtn = screen.getByRole("button", { name: /Downloaded offline/i });

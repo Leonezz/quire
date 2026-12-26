@@ -10,6 +10,8 @@ import {
 
 const MAX_MATH_CHARACTERS = 10_000;
 const MAX_KATEX_CACHE_ENTRIES = 2_048;
+const MAX_KATEX_CACHE_UNITS = 4_000_000;
+let katexCacheUnits = 0;
 const MATH_FRAME_BUDGET_MS = 10;
 const FORMULA_RESIZE_DEBOUNCE_MS = 100;
 const RENDER_ROOT_MARGIN = "900px 600px";
@@ -67,7 +69,7 @@ function renderKatexHtml(
   const cached = getCachedKatexHtml(value, display);
   if (cached !== undefined) return cached;
   const key = katexCacheKey(value, display);
-  const html = katex.renderToString(texSourceForKatex(value), {
+  const html = katex.renderToString(value, {
     displayMode: display,
     maxExpand: 1_000,
     maxSize: 50,
@@ -76,10 +78,14 @@ function renderKatexHtml(
     throwOnError: true,
     trust: false,
   });
+  const units = key.length + html.length;
+  if (units > MAX_KATEX_CACHE_UNITS) return html;
   katexHtmlCache.set(key, html);
-  while (katexHtmlCache.size > MAX_KATEX_CACHE_ENTRIES) {
+  katexCacheUnits += units;
+  while (katexHtmlCache.size > MAX_KATEX_CACHE_ENTRIES || katexCacheUnits > MAX_KATEX_CACHE_UNITS) {
     const oldest = katexHtmlCache.keys().next().value as string | undefined;
     if (oldest === undefined) break;
+    katexCacheUnits -= oldest.length + katexHtmlCache.get(oldest)!.length;
     katexHtmlCache.delete(oldest);
   }
   return html;
@@ -557,21 +563,6 @@ function observeFormulaOverflow(
   };
 }
 
-/**
- * Some long-running RSS publishers emit MathJax-era macro declarations such
- * as `\newcommand{tr}{...}`. The first argument is not valid LaTeX (it should
- * be `\tr`), and a declaration inside an AMS row would also be scoped before
- * later rows use it. Converting only this malformed, bare-name shape to a
- * formula-local global definition preserves the source value while making the
- * intended macro available throughout the one KaTeX render.
- */
-function texSourceForKatex(value: string) {
-  return value.replace(
-    /\\newcommand\s*\{\s*([A-Za-z@]+)\s*\}/g,
-    (_declaration, name: string) => `\\gdef\\${name}`,
-  );
-}
-
 const MATHML_ELEMENTS = new Set([
   "annotation",
   "math",
@@ -623,7 +614,8 @@ const MATHML_ATTRIBUTES = new Set([
   "width",
 ]);
 
-function mathMlReactNode(node: Node, key: string): ReactNode | undefined {
+function mathMlReactNode(node: Node, key: string, depth = 0): ReactNode | undefined {
+  if (depth > 128) return undefined;
   if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
   if (node.nodeType !== Node.ELEMENT_NODE) return undefined;
   const element = node as Element;
@@ -644,7 +636,7 @@ function mathMlReactNode(node: Node, key: string): ReactNode | undefined {
   }
   const children: ReactNode[] = [];
   for (const [index, child] of Array.from(element.childNodes).entries()) {
-    const rendered = mathMlReactNode(child, `${key}-${index}`);
+    const rendered = mathMlReactNode(child, `${key}-${index}`, depth + 1);
     if (rendered === undefined) return undefined;
     children.push(rendered);
   }
@@ -670,11 +662,13 @@ function parseMathMl(value: string) {
 
 export const MathFormula = memo(function MathFormula({
   display,
+  failure,
   format,
   label,
   value,
 }: {
   display: boolean;
+  failure?: string;
   format: "mathml" | "tex";
   label: string | null;
   value: string;
@@ -684,6 +678,7 @@ export const MathFormula = memo(function MathFormula({
   const renderKey = `${format}:${display ? "display" : "inline"}:${value}`;
   const [mathMl, setMathMl] = useState<
     | { key: string; status: "rendered"; node: ReactNode }
+    | { key: string; status: "failed" }
     | { key: string; status: "evicted"; size?: FormulaSize }
     | undefined
   >();
@@ -703,7 +698,9 @@ export const MathFormula = memo(function MathFormula({
     texState?.key === renderKey && texState.status === "rendered";
   const texIsEvicted =
     texState?.key === renderKey && texState.status === "evicted";
-  const texIsSettled = texState?.key === renderKey;
+  const result = format === "tex" ? texState : mathMl;
+  const settled = result?.key === renderKey;
+  const failed = value.length > MAX_MATH_CHARACTERS || (settled && result.status === "failed");
   const contentIsRendered = Boolean(currentMathMl || texIsRendered);
   const contentIsEvicted = Boolean(mathMlIsEvicted || texIsEvicted);
   const evictedSize = mathMlIsEvicted
@@ -778,6 +775,8 @@ export const MathFormula = memo(function MathFormula({
       if (parsed) {
         setMathMl({ key: renderKey, status: "rendered", node: parsed });
         startEviction();
+      } else {
+        setMathMl({ key: renderKey, status: "failed" });
       }
     };
 
@@ -890,15 +889,8 @@ export const MathFormula = memo(function MathFormula({
       }
       data-reader-math={display ? "display" : "inline"}
       data-reader-math-format={format}
-      data-reader-math-enhancement={
-        format !== "tex"
-          ? undefined
-          : value.length > MAX_MATH_CHARACTERS
-            ? "skipped"
-            : texIsSettled
-              ? "settled"
-              : "pending"
-      }
+      data-reader-math-enhancement={value.length > MAX_MATH_CHARACTERS ? "skipped" : settled ? "settled" : "pending"}
+      data-plan-failure={failed ? "placeholder" : undefined}
       data-reader-math-overflow={
         display && contentIsRendered ? String(hasOverflow) : undefined
       }
@@ -923,27 +915,18 @@ export const MathFormula = memo(function MathFormula({
       }
       tabIndex={display && contentIsRendered && hasOverflow ? 0 : undefined}
     >
-      {format === "mathml" ? (
-        currentMathMl ??
-        (mathMlIsEvicted ? null : (
-          <code className="reader-math-source">{value}</code>
-        ))
-      ) : (
-        <>
-          {texIsRendered || texIsEvicted ? null : (
-            <code className="reader-math-source">{value}</code>
-          )}
-          {value.length <= MAX_MATH_CHARACTERS ? (
-            <span
-              className="reader-math-render-host"
-              key={renderKey}
-              ref={(element) => {
-                containerRef.current = element;
-              }}
-            />
-          ) : null}
-        </>
-      )}
+      {!contentIsRendered && !contentIsEvicted ? (
+        <code className="reader-math-source">{failed ? failure ?? value : label ?? value}</code>
+      ) : null}
+      {format === "mathml" ? currentMathMl : value.length <= MAX_MATH_CHARACTERS ? (
+        <span
+          className="reader-math-render-host"
+          key={renderKey}
+          ref={(element) => {
+            containerRef.current = element;
+          }}
+        />
+      ) : null}
     </Element>
   );
 });

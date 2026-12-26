@@ -177,11 +177,11 @@ impl ItemStore {
             let reader_schema = input
                 .content
                 .as_ref()
-                .and_then(|c| c.reader.as_ref().map(|r| r.schema.as_str()));
+                .and_then(|c| c.reader.as_ref().map(|r| r.schema()));
             let reader_payload = input
                 .content
                 .as_ref()
-                .and_then(|c| c.reader.as_ref().map(|r| r.payload.as_str()));
+                .and_then(|c| c.reader.as_ref().map(|r| r.payload()));
             let md = input.content.as_ref().and_then(|c| c.markdown.as_deref());
             let plain = input.content.as_ref().and_then(|c| c.plain.as_deref());
             let meta_json = input
@@ -280,10 +280,12 @@ impl ItemStore {
         reading_minutes: u32,
         gist: &str,
         content: &ItemContent,
+        signals: &ItemSignals,
         meta: Option<&MaterialMeta>,
     ) -> EngineResult<()> {
-        let reader_schema = content.reader.as_ref().map(|r| r.schema.as_str());
-        let reader_payload = content.reader.as_ref().map(|r| r.payload.as_str());
+        let reader_schema = content.reader.as_ref().map(|r| r.schema());
+        let reader_payload = content.reader.as_ref().map(|r| r.payload());
+        let signals_json = serde_json::to_string(signals)?;
         let md = content.markdown.as_deref();
         let plain = content.plain.as_deref();
         let meta_json = meta
@@ -307,6 +309,7 @@ impl ItemStore {
                     items::title.eq(next_title),
                     items::reading_minutes.eq(reading_minutes as i64),
                     items::gist.eq(gist),
+                    items::signals.eq(&signals_json),
                     items::content_reader_schema.eq(reader_schema),
                     items::content_reader.eq(reader_payload),
                     items::content_markdown.eq(md),
@@ -328,13 +331,9 @@ impl ItemStore {
             else {
                 return Ok(None);
             };
-            let reader = match (row.content_reader_schema.as_deref(), row.content_reader) {
-                (Some("reader.document.v2"), Some(p)) => Some(ReaderPayload {
-                    schema: "reader.document.v2".to_string(),
-                    payload: p,
-                }),
-                _ => None,
-            };
+            // Reject only the detached cache, after the fallible SQLite read.
+            // The issue's archive and its external projections remain usable.
+            let reader = ReaderPayload::cached(row.content_reader_schema.as_deref(), row.content_reader);
             if reader.is_none() && row.content_markdown.is_none() && row.content_plain.is_none() {
                 return Ok(None);
             }

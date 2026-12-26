@@ -139,13 +139,12 @@ impl MaterialStore {
         let Some(bytes) = self.read_optional(&self.dir().join(format!("{id}.json")))? else {
             return Ok(None);
         };
-        let mut record: StoredRecord = serde_json::from_slice(&bytes)?;
+        let record: StoredRecord = serde_json::from_slice(&bytes)?;
         if record.id != id {
             return Err(EngineError::validation(format!(
                 "Mismatched material id in {id}.json"
             )));
         }
-        super::stored::lift_legacy_markdown_title(&mut record);
         Ok(Some(record))
     }
 
@@ -155,6 +154,9 @@ impl MaterialStore {
     }
 
     pub(crate) fn save_stored(&self, record: StoredRecord) -> EngineResult<StoredRecord> {
+        if record.pdf.is_none() && !super::stored::is_artifact_media_type(&record.media_type) {
+            super::model::ReaderPayload::require_body(record.reader.as_ref())?;
+        }
         let stored = with_primary_view(record);
         fs::create_dir_all(self.dir())?;
         let json = serde_json::to_string(&stored)?;
@@ -184,8 +186,7 @@ impl MaterialStore {
         }
     }
 
-    /// Reads a material and transparently refreshes legacy/bot-gated YouTube placeholder records
-    /// when a valid video ID or authenticated YouTube cookie session is available.
+    /// Retry an incomplete metadata fetch only when a connected session can improve it.
     pub async fn get_or_refresh_youtube_placeholder(
         &self,
         id: &str,
@@ -193,17 +194,11 @@ impl MaterialStore {
     ) -> EngineResult<Option<MaterialRecord>> {
         let current = self.get(id)?;
         if let Some(ref rec) = current {
-            let trimmed = rec.title.trim();
-            let has_yt_cookies = self.settings.get().youtube_connected;
-            let is_placeholder_yt = (trimmed.eq_ignore_ascii_case("- youtube")
-                || trimmed.eq_ignore_ascii_case("youtube")
-                || trimmed.starts_with("YouTube video ")
-                || (has_yt_cookies
-                    && rec.media.as_ref().is_some_and(|m| m.duration_sec.is_none())))
-                && rec
-                    .media
-                    .as_ref()
-                    .is_some_and(|m| m.provider == "youtube" && m.transcript_origin == "absent");
+            let is_placeholder_yt = rec.reader.as_ref().is_some_and(|reader| reader.has_body())
+                && self.settings.get().youtube_connected
+                && rec.media.as_ref().is_some_and(|m| {
+                    m.provider == "youtube" && m.duration_sec.is_none() && m.transcript_origin == "absent"
+                });
             if is_placeholder_yt {
                 let vid = rec
                     .media
@@ -297,6 +292,9 @@ impl MaterialStore {
         item: Option<&MaterialMeta>,
         urls: &[String],
     ) -> EngineResult<OpenUrlResult> {
+        if super::stored::has_empty_body(&record) {
+            return Ok(OpenUrlResult::success(self.decorate(&record)?, true));
+        }
         let mut named = with_aliases(record.clone(), urls);
         let mut changed = serde_json::to_string(&named).ok() != serde_json::to_string(&record).ok();
         if let Some(item_meta) = item {
@@ -454,16 +452,6 @@ impl MaterialStore {
             };
             if let Some(u) = reader_image_urls(record.reader.as_ref(), usize::MAX) {
                 urls.extend(u);
-            } else if let Some(md) = &record.markdown {
-                if let Ok(parts) = self
-                    .normalizer
-                    .normalize_markdown(md, &record.final_url)
-                    .await
-                {
-                    if let Some(u) = reader_image_urls(parts.reader.as_ref(), usize::MAX) {
-                        urls.extend(u);
-                    }
-                }
             }
             for view in MATERIAL_VIEW_IDS {
                 if names.contains(&format!("{id}.{view}.json")) {
@@ -478,18 +466,8 @@ impl MaterialStore {
                 for rev_num in 1..info.version {
                     if names.contains(&format!("{id}.rev{rev_num}.json")) {
                         if let Some(rev) = self.artifact_revision(&id, rev_num)? {
-                            if info.artifact_type == "markdown" {
-                                if let Ok(parts) = self
-                                    .normalizer
-                                    .normalize_markdown(&rev.source, &record.url)
-                                    .await
-                                {
-                                    if let Some(u) =
-                                        reader_image_urls(parts.reader.as_ref(), usize::MAX)
-                                    {
-                                        urls.extend(u);
-                                    }
-                                }
+                            if let Some(reader) = rev.content.and_then(|v| v.reader) {
+                                urls.extend(reader.images().iter().cloned());
                             }
                         }
                     }

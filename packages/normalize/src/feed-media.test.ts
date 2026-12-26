@@ -8,10 +8,8 @@ import {
   sha256Hex,
   stripShowNotesBoilerplate,
 } from "./index";
-import {
-  isCollapsedShowNotesReader,
-  splitShowNotesTimestamps,
-} from "./contract";
+import { readDocument } from "./content-test";
+import { splitShowNotesTimestamps } from "./shownotes";
 
 const BUDGET = {
   maxBytes: 2 * 1024 * 1024,
@@ -226,13 +224,6 @@ describe("feed-media normalization", () => {
       { startSec: 1642, title: "播客行业处在什么阶段，未来的发展方向是什么" },
     ]);
 
-    const flatPayload = JSON.stringify({
-      type: "root",
-      losses: [],
-      children: [{ type: "paragraph", children: [{ type: "text", value: collapsed }] }],
-    });
-    expect(isCollapsedShowNotesReader(flatPayload, md)).toBe(true);
-
     const parts = splitShowNotesTimestamps("01:14 AI生成音乐浪潮下");
     expect(parts).toEqual([
       { label: "01:14", raw: "01:14", seconds: 74 },
@@ -264,6 +255,13 @@ Oliver Schusser
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
     const gfm = outcome.feed.entries[0]?.materialization.representations.find((r) => r.schema === "agent.gfm.v1");
-    expect(gfm?.content).toContain("本期嘉宾\nOliver Schusser");
+    expect(gfm?.content).toContain("### 本期嘉宾\n\nOliver Schusser\n\n### 节目介绍\n\n探讨播客商业化。");
+    const doc = readDocument(outcome.feed.entries[0]!.materialization.representations);
+    expect(doc.body).toMatchObject([
+      { func: "heading", level: 3, body: [{ text: "本期嘉宾" }] },
+      { func: "par", body: [{ text: "Oliver Schusser" }] },
+      { func: "heading", level: 3, body: [{ text: "节目介绍" }] },
+      { func: "par", body: [{ text: "探讨播客商业化。" }] },
+    ]);
   });
 });

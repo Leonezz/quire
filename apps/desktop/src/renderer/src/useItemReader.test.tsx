@@ -66,8 +66,8 @@ describe("useItemReader", () => {
   });
 
   it("rewinds only the requested material on Read again and accepts progress for the next pass", async () => {
-    const doc = documentReadingPositionKey("m1:web:reader.document.v2");
-    const other = documentReadingPositionKey("m10:web:reader.document.v2");
+    const doc = documentReadingPositionKey("m1:web:test-output-identity");
+    const other = documentReadingPositionKey("m10:web:test-output-identity");
     localStorage.setItem(doc, "old");
     localStorage.setItem(other, "keep");
     const pdf = readerStateKey("m1:pdf");

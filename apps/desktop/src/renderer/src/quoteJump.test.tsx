@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { highlightArticle } from "./testContent";
+import { prepareReaderOutput } from "../../shared/reader-output";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { readDocumentReadingPosition } from "@read/reader";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -23,11 +25,11 @@ function body(html: string): HTMLElement {
 }
 
 describe("resolveQuoteRange", () => {
-  it("opens publication details before scrolling to an existing annotation", () => {
-    const root = body('<details class="reader-metadata"><summary data-reader-chrome>Final</summary><dl><dt>Status</dt><dd>Final</dd></dl></details>');
+  it("opens nested disclosures before scrolling to an existing annotation", () => {
+    const root = body('<details><summary>Supplement</summary><details><summary data-reader-chrome>Final</summary><dl><dt>Status</dt><dd>Final</dd></dl></details></details>');
     const details = root.querySelector("details")!;
     const target = root.querySelector("dd")!;
-    target.scrollIntoView = vi.fn(() => { expect(details.open).toBe(true); });
+    target.scrollIntoView = vi.fn(() => { expect(root.querySelectorAll("details[open]")).toHaveLength(2); });
     const range = resolveQuoteRange(root, "Final")!;
     expect(range.startContainer.parentElement).toBe(target);
     expect(details.open).toBe(false);
@@ -105,7 +107,7 @@ const quality = { completeness: "declared_full" as const, conformance: "conforma
 const ID = "526130b61f003c33";
 const extracted = { kind: "webpage" as const, title: "CSS Custom Highlight API" };
 const material: MaterialRecord = { id: ID, url: "https://example.org/a", finalUrl: "https://example.org/a", title: "CSS Custom Highlight API", fetchedAt: "2026-09-18T00:00:00.000Z", origin: "web", tags: [], kind: "webpage", problems: [], views: [{ id: "web", label: "Web", url: "https://example.org/a", mediaType: "text/html", status: "ready" }], primaryView: "web", readyViews: ["web"], mediaType: "text/html", readingMinutes: 3, quality, extracted, meta: extracted };
-const content: MaterialViewContent = { view: "web", quality, readingMinutes: 3, mediaType: "text/html", problems: [], markdown: "## Concepts\n\nThe API provides a mechanism for styling arbitrary text ranges on a document by using JavaScript.\n\n## Usage\n\nMore words follow here." };
+const content: MaterialViewContent = { view: "web", quality, readingMinutes: 3, mediaType: "text/html", problems: [], reader: highlightArticle() };
 const views: MaterialViewController = { view: "web", views: material.views, primaryView: "web", content: { status: "ready", content }, fetching: undefined, fetchError: undefined, select: () => undefined, fetch: async () => undefined, makePrimary: async () => undefined, dismissFetchError: () => undefined };
 
 describe("ReaderView with a quote to jump to", () => {
@@ -115,7 +117,9 @@ describe("ReaderView with a quote to jump to", () => {
     const props = readerProps();
     api.read = mockRead({ listAnnotations: vi.fn(async () => []) });
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => { cb(0); return 1; });
-    const identity = ID + ":web";
+    const output = prepareReaderOutput(content.reader);
+    if (!output.ok) throw new Error(output.reason);
+    const identity = [ID, "web", output.plan.key.outputIdentity].join(":");
     const onProgress = vi.fn();
     vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(500);
     vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(1500);

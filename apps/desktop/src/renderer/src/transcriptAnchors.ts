@@ -1,145 +1,108 @@
-import { decodeTextQuoteLocator, encodeTextQuoteV2Locator } from "@read/reader";
-import type { MaterialViewContent, TranscriptAnchor } from "../../shared/contracts";
+import { findPlanTarget } from "@read/reader";
+import type { ReaderCue } from "../../shared/reader-output";
 
-export interface TextQuote { locator: string; quote: string }
-
-function canonical(plain: string): { text: string; offsets: number[] } {
-  const offsets: number[] = [];
-  let text = "";
-  for (let offset = 0; offset < plain.length; offset += 1) {
-    const character = plain[offset] ?? "";
-    if (/\s/.test(character)) continue;
-    text += character;
-    offsets.push(offset);
-  }
-  return { text, offsets };
-}
-
-export function locateQuote(plain: string, capture: TextQuote): { start: number; end: number } | undefined {
-  const target = stripSpace(capture.quote);
-  if (!target) return undefined;
-  const { text, offsets } = canonical(plain);
-  const matches = allIndexesOf(text, target);
-  if (matches.length === 0) return undefined;
-  const hint = decodeTextQuoteLocator(capture.locator);
-  const prefix = hint ? stripSpace(hint.prefix) : "";
-  const suffix = hint ? stripSpace(hint.suffix) : "";
-  const inContext = matches.filter((start) => {
-    const before = text.slice(Math.max(0, start - prefix.length), start);
-    const after = text.slice(start + target.length, start + target.length + suffix.length);
-    return (!prefix || prefix.endsWith(before)) && (!suffix || suffix.startsWith(after));
-  });
-  const start = (matches.length === 1 ? matches[0] : inContext[0] ?? matches[0])!;
-  const first = offsets[start]!;
-  const last = offsets[start + target.length - 1]!;
-  return { start: first, end: last + 1 };
-}
-
-export type TranscriptViewSource = Pick<MaterialViewContent, "plain" | "timeAnchors">;
-
-const CONTEXT_CHARS = 32;
-const stripSpace = (value: string) => value.replace(/\s+/g, "");
-
-function allIndexesOf(haystack: string, needle: string): number[] {
-  const found: number[] = [];
-  let cursor = 0;
-  while ((cursor = haystack.indexOf(needle, cursor)) >= 0) {
-    found.push(cursor);
-    cursor += Math.max(1, needle.length);
-  }
-  return found;
-}
-
-/**
- * Computes the media `[startSec, endSec]` window corresponding to a text-quote capture in a transcript view,
- * interpolating proportionally within the first and last covered paragraph anchors.
- */
-export function timeRangeForQuote(
-  content: TranscriptViewSource | undefined,
-  capture: TextQuote,
-): [number, number] | undefined {
-  const anchors = content?.timeAnchors ?? [];
-  const plain = content?.plain;
-  if (!plain || anchors.length === 0) return undefined;
-  const span = locateQuote(plain, capture);
-  if (!span) return undefined;
-
-  const covered = anchors.filter((a) => a.start < span.end && a.end > span.start);
-  if (covered.length === 0) return undefined;
-
-  const first = covered[0]!;
-  const last = covered[covered.length - 1]!;
-  const firstLen = Math.max(1, first.end - first.start);
-  const lastLen = Math.max(1, last.end - last.start);
-
-  const startRatio = Math.min(1, Math.max(0, (span.start - first.start) / firstLen));
-  const endRatio = Math.min(1, Math.max(0, (span.end - last.start) / lastLen));
-
-  const startSec = Math.round((first.startSec + startRatio * (first.endSec - first.startSec)) * 10) / 10;
-  const endSec = Math.round((last.startSec + endRatio * (last.endSec - last.startSec)) * 10) / 10;
-  return [startSec, Math.max(startSec + 0.5, endSec)];
-}
-
-/**
- * Re-anchors a highlight using its `timeRange` when the transcript prose was re-punctuated or cleaned up
- * by the agent and the original exact `text-quote` no longer matches.
- */
-export function fallbackQuoteForTimeRange(
-  content: TranscriptViewSource | undefined,
-  timeRange: readonly [number, number],
-): TextQuote | undefined {
-  const anchors = content?.timeAnchors ?? [];
-  const plain = content?.plain;
-  if (!plain || anchors.length === 0) return undefined;
-
-  const [targetStart, targetEnd] = timeRange;
-  let best: TranscriptAnchor | undefined;
-  let bestOverlap = -1;
-  for (const anchor of anchors) {
-    const overlap = Math.min(anchor.endSec, targetEnd) - Math.max(anchor.startSec, targetStart);
-    if (overlap > bestOverlap) {
-      bestOverlap = overlap;
-      best = anchor;
+/** The host preselects the primary clock and sorts its cues by start. A cue
+ * ends at endMs, including when playback lands inside a gap between turns. */
+export function indexReaderCues(cues: readonly ReaderCue[]) {
+  let latest = 0;
+  const endThrough = cues.map((cue) => (latest = Math.max(latest, cue.endMs)));
+  return (seconds: number): ReaderCue[] => {
+    const time = seconds * 1000;
+    let low = 0;
+    let high = cues.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (cues[mid]!.startMs <= time) low = mid + 1;
+      else high = mid;
     }
-  }
-  if (!best) return undefined;
-
-  let from = Math.max(0, best.start);
-  let to = Math.min(plain.length, best.end);
-  while (from < to && /\s/.test(plain[from] ?? "")) from += 1;
-  while (to > from && /\s/.test(plain[to - 1] ?? "")) to -= 1;
-  const quote = plain.slice(from, to).replace(/\s+/g, " ").trim();
-  if (!quote) return undefined;
-
-  const before = stripSpace(plain.slice(0, from));
-  const after = stripSpace(plain.slice(to));
-  const occurrence = allIndexesOf(before, stripSpace(quote)).length;
-  return {
-    locator: encodeTextQuoteV2Locator({
-      occurrence,
-      position: before.length,
-      prefix: before.slice(-CONTEXT_CHARS),
-      suffix: after.slice(0, CONTEXT_CHARS),
-    }),
-    quote,
+    const active: ReaderCue[] = [];
+    for (let i = low - 1; i >= 0 && endThrough[i]! > time; i--) {
+      if (cues[i]!.endMs > time) active.push(cues[i]!);
+    }
+    return active;
   };
 }
 
-/** Finds the transcript paragraph anchor currently speaking at `positionSec`. */
-export function activeParagraphForTime(
-  anchors: readonly TranscriptAnchor[] | undefined,
-  positionSec: number,
-): TranscriptAnchor | undefined {
-  if (!anchors || anchors.length === 0) return undefined;
-  let candidate: TranscriptAnchor | undefined;
-  for (const anchor of anchors) {
-    if (anchor.startSec <= positionSec + 0.05) {
-      candidate = anchor;
-    } else {
-      break;
+function cueRange(target: HTMLElement, bounds: NonNullable<ReaderCue["utf16"]>) {
+  const text = target.firstChild;
+  if (!text || text.nodeType !== Node.TEXT_NODE || bounds.end > (text as Text).length) return;
+  const range = target.ownerDocument.createRange();
+  range.setStart(text, bounds.start);
+  range.setEnd(text, bounds.end);
+  return range;
+}
+
+export function showReaderCues(root: HTMLElement, cues: readonly ReaderCue[]) {
+  const active = new Set<HTMLElement>();
+  const registry = typeof CSS === "undefined" ? undefined : CSS.highlights;
+  const highlight = registry && typeof Highlight !== "undefined" ? new Highlight() : undefined;
+  for (const cue of cues) {
+    const target = findPlanTarget(root, cue.target);
+    if (!target) continue;
+    const range = cue.utf16 && cueRange(target, cue.utf16);
+    if (range && highlight) highlight.add(range);
+    else {
+      active.add(target);
+      target.dataset.activeTurn = "true";
     }
   }
-  return candidate;
+  if (highlight?.size) registry?.set("read-active-cue", highlight);
+  return () => {
+    for (const target of active) delete target.dataset.activeTurn;
+    if (highlight && registry?.get("read-active-cue") === highlight) registry.delete("read-active-cue");
+  };
+}
+
+/** The nearest declared interval is usable only while it overlaps the recorded
+ * time. Never place a note on an unrelated turn across a media gap. */
+export function rangeForMediaTime(root: HTMLElement, cues: readonly ReaderCue[], time: readonly [number, number]) {
+  const [start, end] = [time[0] * 1000, time[1] * 1000];
+  let best: ReaderCue | undefined;
+  let overlap = 0;
+  for (const cue of cues) {
+    if (cue.startMs >= end) break;
+    const duration = Math.min(cue.endMs, end) - Math.max(cue.startMs, start);
+    if (duration > overlap || (duration > 0 && duration === overlap && cue.utf16 && !best?.utf16)) {
+      best = cue;
+      overlap = duration;
+    }
+  }
+  if (!best) return;
+  const target = findPlanTarget(root, best.target);
+  if (!target) return;
+  if (best.utf16) return cueRange(target, best.utf16);
+  const range = target.ownerDocument.createRange();
+  range.selectNodeContents(target);
+  return range;
+}
+
+/** Prefer precise text segments when present. No proportional timing from
+ * paragraph length, and no reading of captions or timestamp strings. */
+export function readerSelectionTime(root: HTMLElement, cues: readonly ReaderCue[], selection: Range): [number, number] | undefined {
+  if (selection.collapsed || !root.contains(selection.commonAncestorContainer)) return;
+  let start = Infinity;
+  let end = 0;
+  let precise = false;
+  for (const cue of cues) {
+    if (precise && !cue.utf16) continue;
+    const target = findPlanTarget(root, cue.target);
+    if (!target || !selection.intersectsNode(target)) continue;
+    if (cue.utf16) {
+      const segment = cueRange(target, cue.utf16);
+      if (!segment || segment.comparePoint(selection.endContainer, selection.endOffset) < 0 ||
+          segment.comparePoint(selection.startContainer, selection.startOffset) > 0 ||
+          (selection.endContainer === segment.startContainer && selection.endOffset === segment.startOffset) ||
+          (selection.startContainer === segment.endContainer && selection.startOffset === segment.endOffset)) continue;
+      if (!precise) {
+        start = Infinity;
+        end = 0;
+        precise = true;
+      }
+    }
+    start = Math.min(start, cue.startMs);
+    end = Math.max(end, cue.endMs);
+  }
+  return start < end ? [start / 1000, end / 1000] : undefined;
 }
 
 /** Appends a standard timestamp deep link (`?t=278` for YouTube, `#t=278` elsewhere). */

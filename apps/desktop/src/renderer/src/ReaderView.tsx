@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import { CornerUpLeft } from "lucide-react";
-import { extractDescriptionChapters } from "@read/normalize/contract";
+import { prepareReaderOutput } from "../../shared/reader-output";
 import {
   Button,
   CompanionPlayer,
@@ -21,7 +21,7 @@ import {
 import { ColumnSeparator, OverlayDrawer, PAGE_MIN, PANEL_DEFAULT, PANEL_MAX, PANEL_MIN } from "./ContentPane";
 import { OVERLAY_PANEL_BREAKPOINT, useElementBelowBreakpoint } from "./useLayoutMode";
 import { ReaderToolbar } from "./ReaderToolbar";
-import { installTextAnnotationHighlights, readDocumentReadingPosition, renderedTextQuoteSelection, resolveTextQuoteAnchor, resolveTextQuoteRange, safeExternalUrl, textAnnotationHighlightStyles, useDocumentReadingPosition, type TextAnnotationPlacement } from "@read/reader";
+import { findPlanTarget, revealPlanTarget, installTextAnnotationHighlights, readDocumentReadingPosition, renderedTextQuoteSelection, resolveTextQuoteAnchor, resolveTextQuoteRange, safeExternalUrl, textAnnotationHighlightStyles, useDocumentReadingPosition, type TextAnnotationPlacement } from "@read/reader";
 import { ANNOTATION_COLORS, citationFor, useAnnotations } from "./annotations";
 import type { NoteDraft } from "./NotesPanel";
 import { ReaderInspector, type ReaderPanel } from "./ReaderInspector";
@@ -49,13 +49,13 @@ import { VIDEO_DOCK_SLOT_ID } from "./YoutubeBridgeHost";
 
 const videoStageLog = createLogger("reader-video");
 import { resolveViewAnnotations } from "./mirroredAnnotations";
-import { activeParagraphForTime, timeRangeForQuote } from "./transcriptAnchors";
+import { indexReaderCues, rangeForMediaTime, readerSelectionTime, showReaderCues } from "./transcriptAnchors";
 import type { MaterialViewController } from "./useMaterialView";
 import { flashQuoteRange, reportQuoteJump, resolveQuoteRange, scrollQuoteIntoView, type MaterialQuoteJump } from "./quoteJump";
 import { qualityLabel } from "./qualityLabel";
 import { isReportShortcut } from "./keyboardMap";
 import { reportSelectionOf, takeLiveSelection, viewportOf, rectOf, type ReportRequest, type ReportSelection } from "./reportRequest";
-import { outlineOf, type OutlineEntry } from "./outline";
+import { outlineOf, sectionForRange } from "./outline";
 import { useMaterialTags } from "./useMaterialTags";
 
 const NO_PLACEMENTS: ReadonlyMap<string, TextAnnotationPlacement> = new Map();
@@ -104,7 +104,7 @@ const RESIZE_CURSORS: Record<VideoResizeHandle, string> = {
 };
 
 /** The heading whose top has passed the reading line (a little below the viewport top), using binary search over cached headings. */
-function currentHeadingFrom(viewport: HTMLElement, headings: readonly HTMLHeadingElement[] | null): string | undefined {
+function currentHeadingFrom(viewport: HTMLElement, headings: readonly HTMLElement[] | null): string | undefined {
   if (!headings || headings.length === 0) return undefined;
   const line = viewport.getBoundingClientRect().top + 96;
   let low = 0;
@@ -119,7 +119,7 @@ function currentHeadingFrom(viewport: HTMLElement, headings: readonly HTMLHeadin
       high = mid - 1;
     }
   }
-  return match >= 0 ? headings[match]!.id : undefined;
+  return match >= 0 ? headings[match]!.dataset.readerOp : undefined;
 }
 
 export interface ReaderProps {
@@ -167,18 +167,23 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const onProgressRef = useRef(onProgress);
   onProgressRef.current = onProgress;
   const bodyRef = useRef<HTMLDivElement>(null);
-  const headingsRef = useRef<HTMLHeadingElement[] | null>(null);
+  const headingsRef = useRef<HTMLElement[] | null>(null);
   const [panel, setPanel] = useState<ReaderPanel | null>(initialPanel ?? null);
   useEffect(() => { onPanelChange?.(panel); }, [onPanelChange, panel]);
   const view = content.view;
   const sizes = useSplitSizes("reader");
-  const [outline, setOutline] = useState<OutlineEntry[]>([]);
+  const artifactVersions = useArtifactVersions(material, content, onMaterialSaved);
+  const reader = artifactVersions.content.reader;
+  const [prefs, setPrefs] = useReadingPrefs();
+  const output = useMemo(() => prepareReaderOutput(reader, { policy: prefs.contentPolicy }), [reader, prefs.contentPolicy]);
+  const outline = useMemo(() => output.ok ? outlineOf(output.plan) : [], [output]);
+  const cues = useMemo(() => output.ok ? output.cues : [], [output]);
+  const cuesAt = useMemo(() => indexReaderCues(cues), [cues]);
   const [activeHeading, setActiveHeading] = useState<string | undefined>(undefined);
   const [tocPinned, setTocPinned] = useState(false);
   const [progress, setProgress] = useState(0);
   // The exact scrolled fraction, for a report's screenshot position (the state above is rounded for the bar).
   const fractionRef = useRef(0);
-  const [prefs, setPrefs] = useReadingPrefs();
   const [findOpen, setFindOpen] = useState(false);
   const tags = useMaterialTags(material, onMaterialSaved);
   const toggleTags = tags.onOpenChange;
@@ -203,10 +208,9 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   }, [material.id, view]);
   const { annotations, error: annotationsError, add, updateNote, remove } = useAnnotations(material.id);
   const primaryView = material.primaryView;
-  const transcriptContent = content.view === "transcript" ? content : undefined;
   const viewAnnotations = useMemo(
-    () => resolveViewAnnotations(annotations, view, primaryView, transcriptContent),
-    [annotations, view, primaryView, transcriptContent],
+    () => resolveViewAnnotations(annotations, view, primaryView),
+    [annotations, view, primaryView],
   );
   const shownAnnotation = useCallback((annotation: Annotation) => viewAnnotations.find((entry) => entry.id === annotation.id), [viewAnnotations]);
   const playback = useMediaPlayback();
@@ -229,11 +233,11 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     void mediaStore.hydrateMaterial(material);
   }, [material]);
 
-  const activeAnchor = useMemo(
-    () => (isCurrentMedia ? activeParagraphForTime(transcriptContent?.timeAnchors, playback.positionSec) : undefined),
-    [isCurrentMedia, playback.positionSec, transcriptContent?.timeAnchors],
-  );
-  const activeParagraphIndex = activeAnchor?.paragraphIndex;
+  const activeCues = useMemo(() => isCurrentMedia ? cuesAt(playback.positionSec) : [], [cuesAt, isCurrentMedia, playback.positionSec]);
+  const activeTarget = activeCues[0]?.target;
+  useEffect(() => {
+    if (bodyRef.current && activeCues.length) return showReaderCues(bodyRef.current, activeCues);
+  }, [activeCues, bodyGeneration]);
   const [noteDraft, setNoteDraft] = useState<NoteDraft | null>(null);
   const [activeAnnotation, setActiveAnnotation] = useState<string | undefined>(undefined);
   // Where the highlight layer placed each shown note; the Notes panel lists the unplaced ones and takes sections from the rest.
@@ -359,7 +363,6 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       setCleanupError(cause instanceof Error ? cause.message : "The agent did not answer.");
     }
   }, [material.id, panelSession, prefs, setPrefs]);
-  const artifactVersions = useArtifactVersions(material, content, onMaterialSaved);
   // An artifact that fails while running: the agent reads it, finds the cause and edits it, in the material's conversation.
   const fixArtifact = useCallback((error: string) => {
     setAsked(null); setPanel("agent");
@@ -371,7 +374,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   useEffect(() => { if (prefs.focus) setPanel(null); }, [prefs.focus]);
   useEffect(() => { if (panel !== null && prefs.focus) setPrefs({ ...prefs, focus: false }); }, [panel, prefs, setPrefs]);
   const quality = qualityLabel(material, content);
-  const identity = content.reader ? `${material.id}:${view}:${content.reader.schema}` : `${material.id}:${view}`;
+  const identity = [material.id, view, output.ok ? output.plan.key.outputIdentity : "unavailable"].join(":");
 
   // A material-wide summary can only repair a lost position when the view is unambiguous.
   const [initialProgress] = useState(() => temporary ? undefined : unfinishedDocumentProgress(material.id));
@@ -394,7 +397,12 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       syncDynamicStyle(document, "read-note-highlight-styles", "");
       return;
     }
+    const timeById = new Map(viewAnnotations.map((annotation) => [annotation.id, annotation.timeRange]));
     const installed = installTextAnnotationHighlights({
+      fallbackRange(id) {
+        const time = timeById.get(id);
+        return time && rangeForMediaTime(root, cues, time);
+      },
       annotations: viewAnnotations.map((annotation) => ({ id: annotation.id, locator: annotation.locator, quote: annotation.quote, kind: annotation.kind, color: annotation.color, ...(annotation.note ? { note: annotation.note } : {}) })),
       namePrefix: "read-note",
       onActivate: (id) => { setActiveAnnotation(id); setPanel("notes"); },
@@ -410,28 +418,24 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       installed.dispose();
       syncDynamicStyle(root.ownerDocument, "read-note-highlight-styles", "");
     };
-  }, [viewAnnotations, bodyGeneration]);
+  }, [viewAnnotations, bodyGeneration, cues]);
 
   const sectionOf = (range: Range | undefined) => {
-    if (!range) return undefined;
-    let node: Node | null = range.startContainer;
-    while (node && node !== bodyRef.current) {
-      let sibling: Node | null = node;
-      while (sibling) {
-        if (sibling instanceof HTMLElement && /^H[2-4]$/.test(sibling.tagName)) return sibling.textContent?.trim();
-        sibling = sibling.previousSibling;
-      }
-      node = node.parentNode;
-    }
-    return undefined;
+    const root = bodyRef.current;
+    return range && root ? sectionForRange(root, outline, range) : undefined;
   };
-  const placedRange = (annotation: Annotation) => { const placement = placements.get(annotation.id); return placement && placement.status !== "unplaced" ? placement.range : undefined; };
+  const placedRange = (annotation: Annotation) => {
+    const placement = placements.get(annotation.id);
+    if (!placement || placement.status === "unplaced" || !bodyRef.current?.contains(placement.range.commonAncestorContainer)) return;
+    return placement.range;
+  };
   const copyText = async (text: string) => { await navigator.clipboard.writeText(text); };
   const jumpTo = (annotation: Annotation) => {
     const root = bodyRef.current;
     if (!root) return;
     // Approximately too: a stale note jumps to where it is drawn; an unplaced one has no jump in the Notes panel.
-    const range = resolveTextQuoteAnchor(root, annotation.locator, annotation.quote)?.range;
+    const range = placedRange(annotation) ?? resolveTextQuoteAnchor(root, annotation.locator, annotation.quote)?.range ??
+      (annotation.timeRange && rangeForMediaTime(root, cues, annotation.timeRange));
     if (!range) return;
     previewPassage(root, range);
     setActiveAnnotation(annotation.id);
@@ -439,15 +443,22 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const captureSelection = useCallback((selection: Selection) => {
     const root = bodyRef.current;
     if (!root) return undefined;
-    const captured = renderedTextQuoteSelection(root, selection);
+    const section = selection.rangeCount ? sectionForRange(root, outline, selection.getRangeAt(0)) : undefined;
+    const captured = renderedTextQuoteSelection(root, selection, section);
     return captured.kind === "capture" ? captured.capture : undefined;
-  }, []);
+  }, [outline]);
+  const timeForCapture = (capture: SelectionCapture) => {
+    const root = bodyRef.current;
+    if (!root || !cues.length) return;
+    const range = resolveTextQuoteRange(root, capture.locator, capture.quote);
+    return range ? readerSelectionTime(root, cues, range) : undefined;
+  };
   const onHighlight = (capture: SelectionCapture, color: Annotation["color"]) => {
-    const timeRange = transcriptContent ? timeRangeForQuote(transcriptContent, capture) : undefined;
+    const timeRange = timeForCapture(capture);
     void add({ ...capture, kind: "highlight", color, view, ...(timeRange ? { timeRange } : {}) });
   };
   const onNote = (capture: SelectionCapture) => {
-    const timeRange = transcriptContent ? timeRangeForQuote(transcriptContent, capture) : undefined;
+    const timeRange = timeForCapture(capture);
     void add({ ...capture, kind: "comment", color: ANNOTATION_COLORS[0]!.color, view, ...(timeRange ? { timeRange } : {}) }, (saved) => {
       setPanel("notes");
       setActiveAnnotation(saved.id);
@@ -456,12 +467,12 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   };
   const onCopyCapture = (capture: SelectionCapture) => {
     const range = bodyRef.current ? resolveTextQuoteRange(bodyRef.current, capture.locator, capture.quote) : undefined;
-    const timeRange = transcriptContent ? timeRangeForQuote(transcriptContent, capture) : undefined;
+    const timeRange = timeForCapture(capture);
     void copyText(citationFor(material, { quote: capture.quote, ...(timeRange ? { timeRange } : {}) }, sectionOf(range)));
   };
-  const onListenCapture = hasMedia && transcriptContent?.timeAnchors?.length
+  const onListenCapture = hasMedia && cues.length
     ? (capture: SelectionCapture) => {
-        const timeRange = timeRangeForQuote(transcriptContent, capture);
+        const timeRange = timeForCapture(capture);
         if (timeRange) void mediaStore.playSnippet(material, timeRange[0], timeRange[1]);
       }
     : undefined;
@@ -473,12 +484,8 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     setDrifted(false);
     mediaStore.setFollowing(true);
     const root = bodyRef.current;
-    if (!root || activeParagraphIndex === undefined) return;
-    const paragraphs = root.querySelectorAll<HTMLParagraphElement>(
-      ".reader-document > p, .reader-document > section > p",
-    );
-    paragraphs[activeParagraphIndex]?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [activeParagraphIndex]);
+    if (root && activeTarget) revealPlanTarget(root, activeTarget);
+  }, [activeTarget]);
   // A report measures the viewport when it is submitted, and finds an attached passage again for its box then.
   const measureReport = useCallback((selection: ReportSelection | undefined) => {
     const viewport = viewportOf(viewportRef.current, fractionRef.current);
@@ -505,9 +512,8 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     headingsRef.current = null;
     const frame = requestAnimationFrame(() => {
       const root = bodyRef.current;
-      setOutline(outlineOf(root));
       headingsRef.current = root
-        ? Array.from(root.querySelectorAll<HTMLHeadingElement>("h2, h3, h4")).filter((heading) => Boolean(heading.id))
+        ? outline.flatMap(({ id }) => findPlanTarget(root, id) ?? [])
         : [];
       setBodyGeneration((value) => value + 1);
       if (viewportRef.current) {
@@ -515,7 +521,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [identity, content.reader?.payload, content.markdown, contentCompleteTick]);
+  }, [identity, outline, contentCompleteTick]);
 
   // The jump handed over from another view runs once the body has rendered (bodyGeneration moves past 0).
   useEffect(() => {
@@ -584,22 +590,20 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     };
   }, [isCurrentMedia, playback.playing, playback.following]);
 
-  // Smart Follow: keep the currently spoken paragraph inside the comfortable reading band unless the reader scrolled away.
+  // Follow only the declared cue target while the user permits scrolling.
   useEffect(() => {
-    if (!isCurrentMedia || !playback.playing || !playback.following || drifted || activeParagraphIndex === undefined) return;
+    if (!isCurrentMedia || !playback.playing || !playback.following || drifted || !activeTarget) return;
     const viewport = viewportRef.current;
     const root = bodyRef.current;
     if (!viewport || !root) return;
-    const target = root.querySelectorAll<HTMLParagraphElement>(
-      ".reader-document > p, .reader-document > section > p",
-    )[activeParagraphIndex];
+    const target = findPlanTarget(root, activeTarget);
     if (!target) return;
     const vpRect = viewport.getBoundingClientRect();
     const pRect = target.getBoundingClientRect();
     if (pRect.top < vpRect.top + 80 || pRect.bottom > vpRect.bottom - 160) {
       target.scrollIntoView({ block: "center", behavior: "smooth" });
     }
-  }, [activeParagraphIndex, drifted, isCurrentMedia, playback.following, playback.playing]);
+  }, [activeTarget, bodyGeneration, drifted, isCurrentMedia, playback.following, playback.playing]);
 
   // On `document`, not `window`: the shell's own ⌘J listens on the window and yields when a reader already handled it.
   useEffect(() => {
@@ -644,14 +648,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const panelOpen = panel !== null && !prefs.focus;
   const mediaPosition = isCurrentMedia ? playback.positionSec : 0;
   const mediaDuration = (isCurrentMedia && playback.durationSec > 0 ? playback.durationSec : material.media?.durationSec) ?? 0;
-  const effectiveChapters = useMemo(() => {
-    if (material.media?.chapters?.length) return material.media.chapters;
-    if (content.view === "shownotes") {
-      const derived = extractDescriptionChapters(content.markdown ?? content.plain ?? "");
-      return derived.length > 0 ? derived : undefined;
-    }
-    return undefined;
-  }, [content.markdown, content.plain, content.view, material.media?.chapters]);
+  const effectiveChapters = material.media?.chapters;
   const mediaChapter = activeChapterOf(effectiveChapters, mediaPosition)?.title;
   const canCacheOffline = hasMedia && material.media?.provider !== "youtube";
   const cacheState: MediaCacheBadgeState | undefined = canCacheOffline
@@ -1211,18 +1208,11 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const showInfoPanel = useCallback(() => setPanel("info"), []);
   const pdfView = view === "web" ? views.views.find((entry) => entry.id === "pdf") : undefined;
   const pdfAction = useMemo(() => pdfView ? {
-    view: pdfView,
     disabled: views.fetching !== undefined,
     downloading: views.fetching === "pdf",
     failed: pdfView.status === "failed" || views.fetchError?.view === "pdf",
-    read: (page?: number) => {
-      if (place && page) {
-        place.page = page;
-        place.pdf.current = undefined;
-      }
-      views.select("pdf");
-    },
-  } : undefined, [pdfView, place, views.fetching, views.fetchError, views.select]);
+    read: () => views.select("pdf"),
+  } : undefined, [pdfView, views.fetching, views.fetchError, views.select]);
   const originalUrl = view === "web" && material.primaryView !== "web"
     ? views.views.find((entry) => entry.id === "web")?.url
     : material.finalUrl;
@@ -1318,7 +1308,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       ) : material.media?.transcriptOrigin === "agent_refined" && content.view === "transcript" ? (
         <div role="status" className="mb-6 grid gap-2 rounded-card bg-fill px-3.5 py-2 text-[12.5px] text-label-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>Agent-refined transcript — click any margin timestamp to jump playback.</span>
+            <span>Agent-refined transcript. Select a timestamp to play from there.</span>
             <div className="flex flex-wrap items-center gap-1.5">
               <Button size="sm" variant="quiet" isDisabled={rebuild === "running"} onPress={() => void transcribeStore.start(material.id)}>Re-transcribe</Button>
               <Button size="sm" variant="quiet" isDisabled={rebuild === "running"} onPress={() => void startCleanupTranscript()}>Refine again</Button>
@@ -1357,7 +1347,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
 
   return (
     <div className="@container/reader grid h-full min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[52px_minmax(0,1fr)] overflow-hidden">
-      <ReaderToolbar title={material.title} subtitle={subtitle} badge={quality} onReport={reportFromChrome} onRebuild={onRebuild} onReextract={onReextract} onRevertRebuild={onRevertRebuild} tocPinned={tocPinned} onTocChange={setTocPinned} panel={panel} onPanelChange={setPanel} prefs={prefs} onPrefsChange={setPrefs} trailing={trailing} views={viewSwitch} tags={tags} />
+      <ReaderToolbar title={material.title} subtitle={subtitle} badge={quality} onReport={reportFromChrome} onRebuild={onRebuild} onReextract={onReextract} onRevertRebuild={onRevertRebuild} tocPinned={tocPinned} onTocChange={setTocPinned} panel={panel} onPanelChange={setPanel} prefs={prefs} onPrefsChange={setPrefs} showContentPolicy={output.ok && !artifactVersions.content.artifactBody} trailing={trailing} views={viewSwitch} tags={tags} />
 
       <div ref={bodyAreaRef} className="relative h-full min-h-0 overflow-hidden">
       <SplitGroup id="reader" aria-label="Reader and panel" className="h-full" inert={overlaySidePanels && (panelOpen || videoSplitOpen) ? true : undefined}>
@@ -1369,16 +1359,16 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
         {outline.length > 1 ? (
           <div className="pointer-events-none absolute inset-y-6 right-1.5 z-20 flex items-center">
             <TocRail aria-label="Contents" entries={outline.map((entry) => ({ id: entry.id, label: entry.label, level: entry.level - 1, summary: entry.summary }))} activeId={activeHeading} pinned={tocPinned} resting="hidden" onSelect={(id) => {
-              const heading = document.getElementById(id);
-              if (!heading) return;
+              const root = bodyRef.current;
+              if (!root) return;
               leavePreview();
               readingIntent.current = true;
-              heading.scrollIntoView({ block: "start", behavior: "smooth" });
+              revealPlanTarget(root, id);
             }} />
           </div>
         ) : null}
-        <ReaderArticle material={material} content={artifactVersions.content} prefs={prefs} resolveImage={resolveImage} onOpenLink={onOpenLink} onReadLink={navigation?.open} onOpenMaterial={onOpenMaterial} viewportRef={viewportRef} bodyRef={bodyRef} onShowSources={showInfoPanel} onFixArtifact={material.origin === "agent" ? fixArtifact : undefined}
-          activeParagraphIndex={activeParagraphIndex} onSeekTime={hasMedia ? seekAndPlay : undefined} onSelectKeyframeTime={isVideo ? openVideoAt : undefined}
+        <ReaderArticle material={material} content={artifactVersions.content} output={output} prefs={prefs} resolveImage={resolveImage} onOpenLink={onOpenLink} onReadLink={navigation?.open} onOpenMaterial={onOpenMaterial} viewportRef={viewportRef} bodyRef={bodyRef} onShowSources={showInfoPanel} onFixArtifact={material.origin === "agent" ? fixArtifact : undefined}
+          onSeekTime={isVideo ? openVideoAt : hasMedia ? seekAndPlay : undefined}
           eager={eagerDocument} onContentComplete={onContentComplete}
           bylineExtra={bylineExtra} pdfAction={pdfAction}
           hero={heroNode}
@@ -1410,14 +1400,14 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
               onSeek={(sec) => { setDrifted(false); void mediaStore.seekTo(sec, material, false); }}
               onSkip={(delta) => mediaStore.skip(delta, material)}
               onSpeedChange={(speed) => mediaStore.setPlaybackSpeed(speed)}
-              onToggleFollow={transcriptContent?.timeAnchors?.length ? () => {
+              onToggleFollow={cues.length ? () => {
                 if (drifted) {
                   jumpToCurrentMedia();
                 } else {
                   mediaStore.setFollowing(!playback.following);
                 }
               } : undefined}
-              onJumpToCurrent={transcriptContent?.timeAnchors?.length ? jumpToCurrentMedia : undefined}
+              onJumpToCurrent={cues.length ? jumpToCurrentMedia : undefined}
               onToggleVideo={isVideo ? toggleVideoSurface : undefined}
               onToggleVideoSplit={isVideo ? toggleSplitVideo : undefined}
               onToggleCache={canCacheOffline ? toggleMediaCache : undefined}

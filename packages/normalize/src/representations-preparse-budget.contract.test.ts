@@ -3,14 +3,14 @@ import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 
 import { normalizeFeedCapture } from "./module";
-import * as readerDocumentV2 from "./reader-document-v2";
+import * as contentHtml from "./content-html";
 import { createRepresentations } from "./representations";
 
 const ERROR_CODE = "SOURCE_REPRESENTATION_BUDGET_EXCEEDED";
 
 describe("HTML representation pre-parse budget", () => {
-  it("rejects over-depth feed HTML before constructing a Reader V2 AST", () => {
-    const parseV2 = vi.spyOn(readerDocumentV2, "readerDocumentV2FromHtml");
+  it("rejects over-depth feed HTML before constructing a semantic document", () => {
+    const parseDocument = vi.spyOn(contentHtml, "contentFromHtml");
     const content = `${"<div>".repeat(41)}evidence${"</div>".repeat(41)}`;
 
     try {
@@ -27,9 +27,9 @@ describe("HTML representation pre-parse budget", () => {
           title: "Bounded feed entry",
         }),
       ).toThrowError(ERROR_CODE);
-      expect(parseV2).not.toHaveBeenCalled();
+      expect(parseDocument).not.toHaveBeenCalled();
     } finally {
-      parseV2.mockRestore();
+      parseDocument.mockRestore();
     }
   });
 
@@ -40,8 +40,8 @@ describe("HTML representation pre-parse budget", () => {
     "<tfoot><tbody>".repeat(60),
     "<colgroup>".repeat(60),
     `${"<div>".repeat(39)}<td><th>`,
-  ])("rejects parser-repaired malformed HTML before Reader V2 AST parsing", (content) => {
-    const parseV2 = vi.spyOn(readerDocumentV2, "readerDocumentV2FromHtml");
+  ])("rejects parser-repaired malformed HTML before semantic document parsing", (content) => {
+    const parseDocument = vi.spyOn(contentHtml, "contentFromHtml");
 
     try {
       expect(() =>
@@ -57,14 +57,14 @@ describe("HTML representation pre-parse budget", () => {
           title: "Bounded feed entry",
         }),
       ).toThrowError(ERROR_CODE);
-      expect(parseV2).not.toHaveBeenCalled();
+      expect(parseDocument).not.toHaveBeenCalled();
     } finally {
-      parseV2.mockRestore();
+      parseDocument.mockRestore();
     }
   });
 
-  it("rejects an over-depth RSS HTML candidate before Reader V2 AST parsing and falls back", () => {
-    const parseV2 = vi.spyOn(readerDocumentV2, "readerDocumentV2FromHtml");
+  it("rejects an over-depth RSS HTML candidate before semantic document parsing and falls back", () => {
+    const parseDocument = vi.spyOn(contentHtml, "contentFromHtml");
     const nested = `${"<div>".repeat(41)}evidence${"</div>".repeat(41)}`;
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
       <rss version="2.0"><channel>
@@ -99,9 +99,9 @@ describe("HTML representation pre-parse budget", () => {
       });
 
       expect(result.ok).toBe(true);
-      expect(parseV2).not.toHaveBeenCalled();
+      expect(parseDocument).not.toHaveBeenCalled();
     } finally {
-      parseV2.mockRestore();
+      parseDocument.mockRestore();
     }
   });
 });

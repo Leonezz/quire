@@ -41,9 +41,27 @@ pub struct ExtractedPageMeta {
     pub canonical_url: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InlineMailPart {
+    pub part: String,
+    pub content_id: String,
+    pub mime: String,
+    pub data: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InlineMailIssue {
+    pub content_id: String,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NormalizeEmailInput {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub html: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -51,6 +69,10 @@ pub struct NormalizeEmailInput {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inline_parts: Vec<InlineMailPart>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inline_part_issues: Vec<InlineMailIssue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub learned_recipes: Option<Vec<serde_json::Value>>,
 }
@@ -132,8 +154,8 @@ pub struct AppliedAgentExtraction {
 pub struct NormalizedMarkdown {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reader: Option<ReaderPayload>,
-    /// The document's leading plain-text `# H1`, lifted out of `reader` (only for
-    /// [`Normalizer::normalize_markdown_document`](super::Normalizer::normalize_markdown_document)).
+    /// The document's leading plain-text `# H1`, identified by `meta.titleNode` (only for
+    /// [`MarkdownSource::Document`](super::MarkdownSource::Document)).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -175,7 +197,7 @@ pub struct TranscriptCueDto {
     pub speaker: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptKeyframeDto {
     pub time_sec: f64,
@@ -188,9 +210,32 @@ pub struct TranscriptKeyframeDto {
     pub height: Option<u32>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TranscriptMediaKind {
+    Audio,
+    Video,
+}
+
+impl TranscriptMediaKind {
+    pub fn of(media: &crate::materials::model::MediaInfo) -> Option<Self> {
+        match media.kind.as_str() {
+            "video" => Some(Self::Video),
+            "audio" => Some(Self::Audio),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NormalizeTranscriptInput {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_kind: Option<TranscriptMediaKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_sec: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -221,6 +266,12 @@ pub struct NormalizedTranscriptResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefineTranscriptInput {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_kind: Option<TranscriptMediaKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_sec: Option<u32>,
     pub markdown: String,
     pub raw_cues: Vec<TranscriptCueDto>,
     #[serde(skip_serializing_if = "Option::is_none")]

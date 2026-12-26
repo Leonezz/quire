@@ -1,45 +1,32 @@
 import { describe, expect, it } from "vitest";
+import entry from "./reader.css?raw";
+import css from "./plan/plan.css?raw";
 
-import css from "./reader.css?raw";
-
-// jsdom does not paint ::marker, so the rule is read as text.
-describe("reader.css", () => {
-  it("keeps linked headings underlined in the link color at the heading weight", () => {
-    expect(css).toContain(".reader-body a { color: var(--accent-text); text-decoration: underline;");
-    expect(css).toContain(`.reader-body :is(h1, h2, h3, h4, h5, h6) a {
-  font-weight: inherit;
-  text-decoration-color: currentColor;
-}`);
+describe("ReaderPlan styles", () => {
+  it("routes the app to the plan stylesheet without old content selectors", () => {
+    expect(entry.trim()).toBe('@import "./plan/plan.css";');
+    expect(css).not.toMatch(/:has\(|:first-child|:only-child|:nth-child|\[href|\[src/);
   });
 
-  it("draws list numbers and bullets in the secondary label tone, which stays readable (hillelwayne, regehr)", () => {
-    expect(css).toMatch(/\.reader-body li::marker \{ color: var\(--label-2\); \}/u);
-  });
-
-  it("keeps strong text inside headings at the heading weight", () => {
-    expect(css).toContain(".reader-body :is(h1, h2, h3, h4, h5, h6) strong { font-weight: inherit; }");
-  });
-
-  it("reserves room for multi-digit ordered list markers and excludes lists and footnotes from content-visibility paint containment", () => {
-    expect(css).toContain(".reader-body ol { list-style: decimal outside; padding-inline-start: 2.25em; }");
-    expect(css).toMatch(/\.reader-body \.reader-footnotes ol \{\s*padding-inline-start:2\.25em;/u);
-    const cvBlock = css.match(/content-visibility:\s*auto;/u);
-    expect(cvBlock).not.toBeNull();
-    const cvRule = css.slice(Math.max(0, cvBlock!.index! - 800), cvBlock!.index! + 80);
-    expect(cvRule).toContain("):not(:focus-within, ol, ul) {");
-    expect(cvRule).not.toContain(".reader-document > .reader-footnotes");
-  });
-
-  it("relaxes heading text-wrap during active window resize", () => {
-    expect(css).toContain('html[data-resizing="true"] .reader-body :is(h1, h2, h3, h4, h5, h6) {');
+  it("keeps heading link weight and responsive layout independent from child order", () => {
+    expect(css).toContain(":is(a, strong) { font-weight: inherit; text-decoration-color: currentColor;");
+    expect(css).toContain('html[data-resizing="true"]');
     expect(css).toContain("text-wrap: wrap;");
+    expect(css).toContain("@container (max-width: 560px)");
   });
 
-  it("sizes and contains evicted math placeholders without forcing block display widths", () => {
-    expect(css).toMatch(/\.reader-body \.reader-math\[data-reader-math-status="evicted"\] \{\s*box-sizing:border-box;\s*contain:layout style paint;\s*\}/u);
-    expect(css).toMatch(/\.reader-body \.reader-math\[data-reader-math-status="evicted"\]\s+\.reader-math-render-host \{\s*display:none;\s*\}/u);
-    expect(css).toMatch(/\.reader-body \.reader-math-inline\[data-reader-math-status="evicted"\] \{\s*width:var\(--reader-math-evicted-w, auto\);\s*height:var\(--reader-math-evicted-h, 1em\);\s*\}/u);
-    expect(css).toMatch(/\.reader-body \.reader-math-display\[data-reader-math-status="evicted"\] \{\s*height:var\(--reader-math-evicted-h, 2\.2em\);\s*\}/u);
-    expect(css).toMatch(/\.reader-body :is\(th, td\) \.reader-math-display\[data-reader-math-status="evicted"\] \{\s*width:var\(--reader-math-evicted-w, auto\);\s*\}/u);
+  it("keeps multi-digit list markers and scrollable regions visible", () => {
+    expect(css).toContain("font-variant-numeric: tabular-nums; white-space: nowrap;");
+    expect(css).toContain("li::marker { color: var(--label-2); }");
+    expect(css).toContain("list-style: decimal outside; padding-inline-start: 2.25em;");
+    expect(css).toMatch(/\.reader-document-table \{[^}]*overflow: auto;/u);
+    expect(css).not.toContain("content-visibility: auto");
+  });
+
+  it("reserves measured space when the math backend releases offscreen content", () => {
+    expect(css).toContain('data-reader-math-status="evicted"] { box-sizing: border-box; contain: layout style paint; }');
+    expect(css).toContain('data-reader-math-status="evicted"] .reader-math-render-host { display: none; }');
+    expect(css).toContain("width: var(--reader-math-evicted-w, auto); height: var(--reader-math-evicted-h, 1em);");
+    expect(css).toContain('data-reader-math-status="evicted"] { height: var(--reader-math-evicted-h, 2.2em); }');
   });
 });

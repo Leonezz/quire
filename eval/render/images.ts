@@ -3,6 +3,7 @@
 // different URLs (a CDN variant, a size suffix, a resize segment, a proxy that wraps the original URL), so
 // each URL is reduced to keys that survive those rewrites. Pure: the browser side only collects.
 // (One module: Node runs these .ts files directly, and they may import each other only as types.)
+import type { ContentDocument, Image, walkContent } from "@read/content";
 import type { ReferenceImage, RenderedImage } from "./types";
 
 
@@ -154,7 +155,7 @@ const DATA_URI_SHOWN = 40;
 
 /** A data: URI shortened to its type and length, so a manifest does not carry the image bytes. */
 export function shortenDataUri(src: string): string {
-  if (!src.startsWith("data:")) return src;
+  if (!src.startsWith("data:") || /…\(\d+ chars\)$/.test(src)) return src;
   const head = src.slice(0, src.indexOf(",") + 1 || DATA_URI_SHOWN);
   return `${head.slice(0, DATA_URI_SHOWN)}…(${src.length} chars)`;
 }
@@ -164,25 +165,50 @@ const clip = (text: string, chars: number) => {
   return flat.length > chars ? `${flat.slice(0, chars - 1)}…` : flat;
 };
 
-/** One `{type: "image", url, alt}` node of the reader payload, in document order, duplicates kept. */
-export interface PayloadImage { url: string; alt: string }
+/** One image use. Its resource may supply several interchangeable source URLs. */
+export interface PayloadImage {
+  op?: string;
+  url: string;
+  alt: string;
+  role?: Image["role"] | "poster";
+  variants?: readonly string[];
+}
 
-/** The image nodes of a reader.document payload (the JSON string or its parsed tree), in document order. */
-export function imageNodesOf(payload: unknown): PayloadImage[] {
+/**
+ * The Vitest exporter supplies the canonical walker once, before this inventory crosses
+ * into the Node capture process. Only declared references can trigger remote fetches.
+ */
+export function imageNodesOf(doc: ContentDocument, walk: typeof walkContent, operations?: ReadonlyMap<string, string>): PayloadImage[] {
+  const images = new Map<string, string[]>();
+  for (const resource of doc.resources) {
+    if (resource.kind !== "image") continue;
+    const urls = new Set<string>();
+    for (const { locator } of resource.variants) {
+      if (locator.kind === "inline") urls.add(shortenDataUri(locator.data));
+      if (locator.kind === "remote" || locator.kind === "figure") urls.add(locator.url);
+    }
+    images.set(resource.id, [...urls]);
+  }
   const nodes: PayloadImage[] = [];
-  const visit = (node: unknown): void => {
-    if (Array.isArray(node)) { node.forEach(visit); return; }
-    if (!node || typeof node !== "object") return;
-    const record = node as Record<string, unknown>;
-    if (record.type === "image" && typeof record.url === "string" && record.url) nodes.push({ url: record.url, alt: typeof record.alt === "string" ? record.alt : "" });
-    Object.values(record).forEach(visit);
-  };
-  visit(typeof payload === "string" ? JSON.parse(payload) : payload);
+  function add(node: string, id: string, role: PayloadImage["role"], alt = "") {
+    const op = operations?.get(node);
+    if (operations && !op) return; // A suppressed equivalent form has no render operation.
+    const [url = "", ...variants] = images.get(id) ?? [];
+    nodes.push({ url, alt, role, ...(op ? { op } : {}), ...(variants.length ? { variants } : {}) });
+  }
+  walk(doc.body, (node) => {
+    if (node.func === "image") add(node.id, node.source, node.role, node.alt);
+    if (node.func === "q.media" && node.poster) add(node.id, node.poster, "poster", node.name);
+    if (node.func === "math.equation") {
+      for (const form of node.forms) if (form.format === "image") add(form.id, form.source, "formula", node.alt);
+    }
+  });
   return nodes;
 }
 
 /** What the reader page reports per image element (page-facts `images`). */
 export interface RenderedImageFact {
+  op?: string;
   /** The original URL when the page knows it (the capture's blob → source map, or a real src), else "". */
   original: string;
   broken: boolean;
@@ -192,24 +218,11 @@ export interface RenderedImageFact {
   tile: number | null;
 }
 
-/**
- * Original URLs for the reader's image elements. An element whose URL the page knows advances through the
- * payload's image nodes to that URL; one it does not know (a placeholder for an image that failed or never
- * loaded has no src at all) takes the next payload node. Both lists are in document order.
- */
-export function alignImageSources(facts: readonly Pick<RenderedImageFact, "original">[], payload: readonly PayloadImage[]): string[] {
-  let next = 0;
-  return facts.map((fact) => {
-    if (fact.original) {
-      const at = payload.findIndex((node, index) => index >= next && node.url === fact.original);
-      if (at >= 0) next = at + 1;
-      return fact.original;
-    }
-    const node = payload[next];
-    if (!node) return "";
-    next += 1;
-    return node.url;
-  });
+/** A placeholder belongs to its own operation even when earlier images are folded,
+ * omitted, or supplied by an alternative variant of the same resource. */
+export function alignImageSources(facts: readonly Pick<RenderedImageFact, "original" | "op">[], payload: readonly PayloadImage[]): string[] {
+  const urls = new Map(payload.flatMap((image) => image.op ? [[image.op, image.url] as const] : []));
+  return facts.map((fact) => fact.original || (fact.op && urls.get(fact.op)) || "");
 }
 
 export function buildRenderedImages(facts: readonly RenderedImageFact[], payload: readonly PayloadImage[]): RenderedImage[] {

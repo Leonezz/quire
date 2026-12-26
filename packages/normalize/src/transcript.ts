@@ -1,9 +1,8 @@
 import {
-  type ReaderDocumentV2,
-  type ReaderV2FlowNode,
-  type ReaderV2PhrasingNode,
-  readerDocumentV2Schema,
-} from "./reader-document-v2-contract";
+  isFigureUrl, isWebUrl, writeMarkdown, writePlainText,
+  type Block, type ContentDocument, type ContentProjection, type OutRange, type Relation,
+} from "@read/content";
+import { ContentDraft } from "./content-draft";
 import type {
   TranscriptAnchor,
   TranscriptChapter,
@@ -21,13 +20,16 @@ export type {
 
 export type NormalizedTranscript = {
   anchors: TranscriptAnchor[];
-  document: ReaderDocumentV2;
+  document: ContentDocument;
   markdown: string;
   plain: string;
-  reader: { payload: string; schema: "reader.document.v2" };
+  reader: { payload: string; schema: "content.document.v1" };
 };
 
 export type NormalizeTranscriptOptions = {
+  sourceId?: string;
+  mediaKind?: "audio" | "video";
+  durationSec?: number;
   chapters?: readonly TranscriptChapter[];
   keyframes?: readonly TranscriptKeyframe[];
   /** When true (Agent-refined transcripts), keeps each input cue as its own paragraph instead of re-merging. */
@@ -403,6 +405,7 @@ export function dedupeRollingCues(cues: readonly TranscriptCue[]): TranscriptCue
   return out;
 }
 
+/** Source text positions use Unicode scalars, independent of any output string. */
 type RelativeCueSpan = {
   endSec: number;
   relEnd: number;
@@ -411,7 +414,6 @@ type RelativeCueSpan = {
 };
 
 type MergedParagraph = {
-  cues: TranscriptCue[];
   endSec: number;
   relSpans: RelativeCueSpan[];
   speaker?: string;
@@ -421,40 +423,29 @@ type MergedParagraph = {
 
 function flushCueBuffer(buffer: readonly TranscriptCue[]): MergedParagraph {
   const first = buffer[0]!;
-  const last = buffer[buffer.length - 1]!;
-  let combined = "";
+  const parts: string[] = [];
+  let length = 0;
+  let previous = 0;
+  let endSec = first.endSec;
   const relSpans: RelativeCueSpan[] = [];
   for (const cue of buffer) {
     const piece = cue.text.replace(/\s+/gu, " ").trim();
     if (!piece) continue;
-    if (!combined) {
-      combined = piece;
-      relSpans.push({
-        endSec: cue.endSec,
-        relEnd: combined.length,
-        relStart: 0,
-        startSec: cue.startSec,
-      });
-    } else {
-      const leftLast = combined.codePointAt(combined.length - 1) ?? 0;
-      const rightFirst = piece.codePointAt(0) ?? 0;
-      const sep = isCjk(leftLast) && isCjk(rightFirst) ? "" : " ";
-      const relStart = combined.length + sep.length;
-      combined = `${combined}${sep}${piece}`;
-      relSpans.push({
-        endSec: cue.endSec,
-        relEnd: combined.length,
-        relStart,
-        startSec: cue.startSec,
-      });
+    if (length && !(isCjk(previous) && isCjk(piece.codePointAt(0)!))) {
+      parts.push(" ");
+      length++;
     }
+    const relStart = length;
+    parts.push(piece);
+    for (const ch of piece) {
+      previous = ch.codePointAt(0)!;
+      length++;
+    }
+    relSpans.push({ endSec: cue.endSec, relEnd: length, relStart, startSec: cue.startSec });
+    endSec = Math.max(endSec, cue.endSec);
   }
   return {
-    cues: [...buffer],
-    endSec: Math.max(first.startSec + 0.1, last.endSec),
-    relSpans,
-    startSec: first.startSec,
-    text: combined,
+    endSec, relSpans, startSec: first.startSec, text: parts.join(""),
     ...(first.speaker ? { speaker: first.speaker } : {}),
   };
 }
@@ -510,262 +501,201 @@ function splitCueGroupIntoParagraphs(cues: readonly TranscriptCue[]): MergedPara
   return paragraphs;
 }
 
-const textNode = (value: string): ReaderV2PhrasingNode => ({ type: "text", value });
+type Timed = Extract<Relation, { kind: "timed" }>;
+type Turn = { interval: Timed; segments: Timed[]; speaker?: string };
 
-function allowedKeyframeUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return (
-      (parsed.protocol === "quire-figure:" || parsed.protocol === "https:" || parsed.protocol === "http:") &&
-      parsed.username === "" &&
-      parsed.password === ""
-    );
-  } catch {
-    return false;
-  }
+function milliseconds(seconds: number) {
+  return Math.round(seconds * 1000);
 }
 
-/**
- * Normalizes raw cues, chapters, and optional video keyframes into a conformant `ReaderDocumentV2`,
- * Agent Markdown (carrying `[MM:SS]` markers), clean `plain` text, and `TranscriptAnchor[]` offsets.
- */
+function validTime(seconds: number) {
+  return Number.isFinite(seconds) && seconds >= 0 && Number.isSafeInteger(milliseconds(seconds) + 1);
+}
+
+function timed(media: string, from: string, interval: { startSec: number; endSec: number }): Timed {
+  const startMs = milliseconds(interval.startSec);
+  const endMs = Math.max(startMs + 1, milliseconds(interval.endSec));
+  return { kind: "timed", media, from, startMs, endMs };
+}
+
+/** The plain-text writer owns all output offsets, including whitespace around
+ * chapters, captions, and paragraphs. Never search for a repeated utterance. */
+function transcriptAnchors(projection: ContentProjection, turns: readonly Turn[]): TranscriptAnchor[] {
+  const objects = new Map<string, OutRange>();
+  const slices = new Map<string, OutRange>();
+  const sliceKey = (id: string, start: number, end: number) => id + "/" + start + "/" + end;
+  for (const { inputs, mode, output } of projection.map) {
+    const input = inputs[0];
+    if (!input || output.kind !== "text" || output.range.unit !== "utf16") continue;
+    if (mode === "object") objects.set(input.node, output.range);
+    if (mode === "copy" && input.range) {
+      slices.set(sliceKey(input.node, input.range.start, input.range.end), output.range);
+    }
+  }
+  const span = ({ from, range, startMs, endMs }: Timed) => {
+    const output = range ? slices.get(sliceKey(from, range.start, range.end)) : objects.get(from);
+    if (!output || output.start >= output.end) throw new Error("TRANSCRIPT_ANCHOR_MISSING");
+    return { start: output.start, end: output.end, startSec: startMs / 1000, endSec: endMs / 1000 };
+  };
+  return turns.map(({ interval, segments, speaker }, paragraphIndex) => ({
+    ...span(interval), paragraphIndex,
+    ...(speaker ? { speaker } : {}),
+    ...(segments.length ? { segments: segments.map(span) } : {}),
+  }));
+}
+
+function appendTurn(draft: ContentDraft, media: string, paragraph: MergedParagraph, turns: Turn[]): Block {
+  const text = draft.text(paragraph.text);
+  const id = draft.id();
+  const interval = timed(media, id, paragraph);
+  draft.doc.relations.push(interval);
+  draft.record({ kind: "time", startMs: interval.startMs, endMs: interval.endMs }, [id, text.id]);
+  const segments: Timed[] = [];
+  if (paragraph.relSpans.length > 1) {
+    for (const cue of paragraph.relSpans) {
+      const segment = timed(media, text.id, cue);
+      segment.range = { unit: "scalar", start: cue.relStart, end: cue.relEnd };
+      segments.push(segment);
+      draft.doc.relations.push(segment);
+    }
+  }
+  const speaker = paragraph.speaker?.trim();
+  turns.push({ interval, segments, ...(speaker ? { speaker } : {}) });
+  return {
+    func: "q.utterance", id, ...(speaker ? { speaker } : {}),
+    body: [{ func: "par", id: draft.id(), body: [text] }],
+  };
+}
+
+function keyframe(draft: ContentDraft, media: string, frame: TranscriptKeyframe, index: number, chapter?: string): Block {
+  const id = draft.id();
+  const label = frame.caption?.trim() || formatTimestamp(frame.timeSec) + (chapter ? " · " + chapter : "");
+  const caption = draft.text(label);
+  const imageId = draft.id();
+  const local = isFigureUrl(frame.url);
+  const remote = isWebUrl(frame.url);
+  const source = draft.resource("image", [{
+    mime: local ? "image/png" : "image/*",
+    locator: local ? { kind: "figure", url: frame.url } : remote ? { kind: "remote", url: frame.url }
+      : { kind: "missing", reason: "No supported frame locator" },
+    ...(frame.width && frame.width > 0 && Number.isSafeInteger(frame.width) ? { widthPx: frame.width } : {}),
+    ...(frame.height && frame.height > 0 && Number.isSafeInteger(frame.height) ? { heightPx: frame.height } : {}),
+  }], frame.url);
+  if (!local && !remote) {
+    draft.doc.diagnostics.push({
+      stage: "normalize", code: "KEYFRAME_UNAVAILABLE", node: imageId, severity: "warning",
+      detail: "The image cannot be loaded. Its caption and playback time are preserved.",
+    });
+  }
+  // Each occurrence owns its own time, even when the bitmap and labels match.
+  draft.doc.relations.push(
+    { kind: "depictsAt", from: id, media, atMs: milliseconds(frame.timeSec) },
+    { kind: "sameMeaning", from: imageId, field: "alt", to: caption.id },
+  );
+  draft.record({ kind: "path", path: "keyframes[" + index + "]" }, [id, imageId, caption.id]);
+  return {
+    id, func: "figure", kind: "keyframe",
+    body: [{ id: draft.id(), func: "par", body: [
+      { id: imageId, func: "image", source, role: "keyframe", alt: label },
+    ] }],
+    caption: [{ id: draft.id(), func: "par", role: "caption", body: [caption] }],
+  };
+}
+
+/** Build one timed document. Reading, Markdown, and plain text share its revision. */
 export function normalizeTranscript(
   rawCues: readonly TranscriptCue[],
   options: NormalizeTranscriptOptions = {},
 ): NormalizedTranscript {
-  const cues = dedupeRollingCues(rawCues);
-  const sortedChapters = [...(options.chapters ?? [])]
-    .filter((ch) => ch.title.trim().length > 0 && Number.isFinite(ch.startSec) && ch.startSec >= 0)
-    .sort((a, b) => a.startSec - b.startSec);
-  const validKeyframes = [...(options.keyframes ?? [])]
-    .filter((kf) => Number.isFinite(kf.timeSec) && kf.timeSec >= 0 && allowedKeyframeUrl(kf.url))
-    .sort((a, b) => a.timeSec - b.timeSec);
-
-  type BlockItem =
-    | { anchorId: string; kind: "heading"; startSec: number; title: string }
-    | { caption: string; height?: number; kind: "figure"; timeSec: number; url: string; width?: number }
-    | { kind: "paragraph"; paragraph: MergedParagraph };
-
-  const blocks: BlockItem[] = [];
-
-  const toParagraphs = (group: readonly TranscriptCue[]): MergedParagraph[] =>
-    options.preserveParagraphs
-      ? group
-          .filter((cue) => cue.text.trim().length > 0)
-          .map((cue) => flushCueBuffer([cue]))
-      : splitCueGroupIntoParagraphs(group);
-
-  if (sortedChapters.length === 0) {
-    const paragraphs = toParagraphs(cues);
-    let kfCursor = 0;
-    for (const paragraph of paragraphs) {
-      while (kfCursor < validKeyframes.length && validKeyframes[kfCursor]!.timeSec <= paragraph.endSec) {
-        const kf = validKeyframes[kfCursor]!;
-        blocks.push({
-          caption: kf.caption?.trim() || `${formatTimestamp(kf.timeSec)}`,
-          kind: "figure",
-          timeSec: kf.timeSec,
-          url: kf.url,
-          ...(kf.width ? { width: kf.width } : {}),
-          ...(kf.height ? { height: kf.height } : {}),
-        });
-        kfCursor += 1;
-      }
-      blocks.push({ kind: "paragraph", paragraph });
-    }
-    while (kfCursor < validKeyframes.length) {
-      const kf = validKeyframes[kfCursor]!;
-      blocks.push({
-        caption: kf.caption?.trim() || `${formatTimestamp(kf.timeSec)}`,
-        kind: "figure",
-        timeSec: kf.timeSec,
-        url: kf.url,
-        ...(kf.width ? { width: kf.width } : {}),
-        ...(kf.height ? { height: kf.height } : {}),
-      });
-      kfCursor += 1;
-    }
-  } else {
-    let kfCursor = 0;
-    // Any cues before the first chapter (> 3s earlier) stay before the first heading
-    const firstChapterStart = sortedChapters[0]!.startSec;
-    const preCues = firstChapterStart > 3 ? cues.filter((cue) => cue.startSec < firstChapterStart - 0.5) : [];
-    for (const paragraph of toParagraphs(preCues)) {
-      blocks.push({ kind: "paragraph", paragraph });
-    }
-
-    for (let i = 0; i < sortedChapters.length; i += 1) {
-      const chapter = sortedChapters[i]!;
-      const nextStart = sortedChapters[i + 1]?.startSec ?? Number.POSITIVE_INFINITY;
-      const lowerBound = i === 0 && preCues.length === 0 ? -1 : chapter.startSec - 0.5;
-      const chapterCues = cues.filter((cue) => cue.startSec >= lowerBound && cue.startSec < nextStart - 0.5);
-      blocks.push({
-        anchorId: `t-${Math.max(0, Math.floor(chapter.startSec))}`,
-        kind: "heading",
-        startSec: chapter.startSec,
-        title: chapter.title.trim(),
-      });
-
-      const paragraphs = toParagraphs(chapterCues);
-      for (const paragraph of paragraphs) {
-        while (kfCursor < validKeyframes.length && validKeyframes[kfCursor]!.timeSec < nextStart && validKeyframes[kfCursor]!.timeSec <= paragraph.endSec) {
-          const kf = validKeyframes[kfCursor]!;
-          blocks.push({
-            caption: kf.caption?.trim() || `${formatTimestamp(kf.timeSec)} · ${chapter.title.trim()}`,
-            kind: "figure",
-            timeSec: kf.timeSec,
-            url: kf.url,
-            ...(kf.width ? { width: kf.width } : {}),
-            ...(kf.height ? { height: kf.height } : {}),
-          });
-          kfCursor += 1;
-        }
-        blocks.push({ kind: "paragraph", paragraph });
-      }
-      while (kfCursor < validKeyframes.length && validKeyframes[kfCursor]!.timeSec < nextStart) {
-        const kf = validKeyframes[kfCursor]!;
-        blocks.push({
-          caption: kf.caption?.trim() || `${formatTimestamp(kf.timeSec)} · ${chapter.title.trim()}`,
-          kind: "figure",
-          timeSec: kf.timeSec,
-          url: kf.url,
-          ...(kf.width ? { width: kf.width } : {}),
-          ...(kf.height ? { height: kf.height } : {}),
-        });
-        kfCursor += 1;
-      }
-    }
-  }
-
-  // Assemble plain, markdown, anchors, and ReaderDocumentV2 (sections grouped under depth-2 headings)
-  const plainLines: string[] = [];
-  const markdownParts: string[] = [];
-  const anchors: TranscriptAnchor[] = [];
-  const rootChildren: ReaderV2FlowNode[] = [];
-  let currentSectionChildren: ReaderV2FlowNode[] | undefined;
-  let currentSectionAnchor: string | undefined;
-
-  const flushSection = () => {
-    if (currentSectionChildren && currentSectionChildren.length > 0) {
-      rootChildren.push({
-        type: "section",
-        ...(currentSectionAnchor ? { anchor: currentSectionAnchor } : {}),
-        children: currentSectionChildren,
-      });
-    }
-    currentSectionChildren = undefined;
-    currentSectionAnchor = undefined;
+  const draft = new ContentDraft({
+    kind: "transcript", profile: "transcript",
+    raw: JSON.stringify({ cues: rawCues, chapters: options.chapters, keyframes: options.keyframes }),
+    ...(options.sourceId ? { sourceId: options.sourceId } : {}),
+  });
+  const excluded = (path: string, reason: string) => {
+    draft.record({ kind: "path", path }, [], "excluded", reason);
+    return false;
   };
+  const validCues = rawCues.filter((cue, i) =>
+    (cue.text.trim() && validTime(cue.startSec) && validTime(cue.endSec) && cue.endSec >= cue.startSec) ||
+    excluded("cues[" + i + "]", "Empty or invalid timed cue"));
+  const cues = options.preserveParagraphs
+    ? validCues.sort((a, b) => a.startSec - b.startSec)
+    : dedupeRollingCues(validCues);
+  const chapters = (options.chapters ?? []).map((chapter, index) => ({ chapter, index }))
+    .filter(({ chapter, index }) => (chapter.title.trim() && validTime(chapter.startSec)) ||
+      excluded("chapters[" + index + "]", "Chapter lacks a title or valid time"))
+    .sort((a, b) => a.chapter.startSec - b.chapter.startSec);
+  const frames = (options.keyframes ?? []).map((frame, index) => ({ frame, index }))
+    .filter(({ frame, index }) => validTime(frame.timeSec) ||
+      excluded("keyframes[" + index + "]", "Frame lacks a valid time"))
+    .sort((a, b) => a.frame.timeSec - b.frame.timeSec);
 
-  let offset = 0;
-  let paragraphIndex = 0;
-  let previousSpeaker: string | undefined;
-
-  for (const block of blocks) {
-    if (block.kind === "heading") {
-      flushSection();
-      const line = block.title;
-      plainLines.push(line);
-      offset += line.length + 2;
-      markdownParts.push(`## ${line}`);
-      const headingNode: ReaderV2FlowNode = {
-        anchor: block.anchorId,
-        children: [textNode(line)],
-        depth: 2,
-        type: "heading",
-      };
-      currentSectionAnchor = block.anchorId;
-      currentSectionChildren = [headingNode];
-      previousSpeaker = undefined;
-      continue;
-    }
-
-    if (block.kind === "figure") {
-      const line = block.caption;
-      plainLines.push(line);
-      offset += line.length + 2;
-      markdownParts.push(`![${line.replace(/[[\]]/gu, "")}](${block.url})\n\n*${line}*`);
-      const figureNode: ReaderV2FlowNode = {
-        caption: [textNode(line)],
-        credit: [],
-        media: [
-          {
-            alt: line,
-            title: null,
-            type: "image",
-            url: block.url,
-            ...(block.width ? { width: block.width } : {}),
-            ...(block.height ? { height: block.height } : {}),
-          },
-        ],
-        type: "figure",
-      };
-      if (currentSectionChildren) currentSectionChildren.push(figureNode);
-      else rootChildren.push(figureNode);
-      continue;
-    }
-
-    const { paragraph } = block;
-    const line = paragraph.text.trim();
-    if (!line) continue;
-    const start = offset;
-    const end = start + line.length;
-    plainLines.push(line);
-    offset = end + 2;
-
-    const showSpeaker = paragraph.speaker && paragraph.speaker !== previousSpeaker ? paragraph.speaker : undefined;
-    if (paragraph.speaker) previousSpeaker = paragraph.speaker;
-
-    anchors.push({
-      end,
-      endSec: Number(paragraph.endSec.toFixed(2)),
-      paragraphIndex,
-      start,
-      startSec: Number(paragraph.startSec.toFixed(2)),
-      ...(paragraph.speaker ? { speaker: paragraph.speaker } : {}),
-      ...(paragraph.relSpans.length > 1
-        ? {
-            segments: paragraph.relSpans.map((sp) => ({
-              end: start + sp.relEnd,
-              endSec: Number(sp.endSec.toFixed(2)),
-              start: start + sp.relStart,
-              startSec: Number(sp.startSec.toFixed(2)),
-            })),
-          }
-        : {}),
+  // Media is controlled by the surrounding player. This resource names its
+  // clock without inventing a network URL or claiming to hold its bytes.
+  const media = draft.resource(options.mediaKind ?? (frames.length ? "video" : "audio"), [{
+    mime: "application/octet-stream",
+    locator: { kind: "missing", reason: "Playback is provided by the host" },
+  }]);
+  draft.doc.meta.primaryMedia = media;
+  if (options.durationSec !== undefined && validTime(options.durationSec)) {
+    const durationMs = milliseconds(options.durationSec);
+    const contained = cues.every((cue) => Math.max(milliseconds(cue.endSec), milliseconds(cue.startSec) + 1) <= durationMs) &&
+      frames.every(({ frame }) => milliseconds(frame.timeSec) < durationMs);
+    if (contained) draft.doc.resources[0]!.durationMs = durationMs;
+    else draft.doc.diagnostics.push({
+      stage: "normalize", code: "DURATION_CONFLICT", node: media, severity: "warning",
+      detail: "The supplied duration does not cover all timed content and was left unspecified.",
     });
-    paragraphIndex += 1;
-
-    const speakerPrefix = showSpeaker ? `**${showSpeaker}**: ` : "";
-    markdownParts.push(`[${formatTimestamp(paragraph.startSec)}] ${speakerPrefix}${line}`);
-
-    const paraNode: ReaderV2FlowNode = {
-      children: [textNode(line)],
-      type: "paragraph",
-    };
-    if (currentSectionChildren) currentSectionChildren.push(paraNode);
-    else rootChildren.push(paraNode);
-  }
-  flushSection();
-
-  const document: ReaderDocumentV2 = {
-    children: rootChildren,
-    losses: [],
-    type: "root",
-  };
-  const parsed = readerDocumentV2Schema.safeParse(document);
-  if (!parsed.success) {
-    throw new Error(`TRANSCRIPT_DOCUMENT_INVALID: ${parsed.error.issues[0]?.message ?? "schema check failed"}`);
   }
 
-  const payload = JSON.stringify(parsed.data);
-  const titleHeader = options.title?.trim() ? `# ${options.title.trim()}\n\n` : "";
+  const body: Block[] = [];
+  const turns: Turn[] = [];
+  let nextCue = 0;
+  let nextFrame = 0;
+  // Cursors advance monotonically across chapters. Keep the half-second
+  // tolerance used for inexact chapter boundaries in caption tracks.
+  function appendUntil(target: Block[], endSec: number, title?: string) {
+    const first = nextCue;
+    while (nextCue < cues.length && cues[nextCue]!.startSec < endSec - 0.5) nextCue++;
+    const group = cues.slice(first, nextCue);
+    const paragraphs = options.preserveParagraphs
+      ? group.map((cue) => flushCueBuffer([cue]))
+      : splitCueGroupIntoParagraphs(group);
+    function framesThrough(timeSec: number) {
+      while (nextFrame < frames.length) {
+        const { frame, index } = frames[nextFrame]!;
+        if (frame.timeSec >= endSec || frame.timeSec > timeSec) break;
+        target.push(keyframe(draft, media, frame, index, title));
+        nextFrame++;
+      }
+    }
+    for (const paragraph of paragraphs) {
+      framesThrough(paragraph.endSec);
+      target.push(appendTurn(draft, media, paragraph, turns));
+    }
+    framesThrough(endSec);
+  }
+  const firstChapter = chapters[0]?.chapter.startSec ?? Infinity;
+  if (firstChapter > 3) appendUntil(body, firstChapter);
+  for (const [i, { chapter, index }] of chapters.entries()) {
+    const title = chapter.title.trim();
+    const heading: Block = { id: draft.id(), func: "heading", level: 2, body: [draft.text(title)] };
+    const section: Block[] = [heading];
+    const nextStart = chapters[i + 1]?.chapter.startSec ?? Infinity;
+    appendUntil(section, nextStart, title);
+    const id = draft.id();
+    draft.record({ kind: "path", path: "chapters[" + index + "]" }, [id, heading.id]);
+    body.push({ func: "q.section", id, role: "body", body: section });
+  }
+
+  const document = draft.finish(body, "TRANSCRIPT_DOCUMENT_TOO_LARGE");
+  const plain = writePlainText(document);
+  const markdown = writeMarkdown(document, { includeFigures: true, ...(options.title ? { title: options.title } : {}) });
   return {
-    anchors,
-    document: parsed.data,
-    markdown: `${titleHeader}${markdownParts.join("\n\n")}`.trim(),
-    plain: plainLines.join("\n\n"),
-    reader: { payload, schema: "reader.document.v2" },
+    document, plain: plain.text, markdown: markdown.text,
+    anchors: transcriptAnchors(plain.projection, turns),
+    reader: { schema: document.schema, payload: JSON.stringify(document) },
   };
 }
 

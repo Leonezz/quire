@@ -96,7 +96,7 @@ function Story({ index, marked, agent = false, onProgress }: {
         <div className="reader-byline flex flex-wrap gap-x-3 text-[13px] leading-5 text-label-2">
           <span>{bylineDate.format(new Date(story.publishedAt))}</span><span>{story.minutes} min</span>
         </div>
-        <div className="reader-document">
+        <div className="reader-plan">
           {story.image && <figure><img src={story.image} alt="A reader under an oak overlooking golden fields" width="1440" height="480" /></figure>}
           <p>{story.intro} {marked ? <mark>{story.excerpt}</mark> : story.excerpt}</p>
           <p>{story.body}</p>
@@ -447,7 +447,7 @@ function Preview() {
             {panel === "Contents" && <div className="results">
               {[title, story.intro, story.body].map((text, i) => <Button key={i} variant="quiet" onPress={() => {
                 const el = preview.current?.querySelector(".reader-viewport");
-                const target = el?.querySelectorAll<HTMLElement>(".reader-body > h2, .reader-document p")[i];
+                const target = el?.querySelectorAll<HTMLElement>(".reader-body > h2, .reader-plan p")[i];
                 if (el && target) el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - 25;
                 setPanel(undefined);
               }}><span>{text}</span></Button>)}

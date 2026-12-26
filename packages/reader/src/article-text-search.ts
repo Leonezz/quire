@@ -27,7 +27,7 @@ const BLOCKS = new Set([
   "HR",
 ]);
 const EXCLUDED =
-  'script, style, noscript, template, svg, math, button:not([data-reader-searchable]), input, textarea, select, [hidden], [aria-hidden="true"], .sr-only, [data-reader-chrome], [data-reader-math-status="rendered"], [data-reader-math-status="evicted"], [data-footnote-ref], [data-footnote-backref]';
+  'script, style, noscript, template, svg, math, button:not([data-reader-searchable]), input, textarea, select, [hidden], [aria-hidden="true"], .sr-only, [data-reader-chrome], [data-reader-math-status="rendered"], [data-reader-math-status="evicted"]';
 
 /** Index visible prose/code, preserving native text offsets and inline boundaries.
  * Separate blocks never concatenate into false phrases. No DOM nodes are changed.
@@ -70,9 +70,7 @@ export function indexArticleText(root: HTMLElement): ArticleTextIndex {
     }
     const isBlock = BLOCKS.has(element.tagName);
     if (isBlock) boundary();
-    // A collapsed publication record still belongs to the searchable document.
-    // Its compact summary is reader chrome, so each field matches exactly once.
-    if (element.tagName === "DETAILS" && !element.hasAttribute("open") && !element.classList.contains("reader-metadata")) {
+    if (element.tagName === "DETAILS" && !element.hasAttribute("open")) {
       const summary = element.querySelector(":scope > summary");
       if (summary) visit(summary);
     } else {

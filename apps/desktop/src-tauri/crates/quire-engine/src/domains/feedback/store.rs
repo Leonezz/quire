@@ -303,7 +303,7 @@ impl FeedbackStore {
             tags: kinds,
         };
 
-        let mut warnings = Vec::new();
+        let warnings = Vec::new();
         let staging = self.root.join(format!(".{id}.partial"));
         fs::create_dir_all(&staging)?;
 
@@ -329,24 +329,7 @@ impl FeedbackStore {
 
             if include_extras {
                 if let Some(ref reader) = content.reader {
-                    let text = match serde_json::from_str::<serde_json::Value>(&reader.payload) {
-                        Ok(doc) => serde_json::to_string_pretty(&serde_json::json!({
-                            "schema": reader.schema,
-                            "document": doc,
-                        }))
-                        .unwrap(),
-                        Err(e) => {
-                            warnings.push(format!(
-                                "The reader document is not valid JSON ({e}); it is kept as text in reader-document.json."
-                            ));
-                            serde_json::to_string_pretty(&serde_json::json!({
-                                "schema": reader.schema,
-                                "payload": reader.payload,
-                            }))
-                            .unwrap()
-                        }
-                    };
-                    fs::write(staging.join("reader-document.json"), text)?;
+                    fs::write(staging.join("reader-document.json"), reader.payload())?;
                 }
             }
 

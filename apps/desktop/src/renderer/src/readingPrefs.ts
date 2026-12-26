@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
+import type { ReaderOptions } from "@read/content";
 import { read } from "./api";
 
 // Reading settings are global: one set of values for every material. They live in localStorage
@@ -12,9 +13,11 @@ export type ReadingPrefs = {
   theme: "system" | "light" | "dark" | "sepia";
   justify: boolean;
   focus: boolean;
+  /** A projection of the saved document, independent of focus mode's window chrome. */
+  contentPolicy: NonNullable<ReaderOptions["policy"]>;
 };
 
-export const DEFAULT_PREFS: ReadingPrefs = { font: "sans", size: 18, measure: "normal", lineHeight: "comfortable", theme: "system", justify: false, focus: false };
+export const DEFAULT_PREFS: ReadingPrefs = { font: "sans", size: 18, measure: "normal", lineHeight: "comfortable", theme: "system", justify: false, focus: false, contentPolicy: "focus" };
 const KEY = "read:reading-prefs:v1";
 export const SIZES: ReadingPrefs["size"][] = [16, 17, 18, 19, 20, 22];
 
@@ -23,7 +26,11 @@ export function loadPrefs(): ReadingPrefs {
     const raw = localStorage.getItem(KEY);
     if (!raw) return DEFAULT_PREFS;
     const parsed = JSON.parse(raw) as Partial<ReadingPrefs>;
-    return { ...DEFAULT_PREFS, ...parsed, size: SIZES.includes(parsed.size as ReadingPrefs["size"]) ? (parsed.size as ReadingPrefs["size"]) : DEFAULT_PREFS.size };
+    return {
+      ...DEFAULT_PREFS, ...parsed,
+      size: SIZES.includes(parsed.size as ReadingPrefs["size"]) ? (parsed.size as ReadingPrefs["size"]) : DEFAULT_PREFS.size,
+      contentPolicy: parsed.contentPolicy === "full" ? "full" : "focus",
+    };
   } catch {
     // Storage may be unavailable; defaults are a legitimate mode, not a hidden failure.
     return DEFAULT_PREFS;

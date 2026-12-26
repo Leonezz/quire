@@ -28,7 +28,7 @@ export type ContentRepresentation = {
   content: string;
   contentIdentity: Sha256Identity;
   purpose: "agent" | "reader" | "selection";
-  schema: "agent.gfm.v1" | "reader.document.v2" | "selection.text.v1";
+  schema: "agent.gfm.v1" | "content.document.v1" | "selection.text.v1";
 };
 
 export type ContentNormalizationQuality = {
@@ -146,6 +146,7 @@ export type ArticleCaptureNormalizationBudget = {
 };
 
 export type ArticleCaptureInput = {
+  sourceId?: string;
   budget: ArticleCaptureNormalizationBudget;
   capture: {
     baseLocator: string;

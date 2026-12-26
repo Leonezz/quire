@@ -119,11 +119,12 @@ export function ReaderNavigation({ id, onOpenLink, children }: { id: string; onO
       }
       if (link.previewId) owned.current.add(link.previewId);
       const place = newPlace();
-      const target = new URL(url);
-      const page = linkedPdfPage(url);
-      if (page) place.page = page;
-      const pdf = link.material.views.find((v) => v.id === "pdf");
-      if (pdf && (place.page || /\.pdf$/i.test(target.pathname) || pdf.url === url.split("#")[0])) place.view = "pdf";
+      // The resolved view owns its format. A PDF fragment can address a page
+      // only after the host has selected a PDF.
+      if (link.material.primaryView === "pdf") {
+        place.view = "pdf";
+        place.page = linkedPdfPage(url);
+      }
       place.title = link.material.title;
       const next: Entry = { key, id: link.material.id, link, place };
       setHistory((state) => {
@@ -165,14 +166,13 @@ export function ReaderNavigation({ id, onOpenLink, children }: { id: string; onO
     return pendingSave.current;
   }, [dismiss, entry.id, reportSaveError, token]);
 
-  // PDF.js owns internal destinations. Only handle external annotations and the
-  // explicit browser gesture on article links, leaving headers and footnotes alone.
+  // PDF.js supplies external annotations. Plan controls dispatch through
+  // opaque bindings and never participate in DOM link interception.
   const onClickCapture = (event: MouseEvent) => {
     if (event.button !== 0 || !(event.target instanceof Element)) return;
-    const anchor = event.target.closest<HTMLAnchorElement>("a[href]");
+    const anchor = event.target.closest<HTMLAnchorElement>(".annotationLayer a[href]");
     if (!anchor) return;
     const browser = event.metaKey || event.ctrlKey;
-    if (!(browser && anchor.hasAttribute("data-reader-link")) && !anchor.closest(".annotationLayer")) return;
     const url = safeExternalUrl(anchor.getAttribute("href") ?? undefined);
     if (!url || !/^https?:/i.test(url) || event.shiftKey || event.altKey) return;
     event.preventDefault();

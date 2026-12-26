@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readerPlanSchema, type Box, type Op, type ReaderPlan } from "@read/content/plan";
 import fixtures from "../../../content/src/fixtures/reader.json";
 import { findPlanTarget, ReaderPlanSurface, revealPlanTarget, type ReaderPlanSurfaceProps } from "./index";
+import { renderedTextQuoteSelection, resolveTextQuoteRange } from "../text-quote-selection";
 import css from "./plan.css?raw";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -163,6 +164,33 @@ describe("ReaderPlanSurface", () => {
     expect(findPlanTarget(document.body, "unknown")).toBeUndefined();
   });
 
+  it("round-trips a Unicode selection across inline operations and a declared line break", async () => {
+    const plan = fragment([
+      { id: "par", op: "box", element: "p", style: "body", children: ["first", "newline", "strong"] },
+      { id: "first", op: "text", copy: "c0" },
+      { id: "newline", op: "break", kind: "line" },
+      { id: "strong", op: "box", element: "strong", style: "bold", children: ["last"] },
+      { id: "last", op: "text", copy: "c1" },
+    ], ["par"]);
+    plan.copy.find((item) => item.id === "c0")!.value = "prefix A😀";
+    plan.copy.find((item) => item.id === "c1")!.value = "第二行。";
+    await mount({ plan });
+    const selection = window.getSelection()!;
+    const range = document.createRange();
+    range.setStart(target("first").firstChild!, 7);
+    range.setEnd(target("last").firstChild!, 3);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const result = renderedTextQuoteSelection(target("article"), selection, "Chapter");
+    if (result.kind !== "capture") throw new Error(result.reason);
+    expect(result.capture.quote).toBe("A😀 第二行");
+    const located = resolveTextQuoteRange(target("article"), result.capture.locator, result.capture.quote)!;
+    expect(located.startContainer).toBe(range.startContainer);
+    expect(located.endContainer).toBe(range.endContainer);
+    expect([located.startOffset, located.endOffset]).toEqual([7, 3]);
+    selection.removeAllRanges();
+  });
+
   it("preserves header references, row spans and names in parallel surfaces", () => {
     const plan = fixture("tab");
     document.body.innerHTML = renderToStaticMarkup(<><ReaderPlanSurface plan={plan} /><ReaderPlanSurface plan={plan} /></>);
@@ -226,6 +254,68 @@ describe("ReaderPlanSurface", () => {
     expect(target("code").textContent).toBe("播放此处");
   });
 
+  it("uses the declared copy on malformed, oversized, or deeply nested MathML", async () => {
+    const plan = fragment([
+      { op: "surface", id: "eq", adapter: "mathml", style: "math-inline", asset: "r0", label: "c0", failure: "c1" },
+    ], ["eq"]);
+    for (const source of [
+      "<math><script>bad()</script></math>",
+      "<math>" + "<mrow>".repeat(129) + "<mi>x</mi>" + "</mrow>".repeat(129) + "</math>",
+      "<math><mtext>" + "x".repeat(10_001) + "</mtext></math>",
+    ]) {
+      await mount({ plan, getSource: () => source });
+      expect(target("eq").textContent).toBe("播放此处");
+      expect(target("eq").querySelector("[data-plan-failure]")).not.toBeNull();
+      expect(target("eq").querySelector('script,[data-reader-math-enhancement="pending"]')).toBeNull();
+    }
+  });
+
+  it("preserves literal code and copy bytes for unknown syntax and over-budget highlighting", async () => {
+    const plan = fragment([
+      { op: "surface", id: "code", adapter: "code-highlighter", style: "code-block", asset: "r0", label: "c0", failure: "c1", syntax: "c2" },
+    ], ["code"]);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    for (const [syntax, source] of [
+      ["constructor", "function test() { return true; }\r\n"],
+      ["js other-class", "<script>alert(1)</script>\n\n"],
+      ["ts", "a".repeat(80_001)],
+    ] as const) {
+      const variant = { ...plan, copy: plan.copy.map((copy) => copy.id === "c2" ? { ...copy, value: syntax } : copy) };
+      await mount({ plan: variant, getSource: () => source });
+      const pre = target("code").querySelector("pre")!;
+      expect(pre.dataset.readerCode).toBe("raw");
+      expect(pre.dataset.readerCodeEnhancement).toBe("skipped");
+      expect(pre.textContent).toBe(source);
+      expect(pre.classList.contains("other-class")).toBe(false);
+      expect(pre.querySelector("script")).toBeNull();
+      await act(async () => target("code").querySelector("button")!.click());
+      expect(writeText).toHaveBeenLastCalledWith(source);
+    }
+  });
+
+  it("settles the declared highlighter and never shows its tokens after the source changes", async () => {
+    const plan = fragment([
+      { op: "surface", id: "code", adapter: "code-highlighter", style: "code-block", asset: "r0", label: "c0", failure: "c1", syntax: "c2" },
+    ], ["code"]);
+    plan.copy.find((item) => item.id === "c2")!.value = "js";
+    const source = "  const value = '<img>';\n\n";
+    await mount({ plan, getSource: () => source });
+    const pre = target("code").querySelector("pre")!;
+    for (let i = 0; i < 100 && pre.dataset.readerCodeEnhancement === "pending"; i++) {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    }
+    expect(pre.dataset.readerCodeEnhancement).toBe("settled");
+    expect(pre.dataset.readerCode).toBe("highlighted");
+    expect(pre.querySelector(".reader-code-token")).not.toBeNull();
+    expect(pre.textContent).toBe(source);
+    expect(pre.querySelector("img")).toBeNull();
+    const next = "a".repeat(80_001);
+    await mount({ plan, getSource: () => next });
+    expect(pre.dataset.readerCodeEnhancement).toBe("skipped");
+    expect(pre.textContent).toBe(next);
+  });
+
   it("mounts long nested sections progressively without splitting a flow item", async () => {
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => frames.push(fn));
@@ -242,10 +332,12 @@ describe("ReaderPlanSurface", () => {
     expect(document.querySelectorAll("p")).toHaveLength(24);
     expect(target("p23").textContent).toBe("总线接线");
     expect(complete).not.toHaveBeenCalled();
+    expect(revealPlanTarget(document.body, "p119")).toBeUndefined();
     await act(async () => frames.shift()!(1));
     expect(document.querySelectorAll("p")).toHaveLength(72);
     await act(async () => frames.shift()!(2));
     expect(document.querySelectorAll("p")).toHaveLength(120);
     expect(complete).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(target("p119"));
   });
 });

@@ -1,3 +1,4 @@
+import { DOCUMENT_SCHEMA } from "@read/content";
 import { createMarkdownRepresentations, type ContentMaterialization, type NormalizationProblem } from "@read/normalize";
 import type { MaterialRecord } from "../shared/contracts";
 import { readingMinutes } from "./reading-time";
@@ -7,11 +8,11 @@ export const NORMALIZE_BUDGET = { maxBytes: 8 * 1024 * 1024, maxDepth: 100, maxN
 type ReaderRepresentation = NonNullable<MaterialRecord["reader"]>;
 
 function readerOf(by: (schema: string) => string | undefined): ReaderRepresentation | undefined {
-  const v2 = by("reader.document.v2");
-  return v2 ? { schema: "reader.document.v2", payload: v2 } : undefined;
+  const payload = by(DOCUMENT_SCHEMA);
+  return payload ? { schema: DOCUMENT_SCHEMA, payload } : undefined;
 }
 
-/** The reader document (v2 preferred), Markdown and plain text an article materialization produced. */
+/** The canonical document, Markdown and plain text an article materialization produced. */
 export function pickRepresentations(materialization: ContentMaterialization): Pick<MaterialRecord, "reader" | "markdown" | "plain"> {
   const by = (schema: string) => materialization.representations.find((r) => r.schema === schema)?.content;
   const reader = readerOf(by);
@@ -22,19 +23,21 @@ export function pickRepresentations(materialization: ContentMaterialization): Pi
 
 /**
  * Reader representations, markdown and quality for Markdown content; shared by files, feeds and agent artifacts.
- * With `extractLeadingTitle`, a leading plain-text `# H1` becomes `title` and stays out of the reader document.
+ * With `extractLeadingTitle`, a leading plain-text `# H1` is bound to the document title.
  */
 export function markdownParts(
   content: string,
   baseUri: string,
-  options: { extractLeadingTitle?: boolean } = {},
-): Pick<MaterialRecord, "reader" | "markdown" | "readingMinutes" | "quality" | "problems"> & { title?: string } {
-  const { representations, title } = createMarkdownRepresentations({ baseUri, content, maxDepth: NORMALIZE_BUDGET.maxDepth, maxNodes: NORMALIZE_BUDGET.maxNodes, maxOutputBytes: NORMALIZE_BUDGET.maxOutputBytes, outputBudgetErrorCode: "MARKDOWN_TOO_LARGE", ...(options.extractLeadingTitle ? { extractLeadingTitle: true } : {}) });
+  options: Pick<Parameters<typeof createMarkdownRepresentations>[0], "extractLeadingTitle" | "showNotes" | "mediaKind" | "sourceId" | "durationSec" | "artifact"> = {},
+): Pick<MaterialRecord, "reader" | "markdown" | "plain" | "readingMinutes" | "quality" | "problems"> & { title?: string } {
+  const { representations, title } = createMarkdownRepresentations({ baseUri, content, maxDepth: NORMALIZE_BUDGET.maxDepth, maxNodes: NORMALIZE_BUDGET.maxNodes, maxOutputBytes: NORMALIZE_BUDGET.maxOutputBytes, outputBudgetErrorCode: "MARKDOWN_TOO_LARGE", ...options });
   const reader = readerOf((schema) => representations.find((r) => r.schema === schema)?.content);
   return {
     ...(reader ? { reader } : {}),
     ...(title ? { title } : {}),
-    markdown: content, readingMinutes: readingMinutes(content),
+    markdown: representations.find((r) => r.schema === "agent.gfm.v1")!.content,
+    plain: representations.find((r) => r.schema === "selection.text.v1")!.content,
+    readingMinutes: readingMinutes(representations.find((r) => r.schema === "selection.text.v1")!.content),
     quality: { completeness: "declared_full", conformance: "conformant", identityConfidence: "derived", safety: "safe", warnings: [] },
     problems: [],
   };

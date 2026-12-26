@@ -116,7 +116,7 @@ describe("text quote selection", () => {
   it("captures the rendered quote without reader footnote controls", () => {
     const root = document.createElement("article");
     root.innerHTML =
-      '<p>Earlier target phrase.</p><p>Before <strong>target</strong> phrase<a data-footnote-ref>2</a> after.</p>';
+      '<p>Earlier target phrase.</p><p>Before <strong>target</strong> phrase<a data-reader-chrome>2</a> after.</p>';
     document.body.append(root);
     const paragraph = root.querySelectorAll("p")[1]!;
     const range = document.createRange();
@@ -137,16 +137,16 @@ describe("text quote selection", () => {
     if (result.kind === "capture") {
       const resolved = resolveTextQuoteRange(root, result.capture.locator, result.capture.quote);
       expect(resolved).toBeDefined();
-      expect(resolved?.startContainer.parentElement?.closest("[data-footnote-ref]"))
+      expect(resolved?.startContainer.parentElement?.closest("[data-reader-chrome]"))
         .toBeNull();
-      expect(resolved?.endContainer.parentElement?.closest("[data-footnote-ref]"))
+      expect(resolved?.endContainer.parentElement?.closest("[data-reader-chrome]"))
         .toBeNull();
     }
     root.remove();
     selection?.removeAllRanges();
   });
 
-  it("captures the hierarchical section path around rendered text", () => {
+  it("records the supplied outline path without deriving one from surrounding headings", () => {
     const root = document.createElement("article");
     root.innerHTML = [
       "<h2>Methods</h2>",
@@ -163,7 +163,9 @@ describe("text quote selection", () => {
     selection?.removeAllRanges();
     selection?.addRange(range);
 
-    const result = renderedTextQuoteSelection(root, selection);
+    const unscoped = renderedTextQuoteSelection(root, selection);
+    expect(unscoped.kind === "capture" && decodeTextQuoteLocator(unscoped.capture.locator)?.section).toBeUndefined();
+    const result = renderedTextQuoteSelection(root, selection, "Methods › Evaluation");
 
     expect(result).toMatchObject({ kind: "capture" });
     if (result.kind === "capture") {
@@ -178,9 +180,9 @@ describe("text quote selection", () => {
 
   it("rejects a selection made entirely inside a footnote control", () => {
     const root = document.createElement("article");
-    root.innerHTML = '<p>Claim<a data-footnote-ref>2</a></p>';
+    root.innerHTML = '<p>Claim<a data-reader-chrome>2</a></p>';
     document.body.append(root);
-    const control = root.querySelector("[data-footnote-ref]")!;
+    const control = root.querySelector("[data-reader-chrome]")!;
     const range = document.createRange();
     range.selectNodeContents(control);
     const selection = window.getSelection();
@@ -189,7 +191,7 @@ describe("text quote selection", () => {
 
     expect(renderedTextQuoteSelection(root, selection)).toEqual({
       kind: "blocked",
-      reason: "Select source text rather than a footnote control.",
+      reason: "Select document text outside the reader controls.",
     });
     root.remove();
     selection?.removeAllRanges();

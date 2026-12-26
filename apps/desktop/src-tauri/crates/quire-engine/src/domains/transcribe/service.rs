@@ -4,7 +4,7 @@ use super::local_whisper::{
 };
 use super::model::{TranscribeEvent, TranscribeJobSnapshot};
 use super::remote_api::transcribe_chunk_openai_compatible;
-use crate::domains::materials::model::MediaChapter;
+use crate::domains::materials::model::MediaInfo;
 use crate::domains::materials::MaterialStore;
 use crate::domains::media::{ext_and_mime_for, MediaCache};
 use crate::domains::settings::SettingsStore;
@@ -12,7 +12,7 @@ use crate::domains::youtube::{download_ytdlp_media, parse_youtube_video_id};
 use crate::error::{EngineError, EngineResult};
 use crate::infra::ids::{random_hex_16, valid_hex_16};
 use crate::infra::net::{assert_public_http_url, is_loopback_host, validate_asr_base_url};
-use crate::normalizer::{NormalizeTranscriptInput, Normalizer, TranscriptCueDto};
+use crate::normalizer::{NormalizeTranscriptInput, Normalizer, TranscriptCueDto, TranscriptMediaKind};
 use crate::ports::{EventPublisher, NoopYoutubeCookies, YoutubeCookieProvider};
 use futures_util::StreamExt;
 use std::collections::HashMap;
@@ -357,7 +357,7 @@ impl TranscriptionService {
                         self.flush_incremental_transcript(
                             &material_id,
                             &record.title,
-                            &media.chapters,
+                            &media,
                             &all_cues,
                             origin,
                         )
@@ -392,7 +392,7 @@ impl TranscriptionService {
                         self.flush_incremental_transcript(
                             &material_id,
                             &record.title,
-                            &media.chapters,
+                            &media,
                             &all_cues,
                             origin,
                         )
@@ -413,7 +413,7 @@ impl TranscriptionService {
             self.flush_incremental_transcript(
                 &material_id,
                 &record.title,
-                &media.chapters,
+                &media,
                 &all_cues,
                 origin,
             )
@@ -487,17 +487,20 @@ impl TranscriptionService {
         &self,
         material_id: &str,
         title: &str,
-        chapters: &Option<Vec<MediaChapter>>,
+        media: &MediaInfo,
         cues: &[TranscriptCueDto],
         origin: &str,
     ) -> Result<(), String> {
         let tx = self
             .normalizer
             .normalize_transcript(NormalizeTranscriptInput {
+                source_id: Some(material_id.to_string()),
+                media_kind: TranscriptMediaKind::of(media),
+                duration_sec: media.duration_sec,
                 raw_text: None,
                 media_type: None,
                 cues: Some(cues.to_vec()),
-                chapters: chapters.clone(),
+                chapters: media.chapters.clone(),
                 keyframes: None,
                 title: Some(title.to_string()),
             })

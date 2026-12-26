@@ -32,16 +32,45 @@ export function isDefaultReadingPrefs(prefs: ReadingPrefs): boolean {
     prefs.lineHeight === DEFAULT_PREFS.lineHeight &&
     prefs.theme === DEFAULT_PREFS.theme &&
     prefs.justify === DEFAULT_PREFS.justify &&
-    prefs.focus === DEFAULT_PREFS.focus
+    prefs.focus === DEFAULT_PREFS.focus &&
+    prefs.contentPolicy === DEFAULT_PREFS.contentPolicy
+  );
+}
+
+type ReadingSettingsProps = {
+  prefs: ReadingPrefs;
+  onChange: (next: ReadingPrefs) => void;
+  showContentPolicy?: boolean;
+};
+
+function ContentPolicy({ prefs, onChange }: ReadingSettingsProps) {
+  return (
+    <Segmented
+      aria-label="Article content"
+      className="flex"
+      selectedKeys={[prefs.contentPolicy]}
+      onSelectionChange={(keys) => {
+        const [policy] = keys;
+        if (policy === "focus" || policy === "full") onChange({ ...prefs, contentPolicy: policy });
+      }}
+    >
+      <Segment id="focus" className="flex-1">Focused</Segment>
+      <Segment id="full" className="flex-1">Full</Segment>
+    </Segmented>
   );
 }
 
 /** Compact reading controls for the reader toolbar's Aa popover (392px wide). */
-export function ReadingControls({ prefs, onChange }: { prefs: ReadingPrefs; onChange: (next: ReadingPrefs) => void }) {
+export function ReadingControls({ prefs, onChange, showContentPolicy = false }: ReadingSettingsProps) {
   const set = <K extends keyof ReadingPrefs>(key: K, value: ReadingPrefs[K]) => onChange({ ...prefs, [key]: value });
   const sizeIndex = SIZES.indexOf(prefs.size);
   return (
     <div className="grid gap-3">
+      {showContentPolicy && (
+        <PopoverRow label="Content">
+          <ContentPolicy prefs={prefs} onChange={onChange} />
+        </PopoverRow>
+      )}
       <PopoverRow label="Typeface">
         <ChoiceCardGroup
           aria-label="Typeface"
@@ -100,7 +129,7 @@ export function ReadingControls({ prefs, onChange }: { prefs: ReadingPrefs; onCh
       </PopoverRow>
       <div className="flex items-center justify-between pt-1 text-[11.5px] text-label-3">
         <span>Applies to every material</span>
-        <Button variant="plain" size="sm" onPress={() => onChange(DEFAULT_PREFS)}>Reset</Button>
+        <Button variant="plain" size="sm" onPress={() => onChange(showContentPolicy ? DEFAULT_PREFS : { ...DEFAULT_PREFS, contentPolicy: prefs.contentPolicy })}>Reset</Button>
       </div>
     </div>
   );
@@ -154,6 +183,9 @@ export function ReadingSettingsPane({ prefs, onChange }: { prefs: ReadingPrefs; 
             <Segment id="dark">Dark</Segment>
             <Segment id="system">System</Segment>
           </Segmented>
+        </SettingsRow>
+        <SettingsRow label="Article content" hint="Focused keeps extras such as sharing links collapsible. Full opens all sections.">
+          <ContentPolicy prefs={prefs} onChange={onChange} />
         </SettingsRow>
         <SettingsRow label="Focus mode" hint="Hides the inspector rail and the bottom reading progress line.">
           <Switch isSelected={prefs.focus} onChange={(v) => set("focus", v)} aria-label="Focus mode" />
@@ -224,12 +256,12 @@ export function ReadingSettingsPane({ prefs, onChange }: { prefs: ReadingPrefs; 
 }
 
 /** The Aa popover. Every control changes the page live; the values apply to every material. */
-export function ReadingSettings({ prefs, onChange }: { prefs: ReadingPrefs; onChange: (next: ReadingPrefs) => void }) {
+export function ReadingSettings({ prefs, onChange, showContentPolicy = false }: ReadingSettingsProps) {
   return (
     <DialogTrigger>
       <ToolbarButton aria-label="Reading settings"><Type /></ToolbarButton>
       <Popover placement="bottom end" className="w-[392px]" aria-label="Reading settings">
-        <ReadingControls prefs={prefs} onChange={onChange} />
+        <ReadingControls prefs={prefs} onChange={onChange} showContentPolicy={showContentPolicy} />
       </Popover>
     </DialogTrigger>
   );

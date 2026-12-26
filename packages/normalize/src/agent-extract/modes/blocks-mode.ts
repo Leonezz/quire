@@ -13,7 +13,7 @@ import {
   fallbackTitleOf,
   normalizedIsoDate,
   type ParsedAgentCaptureContext,
-  summarizeReaderV2,
+  summarizeContent,
 } from "../report";
 import type { AgentExtractionApplyOutcome, BlockSelectionSpec } from "../types";
 
@@ -133,6 +133,7 @@ export function executeBlocksMode(
 
   const repResult = createRepresentations({
     baseUri: ctx.safeBaseUrl,
+    ...(ctx.sourceId ? { sourceId: ctx.sourceId } : {}),
     content: articleEl.outerHTML,
     maxDepth: ctx.budget.maxDepth,
     maxNodes: ctx.budget.maxNodes,
@@ -143,7 +144,7 @@ export function executeBlocksMode(
     title,
   });
 
-  const report = summarizeReaderV2(repResult.representations, {
+  const report = summarizeContent(repResult.representations, {
     origin: "agent_blocks",
     reusableForDomain: false,
     title,
@@ -154,6 +155,7 @@ export function executeBlocksMode(
     rawPreCount: ctx.rawPreCount,
     rawDataTableCount: ctx.rawDataTableCount,
   });
+  if (!report.ok) return failAgentExtraction(report.error ?? "Invalid content document.");
   if (report.words < 15 && (report.counts?.images ?? 0) === 0) {
     return failAgentExtraction(
       `Selected blocks contain almost no readable content (${report.words} words).`,

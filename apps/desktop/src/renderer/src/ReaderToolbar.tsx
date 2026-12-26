@@ -66,6 +66,7 @@ export interface ReaderToolbarProps {
   onPanelChange: (panel: ReaderPanel | null) => void;
   prefs: ReadingPrefs;
   onPrefsChange: (prefs: ReadingPrefs) => void;
+  showContentPolicy?: boolean;
   /** The shell's Add · Search, at the far right of the segment. */
   trailing?: ReactNode;
   /** The material's views (Web · PDF · Markdown); the switch shows only when there are at least two. */
@@ -74,7 +75,7 @@ export interface ReaderToolbarProps {
 }
 
 /** The toolbar's content segment while a material is open: title · where · progress, then the view switch (v) · Contents (t) · Info (i) · Notes (n) · Tags (#) · Aa · Ask (⌘J), then the shell's icons. */
-export function ReaderToolbar({ title, subtitle, badge, onReport, onRebuild, onReextract, onRevertRebuild, tocPinned, tocDisabled = false, onTocChange, panel, onPanelChange, prefs, onPrefsChange, trailing, views, tags }: ReaderToolbarProps) {
+export function ReaderToolbar({ title, subtitle, badge, onReport, onRebuild, onReextract, onRevertRebuild, tocPinned, tocDisabled = false, onTocChange, panel, onPanelChange, prefs, onPrefsChange, showContentPolicy = false, trailing, views, tags }: ReaderToolbarProps) {
   const { contentInset } = useLayout();
   const navigation = useReaderNavigation();
   const temporary = Boolean(navigation?.save);
@@ -142,7 +143,7 @@ export function ReaderToolbar({ title, subtitle, badge, onReport, onRebuild, onR
             {tags ? <ReaderTagsControl {...tags} /> : null}
           </>
         ) : null}
-        <ReadingSettings prefs={prefs} onChange={onPrefsChange} />
+        <ReadingSettings prefs={prefs} onChange={onPrefsChange} showContentPolicy={showContentPolicy} />
         {!temporary ? (
           <>
             <AskButton aria-label="Ask" isSelected={panel === "agent"} onChange={toggle("agent")} className={`@max-[539px]/reader:px-2 ${hidePanelClass}`}>

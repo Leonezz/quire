@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadReaderState, readerStateKey, saveReaderState } from "@read/reader-pdf";
 import type { Annotation, MaterialRecord, MaterialView } from "../../shared/contracts";
+import { readerFor } from "./testContent";
 import { mockRead } from "./testApi";
 
 const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi").mockRead> }));
@@ -90,7 +91,10 @@ describe("PDF reading position during passage lookup", () => {
     const source: MaterialRecord = {
       ...record([{ id: "web", label: "Web", url, mediaType: "text/html", status: "ready" }]),
       id: "aaaa2222bbbb3333", url, finalUrl: url, title: "Blog", primaryView: "web", mediaType: "text/html",
-      markdown: `[Page three](${pdfReady.url}#page=3)`,
+      reader: readerFor([{ id: "par", func: "par", body: [{
+        id: "page", func: "link", purpose: "navigate", name: "Page three", dest: { kind: "url", url: pdfReady.url + "#page=3" },
+        body: [{ id: "page-label", func: "text", text: "Page three" }],
+      }] }]),
     };
     const target = { ...record([pdfReady]), pdf: pdfReady.pdf! };
     const getMaterialBytes = vi.fn(async () => new Uint8Array([1]));

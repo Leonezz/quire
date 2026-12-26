@@ -22,7 +22,7 @@ describe("parseFeed", () => {
     expect(full!.readingMinutes).toBe(1);
     expect(full!.gist.startsWith("Two harnesses cache the tokenised prompt")).toBe(true);
     expect(full!.gist.length).toBeLessThanOrEqual(300);
-    expect(full!.content?.reader?.schema).toBe("reader.document.v2");
+    expect(full!.content?.reader?.schema).toBe("content.document.v1");
     expect(full!.content?.markdown).toContain("```");
     expect(full!.content?.plain).toContain("cache_key");
 

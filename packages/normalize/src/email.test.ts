@@ -1,10 +1,56 @@
 import { describe, expect, it } from "vitest";
 
 import { normalizeEmail } from "./email";
+import { contentNodes, readDocument } from "./content-test";
+import { compileReaderPlan, validateReaderProjection } from "@read/content";
 
 const BUDGET = { maxDepth: 100, maxNodes: 100_000, maxOutputBytes: 4 * 1024 * 1024 };
 
 describe("normalizeEmail", () => {
+  it("never reports an empty or fully removed MIME body as a successful extraction", () => {
+    for (const input of [{}, { text: " \n " }, { html: "<head><title>Title</title></head><script>hidden()</script>" }]) {
+      const result = normalizeEmail({ ...input, title: "Only a subject", budget: BUDGET });
+      expect(result.materialization.representations).toEqual([]);
+      expect(result.materialization.quality).toMatchObject({ completeness: "none", safety: "rejected" });
+      expect(result.problems).toContainEqual(expect.objectContaining({ code: "EMAIL_NO_READABLE_BODY" }));
+    }
+    const fallback = normalizeEmail({ html: "<style>body {}</style>", text: "Plain body", title: "Issue", budget: BUDGET });
+    expect(fallback.materialization.quality).toMatchObject({ safety: "degraded_plaintext", completeness: "ambiguous" });
+    expect(readDocument(fallback.materialization.representations).meta.extent).toBe("partial");
+    const image = normalizeEmail({ html: '<img alt="" src="https://example.test/chart.png" width="460">', title: "Chart", budget: BUDGET });
+    expect(contentNodes(readDocument(image.materialization.representations).body).some((n) => n.func === "image")).toBe(true);
+  });
+
+  it("keeps the four separately wrapped Beehiiv actions, including a width-only icon, and preserves adjacent body and sponsor links", () => {
+    const icons = ["facebook", "twitter", "threads", "linkedin"].map((network, index) =>
+      '<td><a href="https://link.mail.beehiiv.com/share/' + network + '"><table role="presentation"><tr><td>' +
+      '<img alt="share on ' + network + '" width="18" ' + (index ? 'height="18"' : "") +
+      ' src="https://media.beehiiv.com/static_assets/header/' + network + '.png"></td></tr></table></a></td>').join("");
+    const html = '<table><tr id="header"><td><table><tr>' + icons + '</tr></table></td></tr>' +
+      '<tr id="content-blocks"><td><table><tr><td><p>In partnership with</p>' +
+      '<a href="https://vendor.example/"><img width="180" alt="Partner" src="https://cdn.example/uploads/ad_network/ad.png"></a></td></tr>' +
+      '<tr><td><p>The next paragraph contains an <a href="https://example.org/action">important download</a> that must remain available.</p></td></tr>' +
+      '</table></td></tr></table>';
+    const result = normalizeEmail({ html, budget: BUDGET, title: "Newsletter" });
+    const doc = readDocument(result.materialization.representations);
+    const group = doc.body.find((node) => node.func === "q.actions")!;
+    expect(group).toMatchObject({ purpose: "share", sourceFlow: "row" });
+    expect(group.items).toHaveLength(4);
+    expect(group.items.map((link) => link.name)).toEqual(["share on facebook", "share on twitter", "share on threads", "share on linkedin"]);
+    const sponsor = doc.body.find((node) => node.func === "q.aside" && node.role === "sponsor");
+    expect(sponsor).toBeDefined();
+    expect(doc.body.at(-1)?.func).toBe("par");
+    for (const policy of ["focus", "full"] as const) {
+      const { plan, bindings, projection } = compileReaderPlan(doc, { policy });
+      expect(validateReaderProjection(doc, plan, projection, bindings)).toEqual([]);
+      expect(plan.actions).toHaveLength(6);
+      expect(plan.ops.filter((op) => op.op === "image" && op.size === "glyph-s")).toHaveLength(4);
+      expect(plan.ops.filter((op) => op.op === "fold" && op.initial === "closed")).toHaveLength(policy === "focus" ? 2 : 0);
+    }
+    const active = compileReaderPlan(doc, { protectedNodes: [group.items[0]!.id, sponsor!.id] });
+    expect(active.plan.ops.some((op) => op.op === "fold")).toBe(false);
+  });
+
   it("unwraps nested layout tables, strips preheaders, tracking pixels and footers, and extracts Read on the Web", () => {
     const html = `<!DOCTYPE html><html lang="en"><body>
       <div id="preview" class="preheader" style="line-height: 0px; height: 0px; overflow-y: hidden;">Hidden preview summary&#8204;&#8204;</div>
@@ -37,14 +83,12 @@ describe("normalizeEmail", () => {
 
     expect(res.webUrl).toBe("https://react.statuscode.com/issues/500");
     expect(res.lang).toBe("en");
-    const v2 = res.materialization.representations.find((r) => r.schema === "reader.document.v2");
     const md = res.materialization.representations.find((r) => r.schema === "agent.gfm.v1");
     const plain = res.materialization.representations.find((r) => r.schema === "selection.text.v1");
 
-    expect(v2).toBeDefined();
-    const doc = JSON.parse(v2!.content) as { children: { type: string }[] };
-    expect(doc.children.length).toBeGreaterThan(0);
-    expect(doc.children.some((b) => b.type === "table")).toBe(false);
+    const doc = readDocument(res.materialization.representations);
+    expect(doc.body.length).toBeGreaterThan(0);
+    expect(contentNodes(doc.body).some((b) => b.func === "table")).toBe(false);
 
     expect(plain!.content).toContain("Next.js 16.5 Released");
     expect(plain!.content).toContain("Storybook 11 also landed");
@@ -70,9 +114,8 @@ describe("normalizeEmail", () => {
     </body></html>`;
 
     const res = normalizeEmail({ html, title: "Benchmarks", budget: BUDGET });
-    const v2 = res.materialization.representations.find((r) => r.schema === "reader.document.v2")!;
-    const doc = JSON.parse(v2.content) as { children: { type: string }[] };
-    expect(doc.children.some((b) => b.type === "table")).toBe(true);
+    const doc = readDocument(res.materialization.representations);
+    expect(contentNodes(doc.body).some((b) => b.func === "table")).toBe(true);
   });
 
   it("works on plain-text newsletters with a quire-mail:// locator", () => {
@@ -84,7 +127,7 @@ describe("normalizeEmail", () => {
     });
     const plain = res.materialization.representations.find((r) => r.schema === "selection.text.v1")!;
     expect(plain.content).toContain("Hello from Buttondown.");
-    expect(res.materialization.representations.find((r) => r.schema === "reader.document.v2")).toBeDefined();
+    expect(res.materialization.representations.find((r) => r.schema === "content.document.v1")).toBeDefined();
   });
 
   it("handles Beehiiv XHTML/VML heads with empty <style></style> tags without dropping body", () => {
@@ -98,10 +141,10 @@ describe("normalizeEmail", () => {
     });
 
     expect(res.lang).toBe("en");
-    const v2 = res.materialization.representations.find((r) => r.schema === "reader.document.v2");
+    const doc = readDocument(res.materialization.representations);
     const agent = res.materialization.representations.find((r) => r.schema === "agent.gfm.v1");
     const plain = res.materialization.representations.find((r) => r.schema === "selection.text.v1");
-    expect(v2).toBeDefined();
+    expect(doc.sources[0]?.kind).toBe("mime");
     expect(agent!.content).toContain("# Welcome to The Embedded Rustacean!");
     expect(plain!.content).toContain("Weekly embedded Rust news");
   });

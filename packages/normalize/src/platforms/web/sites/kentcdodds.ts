@@ -1,4 +1,4 @@
-import type { ReaderV2CalloutKind } from "../../../reader-document-v2-contract";
+import type { CalloutKind } from "../../../content-html";
 import { compileDeclarativeRecipe, hostIs, withDefaultByline } from "../../recipe-compiler";
 
 /** Kent C. Dodds (`kentcdodds.com`) with custom `<callout-*>` elements. */
@@ -21,7 +21,7 @@ export const kentCDoddsAdapter = withDefaultByline(
         ),
       )) {
         const tag = el.tagName.toLowerCase();
-        let kind: ReaderV2CalloutKind = "note";
+        let kind: CalloutKind = "note";
         if (tag.includes("danger")) kind = "caution";
         else if (tag.includes("warning")) kind = "warning";
         else if (tag.includes("success")) kind = "tip";

@@ -104,6 +104,9 @@ export function flashQuoteRange(root: HTMLElement, range: Range, ms = QUOTE_FLAS
 /** Scrolls the range to the middle of its scroller (no smoothing under reduced motion). */
 export function scrollQuoteIntoView(root: HTMLElement, range: Range) {
   const target = range.startContainer instanceof Element ? range.startContainer : (range.startContainer.parentElement ?? root);
-  target.closest("details.reader-metadata")?.setAttribute("open", "");
+  if (!root.contains(target)) return;
+  for (let el: Element | null = target; el && el !== root; el = el.parentElement) {
+    if (el.localName === "details") el.setAttribute("open", "");
+  }
   target.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
 }

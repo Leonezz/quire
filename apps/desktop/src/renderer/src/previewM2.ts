@@ -1,5 +1,5 @@
 import type { AgentContext, AgentEvent, AgentRequest, AgentRun, AgentStatus, AgentTask, AgentTurnRecord, MaterialRecord, MaterialSummary, ReadApiM2 } from "../../shared/contracts";
-import { rebuiltArtifactOf } from "./previewRebuild";
+import { previewArtifactContent, previewReference, rebuiltArtifactOf } from "./previewRebuild";
 import { appendTurn, createSession, getSession, setThread, titleFor } from "./previewSessions";
 
 // The M2 half of the browser preview. There is no Codex in a browser, so the agent reports
@@ -48,16 +48,38 @@ const demoArtifact: MaterialRecord = {
   kind: "note",
   extracted: { kind: "note", title: "Highlights without the DOM: a brief", date: "2026-09-18" },
   meta: { kind: "note", title: "Highlights without the DOM: a brief", date: "2026-09-18" },
-  markdown: [
-    "## Highlights without the DOM",
-    "",
-    "The CSS Custom Highlight API styles arbitrary ranges through a named registry, so a re-render never loses a mark [526130b61f003c33].",
-    `In the article's words, it allows "${QUOTED_PASSAGE}" [526130b61f003c33].`,
-    "Attention-based models motivate the same separation of *what* to mark from *where* it lives [5f725f31bdf00001]; both keep the mark apart from the text it covers [526130b61f003c33, 5f725f31bdf00001].",
-    "",
-    "- Register once per document; replace ranges as the text changes.",
-    "- Keep the styling in `::highlight()`; only colour and background apply.",
-  ].join("\n"),
+  ...previewArtifactContent("a9e1c0ffeed0d0d1", [
+    { id: "heading", func: "heading", level: 2, body: [{ id: "h", func: "text", text: "Highlights without the DOM" }] },
+    { id: "first", func: "par", body: [
+      { id: "intro", func: "text", text: "The CSS Custom Highlight API styles arbitrary ranges through a named registry, so a re-render never loses a mark " },
+      previewReference("intro-ref", QUOTED_ID, 1),
+      { id: "quote", func: "text", text: '. In the article\'s words, it allows "' + QUOTED_PASSAGE + '" ' },
+      previewReference("quote-ref", QUOTED_ID, 1),
+      { id: "end", func: "text", text: "." },
+    ] },
+    { id: "second", func: "par", body: [
+      { id: "attention", func: "text", text: "Attention-based models motivate the same separation of " },
+      { id: "what", func: "emph", body: [{ id: "what-text", func: "text", text: "what" }] },
+      { id: "phrase", func: "text", text: " to mark from " },
+      { id: "where", func: "emph", body: [{ id: "where-text", func: "text", text: "where" }] },
+      { id: "phrase-end", func: "text", text: " it lives " },
+      previewReference("paper-ref", "5f725f31bdf00001", 2),
+      { id: "summary", func: "text", text: ". Both keep the mark apart from the text it covers " },
+      previewReference("summary-ref", QUOTED_ID, 1),
+      previewReference("summary-paper", "5f725f31bdf00001", 2),
+      { id: "period", func: "text", text: "." },
+    ] },
+    { id: "steps", func: "list", items: [
+      { id: "one", func: "list.item", body: [{ id: "register", func: "par", body: [
+        { id: "once", func: "text", text: "Register once per document. Replace ranges as the text changes." },
+      ] }] },
+      { id: "two", func: "list.item", body: [{ id: "style", func: "par", body: [
+        { id: "keep", func: "text", text: "Keep the styling in " },
+        { id: "pseudo", func: "raw", block: false, text: "::highlight()" },
+        { id: "apply", func: "text", text: ". Only colour and background apply." },
+      ] }] },
+    ] },
+  ]),
   problems: [],
 };
 

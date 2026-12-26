@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
+import { writePlainText, type ContentDocument, type Figure } from "@read/content";
 import { describe, expect, it } from "vitest";
 
 import { normalizeArticleCapture } from "./article";
+import { contentNodes, readDocument } from "./content-test";
 import { linkEmbeddedMedia } from "./embedded-media";
 import { createRepresentations } from "./representations";
 
@@ -226,13 +228,36 @@ const latexmlFigure =
   `<figcaption class="ltx_caption ltx_centering"><span class="ltx_tag ltx_tag_figure">Figure 3: </span>Annotation agreement on the reference set.</figcaption></figure>`;
 
 const latexmlPanels = [
-  { alt: "", height: 240, title: null, type: "image", url: `${BASE}2609.24983v1/fig_strip.svg`, width: 438 },
-  { alt: "", height: 219, title: null, type: "image", url: `${BASE}2609.24983v1/fig_tolerance.svg`, width: 438 },
+  { alt: "", heightPx: 240, url: BASE + "2609.24983v1/fig_strip.svg", widthPx: 438 },
+  { alt: "", heightPx: 219, url: BASE + "2609.24983v1/fig_tolerance.svg", widthPx: 438 },
 ];
 
-type ReaderNode = { type: string; media?: unknown[] };
-const figureMedia = (reader: { children: ReaderNode[] }) =>
-  reader.children.filter((node) => node.type === "figure").flatMap((figure) => figure.media ?? []);
+function figureMedia(document: ContentDocument, figures: Figure[]) {
+  const locators = new Map(document.resources.map((r) => [r.id, r.variants[0]!.locator]));
+  return figures.flatMap((figure) =>
+    contentNodes(figure.body).filter((n) => n.func === "image").map((image) => {
+      const locator = locators.get(image.source);
+      return { alt: image.alt, ...image.sourceBox, url: locator?.kind === "remote" ? locator.url : undefined };
+    }),
+  );
+}
+
+function expectPanels(document: ContentDocument) {
+  const figures = contentNodes(document.body).filter((n) => n.func === "figure");
+  expect(figureMedia(document, figures)).toEqual(latexmlPanels);
+  expect(contentNodes(figures.flatMap((f) => f.caption ?? []))).toContainEqual(expect.objectContaining({
+    func: "text", text: expect.stringContaining("Annotation agreement on the reference set."),
+  }));
+  expect(document.diagnostics.filter((d) => d.detail.startsWith("object."))).toHaveLength(0);
+}
+
+function expectVideo(document: ContentDocument, figure: Figure, url: string, text: string, poster: string, alt: string) {
+  expect(figure.kind).toBe("image");
+  expect(figure.caption).toMatchObject([{ func: "par", body: [{
+    func: "link", dest: { kind: "url", url }, body: [{ func: "text", text }],
+  }] }]);
+  expect(figureMedia(document, [figure])).toEqual([{ alt, url: poster }]);
+}
 
 describe("image objects in content the extractors never saw", () => {
   it("shows them as images without warning: a semantic root or a feed entry skips the pre-extraction rewrite", () => {
@@ -249,9 +274,7 @@ describe("image objects in content the extractors never saw", () => {
     });
     const content = (schema: string) => result.representations.find((value) => value.schema === schema)?.content ?? "";
 
-    const reader = JSON.parse(content("reader.document.v2"));
-    expect(figureMedia(reader)).toEqual(latexmlPanels);
-    expect(reader.losses).not.toContainEqual(expect.objectContaining({ sourceTag: "object" }));
+    expectPanels(readDocument(result.representations));
     expect(content("agent.gfm.v1")).toContain(`(${BASE}2609.24983v1/fig_tolerance.svg)`);
     expect(result.rulesApplied).toContain("generic.image-objects@1");
     expect(result.problems).toEqual([]);
@@ -289,21 +312,18 @@ describe("embedded media in a normalized article", () => {
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
 
-    const reader = JSON.parse(representation(outcome, "reader.document.v2"));
-    const figures = reader.children.filter((node: { type: string }) => node.type === "figure");
-    expect(figures).toEqual(
-      bases.map((base) => ({
-        caption: [{ children: [{ type: "text", value: "▶ Video · Cloudflare Stream" }], title: null, type: "link", url: `${base}/watch` }],
-        credit: [],
-        media: [{ alt: "Video poster", title: null, type: "image", url: `${base}/thumbnails/thumbnail.jpg?time=&height=600` }],
-        type: "figure",
-      })),
-    );
-    // Each one right after the sentence that introduces it.
-    const leadIns = reader.children.flatMap((node: { type: string }, index: number) =>
-      JSON.stringify(node).includes("Run this command:") ? [reader.children[index + 1].type] : []);
-    expect(leadIns).toEqual(["figure", "figure", "figure"]);
-    expect(reader.losses.filter((loss: { sourceTag: string }) => loss.sourceTag === "iframe")).toEqual([]);
+    const document = readDocument(outcome.article.materialization.representations);
+    const figures = document.body.filter((n) => n.func === "figure");
+    expect(figures).toHaveLength(bases.length);
+    for (const [i, base] of bases.entries()) {
+      const figure = figures[i]!;
+      expectVideo(document, figure, base + "/watch", "▶ Video · Cloudflare Stream",
+        base + "/thumbnails/thumbnail.jpg?time=&height=600", "Video poster");
+      // The link and poster must stay with the sentence introducing this particular step.
+      const preceding = document.body[document.body.indexOf(figure) - 1];
+      expect(preceding).toMatchObject({ func: "par", body: [{ func: "text", text: "Run this command:" }] });
+    }
+    expect(document.diagnostics.filter((d) => d.detail.startsWith("iframe."))).toHaveLength(0);
 
     const agent = representation(outcome, "agent.gfm.v1");
     for (const base of bases) expect(agent).toContain(`(${base}/watch)`);
@@ -313,9 +333,13 @@ describe("embedded media in a normalized article", () => {
 
   it("shows both videos of a Markdown-rendered paragraph", () => {
     const outcome = articleCapture(`${prose("demos")}<p><video src="/a.mp4"></video>\n<video src="/b.mp4"></video></p>${prose("the end")}`);
-    const reader = representation(outcome, "reader.document.v2");
-    expect(reader).toContain('"url":"https://blog.example.test/a.mp4"');
-    expect(reader).toContain('"url":"https://blog.example.test/b.mp4"');
+    if (!outcome.ok) throw new Error("Expected a normalized article");
+    const document = readDocument(outcome.article.materialization.representations);
+    const links = contentNodes(document.body).filter((n) => n.func === "link");
+    expect(links.map((link) => link.dest)).toEqual([
+      { kind: "url", url: "https://blog.example.test/a.mp4" },
+      { kind: "url", url: "https://blog.example.test/b.mp4" },
+    ]);
   });
 
   // (In an article a src-less iframe or source-less video never gets this far: the extractor removes empty elements.)
@@ -330,7 +354,8 @@ describe("embedded media in a normalized article", () => {
     expect(outcome.article.materialization.quality.warnings).toEqual([omitted]);
     expect(outcome.problems).toEqual([omitted]);
     expect(outcome.article.materialization.quality.completeness).toBe("ambiguous");
-    expect(representation(outcome, "reader.document.v2")).not.toContain("does not support");
+    const document = readDocument(outcome.article.materialization.representations);
+    expect(writePlainText(document).text).not.toContain("does not support");
     expect(representation(outcome, "agent.gfm.v1")).not.toContain("does not support");
   });
 
@@ -348,13 +373,20 @@ describe("embedded media in a normalized article", () => {
     );
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
-    const reader = JSON.parse(representation(outcome, "reader.document.v2"));
-    expect(reader.children.filter((node: { type: string }) => node.type === "figure")).toEqual([{
-      caption: [{ children: [{ type: "text", value: "▶ Video · YouTube: Gemini 2.0 streaming demo" }], title: null, type: "link", url: "https://www.youtube.com/watch?v=mpgWH9KulUU" }],
-      credit: [],
-      media: [{ alt: "Gemini 2.0 streaming demo", title: null, type: "image", url: "https://i.ytimg.com/vi/mpgWH9KulUU/hqdefault.jpg" }],
-      type: "figure",
-    }]);
+    const document = readDocument(outcome.article.materialization.representations);
+    const figures = contentNodes(document.body).filter((n) => n.func === "figure");
+    expect(figures.map((f) => f.kind)).toEqual(["image", "compound"]);
+    expectVideo(document, figures[0]!, "https://www.youtube.com/watch?v=mpgWH9KulUU",
+      "▶ Video · YouTube: Gemini 2.0 streaming demo", "https://i.ytimg.com/vi/mpgWH9KulUU/hqdefault.jpg",
+      "Gemini 2.0 streaming demo");
+    // The unavailable interactive surface still owns its description and a way to reach the original.
+    const interactive = figures[1]!;
+    const original = contentNodes(interactive.body).find((n) => n.func === "link");
+    expect(original?.name).toBe("Interactive figure — open in the original");
+    expect(original?.dest).toMatchObject({ kind: "unresolved", fallbackUrl: BASE + "#opt-progress" });
+    expect(interactive.caption).toMatchObject([{ func: "par", body: [{
+      func: "text", text: "Starting from random noise, we optimize an image to activate a neuron.",
+    }] }]);
     const agent = representation(outcome, "agent.gfm.v1");
     expect(agent).toContain(`[Interactive figure — open in the original](${BASE}#opt-progress)`);
     expect(agent).toContain(`[Code playground — open in the original](${BASE})`);
@@ -375,7 +407,8 @@ describe("embedded media in a normalized article", () => {
     if (!outcome.ok) return;
     const omitted = { code: "SOURCE_EMBEDDED_CONTENT_OMITTED", recoverBy: "none", scope: "representation", severity: "warning" };
     // The reader never saw it, so it has no loss to report.
-    expect(JSON.parse(representation(outcome, "reader.document.v2")).losses).not.toContainEqual(expect.objectContaining({ sourceTag: "iframe" }));
+    const document = readDocument(outcome.article.materialization.representations);
+    expect(document.diagnostics.filter((d) => d.detail.startsWith("iframe."))).toHaveLength(0);
     expect(outcome.article.materialization.quality.warnings).toEqual([omitted]);
     expect(outcome.problems).toEqual([omitted]);
   });
@@ -384,9 +417,7 @@ describe("embedded media in a normalized article", () => {
     const outcome = articleCapture(`${prose("agreement")}${latexmlFigure}${prose("the end")}`);
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
-    const reader = JSON.parse(representation(outcome, "reader.document.v2"));
-    expect(figureMedia(reader)).toEqual(latexmlPanels);
-    expect(reader.losses).not.toContainEqual(expect.objectContaining({ sourceTag: "object" }));
+    expectPanels(readDocument(outcome.article.materialization.representations));
     expect(outcome.article.materialization.provenance.rulesApplied).toContain("article.preextract.image-objects@1");
     expect(outcome.article.materialization.quality.warnings).toEqual([]);
   });

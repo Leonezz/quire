@@ -7,7 +7,7 @@ import {
   fallbackTitleOf,
   normalizedIsoDate,
   type ParsedAgentCaptureContext,
-  summarizeReaderV2,
+  summarizeContent,
 } from "../report";
 import type { AgentExtractionApplyOutcome, ScriptPayloadSpec } from "../types";
 
@@ -72,6 +72,7 @@ export function executeScriptPayloadMode(
     format === "html"
       ? createRepresentations({
           baseUri: ctx.safeBaseUrl,
+          ...(ctx.sourceId ? { sourceId: ctx.sourceId } : {}),
           content: `<article>${val}</article>`,
           maxDepth: ctx.budget.maxDepth,
           maxNodes: ctx.budget.maxNodes,
@@ -84,6 +85,7 @@ export function executeScriptPayloadMode(
       : {
           ...createMarkdownRepresentations({
             baseUri: ctx.safeBaseUrl,
+            ...(ctx.sourceId ? { sourceId: ctx.sourceId } : {}),
             content: val,
             maxDepth: ctx.budget.maxDepth,
             maxNodes: ctx.budget.maxNodes,
@@ -93,7 +95,7 @@ export function executeScriptPayloadMode(
           problems: [],
         };
 
-  const report = summarizeReaderV2(repResult.representations, {
+  const report = summarizeContent(repResult.representations, {
     origin: "agent_payload",
     reusableForDomain: false,
     title,
@@ -104,6 +106,7 @@ export function executeScriptPayloadMode(
     rawPreCount: ctx.rawPreCount,
     rawDataTableCount: ctx.rawDataTableCount,
   });
+  if (!report.ok) return failAgentExtraction(report.error ?? "Invalid content document.");
 
   return {
     ok: true,

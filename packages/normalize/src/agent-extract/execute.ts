@@ -58,6 +58,7 @@ function applySingleCapture(
     document,
     isEmailCapture,
     sourceUrl: input.url,
+    ...(input.sourceId ? { sourceId: input.sourceId } : {}),
     safeBaseUrl,
     ...(input.fallbackTitle ? { fallbackTitle: input.fallbackTitle } : {}),
     ...(headTitle ? { headTitle } : {}),
@@ -87,7 +88,7 @@ function boundaryCandidatesOf(report: AgentExtractionTestReport): Set<string> {
     if (norm.length >= 10) out.add(norm);
   }
   for (const m of report.mediaOutline) {
-    if (m.position === "before_first_heading" || m.position === "after_last_heading") {
+    if (m.url && (m.position === "before_first_heading" || m.position === "after_last_heading")) {
       out.add(`[media:${m.position}] ${m.url}`);
     }
   }
@@ -113,6 +114,7 @@ export function applyAgentExtractionSpec(
   for (const sib of input.siblings.slice(0, MAX_SIBLING_SAMPLES)) {
     const sibOutcome = applySingleCapture({
       bytes: sib.bytes,
+      sourceId: sib.id,
       url: sib.url,
       ...(sib.title ? { fallbackTitle: sib.title } : {}),
       ...(sib.mediaType ? { mediaType: sib.mediaType } : {}),

@@ -3,7 +3,7 @@ import type {
   ContentMaterialization,
   NormalizationProblem,
 } from "../model";
-import type { ReaderV2CalloutKind } from "../reader-document-v2-contract";
+import type { Callout, Image, ResourceVariant } from "@read/content";
 
 export type ExtractionOrigin =
   | "platform_adapter"
@@ -21,7 +21,7 @@ export interface ExtractionProvenance {
 
 export type DeclarativeDomTransform =
   | { op: "unwrap"; selector: string }
-  | { op: "to_callout"; selector: string; kind?: ReaderV2CalloutKind; titleSelector?: string }
+  | { op: "to_callout"; selector: string; kind?: Callout["kind"]; titleSelector?: string }
   | { op: "to_footnotes"; inlineSelector: string }
   | { op: "promote_heading"; selector: string; level: 2 | 3 | 4 };
 
@@ -144,9 +144,13 @@ export type AgentMediaPosition =
 
 export interface AgentMediaOutlineEntry {
   index: number;
-  role: "figure" | "inline";
+  role: Image["role"];
+  resourceId: string;
+  locator: ResourceVariant["locator"]["kind"];
   position: AgentMediaPosition;
-  url: string;
+  figureId?: string;
+  depictsAt?: { media: string; atMs: number };
+  url?: string;
   alt: string;
   width?: number;
   height?: number;
@@ -210,6 +214,7 @@ export interface AgentExtractionTestReport {
 }
 
 export interface AgentExtractionApplyInput {
+  sourceId?: string;
   bytes: Uint8Array;
   url: string;
   fallbackTitle?: string;

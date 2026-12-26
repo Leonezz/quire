@@ -44,21 +44,19 @@ describe("PDF content normalization seam", () => {
     );
     expect(result.pdf.materialization.representations.map(({ schema }) => schema)).toEqual(
       expect.arrayContaining([
-        "reader.document.v2",
+        "content.document.v1",
         "agent.gfm.v1",
         "selection.text.v1",
       ]),
     );
     const reader = result.pdf.materialization.representations.find(
-      (representation) => representation.schema === "reader.document.v2",
+      (representation) => representation.schema === "content.document.v1",
     );
     expect(JSON.parse(reader?.content ?? "{}"), reader?.content).toMatchObject({
-      type: "root",
-      children: [
-        {
-          type: "paragraph",
-          children: [{ type: "text", value: "Abstract\n\nThe evidence is reproducible." }],
-        },
+      schema: "content.document.v1", sources: [{ kind: "pdf" }],
+      body: [
+        { func: "par", body: [{ func: "text", text: "Abstract" }] },
+        { func: "par", body: [{ func: "text", text: "The evidence is reproducible." }] },
       ],
     });
     expect(

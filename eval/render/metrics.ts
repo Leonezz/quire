@@ -104,8 +104,8 @@ const normalizeHeading = (text: string) => text.toLowerCase().replace(/\s+/g, " 
 /** Headings with no text (and no image), body headings that repeat the title, and the body heading count. */
 export function headingChecks(headings: readonly HeadingFact[], title: string): { empty: number; duplicateTitle: number; body: number } {
   const hasBody = headings.some((h) => h.inBody);
-  // The reader's own "Notes" heading over the footnotes is not part of the document.
-  const body = (hasBody ? headings.filter((h) => h.inBody) : headings).filter((h) => !h.generated);
+  // An authored title may appear directly inside the plan.
+  const body = (hasBody ? headings.filter((h) => h.inBody) : headings).filter((h) => !h.title);
   const wanted = normalizeHeading(title);
   const matches = wanted ? body.filter((h) => normalizeHeading(h.text) === wanted).length : 0;
   return {

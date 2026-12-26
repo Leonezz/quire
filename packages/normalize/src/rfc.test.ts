@@ -1,13 +1,8 @@
+import { writeMarkdown, type ContentNode } from "@read/content";
 import { describe, expect, it } from "vitest";
 import { normalizeWebArticle } from "./article";
-import {
-  parseReaderDocumentV2,
-  readerDocumentV2Schema,
-  type ReaderDocumentV2,
-  type ReaderV2FlowNode,
-} from "./reader-document-v2-contract";
-import { readerDocumentV2FromHtml } from "./reader-document-v2";
-import { readerDocumentV2ToGfm } from "./reader-document-v2-serialize";
+import { contentFromHtml } from "./content-html";
+import { contentNodes, readDocument } from "./content-test";
 import { createMarkdownRepresentations } from "./representations";
 
 const BUDGET = {
@@ -25,37 +20,8 @@ function htmlCapture(url: string, html: string) {
   };
 }
 
-function parseV2(content: string): ReaderDocumentV2 {
-  const raw = JSON.parse(content) as unknown;
-  const parsed = parseReaderDocumentV2(raw);
-  expect(parsed).toBeDefined();
-  expect(readerDocumentV2Schema.safeParse(raw).success).toBe(true);
-  return parsed!;
-}
-
-function walkFlow(nodes: readonly ReaderV2FlowNode[], visit: (node: ReaderV2FlowNode) => void) {
-  for (const node of nodes) {
-    visit(node);
-    if ("children" in node && Array.isArray(node.children)) {
-      if (node.type === "section" || node.type === "blockquote" || node.type === "footnoteDefinition") {
-        walkFlow(node.children, visit);
-      } else if (node.type === "list") {
-        for (const item of node.children) walkFlow(item.children, visit);
-      } else if (node.type === "descriptionList") {
-        for (const entry of node.children) {
-          if (entry.type === "descriptionDetails") walkFlow(entry.children, visit);
-        }
-      }
-    }
-  }
-}
-
-function textOf(node: unknown): string {
-  if (!node || typeof node !== "object") return "";
-  const rec = node as Record<string, unknown>;
-  if (rec.type === "text" || rec.type === "inlineCode") return String(rec.value ?? "");
-  if (Array.isArray(rec.children)) return rec.children.map(textOf).join("");
-  return "";
+function textOf(node: ContentNode): string {
+  return contentNodes([node]).map((n) => n.func === "text" || n.func === "raw" ? n.text : "").join("");
 }
 
 const SAMPLE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="220" height="80" viewBox="0 0 220 80"><rect x="10" y="10" width="80" height="40" fill="white" stroke="black"/><text x="50" y="34" text-anchor="middle">Client</text><line x1="90" y1="30" x2="140" y2="30" stroke="black"/><rect x="140" y="10" width="70" height="40" fill="white" stroke="black"/><text x="175" y="34" text-anchor="middle">Relay</text></svg>`;
@@ -116,46 +82,35 @@ describe("RFC normalization suite", () => {
       "article.site-adapter.rfc-editor-xml2rfc@1",
     );
 
-    const v2Rep = outcome.article.materialization.representations.find(
-      (r) => r.schema === "reader.document.v2",
-    )!;
-    const doc = parseV2(v2Rep.content);
-
-    const headings: string[] = [];
-    const figures: ReaderV2FlowNode[] = [];
-    const codes: Extract<ReaderV2FlowNode, { type: "code" }>[] = [];
-    const dls: Extract<ReaderV2FlowNode, { type: "descriptionList" }>[] = [];
-    let hasBlockquote = false;
-    walkFlow(doc.children, (node) => {
-      if (node.type === "heading") headings.push(textOf(node));
-      if (node.type === "figure") figures.push(node);
-      if (node.type === "code") codes.push(node);
-      if (node.type === "descriptionList") dls.push(node);
-      if (node.type === "blockquote") hasBlockquote = true;
-    });
-
+    const doc = readDocument(outcome.article.materialization.representations);
+    const nodes = contentNodes(doc.body);
+    const headings = nodes.filter((n) => n.func === "heading").map(textOf);
     expect(headings.some((h) => h.includes("Key Configuration Media Type Configuration Details"))).toBe(true);
-    expect(figures).toHaveLength(1);
-    const svgImg = figures[0]?.type === "figure" ? figures[0].media[0] : undefined;
-    expect(svgImg?.url.startsWith("data:image/svg+xml;base64,")).toBe(true);
-    const decodedSvg = Buffer.from(svgImg!.url.split(",")[1]!, "base64").toString("utf8");
+
+    const figures = nodes.filter((n) => n.func === "figure");
+    expect(figures.map((f) => f.kind)).toEqual(["image", "listing", "listing"]);
+    const svg = contentNodes(figures[0]!.body).find((n) => n.func === "image");
+    const locator = doc.resources.find((r) => r.id === svg?.source)?.variants[0]?.locator;
+    if (locator?.kind !== "inline") throw new Error("Expected an inline RFC diagram");
+    expect(locator.data).toMatch(/^data:image\/svg\+xml;base64,/u);
+    const decodedSvg = Buffer.from(locator.data.split(",")[1]!, "base64").toString("utf8");
     expect(decodedSvg).toContain('fill="#ffffff"');
 
-    expect(codes).toHaveLength(2);
-    expect(codes[0]).toMatchObject({ meta: "artwork", anchor: "figure-2" });
-    expect(codes[0]?.caption?.length).toBeGreaterThan(0);
-    expect(codes[1]).toMatchObject({ lang: "tls-presentation", anchor: "figure-3" });
-    expect(dls).toHaveLength(1);
-    expect(dls[0]?.variant).toBeUndefined();
-    expect(hasBlockquote).toBe(true);
-    expect(
-      doc.losses.filter(
-        (l) =>
-          l.code === "UNSUPPORTED_ELEMENT" &&
-          ["dl", "dt", "dd", "figcaption", "aside", "time", "address"].includes(l.sourceTag),
-      ),
-    ).toHaveLength(0);
-    expect(doc.losses.filter((l) => l.code === "FIGURE_WITHOUT_SUPPORTED_MEDIA")).toHaveLength(0);
+    expect(figures[1]!.body).toMatchObject([{ func: "raw", block: true, info: "artwork" }]);
+    expect(figures[2]!.body).toMatchObject([{ func: "raw", block: true, syntax: "tls-presentation" }]);
+    expect(figures[1]!.caption?.map(textOf)).toEqual(["Figure 2: Packet Header"]);
+    expect(figures[2]!.caption?.map(textOf)).toEqual(["Figure 3: Structure"]);
+    const links = nodes.filter((n) => n.func === "link");
+    for (const [i, figure] of figures.entries()) {
+      const link = links.find((n) => textOf(n) === "Figure " + (i + 1));
+      expect(link?.dest).toEqual({ kind: "node", target: figure.id });
+    }
+    expect(nodes.filter((n) => n.func === "terms")).toHaveLength(1);
+    expect(nodes.some((n) => n.func === "quote" && textOf(n).includes("Important caveat."))).toBe(true);
+    expect(doc.diagnostics.filter((d) => d.code === "UNSUPPORTED_ELEMENT" &&
+      /^(dl|dt|dd|figcaption|aside|time|address)\./u.test(d.detail),
+    )).toHaveLength(0);
+    expect(doc.diagnostics.filter((d) => d.code === "FIGURE_WITHOUT_SUPPORTED_MEDIA")).toHaveLength(0);
   });
 
   it("extracts concise xml2rfc #internal-metadata lineage card without duplicating authors/date", () => {
@@ -183,12 +138,10 @@ describe("RFC normalization suite", () => {
     const outcome = normalizeWebArticle(htmlCapture("https://www.rfc-editor.org/rfc/rfc9562.html", html));
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
-    const doc = parseV2(
-      outcome.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content,
-    );
-    const firstDl = doc.children.find((n) => n.type === "descriptionList");
-    expect(firstDl?.type === "descriptionList" ? firstDl.variant : undefined).toBe("metadata");
-    const serialized = JSON.stringify(firstDl);
+    const doc = readDocument(outcome.article.materialization.representations);
+    const metadata = doc.body.find((n) => n.func === "q.metadata");
+    if (!metadata) throw new Error("Missing RFC lineage metadata");
+    const serialized = textOf(metadata);
     expect(serialized).toContain("Stream");
     expect(serialized).toContain("Standards Track");
     expect(serialized).toContain("RFC 4122");
@@ -312,20 +265,12 @@ Table of Contents
     expect(outcome.article.byline).toBe("S. Bradner");
     expect(outcome.article.publishedAt).toBe("1997-03-01T00:00:00.000Z");
 
-    const doc = parseV2(
-      outcome.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!
-        .content,
-    );
-    const headings: string[] = [];
-    let artworkCount = 0;
-    let dlCount = 0;
-    let blockquoteCount = 0;
-    walkFlow(doc.children, (node) => {
-      if (node.type === "heading") headings.push(textOf(node));
-      if (node.type === "code" && node.meta === "artwork") artworkCount += 1;
-      if (node.type === "descriptionList") dlCount += 1;
-      if (node.type === "blockquote") blockquoteCount += 1;
-    });
+    const doc = readDocument(outcome.article.materialization.representations);
+    const nodes = contentNodes(doc.body);
+    const headings = nodes.filter((n) => n.func === "heading").map(textOf);
+    const artworkCount = nodes.filter((n) => n.func === "raw" && n.block && n.info === "artwork").length;
+    const dlCount = nodes.filter((n) => n.func === "terms").length;
+    const blockquoteCount = nodes.filter((n) => n.func === "quote").length;
     expect(headings).toContain("1. MUST");
     expect(headings.some((h) => h.includes("Table of Contents"))).toBe(false);
     expect(artworkCount).toBe(1);
@@ -370,16 +315,11 @@ Author's Address
     expect(result.title).toBe(
       "RFC 8446: The Transport Layer Security (TLS) Protocol Version 1.3",
     );
-    expect(result.rulesApplied).toContain("rfc.plaintext-to-reader-v2@1");
-    const doc = parseV2(
-      result.representations.find((r) => r.schema === "reader.document.v2")!.content,
-    );
-    const headings: string[] = [];
-    let artworkCount = 0;
-    walkFlow(doc.children, (node) => {
-      if (node.type === "heading") headings.push(textOf(node));
-      if (node.type === "code" && node.meta === "artwork") artworkCount += 1;
-    });
+    expect(result.rulesApplied).toContain("rfc.plaintext-to-content@1");
+    const doc = readDocument(result.representations);
+    const nodes = contentNodes(doc.body);
+    const headings = nodes.filter((n) => n.func === "heading").map(textOf);
+    const artworkCount = nodes.filter((n) => n.func === "raw" && n.block && n.info === "artwork").length;
     expect(headings).toContain("Abstract");
     expect(headings).toContain("1. Introduction");
     expect(artworkCount).toBe(1);
@@ -392,14 +332,16 @@ Author's Address
     const externalSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80"><rect width="200" height="80" fill="https://evil.example/x"/></svg>`;
     const tinySvg = `<svg xmlns="http://www.w3.org/2000/svg"/>`;
 
-    const res = readerDocumentV2FromHtml({
+    const res = contentFromHtml({
       baseUri: "https://example.test/doc",
       html: `<p><img alt="evil" src="data:image/svg+xml;base64,${Buffer.from(evilSvg).toString("base64")}"><img alt="ext" src="data:image/svg+xml;base64,${Buffer.from(externalSvg).toString("base64")}"><img alt="tiny" src="data:image/svg+xml;base64,${Buffer.from(tinySvg).toString("base64")}"></p><h2><a href="#s1">1.</a> <a href="#s1">Introduction</a></h2>`,
       ...BUDGET,
       outputBudgetErrorCode: "SOURCE_REPRESENTATION_BUDGET_EXCEEDED",
     });
-    expect(res.document.losses.filter((l) => l.code === "UNSAFE_IMAGE_DROPPED")).toHaveLength(3);
-    const gfm = readerDocumentV2ToGfm(res.document);
+    expect(res.document.diagnostics.filter((l) => l.code === "UNSAFE_IMAGE_DROPPED")).toHaveLength(3);
+    expect(res.document.resources).toHaveLength(0);
+    expect(res.document.provenance.filter((entry) => entry.outcome === "blocked")).toHaveLength(3);
+    const gfm = writeMarkdown(res.document).text;
     expect(gfm).toContain("[1.](https://example.test/doc#s1) [Introduction](https://example.test/doc#s1)");
   });
 });

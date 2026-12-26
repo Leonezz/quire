@@ -50,8 +50,7 @@ export function decodeTextQuoteLocator(locator: string) {
 }
 
 type TextPosition = Readonly<{ node: Text; offset: number }>;
-const READER_TEXT_EXCLUSION_SELECTOR =
-  "[data-reader-chrome], [data-footnote-ref], [data-footnote-backref], [data-reader-footnote-ref], [data-reader-footnote-backref], [data-footnotes] > h2, .reader-footnotes-heading";
+const READER_TEXT_EXCLUSION_SELECTOR = "[data-reader-chrome]";
 const READER_TEXT_BLOCK_SELECTOR =
   "p, li, dt, dd, figcaption, blockquote, pre, h1, h2, h3, h4, h5, h6, tr, th, td";
 
@@ -60,6 +59,7 @@ function semanticRangeText(range: Range) {
   fragment
     .querySelectorAll(READER_TEXT_EXCLUSION_SELECTOR)
     .forEach((element) => element.remove());
+  fragment.querySelectorAll("br").forEach((element) => element.replaceWith(" "));
   fragment
     .querySelectorAll(READER_TEXT_BLOCK_SELECTOR)
     .forEach((element) => element.append(" "));
@@ -235,41 +235,11 @@ function textQuoteCapture(
   };
 }
 
-function selectedSection(root: HTMLElement, range: Range) {
-  const start = range.startContainer;
-  const headings = Array.from(
-    root.querySelectorAll<HTMLHeadingElement>("h1, h2, h3, h4, h5, h6"),
-  );
-  const path: Array<{ label: string; level: number }> = [];
-  for (const heading of headings) {
-    const relation = heading.compareDocumentPosition(start);
-    const precedesOrContains =
-      heading === start ||
-      heading.contains(start) ||
-      Boolean(relation & Node.DOCUMENT_POSITION_FOLLOWING);
-    if (!precedesOrContains) break;
-    const clone = heading.cloneNode(true) as HTMLHeadingElement;
-    clone
-      .querySelectorAll(READER_TEXT_EXCLUSION_SELECTOR)
-      .forEach((element) => element.remove());
-    const label = clone.textContent?.replace(/\s+/g, " ").trim().slice(0, 96);
-    if (!label) continue;
-    const level = Number(heading.tagName.slice(1));
-    while (path.at(-1) && path.at(-1)!.level >= level) path.pop();
-    path.push({ label, level });
-  }
-  const section = path
-    .slice(-3)
-    .map(({ label }) => label)
-    .join(" › ")
-    .slice(0, 256);
-  return section || undefined;
-}
-
 /** Captures a stable quote locator from the current rendered reader selection. */
 export function renderedTextQuoteSelection(
   root: HTMLElement,
   selection: Selection | null,
+  section?: string,
 ): TextQuoteSelection {
   const blocked = (reason: string): TextQuoteSelection => ({
     kind: "blocked",
@@ -286,7 +256,7 @@ export function renderedTextQuoteSelection(
     isInsideReaderTextExclusion(range.startContainer, root) ||
     isInsideReaderTextExclusion(range.endContainer, root)
   )
-    return blocked("Select source text rather than a footnote control.");
+    return blocked("Select document text outside the reader controls.");
 
   const quote = semanticRangeText(range).replace(/\s+/g, " ").trim();
   if (!quote)
@@ -304,7 +274,7 @@ export function renderedTextQuoteSelection(
       quote,
       semanticRangeText(beforeRange),
       semanticRangeText(afterRange),
-      selectedSection(root, range),
+      section,
     ),
   };
 }

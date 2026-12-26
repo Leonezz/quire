@@ -144,12 +144,7 @@ pub struct ExtractionInfo {
     pub provisional: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct ReaderPayload {
-    pub schema: String,
-    pub payload: String,
-}
+pub use super::content::ReaderPayload;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

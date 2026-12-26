@@ -1,7 +1,7 @@
-import type { ReaderV2CalloutKind } from "../../../reader-document-v2-contract";
+import type { CalloutKind } from "../../../content-html";
 import { compileDeclarativeRecipe, metaValue, squeeze } from "../../recipe-compiler";
 
-function quartoCalloutKind(el: Element): ReaderV2CalloutKind {
+function quartoCalloutKind(el: Element): CalloutKind {
   const cls = (el.getAttribute("class") ?? "").toLowerCase();
   if (cls.includes("warning")) return "warning";
   if (cls.includes("caution") || cls.includes("danger") || cls.includes("important")) {

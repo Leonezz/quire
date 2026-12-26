@@ -123,6 +123,8 @@ function unwrapChildren(el: Element): void {
 }
 
 export function unwrapSingleLayoutTable(doc: Document, table: Element): void {
+  const ownRows = Array.from(table.querySelectorAll("tr")).filter((row) => row.closest("table") === table);
+  const flow = ownRows.length === 1 ? "row" : "column";
   for (const cell of Array.from(table.querySelectorAll("td, th"))) {
     if (cell.closest("table") === table) replaceWithTag(doc, cell, "div");
   }
@@ -132,11 +134,13 @@ export function unwrapSingleLayoutTable(doc: Document, table: Element): void {
     if (row.closest("table") && row.closest("table") !== table) continue;
     if (row.tagName === "COLGROUP" || row.tagName === "COL") {
       row.remove();
+    } else if (row.tagName === "TR" && ownRows.length > 1 && row.children.length > 1) {
+      replaceWithTag(doc, row, "div").setAttribute("data-flow", "row");
     } else {
       unwrapChildren(row);
     }
   }
-  replaceWithTag(doc, table, "div");
+  replaceWithTag(doc, table, "div").setAttribute("data-flow", flow);
 }
 
 /**

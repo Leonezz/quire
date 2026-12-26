@@ -2,6 +2,7 @@
 // corpus the renderer reads (apps/desktop/src/renderer/public/dev/corpus/{<id>.json,index.json}).
 // A full export (no slugs) rewrites both trees; a partial export rewrites the selected slugs and merges
 // their entries into the existing index, so `render <slug>` stays cheap.
+import { compileReaderPlan, DOCUMENT_SCHEMA, validateReaderPlan, validateReaderProjection, walkContent, type ContentDocument } from "@read/content";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,13 +11,57 @@ import { extractPage } from "../../apps/desktop/src/normalizer/metadata";
 import { readingMinutes } from "../../apps/desktop/src/normalizer/reading-time";
 import { creatorsText } from "../../apps/desktop/src/renderer/src/materialMeta";
 import { ROOT, normalizeSnapshot, snapshots, type Snapshot } from "./corpus";
-import { summarize } from "./summarize";
+import { imageNodesOf, type PayloadImage } from "../render/images";
+import type { PlanLink } from "../render/page-facts";
+import { readArticleContent, summarize } from "./summarize";
 
 export const OUT = join(ROOT, "out");
 export const PREVIEW = join(ROOT, "..", "apps", "desktop", "src", "renderer", "public", "dev", "corpus");
 
 export interface IndexEntry { id: string; slug: string; [key: string]: unknown }
-export interface ExportResult { exported: { slug: string; id: string }[]; failed: { slug: string; problems: string[] }[] }
+interface CaptureInventory { imageNodes: PayloadImage[]; links: PlanLink[] }
+export interface ExportResult { exported: { slug: string; id: string; inventory: CaptureInventory }[]; failed: { slug: string; problems: string[] }[] }
+
+/** The harness uses the default policy. Keep its binding lookup here on the host.
+ * DOM controls carry opaque operation IDs, never their private source locators. */
+export function captureInventory(doc: ContentDocument): CaptureInventory {
+  const { plan, projection, bindings } = compileReaderPlan(doc);
+  const errors = [...validateReaderPlan(plan), ...validateReaderProjection(doc, plan, projection, bindings)];
+  if (errors.length) throw new Error(errors.join(", "));
+  const operations = new Map<string, string>();
+  for (const { inputs, output, mode } of projection.map) {
+    if (output.kind !== "node" || mode === "normalize") continue;
+    for (const input of inputs) operations.set(input.node, output.path);
+  }
+  const imageNodes = imageNodesOf(doc, walkContent, operations);
+  const actions = new Map(plan.actions.map((a) => [a.id, bindings[a.binding]]));
+  const resources = new Map(doc.resources.map((r) => [r.id, r]));
+  const copy = new Map(plan.copy.map((c) => [c.id, c.value]));
+  const links: PlanLink[] = [];
+  for (const op of plan.ops) {
+    if (op.op !== "control") continue;
+    const action = actions.get(op.action);
+    if (action?.type === "jump") {
+      links.push({ op: op.id, target: action.target, label: copy.get(op.name)?.slice(0, 80) ?? op.id });
+      continue;
+    }
+    const dest = action?.type === "open" ? action.dest
+      : action?.type === "companion" ? doc.meta.companions?.[action.entry]?.dest : undefined;
+    if (!dest) continue;
+    if (dest.kind === "node") {
+      const target = operations.get(dest.target);
+      if (target) links.push({ op: op.id, target, label: copy.get(op.name)?.slice(0, 80) ?? op.id });
+      continue;
+    }
+    if (dest.kind === "url") links.push({ op: op.id, url: dest.url });
+    if (dest.kind === "unresolved" && dest.fallbackUrl) links.push({ op: op.id, url: dest.fallbackUrl });
+    if (dest.kind === "resource") {
+      const variant = resources.get(dest.target)?.variants.find((v) => v.locator.kind === "remote");
+      if (variant?.locator.kind === "remote") links.push({ op: op.id, url: variant.locator.url });
+    }
+  }
+  return { imageNodes, links };
+}
 
 /** The preview corpus id of a page: a short hash of its final URL. */
 export function previewId(finalUrl: string): string {
@@ -30,18 +75,27 @@ function visibleText(html: string) {
   return text.slice(0, 300_000);
 }
 
-type Exported = { ok: true; slug: string; id: string; entry: IndexEntry } | { ok: false; slug: string; problems: string[] };
+type Exported = { ok: true; slug: string; id: string; entry: IndexEntry; inventory: CaptureInventory } | { ok: false; slug: string; problems: string[] };
 
 function exportOne(snapshot: Snapshot): Exported {
   const outcome = normalizeSnapshot(snapshot);
-  const summary = summarize(outcome);
+  const content = readArticleContent(outcome);
+  const summary = summarize(outcome, content);
+  let inventory: CaptureInventory | undefined;
+  if (content.ok) {
+    try { inventory = captureInventory(content.document); }
+    catch (error) {
+      summary.ok = false;
+      summary.problems.push("CONTENT_PROJECTION_INVALID", String(error));
+    }
+  }
   const dir = join(OUT, snapshot.slug);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "source.txt"), visibleText(new TextDecoder().decode(snapshot.bytes)));
   writeFileSync(join(dir, "summary.json"), JSON.stringify({ slug: snapshot.slug, url: snapshot.finalUrl, framework: snapshot.framework, tags: snapshot.tags, ...summary }, null, 2));
-  if (!outcome.ok) {
-    const problems = outcome.problems.map((p) => p.code);
+  if (!outcome.ok || !content.ok || !inventory) {
+    const problems = summary.problems;
     writeFileSync(join(dir, "extracted.md"), `(extraction failed: ${problems.join(", ")})\n`);
     rmSync(join(PREVIEW, `${previewId(snapshot.finalUrl)}.json`), { force: true });
     return { ok: false, slug: snapshot.slug, problems };
@@ -57,20 +111,19 @@ function exportOne(snapshot: Snapshot): Exported {
     fetchedAt: snapshot.fetchedAt, fallback: outcome.article,
   });
   const byline = creatorsText(meta.creators);
-  const v2 = by("reader.document.v2");
   const record = {
     id, url: snapshot.url, finalUrl: snapshot.finalUrl, title: meta.title ?? outcome.article.title,
     extracted: meta, meta, lang: outcome.article.lang, dir: outcome.article.dir,
     ...(byline ? { byline } : {}),
     ...(meta.date ? { publishedAt: meta.date } : {}),
     fetchedAt: snapshot.fetchedAt, readingMinutes: readingMinutes(plain ?? markdown), origin: "web", mediaType: "text/html",
-    ...(v2 ? { reader: { schema: "reader.document.v2", payload: v2 } } : {}),
+    reader: { schema: DOCUMENT_SCHEMA, payload: content.payload },
     markdown, ...(plain ? { plain } : {}),
     quality: outcome.article.materialization.quality, problems: outcome.problems,
   };
   writeFileSync(join(PREVIEW, `${id}.json`), JSON.stringify(record));
   const { reader: _reader, markdown: _md, plain: _plain, problems: _problems, meta: _meta, extracted: _extracted, ...listed } = record;
-  return { ok: true, slug: snapshot.slug, id, entry: { ...listed, slug: snapshot.slug } };
+  return { ok: true, slug: snapshot.slug, id, inventory, entry: { ...listed, slug: snapshot.slug } };
 }
 
 function readIndex(): IndexEntry[] {
@@ -99,7 +152,7 @@ export function exportCorpus(options: { slugs?: readonly string[] } = {}): Expor
   const index = [...kept, ...fresh.values()].sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity));
   writeFileSync(join(PREVIEW, "index.json"), JSON.stringify(index));
   return {
-    exported: results.flatMap((r) => (r.ok ? [{ slug: r.slug, id: r.id }] : [])),
+    exported: results.flatMap((r) => (r.ok ? [{ slug: r.slug, id: r.id, inventory: r.inventory }] : [])),
     failed: results.flatMap((r) => (r.ok ? [] : [{ slug: r.slug, problems: r.problems }])),
   };
 }

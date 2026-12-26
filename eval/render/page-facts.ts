@@ -23,13 +23,14 @@ export interface HeadingFact {
   level: number;
   /** Inside the document body (.reader-document), not the harness's own title block. */
   inBody: boolean;
-  /** Added by the reader itself (the footnotes "Notes" heading). */
-  generated: boolean;
+  /** Heading explicitly bound to the document title. */
+  title: boolean;
   hasMedia: boolean;
 }
 
 export interface PageFacts {
   found: boolean;
+  operations: string[];
   /** Article box in page coordinates (scroll offsets added). */
   box: { left: number; top: number; width: number; height: number };
   /** The document scrolls (tiles can be clipped from the page); false when the article sits in an inner scroller. */
@@ -39,11 +40,11 @@ export interface PageFacts {
   /** Visible prose text, grouped by block, without code, math or hidden nodes. */
   prose: string[];
   /**
-   * Every <img> and reader image placeholder in document order; a placeholder (`data-reader-image`
+   * Every visible <img> and reader image placeholder in document order; a placeholder (`data-reader-image`
    * unresolved/loading) is broken and has no src. `original` is the URL before the capture's proxy (the
    * blob: → source map the capture's init script keeps, or a real src), "" when unknown; `top` is page y.
    */
-  images: { src: string; broken: boolean; label: string; original: string; alt: string; caption: string; top: number }[];
+  images: { op?: string; src: string; broken: boolean; label: string; original: string; alt: string; caption: string; top: number }[];
   /** Absolute hrefs of the article's links and srcs of its media (video, audio, iframe, source, embed, object), for matching embeds. */
   links: string[];
   internalLinks: { total: number; missing: string[] };
@@ -63,6 +64,24 @@ export interface PageFacts {
   code: { text: string; top: number }[];
 }
 
+export type PlanLink = { op: string; url: string } | { op: string; target: string; label: string };
+
+/** Check controls against the mounted DOM. A folded target is still reachable by jump. */
+export function planLinkFacts(operations: readonly string[], controls: readonly PlanLink[]) {
+  const mounted = new Set(operations);
+  const links: string[] = [];
+  const internalLinks = { total: 0, missing: [] as string[] };
+  for (const control of controls) {
+    if (!mounted.has(control.op)) continue;
+    if ("url" in control) links.push(control.url);
+    else {
+      internalLinks.total++;
+      if (!mounted.has(control.target)) internalLinks.missing.push(control.label);
+    }
+  }
+  return { links, internalLinks };
+}
+
 export interface FactSelectors {
   /** The harness's article root: what the tiles cover. */
   root: string;
@@ -72,7 +91,7 @@ export interface FactSelectors {
 
 export function collectPageFacts(selectors: FactSelectors): PageFacts {
   const empty: PageFacts = {
-    found: false, box: { left: 0, top: 0, width: 0, height: 0 }, documentScrolls: true, documentHeight: 0, text: "", prose: [],
+    found: false, operations: [], box: { left: 0, top: 0, width: 0, height: 0 }, documentScrolls: true, documentHeight: 0, text: "", prose: [],
     images: [], links: [], internalLinks: { total: 0, missing: [] }, media: [], overflow: [], math: [], strayMathErrors: 0, headings: [], counts: { codeBlocks: 0, tables: 0, figures: 0, lists: 0, footnotes: 0 }, lists: [], tables: [], code: [],
   };
   const root = document.querySelector<HTMLElement>(selectors.root);
@@ -135,19 +154,22 @@ export function collectPageFacts(selectors: FactSelectors): PageFacts {
   // Filled by the capture's init script (capture.mjs): blob: URL → the src the harness asked the proxy for.
   const blobSources = (window as unknown as { __renderImageSources?: Map<string, string> }).__renderImageSources;
   const realSrc = (src: string) => (src && !src.startsWith("blob:") ? src : "");
-  const images = Array.from(article.querySelectorAll("img, [data-reader-image]:not(img)"), (element) => {
+  const operations = Array.from(article.querySelectorAll("[data-reader-op]"), (element) => element.getAttribute("data-reader-op")!);
+  const visible = (element: Element) => element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  const images = Array.from(article.querySelectorAll("img, [data-reader-image]:not(img)")).filter(visible).map((element) => {
+    const op = element.getAttribute("data-reader-op") ?? undefined;
     const caption = (element.closest("figure")?.querySelector("figcaption") as HTMLElement | null)?.innerText ?? "";
     const top = element.getBoundingClientRect().top + window.scrollY;
     if (element instanceof HTMLImageElement) {
       const src = element.currentSrc || element.src || element.getAttribute("src") || "";
-      return { src, broken: !element.complete || element.naturalWidth === 0, label: element.alt || element.title || "", original: blobSources?.get(src) ?? realSrc(src), alt: element.alt, caption, top };
+      return { op, src, broken: !element.complete || element.naturalWidth === 0, label: element.alt || element.title || "", original: blobSources?.get(src) ?? realSrc(src), alt: element.alt, caption, top };
     }
-    const alt = element.querySelector("[role='img']")?.getAttribute("aria-label") || "";
+    const alt = element.getAttribute("aria-label") || element.firstChild?.textContent?.trim() || "";
     const label = element.getAttribute("title") || alt;
-    return { src: "", broken: true, label, original: "", alt, caption, top };
+    return { op, src: "", broken: true, label, original: "", alt, caption, top };
   });
-  const links = Array.from(article.querySelectorAll<HTMLAnchorElement>("a[href]"), (link) => link.href).filter(Boolean);
-  const fragments = Array.from(article.querySelectorAll<HTMLAnchorElement>('a[href^="#"]'));
+  const links = Array.from(article.querySelectorAll<HTMLAnchorElement>("a[href]:not([data-reader-op])"), (link) => link.href).filter(Boolean);
+  const fragments = Array.from(article.querySelectorAll<HTMLAnchorElement>('a[href^="#"]:not([data-reader-op])'));
   const targets = new Set(Array.from(article.querySelectorAll("[id], a[name]")).flatMap((el) => [el.id, el.getAttribute("name")]));
   const missing = fragments.flatMap((link) => {
     const id = link.getAttribute("href")!.slice(1);
@@ -161,11 +183,11 @@ export function collectPageFacts(selectors: FactSelectors): PageFacts {
   const mathElements = Array.from(article.querySelectorAll("[data-reader-math]"));
   const math = mathElements.map((element) => ({ status: element.getAttribute("data-reader-math-status") ?? "", error: element.querySelector(errorSelector) !== null }));
   const strayMathErrors = Array.from(article.querySelectorAll(errorSelector)).filter((element) => !element.closest("[data-reader-math]")).length;
-  const headings = Array.from(article.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6"), (heading) => ({
-    text: heading.innerText.replace(/\s+/g, " ").trim(), level: Number(heading.tagName.slice(1)),
-    inBody: heading.closest(".reader-document") !== null, generated: heading.closest(".reader-footnotes") !== null, hasMedia: heading.querySelector("img, svg, picture, video") !== null,
+  const headings = Array.from(article.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6, [role='heading'][aria-level]")).filter(visible).map((heading) => ({
+    text: heading.innerText.replace(/\s+/g, " ").trim(), level: Number(heading.getAttribute("aria-level") ?? heading.tagName.slice(1)),
+    inBody: heading.closest("[data-reader-plan]") !== null, title: heading.dataset.planStyle === "title", hasMedia: heading.querySelector("img, svg, picture, video") !== null,
   }));
-  const count = (query: string) => article.querySelectorAll(query).length;
+  const count = (query: string) => Array.from(article.querySelectorAll(query)).filter(visible).length;
   const lists = Array.from(article.querySelectorAll<HTMLElement>("ul, ol")).flatMap((list) => {
     const items = Array.from(list.children).filter((child): child is HTMLElement => child instanceof HTMLElement && child.tagName === "LI");
     const first = items[0];
@@ -173,19 +195,19 @@ export function collectPageFacts(selectors: FactSelectors): PageFacts {
     const style = getComputedStyle(first);
     return [{ marked: style.display === "list-item" && (style.listStyleType !== "none" || style.listStyleImage !== "none"), items: items.length }];
   });
-  const tables = Array.from(article.querySelectorAll("table"), (table) => {
-    const cells = Array.from(table.querySelectorAll("td"));
+  const tables = Array.from(article.querySelectorAll("table")).filter(visible).map((table) => {
+    const rows = Array.from(table.rows);
+    const cells = rows.flatMap((row) => Array.from(row.cells).filter((cell) => cell.tagName === "TD"));
     const empty = cells.filter((cell) => (cell.textContent ?? "").trim() === "" && cell.querySelector("img, svg, picture, input, [role='img'], [data-reader-image]") === null).length;
-    const rows = Array.from(table.querySelectorAll("tr"));
-    const cols = rows.reduce((most, row) => Math.max(most, row.querySelectorAll(":scope > td, :scope > th").length), 0);
+    const cols = rows.reduce((most, row) => Math.max(most, Array.from(row.cells).reduce((total, cell) => total + cell.colSpan, 0)), 0);
     const head = rows[0] ? Array.from(rows[0].querySelectorAll(":scope > td, :scope > th"), (cell) => (cell as HTMLElement).innerText.replace(/\s+/g, " ").trim()).join(" | ") : "";
     return { empty, cells: cells.length, rows: rows.length, cols, head, top: table.getBoundingClientRect().top + window.scrollY };
   });
-  const code = Array.from(article.querySelectorAll<HTMLElement>("pre:not(pre pre)"), (pre) => ({ text: pre.innerText, top: pre.getBoundingClientRect().top + window.scrollY }));
+  const code = Array.from(article.querySelectorAll<HTMLElement>("pre:not(pre pre)")).filter(visible).map((pre) => ({ text: pre.innerText, top: pre.getBoundingClientRect().top + window.scrollY }));
   return {
-    found: true, box, documentScrolls: scroller.scrollHeight >= box.top + box.height - 1, documentHeight: scroller.scrollHeight,
+    found: true, operations, box, documentScrolls: scroller.scrollHeight >= box.top + box.height - 1, documentHeight: scroller.scrollHeight,
     text: article.innerText, prose, images, links, internalLinks: { total: fragments.length, missing }, media, overflow, math, strayMathErrors, headings,
-    counts: { codeBlocks: count("pre:not(pre pre)"), tables: count("table"), figures: count("figure"), lists: count("ul, ol:not(.reader-footnotes > ol)"), footnotes: count("[data-reader-footnote-definition]") },
+    counts: { codeBlocks: code.length, tables: tables.length, figures: count("figure"), lists: count("ul, ol"), footnotes: count("[data-plan-style='footnote']") },
     lists, tables, code,
   };
 }

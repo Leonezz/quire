@@ -1,7 +1,7 @@
 import { readingMinutes, wordCount } from "./reading-time";
-import { markdownParts } from "./material-content";
+import { decodeDocument, walkContent } from "@read/content";
+import { pickRepresentations } from "./material-content";
 import {
-  formatShowNotesMarkdown,
   normalizeFeedCapture,
   sha256Hex,
   stripShowNotesBoilerplate,
@@ -12,7 +12,7 @@ import type { ItemSignals, MaterialMeta } from "../shared/contracts";
 
 /** Full content a feed entry carried, kept on the item so Read can fall back to it when the page cannot be fetched. */
 export interface ItemContent {
-  reader?: { schema: "reader.document.v2"; payload: string };
+  reader?: { schema: "content.document.v1"; payload: string };
   markdown?: string;
   plain?: string;
 }
@@ -93,26 +93,19 @@ interface ReaderScan { code: boolean; math: boolean; figures: boolean }
 function scanReader(payload: string | undefined): ReaderScan {
   const found: ReaderScan = { code: false, math: false, figures: false };
   if (!payload) return found;
-  let root: unknown;
-  try { root = JSON.parse(payload); } catch { return found; }
-  const visit = (node: unknown) => {
-    if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) { node.forEach(visit); return; }
-    const value = node as Record<string, unknown>;
-    if (value.type === "code") found.code = true;
-    if (value.type === "math") found.math = true;
-    if (value.type === "image" || value.type === "figure") found.figures = true;
-    for (const key of ["children", "caption", "credit", "media", "bodies", "head", "foot"]) visit(value[key]);
-  };
-  visit(root);
+  const doc = decodeDocument(payload);
+  if (!doc.ok) return found;
+  walkContent(doc.value.body, (node) => {
+    if (node.func === "raw" && node.block) found.code = true;
+    if (node.func === "math.equation") found.math = true;
+    if (node.func === "image" || node.func === "figure") found.figures = true;
+  });
   return found;
 }
 
 export function signalsOf(content: ItemContent, lang: string | undefined, media?: NormalizedFeedMedia): ItemSignals {
   const scan = scanReader(content.reader?.payload);
-  const text = content.plain ?? "";
-  const code = scan.code || /```/.test(content.markdown ?? "");
-  const math = scan.math || /\$[^$\n]{1,200}\$/.test(text) || /\\\(/.test(text);
+  const { code, math } = scan;
   return {
     ...(code ? { code } : {}),
     ...(math ? { math } : {}),
@@ -140,30 +133,9 @@ export function signalsOf(content: ItemContent, lang: string | undefined, media?
   };
 }
 
-function contentOf(entry: NormalizedFeedEntry): ItemContent {
-  const by = (schema: string) => entry.materialization.representations.find((r) => r.schema === schema)?.content;
-  const v2 = by("reader.document.v2");
-  const reader = v2 ? { schema: "reader.document.v2" as const, payload: v2 } : undefined;
-  const markdown = by("agent.gfm.v1"); const plain = by("selection.text.v1");
-  return { ...(reader ? { reader } : {}), ...(markdown ? { markdown } : {}), ...(plain ? { plain } : {}) };
-}
-
 export function itemOf(entry: NormalizedFeedEntry, lang: string | undefined, now: () => Date): ItemInput {
-  let content = contentOf(entry);
-  if (entry.media && (content.markdown || content.plain)) {
-    const rawNotes = content.markdown ?? content.plain ?? "";
-    const formatted = formatShowNotesMarkdown(rawNotes);
-    if (formatted && (formatted !== content.markdown || !content.reader)) {
-      const rebuilt = markdownParts(formatted, entry.link || "https://feed.local/");
-      content = {
-        ...(rebuilt.reader ? { reader: rebuilt.reader } : content.reader ? { reader: content.reader } : {}),
-        markdown: formatted,
-        ...(content.plain ? { plain: content.plain } : {}),
-      };
-    }
-  }
-  const plain = content.plain ?? content.markdown ?? "";
-  // `selection.text.v1` concatenates paragraphs without newlines; `agent.gfm.v1` preserves line breaks for chapter/sponsor stripping.
+  const content = pickRepresentations(entry.materialization);
+  const plain = content.plain ?? "";
   const gistSource = entry.media ? stripShowNotesBoilerplate(content.markdown ?? plain) || plain : plain;
   const completeness = entry.materialization.quality.completeness;
   const carriesFullText = completeness === "declared_full" || completeness === "ambiguous";

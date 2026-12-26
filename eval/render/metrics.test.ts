@@ -3,7 +3,7 @@ import { brokenImageSources, buildMetrics, buildRenderedCode, buildRenderedTable
 import type { HeadingFact, OverflowCandidate, PageFacts } from "./page-facts";
 
 const candidate = (over: Partial<OverflowCandidate>): OverflowCandidate => ({ path: "p", parent: -1, width: 800, exceeds: false, overflowX: "visible", scrollWidth: 800, clientWidth: 800, insideClipper: false, ...over });
-const heading = (text: string, over: Partial<HeadingFact> = {}): HeadingFact => ({ text, level: 2, inBody: true, generated: false, hasMedia: false, ...over });
+const heading = (text: string, over: Partial<HeadingFact> = {}): HeadingFact => ({ text, level: 2, inBody: true, title: false, hasMedia: false, ...over });
 
 describe("scanRawMarkup", () => {
   it("finds each pattern with a short sample", () => {
@@ -68,7 +68,7 @@ describe("classifyOverflow", () => {
 
 describe("headingChecks", () => {
   it("counts empty headings, body headings repeating the title, and body headings without the reader's own", () => {
-    const result = headingChecks([heading("My Post", { inBody: false, level: 1 }), heading("my post."), heading(""), heading("", { hasMedia: true }), heading("Intro"), heading("Notes", { generated: true })], "My Post");
+    const result = headingChecks([heading("My Post", { inBody: false, level: 1 }), heading("my post."), heading(""), heading("", { hasMedia: true }), heading("Intro"), heading("My Post", { title: true })], "My Post");
     expect(result).toEqual({ empty: 1, duplicateTitle: 1, body: 4 });
   });
 
@@ -100,7 +100,7 @@ describe("buildMetrics", () => {
   it("assembles RenderMetrics from page facts", () => {
     const facts: PageFacts = {
       internalLinks: { total: 7, missing: ["Listing 4-1", "†"] },
-      found: true, box: { left: 0, top: 0, width: 1280, height: 4000.4 }, documentScrolls: true, documentHeight: 4000, text: "Title\none two three",
+      found: true, operations: [], box: { left: 0, top: 0, width: 1280, height: 4000.4 }, documentScrolls: true, documentHeight: 4000, text: "Title\none two three",
       prose: ["one $x$ two"], images: [{ src: "", broken: true, label: "fig", original: "", alt: "fig", caption: "", top: 0 }, { src: "blob:a", broken: false, label: "", original: "https://e.com/a.png", alt: "", caption: "", top: 10 }], links: [], media: [],
       overflow: [candidate({ exceeds: true, path: "img", width: 1300 })], math: [], strayMathErrors: 0,
       headings: [heading("Title", { inBody: false })], counts: { codeBlocks: 1, tables: 2, figures: 3, lists: 4, footnotes: 5 },

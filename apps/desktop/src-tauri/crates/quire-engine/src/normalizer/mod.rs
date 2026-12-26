@@ -14,9 +14,20 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
+#[derive(Debug, Clone, Copy)]
+pub enum MarkdownSource {
+    Document,
+    Artifact,
+    ShowNotes {
+        media_kind: TranscriptMediaKind,
+        duration_sec: Option<u32>,
+    },
+}
+
 pub trait Normalizer: Send + Sync {
     fn normalize_html<'a>(
         &'a self,
+        source_id: &'a str,
         bytes: &'a [u8],
         media_type: &'a str,
         final_url: &'a str,
@@ -27,6 +38,7 @@ pub trait Normalizer: Send + Sync {
 
     fn normalize_html_with_recipes<'a>(
         &'a self,
+        source_id: &'a str,
         bytes: &'a [u8],
         media_type: &'a str,
         final_url: &'a str,
@@ -35,7 +47,7 @@ pub trait Normalizer: Send + Sync {
         item: Option<&'a MaterialMeta>,
         _learned_recipes: &'a [serde_json::Value],
     ) -> BoxFuture<'a, EngineResult<NormalizedHtml>> {
-        self.normalize_html(bytes, media_type, final_url, origin, fetched_at, item)
+        self.normalize_html(source_id, bytes, media_type, final_url, origin, fetched_at, item)
     }
 
     fn inspect_capture<'a>(
@@ -52,6 +64,7 @@ pub trait Normalizer: Send + Sync {
 
     fn test_extraction_spec<'a>(
         &'a self,
+        _source_id: &'a str,
         _bytes: &'a [u8],
         _url: &'a str,
         _fallback_title: Option<&'a str>,
@@ -68,6 +81,7 @@ pub trait Normalizer: Send + Sync {
 
     fn apply_extraction_spec<'a>(
         &'a self,
+        _source_id: &'a str,
         _bytes: &'a [u8],
         _url: &'a str,
         _fallback_title: Option<&'a str>,
@@ -86,27 +100,11 @@ pub trait Normalizer: Send + Sync {
 
     fn normalize_markdown<'a>(
         &'a self,
+        source_id: &'a str,
         content: &'a str,
         base_uri: &'a str,
+        source: MarkdownSource,
     ) -> BoxFuture<'a, EngineResult<NormalizedMarkdown>>;
-
-    fn normalize_shownotes<'a>(
-        &'a self,
-        content: &'a str,
-        base_uri: &'a str,
-    ) -> BoxFuture<'a, EngineResult<NormalizedMarkdown>> {
-        self.normalize_markdown(content, base_uri)
-    }
-
-    /// A Markdown *document* (a fetched or opened `.md`): its leading plain-text `# H1` is the title,
-    /// returned as `title` and kept out of the reader document so the body never repeats it.
-    fn normalize_markdown_document<'a>(
-        &'a self,
-        content: &'a str,
-        base_uri: &'a str,
-    ) -> BoxFuture<'a, EngineResult<NormalizedMarkdown>> {
-        self.normalize_markdown(content, base_uri)
-    }
 
     fn inspect_pdf<'a>(&'a self, bytes: &'a [u8]) -> BoxFuture<'a, EngineResult<PdfInspection>>;
 
@@ -276,6 +274,7 @@ impl RpcNormalizerBridge {
 impl Normalizer for RpcNormalizerBridge {
     fn normalize_html<'a>(
         &'a self,
+        source_id: &'a str,
         bytes: &'a [u8],
         media_type: &'a str,
         final_url: &'a str,
@@ -283,11 +282,12 @@ impl Normalizer for RpcNormalizerBridge {
         fetched_at: &'a str,
         item: Option<&'a MaterialMeta>,
     ) -> BoxFuture<'a, EngineResult<NormalizedHtml>> {
-        self.normalize_html_with_recipes(bytes, media_type, final_url, origin, fetched_at, item, &[])
+        self.normalize_html_with_recipes(source_id, bytes, media_type, final_url, origin, fetched_at, item, &[])
     }
 
     fn normalize_html_with_recipes<'a>(
         &'a self,
+        source_id: &'a str,
         bytes: &'a [u8],
         media_type: &'a str,
         final_url: &'a str,
@@ -297,6 +297,7 @@ impl Normalizer for RpcNormalizerBridge {
         learned_recipes: &'a [serde_json::Value],
     ) -> BoxFuture<'a, EngineResult<NormalizedHtml>> {
         let payload = serde_json::json!({
+            "sourceId": source_id,
             "bytesBase64": base64::engine::general_purpose::STANDARD.encode(bytes),
             "mediaType": media_type,
             "finalUrl": final_url,
@@ -322,6 +323,7 @@ impl Normalizer for RpcNormalizerBridge {
 
     fn test_extraction_spec<'a>(
         &'a self,
+        source_id: &'a str,
         bytes: &'a [u8],
         url: &'a str,
         fallback_title: Option<&'a str>,
@@ -330,6 +332,7 @@ impl Normalizer for RpcNormalizerBridge {
         siblings: &'a [SiblingCaptureInput],
     ) -> BoxFuture<'a, EngineResult<serde_json::Value>> {
         let payload = serde_json::json!({
+            "sourceId": source_id,
             "bytesBase64": base64::engine::general_purpose::STANDARD.encode(bytes),
             "url": url,
             "fallbackTitle": fallback_title,
@@ -342,6 +345,7 @@ impl Normalizer for RpcNormalizerBridge {
 
     fn apply_extraction_spec<'a>(
         &'a self,
+        source_id: &'a str,
         bytes: &'a [u8],
         url: &'a str,
         fallback_title: Option<&'a str>,
@@ -350,6 +354,7 @@ impl Normalizer for RpcNormalizerBridge {
         siblings: &'a [SiblingCaptureInput],
     ) -> BoxFuture<'a, EngineResult<AppliedAgentExtraction>> {
         let payload = serde_json::json!({
+            "sourceId": source_id,
             "bytesBase64": base64::engine::general_purpose::STANDARD.encode(bytes),
             "url": url,
             "fallbackTitle": fallback_title,
@@ -367,39 +372,27 @@ impl Normalizer for RpcNormalizerBridge {
 
     fn normalize_markdown<'a>(
         &'a self,
+        source_id: &'a str,
         content: &'a str,
         base_uri: &'a str,
+        source: MarkdownSource,
     ) -> BoxFuture<'a, EngineResult<NormalizedMarkdown>> {
-        let payload = serde_json::json!({
+        let mut payload = serde_json::json!({
+            "sourceId": source_id,
             "content": content,
             "baseUri": base_uri,
         });
-        Box::pin(async move { self.call("normalizeMarkdown", payload, 20).await })
-    }
-
-    fn normalize_shownotes<'a>(
-        &'a self,
-        content: &'a str,
-        base_uri: &'a str,
-    ) -> BoxFuture<'a, EngineResult<NormalizedMarkdown>> {
-        let payload = serde_json::json!({
-            "content": content,
-            "baseUri": base_uri,
-            "showNotes": true,
-        });
-        Box::pin(async move { self.call("normalizeMarkdown", payload, 20).await })
-    }
-
-    fn normalize_markdown_document<'a>(
-        &'a self,
-        content: &'a str,
-        base_uri: &'a str,
-    ) -> BoxFuture<'a, EngineResult<NormalizedMarkdown>> {
-        let payload = serde_json::json!({
-            "content": content,
-            "baseUri": base_uri,
-            "extractTitle": true,
-        });
+        match source {
+            MarkdownSource::Document => payload["extractTitle"] = true.into(),
+            MarkdownSource::Artifact => payload["artifact"] = true.into(),
+            MarkdownSource::ShowNotes { media_kind, duration_sec } => {
+                payload["showNotes"] = true.into();
+                payload["mediaKind"] = serde_json::json!(media_kind);
+                if let Some(seconds) = duration_sec {
+                    payload["durationSec"] = seconds.into();
+                }
+            }
+        }
         Box::pin(async move { self.call("normalizeMarkdown", payload, 20).await })
     }
 

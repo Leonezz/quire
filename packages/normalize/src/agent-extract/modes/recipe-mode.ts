@@ -17,7 +17,7 @@ import {
   fallbackTitleOf,
   normalizedIsoDate,
   type ParsedAgentCaptureContext,
-  summarizeReaderV2,
+  summarizeContent,
 } from "../report";
 import type { AgentExtractionApplyOutcome, SerializableExtractionRecipe } from "../types";
 
@@ -68,6 +68,7 @@ export function executeRecipeMode(
   });
   const repResult = createRepresentations({
     baseUri: ctx.safeBaseUrl,
+    ...(ctx.sourceId ? { sourceId: ctx.sourceId } : {}),
     content: head.content,
     maxDepth: ctx.budget.maxDepth,
     maxNodes: ctx.budget.maxNodes,
@@ -79,7 +80,7 @@ export function executeRecipeMode(
   });
 
   const reusable = isSpecificDomainRecipe(spec);
-  const report = summarizeReaderV2(repResult.representations, {
+  const report = summarizeContent(repResult.representations, {
     origin: "agent_recipe",
     reusableForDomain: reusable,
     title,
@@ -90,6 +91,7 @@ export function executeRecipeMode(
     rawPreCount: ctx.rawPreCount,
     rawDataTableCount: ctx.rawDataTableCount,
   });
+  if (!report.ok) return failAgentExtraction(report.error ?? "Invalid content document.");
   if (report.words < 20 && (report.counts?.images ?? 0) === 0) {
     return failAgentExtraction(
       `Extracted content is nearly empty (${report.words} words). Choose a broader rootSelector.`,

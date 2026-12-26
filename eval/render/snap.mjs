@@ -13,7 +13,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { chromium } from "playwright";
-import { createImageFetcher, imageUrlsOf, prefetchImages, proxiedSource } from "./image-proxy.ts";
+import { createImageFetcher, proxiedSource } from "./image-proxy.ts";
 import { injectBase } from "./reference.ts";
 import { startStaticServer } from "./server.ts";
 import { QUOTE_MAP, cropWindow, normalizeText, parseSpec } from "./snap-spec.ts";
@@ -148,8 +148,7 @@ async function cropSide(side, page, locator, scriptable) {
 }
 
 async function openReader(browser, origin, id, fetchImage) {
-  const record = JSON.parse(readFileSync(join(PREVIEW, `${id}.json`), "utf8"));
-  await prefetchImages(fetchImage, record.reader?.payload ? imageUrlsOf(record.reader.payload) : []);
+  // A single crop needs only the resources the reader requests. The route below caches those requests.
   const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: SCALE, colorScheme: "light" });
   const page = await context.newPage();
   await page.route("**/__render/image?*", async (route) => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { normalizeWebArticle } from "./article";
+import { contentNodes, readDocument } from "./content-test";
 
 function htmlCapture(url: string, html: string) {
   return {
@@ -43,8 +44,13 @@ describe("Scholarly preprint, venue & standard adapters", () => {
     expect(plain).toContain("Public-key cryptography");
     expect(plain).not.toContain("Available format");
     expect(plain).not.toContain("Paper Details");
-    const iacrV2 = JSON.parse(out.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content);
-    expect(iacrV2.children.find((n: { type: string }) => n.type === "descriptionList")?.variant).toBe("metadata");
+    const document = readDocument(out.article.materialization.representations);
+    expect(document.meta).toMatchObject({ workKind: "paper", extent: "abstract" });
+    const metadata = document.body.find((n) => n.func === "q.metadata");
+    const field = metadata?.fields.find((f) => f.key === "identifier");
+    expect(contentNodes(field?.value ?? [])).toContainEqual(expect.objectContaining({
+      func: "text", text: "IACR ePrint 2020/128",
+    }));
   });
 
   it("extracts ACL Anthology abstract and clean publication details dl", () => {
@@ -73,8 +79,13 @@ describe("Scholarly preprint, venue & standard adapters", () => {
     expect(plain).toContain("N19-1423");
     expect(plain).not.toContain("Bibkey");
     expect(plain).not.toContain("Publication Details");
-    const aclV2 = JSON.parse(out.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content);
-    expect(aclV2.children.find((n: { type: string }) => n.type === "descriptionList")?.variant).toBe("metadata");
+    const document = readDocument(out.article.materialization.representations);
+    expect(document.meta).toMatchObject({ workKind: "paper", extent: "abstract" });
+    const metadata = document.body.find((n) => n.func === "q.metadata");
+    const field = metadata?.fields.find((f) => f.key === "doi");
+    expect(contentNodes(field?.value ?? [])).toContainEqual(expect.objectContaining({
+      func: "text", text: "10.18653/v1/N19-1423",
+    }));
   });
 
   it("extracts NIST CSRC publication without .gov banner noise", () => {
@@ -99,7 +110,15 @@ describe("Scholarly preprint, venue & standard adapters", () => {
     expect(plain).toContain("ML-KEM");
     expect(plain).toContain("10.6028/NIST.FIPS.203");
     expect(plain).not.toContain("Publication Details");
-    const nistV2 = JSON.parse(out.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content);
-    expect(nistV2.children.find((n: { type: string }) => n.type === "descriptionList")?.variant).toBe("metadata");
+    const document = readDocument(out.article.materialization.representations);
+    expect(document.meta).toMatchObject({ workKind: "report", extent: "abstract" });
+    const metadata = document.body.find((n) => n.func === "q.metadata");
+    const field = metadata?.fields.find((f) => f.key === "doi");
+    expect(contentNodes(field?.value ?? [])).toContainEqual(expect.objectContaining({
+      func: "text", text: "https://doi.org/10.6028/NIST.FIPS.203",
+    }));
+    expect(document.meta.companions).toContainEqual(expect.objectContaining({
+      kind: "pdf", dest: { kind: "url", url: "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf" },
+    }));
   });
 });

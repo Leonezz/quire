@@ -82,7 +82,7 @@ impl MaterialStore {
         let Some(bytes) = self.read_optional(&self.view_content_path(id, view))? else {
             return Ok(None);
         };
-        Ok(Some(serde_json::from_slice(&bytes)?))
+        Ok(Some(super::stored::cached_view(serde_json::from_slice(&bytes)?)?))
     }
 
     pub(super) fn write_view_content(
@@ -91,6 +91,9 @@ impl MaterialStore {
         content: &MaterialViewContent,
         pdf_bytes: Option<&[u8]>,
     ) -> EngineResult<()> {
+        if content.pdf.is_none() && content.artifact_body.is_none() {
+            super::model::ReaderPayload::require_body(content.reader.as_ref())?;
+        }
         fs::create_dir_all(self.dir())?;
         if let Some(pdf) = pdf_bytes {
             super::store::atomic_write(&self.view_pdf_path(id, &content.view), pdf)?;
@@ -109,7 +112,9 @@ impl MaterialStore {
         }
         if view == "transcript" {
             if let Some(c) = self.read_view_content(id, view)? {
-                return Ok(Some(c));
+                if c.reader.is_some() {
+                    return Ok(Some(c));
+                }
             }
         }
         Ok(Some(primary_content_of(&record)))
@@ -273,6 +278,10 @@ impl MaterialStore {
                 "The {view} view of {id} is listed as stored but its file is missing."
             ))
         })?;
+        // Check the incoming cache before moving any PDFs or removing a view.
+        if incoming.pdf.is_none() && incoming.artifact_body.is_none() {
+            super::model::ReaderPayload::require_body(incoming.reader.as_ref())?;
+        }
         let outgoing = if current_primary == "transcript" {
             self.read_view_content(id, &current_primary)?
                 .unwrap_or_else(|| primary_content_of(&record))

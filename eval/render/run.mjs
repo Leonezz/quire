@@ -12,7 +12,6 @@ import { chromium } from "playwright";
 import { parseRenderArgs } from "./args.ts";
 import { captureCase, TILE_HEIGHT } from "./capture.mjs";
 import { createImageFetcher, imageUrlsOf } from "./image-proxy.ts";
-import { imageNodesOf } from "./images.ts";
 import { cachedManifest, captureCodeId, captureKey, rendererBuildId, summaryLine } from "./manifest.ts";
 import { startStaticServer } from "./server.ts";
 
@@ -70,6 +69,7 @@ const slugs = selectSlugs(flags.slugs);
 
 console.log(`export: ${flags.slugs.length ? slugs.join(", ") : `all ${slugs.length} snapshots`}`);
 const exported = exportCorpus(slugs, !flags.slugs.length);
+const inventory = new Map(exported.exported.map((e) => [e.slug, e.inventory]));
 const extractionFailed = new Map(exported.failed.map((f) => [f.slug, f.problems]));
 
 if (flags.build) {
@@ -102,9 +102,9 @@ for (const slug of slugs) {
   if (hit) { cached += 1; console.log(summaryLine(hit, "cached")); continue; }
   const charset = /charset=([^;\s]+)/i.exec(meta.contentType ?? "")?.[1];
   const parsed = JSON.parse(record.toString("utf8"));
-  const imageUrls = parsed.reader?.payload ? imageUrlsOf(parsed.reader.payload) : [];
-  const imageNodes = parsed.reader?.payload ? imageNodesOf(parsed.reader.payload) : [];
-  jobs.push({ slug, id: entry.id, title: String(parsed.title ?? ""), finalUrl: meta.finalUrl, imageUrls, imageNodes, snapshotGz, charset, key });
+  const { imageNodes, links } = inventory.get(slug);
+  const imageUrls = imageUrlsOf(imageNodes);
+  jobs.push({ slug, id: entry.id, title: String(parsed.title ?? ""), finalUrl: meta.finalUrl, imageUrls, imageNodes, links, snapshotGz, charset, key });
 }
 
 let fresh = 0;
