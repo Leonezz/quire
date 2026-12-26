@@ -3,7 +3,12 @@ import {
   validateReaderPlan, validateReaderProjection,
   type ContentDocument, type Dest, type Meta, type ReaderBinding, type ReaderOptions, type ReaderPlan, type Resource,
 } from "@read/content";
-import { IMAGE_SCHEME, MEDIA_SCHEME, type MaterialRecord } from "./contracts";
+import { sha256Hex } from "@read/content/identity";
+import {
+  createReaderLocatorIndex, parseLocator, serializeLocator,
+  type Binding, type ContentAlignment, type ReaderLocatorIndex, type ReaderTextRange,
+} from "@read/content/locator";
+import { IMAGE_SCHEME, MEDIA_SCHEME, type Annotation, type MaterialRecord, type MediaInfo } from "./contracts";
 
 export type ImageResolver = (url: string, signal: AbortSignal) => Promise<string | undefined>;
 export const READER_ASSET_SCHEMES = Object.freeze([IMAGE_SCHEME + ":", MEDIA_SCHEME + ":"]);
@@ -35,10 +40,28 @@ const citationKinds: Partial<Record<NonNullable<Meta["workKind"]>, string>> = {
 };
 export type ReaderCue = ReaderPlan["cues"][number];
 
+type ReaderOwner = Extract<Binding, { kind: "material" }>;
+type ReaderContext = ReaderOptions & {
+  owner?: ReaderOwner;
+  media?: MediaInfo | undefined;
+  alignment?: ContentAlignment;
+};
+export type ReaderAnchor = Pick<Annotation, "locator" | "quote" | "timeRange" | "mediaClock">;
+export type ReaderPassage = { ranges: readonly ReaderTextRange[]; text: string };
+export interface ReaderSelections {
+  readonly mediaClock: string | undefined;
+  capture(ranges: readonly ReaderTextRange[]): ReaderAnchor | undefined;
+  resolve(anchor: ReaderAnchor): ReaderPassage | { time: [number, number] } | undefined;
+  search(quote: string): ReaderPassage | undefined;
+}
+
 export interface PreparedReader {
   ok: true;
   plan: ReaderPlan;
   header: HeaderMetadata;
+  /** Only interactive hosts supply an owner. Never passed into the plan surface. */
+  selections?: ReaderSelections;
+  protect?: (anchors: readonly ReaderAnchor[]) => ReaderOutput;
   materialIds: readonly string[];
   cues: readonly ReaderCue[];
   getSource(binding: string): string | undefined;
@@ -80,9 +103,79 @@ function openUrl(value: string | undefined, external: boolean, host: ActionHost)
   else host.openLink(url);
 }
 
+function selectionHost(index: ReaderLocatorIndex, owner: ReaderOwner, mediaClock?: string, alignment?: ContentAlignment): ReaderSelections {
+  return {
+    mediaClock,
+    capture(ranges) {
+      const located = index.locate(ranges);
+      if (!located?.quote.exact.trim()) return;
+      const locator = serializeLocator(located);
+      if (locator) return { locator, quote: located.quote.exact };
+    },
+    resolve(anchor) {
+      const locator = parseLocator(anchor.locator);
+      if (!locator || locator.quote?.exact !== anchor.quote) return;
+      const source = locator.context.owner;
+      if (source.kind !== "material" || source.materialId !== owner.materialId || source.view !== owner.view ||
+          locator.context.documentId !== index.context.documentId || !locator.targets.every((target) => target.range)) return;
+      const resolved = index.resolve(locator, alignment);
+      if (resolved.status === "exact") return { ranges: resolved.ranges, text: resolved.locator.quote.exact };
+      // A changed transcript can use a verified clock. Never override an ambiguous
+      // match, a malformed target in the current revision, or a foreign recording.
+      const time = anchor.timeRange;
+      if (!alignment && resolved.status === "unresolved" && locator.context.revision !== index.context.revision &&
+          time && Number.isFinite(time[0]) && Number.isFinite(time[1]) && time[0] >= 0 && time[0] < time[1] &&
+          mediaClock && mediaClock === anchor.mediaClock) return { time };
+    },
+    search(quote) {
+      const resolved = index.locateQuote(quote);
+      if (resolved.status === "exact") return { ranges: resolved.ranges, text: resolved.locator.quote.exact };
+    },
+  };
+}
+
+/** A document-local resource ID can change on re-transcription. Prefer the
+ * explicit host stream identity, without persisting a private media URL. */
+function streamClock(materialId: string, media?: MediaInfo) {
+  const source = media?.videoId || media?.streamUrl;
+  if (!media || !source?.trim()) return;
+  return "m." + sha256Hex(JSON.stringify([materialId, media.provider, media.kind, media.videoId ? "video" : "stream", source]));
+}
+
+function clockOf(doc: ContentDocument, owner: ReaderOwner, media?: MediaInfo) {
+  if (!doc.meta.primaryMedia) return;
+  return streamClock(owner.materialId, media)
+    ?? "m." + sha256Hex(JSON.stringify([owner.materialId, doc.documentId, doc.revision, doc.meta.primaryMedia]));
+}
+
+/** Protect only closed ancestors with a verified target. Ordinary edits must
+ * not regenerate the plan or reset unrelated disclosures and scroll state. */
+function protectedFolds(plan: ReaderPlan, targets: Map<string, string>, selections: ReaderSelections, anchors: readonly ReaderAnchor[]) {
+  const parents = new Map<string, string>();
+  const folds = new Set<string>();
+  for (const op of plan.ops) {
+    if ("children" in op) for (const child of op.children) parents.set(child, op.id);
+    if (op.op === "fold") {
+      for (const child of op.summaryChildren ?? []) parents.set(child, op.id);
+      if (op.initial === "closed") folds.add(op.id);
+    }
+  }
+  const protectedOps = new Set<string>();
+  for (const anchor of anchors) {
+    const located = selections.resolve(anchor);
+    if (!located || !("ranges" in located)) continue;
+    for (const { op } of located.ranges) {
+      for (let id = parents.get(op); id; id = parents.get(id)) {
+        if (folds.has(id)) protectedOps.add(id);
+      }
+    }
+  }
+  return [...targets].flatMap(([node, op]) => protectedOps.has(op) ? [node] : []);
+}
+
 /** The only reader entry point for a saved view. Keep private bindings and
  * locators here, out of the rendering instructions and React props. */
-export function prepareReaderOutput(reader: MaterialRecord["reader"], options: ReaderOptions = {}): ReaderOutput {
+export function prepareReaderOutput(reader: MaterialRecord["reader"], options: ReaderContext = {}): ReaderOutput {
   if (!reader) return { ok: false, reason: "missing" };
   if (reader.schema !== DOCUMENT_SCHEMA || typeof reader.payload !== "string") return { ok: false, reason: "invalid" };
   const document = decodeDocument(reader.payload);
@@ -95,7 +188,8 @@ export function prepareReaderOutput(reader: MaterialRecord["reader"], options: R
   }
 }
 
-function project(document: ContentDocument, options: ReaderOptions): ReaderOutput {
+function project(document: ContentDocument, context: ReaderContext): ReaderOutput {
+  const { owner, media, alignment, ...options } = context;
   const { plan, projection, bindings } = compileReaderPlan(document, options);
   if (validateReaderPlan(plan).length || validateReaderProjection(document, plan, projection, bindings).length) {
     return { ok: false, reason: "projection" };
@@ -147,7 +241,7 @@ function project(document: ContentDocument, options: ReaderOptions): ReaderOutpu
     }
   }
 
-  return {
+  const result: PreparedReader = {
     ok: true,
     plan,
     header: {
@@ -184,4 +278,48 @@ function project(document: ContentDocument, options: ReaderOptions): ReaderOutpu
       }
     },
   };
+  if (owner) {
+    const index = createReaderLocatorIndex(document, plan, projection, owner);
+    const selections = selectionHost(index, owner, clockOf(document, owner, media), alignment);
+    result.selections = selections;
+    if (plan.ops.some((op) => op.op === "fold" && op.initial === "closed")) {
+      let prior: { key: string; output: ReaderOutput } | undefined;
+      result.protect = (anchors) => {
+        if (!anchors.length) return result;
+        const nodes = protectedFolds(plan, targets, selections, anchors);
+        if (!nodes.length) return result;
+        const key = JSON.stringify(nodes);
+        if (prior?.key === key) return prior.output;
+        try {
+          const output = project(document, { ...context, protectedNodes: [...(options.protectedNodes ?? []), ...nodes] });
+          prior = { key, output };
+          return output;
+        } catch {
+          return { ok: false, reason: "projection" };
+        }
+      };
+    }
+  }
+  return result;
+}
+
+/** Saving a preview can assign a new library id. Bind to that owner only after
+ * verifying that the saved view contains this very document and revision. */
+export function promotedAnchor(
+  anchor: ReaderAnchor, fromId: string, owner: ReaderOwner,
+  reader: MaterialRecord["reader"], media: MediaInfo | undefined,
+): ReaderAnchor | undefined {
+  const original = parseLocator(anchor.locator);
+  const from = original?.context.owner;
+  if (!original || from?.kind !== "material" || from.materialId !== fromId || from.view !== owner.view) return;
+  const output = prepareReaderOutput(reader, { owner, media });
+  if (!output.ok || !output.selections || output.plan.key.documentId !== original.context.documentId ||
+      output.plan.key.revision !== original.context.revision) return;
+  const locator = serializeLocator({ ...original, context: { ...original.context, owner } });
+  if (!locator) return;
+  const next = { locator, quote: anchor.quote };
+  if (!output.selections.resolve(next)) return;
+  const { mediaClock } = output.selections;
+  return anchor.timeRange && anchor.mediaClock && mediaClock && anchor.mediaClock === streamClock(fromId, media)
+    ? { ...next, mediaClock, timeRange: anchor.timeRange } : next;
 }

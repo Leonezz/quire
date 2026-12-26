@@ -1,6 +1,6 @@
 const pending = new WeakMap<HTMLElement, string>();
 
-function surfaceOf(root: HTMLElement) {
+export function surfaceOf(root: HTMLElement) {
   return root.closest<HTMLElement>("[data-reader-plan]") ?? root.querySelector<HTMLElement>("[data-reader-plan]");
 }
 

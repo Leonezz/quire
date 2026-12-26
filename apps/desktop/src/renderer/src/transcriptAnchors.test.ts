@@ -25,6 +25,8 @@ describe("transcriptAnchors", () => {
     expect(readerSelectionTime(root, [base, span], selection)).toEqual([.5, .7]);
     expect(rangeForMediaTime(root, [base, span], [.5, .7])?.toString()).toBe("😀");
     expect(rangeForMediaTime(root, [base, span], [11, 12])).toBeUndefined();
+    expect(rangeForMediaTime(root, [base, { ...base, target: "word" }], [.5, .7])).toBeUndefined();
+    expect(rangeForMediaTime(root, [span, { ...span, utf16: { start: 3, end: 4 } }], [.5, .7])).toBeUndefined();
     selection.setStart(text, 3);
     selection.setEnd(text, 4);
     expect(readerSelectionTime(root, [span], selection)).toBeUndefined();

@@ -31,7 +31,7 @@ const packaged: RenderingFeedback = {
   package: { zipPath: "/data/feedback/fb1/quire-report-a-post-fb1.zip", zipBytes: 3_400_000, screenshots: ["screenshots/reader-viewport.png", "screenshots/composite.png"], composite: "screenshots/composite.png", issueOpened: true, revealed: true, copiedToClipboard: true, warnings: [] },
 };
 const VIEWPORT = { x: 240, y: 52, width: 900, height: 700, scrollFraction: 0.42 };
-const PASSAGE: ReportSelection = { locator: "text-quote:v2:x", quote: "the table lost its header row", prefix: "As shown, ", suffix: " in the output.", rect: { x: 300, y: 380, width: 220, height: 40 } };
+const PASSAGE: ReportSelection = { locator: "opaque-test-selection", quote: "the table lost its header row", prefix: "As shown, ", suffix: " in the output.", rect: { x: 300, y: 380, width: 220, height: 40 } };
 
 let progress: ((value: Progress) => void) | undefined;
 

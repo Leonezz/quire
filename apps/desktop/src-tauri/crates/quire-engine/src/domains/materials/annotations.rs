@@ -39,6 +39,56 @@ pub struct AnnotationPage {
     pub skipped_files: usize,
 }
 
+// The host validates the entire locator against its projection. At the storage
+// boundary also prevent attaching a valid selection to a different record.
+fn validate_anchor(input: &Annotation) -> EngineResult<()> {
+    let invalid = || EngineError::code("ANNOTATION_INVALID_LOCATOR");
+    let view = input.view.as_deref().ok_or_else(invalid)?;
+    if view == "pdf" {
+        if !input.locator.starts_with("pdf-regions:v1:")
+            && !input.locator.starts_with("pdf-region:v1:")
+        {
+            return Err(invalid());
+        }
+    } else {
+        let loc: serde_json::Value = serde_json::from_str(&input.locator).map_err(|_| invalid())?;
+        let owner = &loc["context"]["owner"];
+        if loc["schema"] != "content.locator.v1"
+            || owner["kind"] != "material"
+            || owner["materialId"].as_str() != Some(&input.material_id)
+            || owner["view"] != view
+            || loc["quote"]["exact"].as_str() != Some(&input.quote)
+            || input.quote.trim().is_empty()
+            || !loc["context"]["documentId"].as_str().is_some_and(|s| !s.is_empty())
+            || !loc["context"]["revision"].as_str().is_some_and(|s| !s.is_empty())
+            || !loc["targets"].as_array().is_some_and(|targets| !targets.is_empty() && targets.iter().all(|target| {
+                let range = &target["range"];
+                target["node"].as_str().is_some_and(|s| !s.is_empty())
+                    && range["unit"] == "scalar"
+                    && matches!((range["start"].as_u64(), range["end"].as_u64()), (Some(start), Some(end)) if start < end)
+            }))
+        {
+            return Err(invalid());
+        }
+    }
+    match (input.time_range, input.media_clock.as_deref()) {
+        (None, None) => Ok(()),
+        (Some([start, end]), Some(clock))
+            if view != "pdf"
+                && start.is_finite()
+                && end.is_finite()
+                && start >= 0.0
+                && start < end
+                && clock.strip_prefix("m.").is_some_and(|key| {
+                    key.len() == 64 && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                }) =>
+        {
+            Ok(())
+        }
+        _ => Err(EngineError::code("ANNOTATION_INVALID_TIME")),
+    }
+}
+
 impl AnnotationStore {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
@@ -159,6 +209,20 @@ impl AnnotationStore {
         let mut existing = self.list(&input.material_id)?;
         let now = now_iso();
         let prev_idx = existing.iter().position(|a| a.id == input.id);
+        // A note can still be edited when its original passage is unavailable.
+        // Never reinterpret or rewrite the stored anchor on a note-only edit.
+        let unchanged = prev_idx.is_some_and(|i| {
+            let prev = &existing[i];
+            prev.material_id == input.material_id
+                && prev.view == input.view
+                && prev.locator == input.locator
+                && prev.quote == input.quote
+                && prev.time_range == input.time_range
+                && prev.media_clock == input.media_clock
+        });
+        if !unchanged {
+            validate_anchor(&input)?;
+        }
         if prev_idx.is_none() && existing.len() >= 2_000 {
             return Err(EngineError::code("ANNOTATION_LIMIT"));
         }
@@ -213,16 +277,99 @@ mod tests {
         Annotation {
             id: "0123456789abcdef".into(),
             material_id: material_id.into(),
-            locator: "text-quote:v1:hello".into(),
+            locator: serde_json::json!({
+                "schema": "content.locator.v1",
+                "context": {"owner": {"kind":"material","materialId":material_id,"view":"web"}, "documentId":"doc","revision":"rev"},
+                "targets": [{"node":"node","range":{"unit":"scalar","start":0,"end":5}}],
+                "quote":{"exact":"hello","prefix":"","suffix":""}
+            }).to_string(),
             quote: "hello".into(),
             note: Some("note".into()),
             kind: "highlight".into(),
             view: Some("web".into()),
             time_range: None,
+            media_clock: None,
             color: "#ffd400".into(),
             created_at: String::new(),
             updated_at: String::new(),
         }
+    }
+
+    #[test]
+    fn selections_bind_the_material_view_and_quote_without_blocking_unplaced_note_edits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = AnnotationStore::new(tmp.path());
+        let original = sample("fedcba9876543210");
+        for mut changed in [
+            Annotation {
+                material_id: "1111111111111111".into(),
+                ..original.clone()
+            },
+            Annotation {
+                view: Some("transcript".into()),
+                ..original.clone()
+            },
+            Annotation {
+                quote: "someone else".into(),
+                ..original.clone()
+            },
+            Annotation {
+                locator: original.locator.replace("scalar", "utf16"),
+                ..original.clone()
+            },
+            Annotation {
+                locator: "unavailable".into(),
+                ..original.clone()
+            },
+        ] {
+            let err = store.save(changed.clone()).unwrap_err();
+            assert_eq!(err.code_or(""), "ANNOTATION_INVALID_LOCATOR");
+            store
+                .write(&changed.material_id, &[changed.clone()])
+                .unwrap();
+            changed.note = Some("edited without changing the location".into());
+            assert_eq!(
+                store.save(changed.clone()).unwrap().locator,
+                changed.locator
+            );
+            store.delete_all(&changed.material_id).unwrap();
+        }
+        let mut pdf = original;
+        pdf.view = Some("pdf".into());
+        pdf.locator = "pdf-regions:v1:1:0,0,0.4,0.2".into();
+        store.save(pdf).unwrap();
+    }
+
+    #[test]
+    fn recording_time_and_clock_are_stored_together_or_rejected() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = AnnotationStore::new(tmp.path());
+        let mut annotation = sample("fedcba9876543210");
+        let clock = Some(format!("m.{}", "a".repeat(64)));
+        for (range, key) in [
+            (None, clock.clone()),
+            (Some([0.0, 1.0]), None),
+            (Some([0.0, 1.0]), Some("m.short".into())),
+            (Some([f64::NAN, 1.0]), clock.clone()),
+            (Some([0.0, f64::INFINITY]), clock.clone()),
+            (Some([-1.0, 1.0]), clock.clone()),
+            (Some([1.0, 1.0]), clock.clone()),
+            (Some([4.0, 1.0]), clock.clone()),
+        ] {
+            annotation.time_range = range;
+            annotation.media_clock = key;
+            let err = store.save(annotation.clone()).unwrap_err();
+            assert_eq!(err.code_or(""), "ANNOTATION_INVALID_TIME");
+        }
+        assert!(store.list(&annotation.material_id).unwrap().is_empty());
+        annotation.media_clock = clock.clone();
+        annotation.time_range = Some([0.0, 1.25]);
+        let saved = store.save(annotation).unwrap();
+        assert_eq!(
+            serde_json::to_value(&saved).unwrap()["mediaClock"].as_str(),
+            clock.as_deref()
+        );
+        assert_eq!(store.list(&saved.material_id).unwrap(), vec![saved]);
     }
 
     #[test]

@@ -6,8 +6,6 @@ export { RichCodeBlock } from "./RichCodeBlock";
 export { indexArticleText, findArticleText, highlightArticleMatches } from "./article-text-search";
 export { revealArticleRangeHorizontally } from "./reveal-article-range";
 export type { HorizontalReadingPosition } from "./reveal-article-range";
-export { decodeTextQuoteLocator, resolveTextQuoteRange, resolveTextQuoteAnchor, encodeTextQuoteV2Locator, renderedTextQuoteSelection } from "./text-quote-selection";
-export type { TextQuoteAnchor } from "./text-quote-selection";
 export { installTextAnnotationHighlights, textAnnotationHighlightStyles } from "./text-annotation-highlights";
 export type { TextAnnotationPlacement } from "./text-annotation-highlights";
 export { useDocumentReadingPosition, useDocumentReadingReturn, readDocumentReadingPosition, documentReadingPositionKey } from "./useDocumentReadingPosition";

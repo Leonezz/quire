@@ -124,9 +124,9 @@ describe("Reporting from the reader", () => {
     await submit();
     const draft = vi.mocked(api.read.feedbackSubmit).mock.calls[0]![0];
     expect(draft.selection?.quote).toBe("styling arbitrary text ranges");
-    // The locator's context is the canonical (whitespace-free) text around the quote.
-    expect(draft.selection?.prefix).toMatch(/mechanismfor$/);
-    expect(draft.selection?.suffix).toMatch(/^onadocument/);
+    // The source locator preserves the original spaces around the quote.
+    expect(draft.selection?.prefix).toMatch(/mechanism for $/);
+    expect(draft.selection?.suffix).toMatch(/^ on a document/);
     expect(draft.selection?.rect).toEqual({ x: 500, y: 400, width: 120, height: 21 });
   });
 

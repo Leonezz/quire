@@ -46,7 +46,7 @@ export function PdfReaderView({ material, content, views, pendingJump, onJumpDon
   const sizes = useSplitSizes("reader");
   const { annotations, error: annotationsError, add, updateNote, remove } = useAnnotations(material.id);
   const primaryView = material.primaryView;
-  const viewAnnotations = useMemo(() => resolveViewAnnotations(annotations, view, primaryView), [annotations, view, primaryView]);
+  const viewAnnotations = useMemo(() => resolveViewAnnotations(annotations, view, primaryView, material.id), [annotations, view, primaryView, material.id]);
   const shownAnnotation = useCallback((annotation: Annotation) => viewAnnotations.find((entry) => entry.id === annotation.id), [viewAnnotations]);
   const [noteDraft, setNoteDraft] = useState<NoteDraft | null>(null);
   const [activeAnnotation, setActiveAnnotation] = useState<string | undefined>(undefined);

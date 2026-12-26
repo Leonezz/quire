@@ -1,28 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import type { TextAnnotation as AnnotationView } from "./types";
 import { installTextAnnotationHighlights, textAnnotationHighlightStyles } from "./text-annotation-highlights";
-import { encodeTextQuoteV2Locator } from "./text-quote-selection";
 
-function textAnnotation(
-  id: string,
-  quote: string,
-  occurrence: number,
-  overrides: Partial<AnnotationView> = {},
-): AnnotationView {
-  return {
-    id,
-    color: "#ffd400",
-    interpretationKey: "rw.interpretation.text.v1",
-    kind: "highlight",
-    locator: encodeTextQuoteV2Locator({
-      occurrence,
-      prefix: "",
-      suffix: "",
-    }),
-    note: "",
-    quote,
-    ...overrides,
-  };
+function at(node: Node, start = 0, end = node.textContent!.length) {
+  const range = document.createRange();
+  range.setStart(node, start);
+  range.setEnd(node, end);
+  return range;
+}
+
+function textAnnotation(id: string, range?: Range, overrides: Partial<AnnotationView> = {}): AnnotationView {
+  return { id, color: "#ffd400", kind: "highlight", range, ...overrides };
 }
 
 describe("text annotation highlights", () => {
@@ -37,8 +25,8 @@ describe("text annotation highlights", () => {
 
     const layer = installTextAnnotationHighlights({
       annotations: [
-        textAnnotation("yellow", "target phrase", 0),
-        textAnnotation("blue", "target phrase", 1, {
+        textAnnotation("yellow", at(root.querySelector("strong")!.firstChild!)),
+        textAnnotation("blue", at(root.lastElementChild!.firstChild!, 7, 20), {
           color: "#2ea8e5",
           kind: "underline",
         }),
@@ -71,12 +59,9 @@ describe("text annotation highlights", () => {
 
     const layer = installTextAnnotationHighlights({
       annotations: [
-        textAnnotation("stale", "current exact text", 0, { status: "stale" }),
-        textAnnotation("area", "", 0, {
-          kind: "area",
-          locator: "pdf-region:v1:1:0:0:1:1",
-        }),
-        textAnnotation("missing", "missing passage", 0),
+        textAnnotation("stale", at(root.firstChild!, 5, 23), { status: "stale" }),
+        textAnnotation("area", undefined, { kind: "area" }),
+        textAnnotation("missing"),
       ],
       environment: {
         makeHighlight,
@@ -94,65 +79,12 @@ describe("text annotation highlights", () => {
     expect(layer.placements.get("missing")).toEqual({ status: "unplaced" });
   });
 
-  it("draws a highlight whose sentence had a word changed as stale, in its own layer", () => {
-    const root = document.createElement("article");
-    root.innerHTML =
-      "<p>Intro.</p><p>The cache keeps every response for a day before it asks again.</p><p>Outro.</p>";
-    const set = vi.fn();
-    const makeHighlight = vi.fn((...ranges: Range[]) => ({ ranges }));
-
-    const layer = installTextAnnotationHighlights({
-      annotations: [
-        textAnnotation("edited", "The cache keeps every response for an hour before it asks again.", 0, {
-          locator: encodeTextQuoteV2Locator({ occurrence: 0, prefix: "Intro.", suffix: "Outro." }),
-        }),
-        textAnnotation("exact", "Outro.", 0),
-      ],
-      environment: { makeHighlight, registry: { delete: vi.fn(), set } },
-      namePrefix: "reader-edit",
-      root,
-    });
-
-    expect(layer).toMatchObject({ resolved: 2, unresolved: 0 });
-    expect(set.mock.calls.map(([name]) => name)).toEqual([
-      "reader-edit-highlight-yellow-stale",
-      "reader-edit-highlight-yellow",
-    ]);
-    const stale = layer.placements.get("edited");
-    expect(stale?.status).toBe("stale");
-    expect(stale && "range" in stale ? stale.range.toString() : undefined).toBe(
-      "The cache keeps every response for a day before it asks again.",
-    );
-    expect(layer.placements.get("exact")?.status).toBe("current");
-  });
-
-  it("lists a highlight whose text was removed as unplaced, without drawing it", () => {
-    const root = document.createElement("article");
-    root.innerHTML = "<p>Intro.</p><p>Outro.</p>";
-    const set = vi.fn();
-
-    const layer = installTextAnnotationHighlights({
-      annotations: [
-        textAnnotation("removed", "The cache keeps every response for an hour before it asks again.", 0, {
-          locator: encodeTextQuoteV2Locator({ occurrence: 0, prefix: "Intro.", suffix: "Outro." }),
-        }),
-      ],
-      environment: { makeHighlight: vi.fn(), registry: { delete: vi.fn(), set } },
-      namePrefix: "reader-removed",
-      root,
-    });
-
-    expect(layer).toMatchObject({ resolved: 0, unresolved: 1 });
-    expect(layer.placements.get("removed")).toEqual({ status: "unplaced" });
-    expect(set).not.toHaveBeenCalled();
-  });
-
   it("still reports placements where the Highlight API is missing", () => {
     const root = document.createElement("article");
     root.innerHTML = "<p>Only this text.</p>";
 
     const layer = installTextAnnotationHighlights({
-      annotations: [textAnnotation("here", "this text", 0), textAnnotation("gone", "a passage that went away", 0)],
+      annotations: [textAnnotation("here", at(root.firstElementChild!.firstChild!, 5, 14)), textAnnotation("gone")],
       namePrefix: "reader-bare",
       root,
     });
@@ -163,27 +95,25 @@ describe("text annotation highlights", () => {
     expect(() => layer.dispose()).not.toThrow();
   });
 
-  it("uses an explicit cue inside this surface only when the quote no longer resolves", () => {
+  it("accepts a host-resolved cue and rejects empty and foreign ranges", () => {
     const root = document.createElement("article");
     root.innerHTML = "<p>Exact quote.</p><p>New transcript.</p>";
     const outside = document.createElement("article");
     outside.textContent = "Other view";
-    const fallbackRange = vi.fn((id: string) => {
+    const cueRange = (id: string) => {
       const range = document.createRange();
       range.selectNodeContents(id === "foreign" ? outside : root.lastElementChild!);
       if (id === "empty") range.collapse(true);
       return range;
-    });
+    };
     const layer = installTextAnnotationHighlights({
       root,
       annotations: [
-        textAnnotation("exact", "Exact quote.", 0),
-        ...["cue", "empty", "foreign"].map((id) => textAnnotation(id, "no longer present", 0)),
+        textAnnotation("exact", at(root.firstElementChild!.firstChild!)),
+        ...["cue", "empty", "foreign"].map((id) => textAnnotation(id, cueRange(id), { status: "stale" })),
       ],
-      fallbackRange,
       namePrefix: "reader-cues",
     });
-    expect(fallbackRange.mock.calls.map(([id]) => id)).toEqual(["cue", "empty", "foreign"]);
     expect(layer).toMatchObject({ resolved: 2, unresolved: 2 });
     const cue = layer.placements.get("cue");
     expect(cue?.status).toBe("stale");
@@ -217,7 +147,7 @@ describe("text annotation highlights", () => {
     const root = document.createElement("article");
     root.innerHTML = "<p>Target phrase here.</p>";
     const layer = installTextAnnotationHighlights({
-      annotations: [textAnnotation("yellow", "Target phrase", 0)],
+      annotations: [textAnnotation("yellow", at(root.firstElementChild!.firstChild!, 0, 13))],
       environment: {
         makeHighlight: (...ranges: Range[]) => ({ ranges }),
         registry: { delete: vi.fn(), set: vi.fn() },
@@ -229,7 +159,7 @@ describe("text annotation highlights", () => {
     layer.dispose();
 
     const fallback = installTextAnnotationHighlights({
-      annotations: [textAnnotation("yellow", "Target phrase", 0)],
+      annotations: [textAnnotation("yellow", at(root.firstElementChild!.firstChild!, 0, 13))],
       namePrefix: "reader-names",
       root,
     });
@@ -246,14 +176,7 @@ describe("text annotation highlights", () => {
 
     const layer = installTextAnnotationHighlights({
       annotations: [],
-      emphasis: {
-        locator: encodeTextQuoteV2Locator({
-          occurrence: 0,
-          prefix: "protocoluses",
-          suffix: "forcache",
-        }),
-        quote: "conditional requests",
-      },
+      emphasis: at(root.querySelector("p")!.firstChild!, 18, 38),
       environment: { makeHighlight, registry: { delete: remove, set } },
       namePrefix: "reader-rfc",
       root,
@@ -297,7 +220,7 @@ describe("text annotation highlights", () => {
 
     try {
       const layer = installTextAnnotationHighlights({
-        annotations: [textAnnotation("annotation-clicked", "target phrase", 0)],
+        annotations: [textAnnotation("annotation-clicked", at(targetText))],
         environment: {
           makeHighlight: (...ranges: Range[]) => ({ ranges }),
           registry: { delete: vi.fn(), set: vi.fn() },

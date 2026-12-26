@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readerPlanSchema, type Box, type Op, type ReaderPlan } from "@read/content/plan";
 import fixtures from "../../../content/src/fixtures/reader.json";
 import { findPlanTarget, ReaderPlanSurface, revealPlanTarget, type ReaderPlanSurfaceProps } from "./index";
-import { renderedTextQuoteSelection, resolveTextQuoteRange } from "../text-quote-selection";
+import { planSelection, planTextRange } from "./selection";
 import css from "./plan.css?raw";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -164,6 +164,62 @@ describe("ReaderPlanSurface", () => {
     expect(findPlanTarget(document.body, "unknown")).toBeUndefined();
   });
 
+  it("snaps to complete graphemes across rich text leaves and rejects split persisted targets", async () => {
+    const plan = fragment([
+      { id: "line", op: "box", element: "p", style: "body", children: ["a", "join", "b", "accent"] },
+      { id: "a", op: "text", copy: "c0" }, { id: "join", op: "text", copy: "c1" },
+      { id: "b", op: "text", copy: "c2" }, { id: "accent", op: "text", copy: "c3" },
+    ], ["line"]);
+    plan.copy = ["x👩", "\u200d", "🔬e", "\u0301 end"].map((value, index) => ({ id: "c" + index, value }));
+    await mount({ plan });
+    const root = target("article");
+    const selection = window.getSelection()!;
+    const range = document.createRange();
+    range.setStart(target("b").firstChild!, 1);
+    range.setEnd(target("b").firstChild!, 3);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const ranges = planSelection(root, selection)!;
+    expect(ranges).toEqual([
+      { op: "a", start: 1, end: 3 }, { op: "join", start: 0, end: 1 },
+      { op: "b", start: 0, end: 3 }, { op: "accent", start: 0, end: 1 },
+    ]);
+    expect(planTextRange(root, ranges)?.toString()).toBe("👩‍🔬e\u0301");
+    expect(planTextRange(root, [{ op: "b", start: 0, end: 2 }])).toBeUndefined();
+    expect(planTextRange(root, [ranges[0]!, ranges[2]!])).toBeUndefined();
+    expect(planTextRange(root, [{ op: "a", start: 0, end: 99 }])).toBeUndefined();
+    expect(planTextRange(root, [{ op: "bogus", start: 0, end: 1 }])).toBeUndefined();
+    range.setStart(target("line"), 0);
+    range.setEnd(target("line"), 4);
+    expect(planTextRange(root, planSelection(root, selection)!)?.toString()).toBe("x👩‍🔬e\u0301 end");
+    selection.removeAllRanges();
+  });
+
+  it("rejects unowned or collapsed content in user selections but lets resolved notes navigate into a closed fold", async () => {
+    const plan = fragment([
+      { id: "intro", op: "text", copy: "c0" },
+      { id: "extra", op: "fold", summary: "c1", style: "normal", initial: "closed", children: ["hidden"] },
+      { id: "hidden", op: "text", copy: "c2" },
+    ], ["intro", "extra"]);
+    plan.copy = ["Start", "Generated", "Secret"].map((value, index) => ({ id: "c" + index, value }));
+    await mount({ plan });
+    const root = target("article");
+    const selection = window.getSelection()!;
+    const range = document.createRange();
+    range.selectNodeContents(target("hidden"));
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(planSelection(root, selection)).toBeUndefined();
+    expect(planTextRange(root, [{ op: "hidden", start: 0, end: 6 }])?.toString()).toBe("Secret");
+    range.selectNodeContents(root.querySelector("summary")!);
+    expect(planSelection(root, selection)).toBeUndefined();
+    range.selectNodeContents(root);
+    expect(planSelection(root, selection)).toBeUndefined();
+    range.collapse(true);
+    expect(planSelection(root, selection)).toBeUndefined();
+    selection.removeAllRanges();
+  });
+
   it("round-trips a Unicode selection across inline operations and a declared line break", async () => {
     const plan = fragment([
       { id: "par", op: "box", element: "p", style: "body", children: ["first", "newline", "strong"] },
@@ -181,10 +237,10 @@ describe("ReaderPlanSurface", () => {
     range.setEnd(target("last").firstChild!, 3);
     selection.removeAllRanges();
     selection.addRange(range);
-    const result = renderedTextQuoteSelection(target("article"), selection, "Chapter");
-    if (result.kind !== "capture") throw new Error(result.reason);
-    expect(result.capture.quote).toBe("A😀 第二行");
-    const located = resolveTextQuoteRange(target("article"), result.capture.locator, result.capture.quote)!;
+    const result = planSelection(target("article"), selection)!;
+    expect(result).toEqual([{ op: "first", start: 7, end: 10 }, { op: "last", start: 0, end: 3 }]);
+    const located = planTextRange(target("article"), result)!;
+    expect(located.toString()).toBe("A😀第二行");
     expect(located.startContainer).toBe(range.startContainer);
     expect(located.endContainer).toBe(range.endContainer);
     expect([located.startOffset, located.endOffset]).toEqual([7, 3]);

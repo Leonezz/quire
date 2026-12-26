@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { formatMediaClock } from "@read/ui";
 import type { Annotation, AnnotationColor, AnnotationKind, MaterialRecord, MaterialViewId } from "../../shared/contracts";
+import { promotedAnchor, type ReaderAnchor } from "../../shared/reader-output";
 import { read } from "./api";
 import { useReaderNavigation } from "./ReaderNavigation";
 import { creatorsText, displayDate } from "./materialMeta";
@@ -103,7 +104,7 @@ export function useAnnotations(materialId: string) {
 
   /** `view` names the view the locator belongs to (the one being read); an annotation without it counts as the primary view's. */
   const add = useCallback(async function create(
-    input: { locator: string; quote: string; kind: AnnotationKind; color: AnnotationColor; note?: string; view?: MaterialViewId; timeRange?: [number, number] },
+    input: ReaderAnchor & { kind: AnnotationKind; color: AnnotationColor; note?: string; view?: MaterialViewId },
     onSaved?: (annotation: Annotation) => void,
   ) {
     const savedMaterial = savePreview ? await savePreview(() => void create(input, onSaved)) : undefined;
@@ -112,16 +113,28 @@ export function useAnnotations(materialId: string) {
       setError("This view could not be saved. Reopen it before annotating.");
       return;
     }
+    let anchor: ReaderAnchor = input;
+    if (savedMaterial && input.view && input.view !== "pdf") {
+      const owner = { kind: "material" as const, materialId: savedMaterial.id, view: input.view };
+      const saved = input.view === savedMaterial.primaryView ? savedMaterial
+        : await read.getMaterialView(savedMaterial.id, input.view).catch(() => undefined);
+      const promoted = promotedAnchor(input, materialId, owner, saved?.reader, savedMaterial.media);
+      if (!promoted) {
+        setError("The saved view changed. Reselect the passage to annotate it.");
+        return;
+      }
+      anchor = promoted;
+    }
     const draft: Annotation = {
       id: newId(),
       materialId: savedMaterial?.id ?? materialId,
-      locator: input.locator,
-      quote: input.quote,
+      locator: anchor.locator,
+      quote: anchor.quote,
       kind: input.kind,
       color: input.color,
       ...(input.note ? { note: input.note } : {}),
       ...(input.view ? { view: input.view } : {}),
-      ...(input.timeRange ? { timeRange: input.timeRange } : {}),
+      ...(anchor.timeRange && anchor.mediaClock ? { timeRange: anchor.timeRange, mediaClock: anchor.mediaClock } : {}),
       createdAt: "",
       updatedAt: "",
     };

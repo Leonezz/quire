@@ -377,6 +377,8 @@ pub struct Annotation {
     pub view: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_range: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_clock: Option<String>,
     pub color: String,
     pub created_at: String,
     pub updated_at: String,

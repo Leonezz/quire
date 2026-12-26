@@ -4,7 +4,10 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadReaderState, readerStateKey, saveReaderState } from "@read/reader-pdf";
 import type { Annotation, MaterialRecord, MaterialView } from "../../shared/contracts";
-import { readerFor } from "./testContent";
+import { readerFor, readerText } from "./testContent";
+import { parseLocator } from "@read/content/locator";
+import { ReaderPlanSurface } from "@read/reader";
+import { prepareReaderOutput, promotedAnchor } from "../../shared/reader-output";
 import { mockRead } from "./testApi";
 
 const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi").mockRead> }));
@@ -28,7 +31,7 @@ vi.mock(reactPdf, () => ({
 }));
 vi.mock("./pdfQuoteSearch", () => ({ revealPdfQuote: async ({ goToPage }: { goToPage: (page: number) => void }) => { goToPage(15); return true; } }));
 
-import { resolveViewAnnotations } from "./mirroredAnnotations";
+import { anchorPlacement, capturePassage, resolveViewAnnotations } from "./mirroredAnnotations";
 import { PdfReaderView } from "./PdfReaderView";
 import { MaterialReader } from "./MaterialReader";
 import { contentOfRecord } from "./materialViews";
@@ -48,6 +51,129 @@ function record(views: MaterialView[]): MaterialRecord {
 }
 
 afterEach(() => { cleanup(); clearQuoteJumpReport(); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear(); });
+
+describe("Reader selection identity", () => {
+  const owner = { kind: "material", materialId: ID, view: "web" } as const;
+  function prepare(reader: MaterialRecord["reader"], context: Parameters<typeof prepareReaderOutput>[1] = { owner }) {
+    const output = prepareReaderOutput(reader, context);
+    if (!output.ok || !output.selections) throw new Error("Missing interactive plan");
+    return { output, host: output.selections };
+  }
+  function select(first: Node, start: number, last: Node, end: number) {
+    const selection = document.getSelection()!;
+    const range = document.createRange();
+    range.setStart(first, start);
+    range.setEnd(last, end);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return selection;
+  }
+
+  it("binds a repeated quote to its actual leaves, across both policies, without generated labels or host chrome", () => {
+    const reader = readerFor([
+      { id: "first", func: "par", body: [{ id: "dup", func: "text", text: "👩‍🔬e\u0301 note" }] },
+      { id: "second", func: "par", body: [
+        { id: "lead", func: "text", text: "A👩‍🔬" },
+        { id: "strong", func: "strong", body: [{ id: "accent", func: "text", text: "e\u0301" }] },
+        { id: "tail", func: "text", text: " note." },
+      ] },
+    ]);
+    const { output, host } = prepare(reader, { policy: "full", owner });
+    const { container: root, rerender } = render(<><button>Toolbar</button><ReaderPlanSurface plan={output.plan} eager /></>);
+    const [, lead, , tail] = root.querySelectorAll<HTMLElement>("[data-plan-text]");
+    const capture = capturePassage(root, select(lead!.firstChild!, 2, tail!.firstChild!, 5), host)!;
+    expect(capture.quote).toBe("👩‍🔬e\u0301 note");
+    expect(parseLocator(capture.locator)).toMatchObject({
+      schema: "content.locator.v1", context: { owner, revision: output.plan.key.revision },
+      targets: [
+        { node: "lead", range: { unit: "scalar", start: 1, end: 4 } },
+        { node: "accent", range: { unit: "scalar", start: 0, end: 2 } },
+        { node: "tail", range: { unit: "scalar", start: 0, end: 5 } },
+      ],
+    });
+    expect(host.search(capture.quote)).toBeUndefined();
+    expect(capturePassage(root, select(root.querySelector("button")!.firstChild!, 0, tail!.firstChild!, 5), host)).toBeUndefined();
+    const focused = prepare(reader);
+    rerender(<ReaderPlanSurface plan={focused.output.plan} eager />);
+    const placed = anchorPlacement(root, focused.host, capture, []);
+    if (placed.status !== "current") throw new Error("Lost same-revision selection");
+    expect(placed.range.toString()).toBe(capture.quote);
+    expect(root.querySelectorAll("p")[1]!.contains(placed.range.startContainer)).toBe(true);
+    expect(anchorPlacement(root, focused.host, { ...capture, quote: "mismatch" }, [])).toEqual({ status: "unplaced" });
+    for (const other of [{ ...owner, materialId: "0000000000012345" }, { ...owner, view: "markdown" as const }]) {
+      expect(prepare(reader, { owner: other }).host.resolve(capture)).toBeUndefined();
+    }
+    expect(promotedAnchor(capture, ID, { ...owner, materialId: "new-owner" }, readerText("Other revision"), undefined)).toBeUndefined();
+    expect(resolveViewAnnotations([pdfNote], "web", "pdf", ID)).toEqual([]);
+    expect(resolveViewAnnotations([pdfNote], "pdf", "pdf", "other")).toEqual([]);
+  });
+
+  it("uses only an exact explicit alignment when an entire passage moved to a new revision", () => {
+    const old = prepare(readerText("Passage"));
+    const note = old.host.capture(old.host.search("Passage")!.ranges)!;
+    const changed = readerText("Moved Passage");
+    const current = prepare(changed);
+    expect(current.host.resolve(note)).toBeUndefined();
+    const original = parseLocator(note.locator)!;
+    const alignment = {
+      schema: "content.alignment.v1" as const, from: original.context,
+      to: { ...original.context, revision: current.output.plan.key.revision },
+      links: [{
+        source: original.targets, targets: [{ node: "text", range: { unit: "scalar" as const, start: 6, end: 13 } }],
+        status: "exact" as const, method: "manual" as const, confidence: "high" as const,
+      }],
+    };
+    expect(prepare(changed, { owner, alignment }).host.resolve(note)).toMatchObject({
+      ranges: [{ start: 6, end: 13 }], text: "Passage",
+    });
+    for (const status of ["approximate", "ambiguous"] as const) {
+      expect(prepare(changed, { owner, alignment: { ...alignment, links: [{ ...alignment.links[0]!, status }] } }).host.resolve(note)).toBeUndefined();
+    }
+  });
+
+  it("protects exactly the closed ancestors of a verified note", () => {
+    const reader = readerFor(["Alpha", "Beta"].map((title, i) => ({
+      id: "fold" + i, func: "q.disclosure", summary: [{ id: "summary" + i, func: "text", text: title }],
+      body: [{ id: "par" + i, func: "par", body: [{ id: "label" + i, func: "text", text: "Inside " + title }] }],
+    })));
+    const { output, host } = prepare(reader);
+    const note = host.capture(host.search("Inside Beta")!.ranges)!;
+    expect(output.protect?.([{ ...note, quote: "something else" }])).toBe(output);
+    const next = output.protect?.([note]);
+    if (!next?.ok) throw new Error("Missing protected plan");
+    expect(output.protect?.([note])).toBe(next);
+    expect(next.plan.key.revision).toBe(output.plan.key.revision);
+    expect(next.plan.key.outputIdentity).not.toBe(output.plan.key.outputIdentity);
+    const { container } = render(<ReaderPlanSurface plan={next.plan} eager />);
+    expect([...container.querySelectorAll("details")].map((d) => d.open)).toEqual([false, true]);
+    expect(anchorPlacement(container, next.selections, note, []).status).toBe("current");
+  });
+
+  it("uses only a verified recording to relocate changed transcript text, never an ambiguous quote", () => {
+    const clockOwner = { ...owner, view: "transcript" as const };
+    const media = { kind: "audio", provider: "podcast", transcriptOrigin: "official", streamUrl: "https://example.org/source?a=private" } as const;
+    const timed = (text: string, clock: string) => readerFor([{
+      id: "turn", func: "q.utterance", body: [{ id: "par", func: "par", body: [{ id: "text", func: "text", text }] }],
+    }], {
+      meta: { id: "meta", extent: "full", primaryMedia: clock },
+      resources: [{ id: clock, kind: "audio", variants: [{ id: "audio", mime: "audio/mp3", locator: { kind: "missing", reason: "Host" } }] }],
+      relations: [{ kind: "timed", media: clock, from: "turn", startMs: 250, endMs: 1000 }],
+    });
+    const { host } = prepare(timed("Before old after", "initial"), { owner: clockOwner, media });
+    expect(host.mediaClock).toMatch(/^m\.[a-f0-9]{64}$/);
+    const note = { ...host.capture(host.search("old")!.ranges)!, mediaClock: host.mediaClock!, timeRange: [0.25, 1] as [number, number] };
+    const update = timed("New punctuation.", "second");
+    const { output, host: next } = prepare(update, { owner: clockOwner, media });
+    const { container } = render(<ReaderPlanSurface plan={output.plan} eager />);
+    expect(anchorPlacement(container, next, note, output.cues).status).toBe("stale");
+    expect(next.resolve({ ...note, mediaClock: "different" })).toBeUndefined();
+    expect(prepare(update, { owner: clockOwner, media: { ...media, streamUrl: "https://example.org/other" } }).host.resolve(note)).toBeUndefined();
+    const ambiguous = prepare(timed("Before old after. Before old after", "another"), { owner: clockOwner, media });
+    expect(ambiguous.host.resolve(note)).toBeUndefined();
+    const generated = container.querySelector("button [data-plan-text]")!.firstChild!;
+    expect(capturePassage(container, select(generated, 0, generated, 1), next)).toBeUndefined();
+  });
+});
 
 describe("PDF reading position during passage lookup", () => {
   const key = readerStateKey(`${ID}:pdf`);

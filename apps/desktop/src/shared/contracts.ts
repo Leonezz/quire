@@ -265,7 +265,7 @@ export interface OpenFileInput {
 export type AnnotationKind = "highlight" | "underline" | "comment";
 export type AnnotationColor = "#ffd400" | "#5fb236" | "#2ea8e5" | "#e56eee";
 
-/** A highlight or a note, anchored by a locator the reader understands (text-quote for pages, pdf-region for PDFs). */
+/** A highlight or note bound to a content.locator.v1 selection or a PDF region. */
 export interface Annotation {
   id: string;
   materialId: string;
@@ -273,10 +273,12 @@ export interface Annotation {
   quote: string;
   note?: string;
   kind: AnnotationKind;
-  /** The view the locator belongs to ("web" text-quote, "pdf" regions); absent means the material's primary view. */
+  /** The owning view. Text locators also bind the material, view, document and revision. */
   view?: MaterialViewId;
   /** Media materials: `[startSec, endSec]` window of the quoted passage so highlights survive transcript re-punctuation and jump to audio. */
   timeRange?: [startSec: number, endSec: number];
+  /** Opaque recording identity. A time range is only meaningful on that recording. */
+  mediaClock?: string;
   color: AnnotationColor;
   createdAt: string;
   updatedAt: string;

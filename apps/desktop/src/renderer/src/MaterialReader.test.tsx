@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { documentReadingPositionKey } from "@read/reader";
+import { parseLocator } from "@read/content/locator";
 import { SplitGroup } from "@read/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MaterialRecord, ReaderLink } from "../../shared/contracts";
@@ -353,6 +354,12 @@ describe("links in the reader", () => {
     expect(api.read.saveAnnotation).toHaveBeenLastCalledWith(expect.objectContaining({
       materialId: imported.id, view: "web", kind: action === "Add a note" ? "comment" : "highlight", quote: "A linked paragraph.",
     }));
+    const saved = vi.mocked(api.read.saveAnnotation).mock.calls.at(-1)![0];
+    expect(parseLocator(saved.locator)).toMatchObject({
+      schema: "content.locator.v1",
+      context: { owner: { kind: "material", materialId: imported.id, view: "web" } },
+      quote: { exact: "A linked paragraph." },
+    });
     if (action === "Add a note") expect(screen.getByRole("textbox", { name: "Note" })).toBeTruthy();
   });
 });

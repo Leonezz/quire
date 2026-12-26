@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { highlightArticle } from "./testContent";
+import { highlightArticle, readerFor, readerText } from "./testContent";
 import { prepareReaderOutput } from "../../shared/reader-output";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
-import { readDocumentReadingPosition } from "@read/reader";
+import { ReaderPlanSurface, readDocumentReadingPosition } from "@read/reader";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MaterialRecord, MaterialViewContent } from "../../shared/contracts";
 import { mockRead } from "./testApi";
@@ -24,39 +24,48 @@ function body(html: string): HTMLElement {
   return root;
 }
 
+function planBody(reader: MaterialViewContent["reader"]) {
+  const output = prepareReaderOutput(reader, { owner: { kind: "material", materialId: "source", view: "web" } });
+  if (!output.ok) throw new Error(output.reason);
+  const { container: root } = render(<ReaderPlanSurface plan={output.plan} eager />);
+  return { root, lookup: (text: string) => resolveQuoteRange(root, text, output.selections) };
+}
+
 describe("resolveQuoteRange", () => {
-  it("opens nested disclosures before scrolling to an existing annotation", () => {
-    const root = body('<details><summary>Supplement</summary><details><summary data-reader-chrome>Final</summary><dl><dt>Status</dt><dd>Final</dd></dl></details></details>');
-    const details = root.querySelector("details")!;
-    const target = root.querySelector("dd")!;
+  it("opens nested disclosures before scrolling to an explicit citation", () => {
+    const { root, lookup } = planBody(readerFor([{
+      id: "outer", func: "q.disclosure", summary: [{ id: "a", func: "text", text: "Supplement" }],
+      body: [{ id: "inner", func: "q.disclosure", summary: [{ id: "b", func: "text", text: "Details" }],
+        body: [{ id: "par", func: "par", body: [{ id: "c", func: "text", text: "Final" }] }] }],
+    }]));
+    const target = root.querySelector<HTMLElement>("p [data-plan-text]")!;
     target.scrollIntoView = vi.fn(() => { expect(root.querySelectorAll("details[open]")).toHaveLength(2); });
-    const range = resolveQuoteRange(root, "Final")!;
+    const range = lookup("Final")!;
     expect(range.startContainer.parentElement).toBe(target);
-    expect(details.open).toBe(false);
+    expect(root.querySelectorAll("details[open]")).toHaveLength(0);
     scrollQuoteIntoView(root, range);
     expect(target.scrollIntoView).toHaveBeenCalledOnce();
   });
 
-  it("finds the first rendered occurrence of the quote, whitespace and inline markup aside", () => {
-    const root = body("<p>The API provides a mechanism for <em>styling arbitrary</em> text\n ranges on a document.</p><p>Again: styling arbitrary text ranges on a document.</p>");
-    const range = resolveQuoteRange(root, "styling arbitrary text ranges on a document");
-    expect(range?.toString().replace(/\s+/g, " ")).toBe("styling arbitrary text ranges on a document");
-    expect(root.querySelector("p")!.contains(range!.startContainer)).toBe(true);
-  });
-  it("is undefined for a passage the body does not hold, or an empty one", () => {
-    const root = body("<p>Nothing to see.</p>");
-    expect(resolveQuoteRange(root, "styling arbitrary text ranges")).toBeUndefined();
-    expect(resolveQuoteRange(root, "   ")).toBeUndefined();
+  it("finds a unique copy across inline markup and whitespace, and refuses repeated text", () => {
+    const { lookup } = planBody(readerFor([{ id: "par", func: "par", body: [
+      { func: "emph", id: "em", body: [{ id: "a", func: "text", text: "styling arbitrary" }] },
+      { id: "b", func: "text", text: " text\n ranges on a document. More text." },
+    ] }]));
+    expect(lookup("styling arbitrary text ranges on a document")?.toString().replace(/\s+/g, " ")).toBe("styling arbitrary text ranges on a document");
+    expect(lookup("text")).toBeUndefined();
+    expect(lookup("   ")).toBeUndefined();
+    expect(lookup("nothing to see")).toBeUndefined();
   });
 });
 
 describe("flashQuoteRange", () => {
   it("marks the passage's block for a moment where the Highlight API is missing, then clears it", () => {
     vi.useFakeTimers();
-    const root = body("<p>A passage to flash for a moment.</p>");
-    const range = resolveQuoteRange(root, "passage to flash")!;
+    const { root, lookup } = planBody(readerText("A passage to flash for a moment."));
+    const range = lookup("passage to flash")!;
     flashQuoteRange(root, range);
-    const paragraph = root.querySelector("p")!;
+    const paragraph = root.querySelector("[data-plan-text]")!;
     expect(paragraph.getAttribute("data-reader-navigation-focus")).toBe("true");
     vi.advanceTimersByTime(QUOTE_FLASH_MS);
     expect(paragraph.getAttribute("data-reader-navigation-focus")).toBeNull();
@@ -69,8 +78,8 @@ describe("flashQuoteRange", () => {
     Object.defineProperty(window, "CSS", { configurable: true, value: { highlights: registry } });
     Object.defineProperty(window, "Highlight", { configurable: true, value: class { constructor(public range: Range) { /* one range */ } } });
     try {
-      const root = body("<p>A passage to flash for a moment.</p>");
-      flashQuoteRange(root, resolveQuoteRange(root, "passage to flash")!);
+      const { root, lookup } = planBody(readerText("A passage to flash for a moment."));
+      flashQuoteRange(root, lookup("passage to flash")!);
       expect(registry.set).toHaveBeenCalledWith("read-jump", expect.anything());
       expect(document.getElementById("read-jump-highlight-styles")?.textContent).toContain("::highlight(read-jump)");
       vi.advanceTimersByTime(QUOTE_FLASH_MS);

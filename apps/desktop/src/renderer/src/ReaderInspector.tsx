@@ -31,6 +31,7 @@ export interface ReaderInspectorProps {
   /** Where the article reader placed each note it draws; the Notes panel lists the unplaced ones apart. */
   placementOf?: ((annotation: Annotation) => NotePlacement | undefined) | undefined;
   onPlayTime?: ((seconds: number) => void) | undefined;
+  mediaClock?: string | undefined;
   onMaterialSaved: (record: MaterialRecord) => void;
   onOpenLink: (url: string) => void;
   onOpenMaterial: (id: string) => void;
@@ -56,7 +57,7 @@ export function ReaderInspector(props: ReaderInspectorProps) {
         {panel === "info" ? <InfoPanel material={material} views={views} onSaved={onMaterialSaved} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onReport={onReport} onRebuild={onRebuild} onRevertRebuild={onRevertRebuild} rebuild={rebuild} rebuildError={rebuildError} /> : null}
         {panel === "notes" ? (
           <NotesPanel material={material} view={views.view} annotations={annotations} error={annotationsError} activeId={activeAnnotation} draft={noteDraft} onDraftChange={onNoteDraftChange}
-            onJump={onJump} onUpdateNote={onUpdateNote} onDelete={onDeleteAnnotation} sectionFor={sectionFor} placementOf={placementOf} onPlayTime={onPlayTime} />
+            onJump={onJump} onUpdateNote={onUpdateNote} onDelete={onDeleteAnnotation} sectionFor={sectionFor} placementOf={placementOf} onPlayTime={onPlayTime} mediaClock={props.mediaClock} />
         ) : null}
         {panel === "agent" ? (
           <AgentPanel context={agentContext} subject={subject} sessionId={agentSessionId} onSessionChange={onAgentSessionChange} onOpenMaterial={onOpenMaterial} onOpenLink={onOpenLink} onClearSelection={onClearSelection} onOpenSettings={onOpenSettings} />

@@ -1,4 +1,4 @@
-import { decodeTextQuoteLocator } from "@read/reader";
+import { parseLocator } from "@read/content/locator";
 import type { RenderingFeedbackDraft } from "../../shared/contracts";
 import type { SelectionCapture } from "./SelectionToolbar";
 
@@ -44,9 +44,9 @@ export function viewportOf(element: HTMLElement | null, scrollFraction: number):
   return { ...rectOf(element.getBoundingClientRect()), scrollFraction: Math.min(1, Math.max(0, scrollFraction)) };
 }
 
-/** The capture as a report selection: prefix and suffix come from a text-quote locator; a PDF region locator has none. */
+/** Preserve original source context. A PDF region has no text context. */
 export function reportSelectionOf(capture: SelectionCapture, box: Pick<DOMRect, "left" | "top" | "right" | "bottom">): ReportSelection {
-  const hint = decodeTextQuoteLocator(capture.locator);
+  const hint = parseLocator(capture.locator)?.quote;
   return { locator: capture.locator, quote: capture.quote, prefix: hint?.prefix ?? "", suffix: hint?.suffix ?? "", rect: rectOf(box) };
 }
 

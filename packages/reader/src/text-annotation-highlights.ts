@@ -1,5 +1,4 @@
 import type { TextAnnotation as AnnotationView, TextAnnotationColor as AnnotationColor, TextAnnotationKind as AnnotationKind } from "./types";
-import { resolveTextQuoteRange, textQuoteAnchorResolver } from "./text-quote-selection";
 
 /**
  * Where a text annotation landed in this rendering: "current" on its exact quote, "stale" drawn where the
@@ -206,16 +205,13 @@ function staleHighlightStyles(
 export function installTextAnnotationHighlights({
   annotations,
   emphasis,
-  fallbackRange,
   environment,
   namePrefix,
   onActivate,
   root,
 }: {
   annotations: readonly AnnotationView[];
-  /** A known target in this same rendered view, e.g. an explicit media cue. */
-  fallbackRange?: (id: string) => Range | undefined;
-  emphasis?: Readonly<{ locator: string; quote: string }>;
+  emphasis?: Range;
   environment?: HighlightEnvironment;
   namePrefix: string;
   onActivate?: (annotationId: string) => void;
@@ -225,26 +221,18 @@ export function installTextAnnotationHighlights({
   const resolvedRanges: ResolvedAnnotationRange[] = [];
   // Placements are worked out even where nothing can be drawn: the host lists the unplaced ones either way.
   const placements = new Map<string, TextAnnotationPlacement>();
-  const anchorOf = textQuoteAnchorResolver(root);
   let unresolved = 0;
   for (const annotation of annotations) {
-    if (!/^text-quote:v(?:1|2):/.test(annotation.locator)) continue;
     const kind = textKind(annotation);
     if (!kind) continue;
-    let anchor = anchorOf(annotation.locator, annotation.quote);
-    if (!anchor && fallbackRange) {
-      const range = fallbackRange(annotation.id);
-      if (range && !range.collapsed && root.contains(range.commonAncestorContainer)) {
-        anchor = { range, match: "approximate" };
-      }
-    }
-    if (!anchor) {
+    const { range } = annotation;
+    if (annotation.status === "unplaced" || !range || range.collapsed || !root.contains(range.commonAncestorContainer)) {
       placements.set(annotation.id, { status: "unplaced" });
       unresolved += 1;
       continue;
     }
-    const stale = anchor.match === "approximate" || annotation.status === "stale";
-    placements.set(annotation.id, { status: stale ? "stale" : "current", range: anchor.range });
+    const stale = annotation.status === "stale";
+    placements.set(annotation.id, { status: stale ? "stale" : "current", range });
     const name = groupName(
       namePrefix,
       kind,
@@ -252,9 +240,9 @@ export function installTextAnnotationHighlights({
       stale,
     );
     const ranges = rangesByName.get(name) ?? [];
-    ranges.push(anchor.range);
+    ranges.push(range);
     rangesByName.set(name, ranges);
-    resolvedRanges.push({ annotationId: annotation.id, range: anchor.range });
+    resolvedRanges.push({ annotationId: annotation.id, range });
   }
   const resolved = resolvedRanges.length;
 
@@ -270,12 +258,9 @@ export function installTextAnnotationHighlights({
     };
 
   let emphasisResolved = false;
-  if (emphasis && /^text-quote:v(?:1|2):/.test(emphasis.locator)) {
-    const range = resolveTextQuoteRange(root, emphasis.locator, emphasis.quote);
-    if (range) {
-      rangesByName.set(focusName(namePrefix), [range]);
-      emphasisResolved = true;
-    }
+  if (emphasis && !emphasis.collapsed && root.contains(emphasis.commonAncestorContainer)) {
+    rangesByName.set(focusName(namePrefix), [emphasis]);
+    emphasisResolved = true;
   }
 
   const installedNames = [...rangesByName.keys()];

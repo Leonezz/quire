@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-import { highlightArticle } from "./testContent";
+import { anchorFor, highlightArticle, readerText } from "./testContent";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { encodeTextQuoteV2Locator } from "@read/reader";
 import type { Annotation, MaterialRecord } from "../../shared/contracts";
 import { deferred, flush, mockRead } from "./testApi";
 
@@ -13,8 +12,8 @@ import { MaterialReader } from "./MaterialReader";
 import { NotesPanel, type NotePlacement } from "./NotesPanel";
 import { DEFAULT_PREFS, setReadingPrefs } from "./readingPrefs";
 
-// A highlight whose text changed under it is drawn approximately and says so; one whose text is gone is listed
-// apart in the Notes panel, still copyable, exported and deletable, with nothing to jump to.
+// A missing passage stays copyable, exportable and deletable without a misleading jump.
+// Only an explicitly resolved time fallback can be marked as approximate.
 
 const quality = { completeness: "declared_full" as const, conformance: "conformant" as const, identityConfidence: "strong" as const, safety: "safe" as const, warnings: [] };
 const ID = "526130b61f003c33";
@@ -26,13 +25,13 @@ const material: MaterialRecord = {
 };
 const annotation = (partial: Partial<Annotation> & Pick<Annotation, "id" | "quote">): Annotation => ({
   materialId: ID, kind: "highlight", color: "#ffd400", createdAt: "2026-09-20T00:00:00.000Z", updatedAt: "2026-09-20T00:00:00.000Z",
-  locator: encodeTextQuoteV2Locator({ occurrence: 0, prefix: "", suffix: "" }), ...partial,
+  locator: anchorFor(readerText(partial.quote), ID, partial.quote).locator, ...partial,
 });
-const placedNote = annotation({ id: "a1", quote: "More words follow here." });
+const placedNote = annotation({ id: "a1", ...anchorFor(material.reader, ID, "More words follow here.") });
 // Highlighted when the sentence said "a method for"; the page now says "a mechanism for".
-const editedNote = annotation({ id: "a2", quote: "The API provides a method for styling arbitrary text ranges on a document by using JavaScript.", locator: encodeTextQuoteV2Locator({ occurrence: 0, prefix: "Concepts", suffix: "Usage" }) });
+const editedNote = annotation({ id: "a2", quote: "The API provides a method for styling arbitrary text ranges on a document by using JavaScript." });
 // Highlighted in a paragraph this version no longer has.
-const removedNote = annotation({ id: "a3", quote: "An earlier draft explained the registry in a paragraph of its own.", note: "Compare with the spec.", locator: encodeTextQuoteV2Locator({ occurrence: 0, prefix: "byusingJavaScript.", suffix: "Usage" }) });
+const removedNote = annotation({ id: "a3", quote: "An earlier draft explained the registry in a paragraph of its own.", note: "Compare with the spec." });
 const removedComment = annotation({ id: "a4", kind: "comment", quote: "A second passage that went away with it." });
 
 const writeText = vi.fn(async (_text: string) => undefined);
@@ -199,7 +198,7 @@ describe("Notes in the reader", () => {
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   });
 
-  it("re-places an edited highlight approximately and lists a removed one as unplaced", async () => {
+  it("does not guess an edited or removed passage and keeps exact citations anchored", async () => {
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { callback(0); return 1; });
     vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
     api.read = mockRead({
@@ -209,12 +208,13 @@ describe("Notes in the reader", () => {
     await act(async () => { await flush(); await flush(); });
     await act(async () => { fireEvent.keyDown(document.body, { key: "n" }); await flush(); });
 
-    const unplaced = screen.getByRole("region", { name: "1 highlight could not be placed in this version" });
-    expect(within(unplaced).getByText("An earlier draft explained the registry in a paragraph of its own.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /The API provides a method for/ }).textContent).toContain("Re-placed approximately");
-    expect(screen.getByRole("button", { name: /More words follow here/ }).textContent).not.toContain("Re-placed");
-    // The edited highlight's section comes from where the reader placed it.
-    await act(async () => { fireEvent.click(within(screen.getByRole("button", { name: /The API provides a method for/ }).closest("li")!).getByRole("button", { name: "Copy citation" })); await flush(); });
-    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining(" · Concepts"));
+    const unplaced = screen.getByRole("region", { name: "2 highlights could not be placed in this version" });
+    expect(within(unplaced).getByText(removedNote.quote)).toBeTruthy();
+    expect(within(unplaced).getByText(editedNote.quote)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /The API provides a method for/ })).toBeNull();
+    const exact = screen.getByRole("button", { name: /More words follow here/ });
+    expect(exact.textContent).not.toContain("Re-placed");
+    await act(async () => { fireEvent.click(within(exact.closest("li")!).getByRole("button", { name: "Copy citation" })); await flush(); });
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining(" · Usage"));
   });
 });

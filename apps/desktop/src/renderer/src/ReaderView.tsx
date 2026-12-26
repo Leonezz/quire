@@ -21,7 +21,7 @@ import {
 import { ColumnSeparator, OverlayDrawer, PAGE_MIN, PANEL_DEFAULT, PANEL_MAX, PANEL_MIN } from "./ContentPane";
 import { OVERLAY_PANEL_BREAKPOINT, useElementBelowBreakpoint } from "./useLayoutMode";
 import { ReaderToolbar } from "./ReaderToolbar";
-import { findPlanTarget, revealPlanTarget, installTextAnnotationHighlights, readDocumentReadingPosition, renderedTextQuoteSelection, resolveTextQuoteAnchor, resolveTextQuoteRange, safeExternalUrl, textAnnotationHighlightStyles, useDocumentReadingPosition, type TextAnnotationPlacement } from "@read/reader";
+import { findPlanTarget, revealPlanTarget, installTextAnnotationHighlights, readDocumentReadingPosition, safeExternalUrl, textAnnotationHighlightStyles, useDocumentReadingPosition, type TextAnnotationPlacement } from "@read/reader";
 import { ANNOTATION_COLORS, citationFor, useAnnotations } from "./annotations";
 import type { NoteDraft } from "./NotesPanel";
 import { ReaderInspector, type ReaderPanel } from "./ReaderInspector";
@@ -48,8 +48,8 @@ import { createLogger } from "./logger";
 import { VIDEO_DOCK_SLOT_ID } from "./YoutubeBridgeHost";
 
 const videoStageLog = createLogger("reader-video");
-import { resolveViewAnnotations } from "./mirroredAnnotations";
-import { indexReaderCues, rangeForMediaTime, readerSelectionTime, showReaderCues } from "./transcriptAnchors";
+import { anchorPlacement, capturePassage, resolveViewAnnotations } from "./mirroredAnnotations";
+import { indexReaderCues, readerSelectionTime, showReaderCues } from "./transcriptAnchors";
 import type { MaterialViewController } from "./useMaterialView";
 import { flashQuoteRange, reportQuoteJump, resolveQuoteRange, scrollQuoteIntoView, type MaterialQuoteJump } from "./quoteJump";
 import { qualityLabel } from "./qualityLabel";
@@ -175,7 +175,21 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   const artifactVersions = useArtifactVersions(material, content, onMaterialSaved);
   const reader = artifactVersions.content.reader;
   const [prefs, setPrefs] = useReadingPrefs();
-  const output = useMemo(() => prepareReaderOutput(reader, { policy: prefs.contentPolicy }), [reader, prefs.contentPolicy]);
+  const { annotations, error: annotationsError, add, updateNote, remove } = useAnnotations(material.id);
+  const primaryView = material.primaryView;
+  const viewAnnotations = useMemo(
+    () => resolveViewAnnotations(annotations, view, primaryView, material.id),
+    [annotations, view, primaryView, material.id],
+  );
+  const shownAnnotation = useCallback((annotation: Annotation) => viewAnnotations.find((entry) => entry.id === annotation.id), [viewAnnotations]);
+  const base = useMemo(() => prepareReaderOutput(reader, {
+    policy: prefs.contentPolicy, owner: { kind: "material", materialId: material.id, view }, media: material.media,
+  }), [reader, prefs.contentPolicy, material.id, view, material.media]);
+  const output = useMemo(() => {
+    if (!base.ok || !base.protect) return base;
+    return base.protect(pendingJump ? [...viewAnnotations, pendingJump] : viewAnnotations);
+  }, [base, viewAnnotations, pendingJump]);
+  const selections = output.ok ? output.selections : undefined;
   const outline = useMemo(() => output.ok ? outlineOf(output.plan) : [], [output]);
   const cues = useMemo(() => output.ok ? output.cues : [], [output]);
   const cuesAt = useMemo(() => indexReaderCues(cues), [cues]);
@@ -206,13 +220,6 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       vp.scrollTop = savedTop;
     }
   }, [material.id, view]);
-  const { annotations, error: annotationsError, add, updateNote, remove } = useAnnotations(material.id);
-  const primaryView = material.primaryView;
-  const viewAnnotations = useMemo(
-    () => resolveViewAnnotations(annotations, view, primaryView),
-    [annotations, view, primaryView],
-  );
-  const shownAnnotation = useCallback((annotation: Annotation) => viewAnnotations.find((entry) => entry.id === annotation.id), [viewAnnotations]);
   const playback = useMediaPlayback();
   const hasMedia = material.media !== undefined;
   const isCurrentMedia = hasMedia && playback.materialId === material.id;
@@ -397,13 +404,11 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       syncDynamicStyle(document, "read-note-highlight-styles", "");
       return;
     }
-    const timeById = new Map(viewAnnotations.map((annotation) => [annotation.id, annotation.timeRange]));
     const installed = installTextAnnotationHighlights({
-      fallbackRange(id) {
-        const time = timeById.get(id);
-        return time && rangeForMediaTime(root, cues, time);
-      },
-      annotations: viewAnnotations.map((annotation) => ({ id: annotation.id, locator: annotation.locator, quote: annotation.quote, kind: annotation.kind, color: annotation.color, ...(annotation.note ? { note: annotation.note } : {}) })),
+      annotations: viewAnnotations.map((annotation) => ({
+        id: annotation.id, kind: annotation.kind, color: annotation.color,
+        ...anchorPlacement(root, selections, annotation, cues),
+      })),
       namePrefix: "read-note",
       onActivate: (id) => { setActiveAnnotation(id); setPanel("notes"); },
       root,
@@ -418,7 +423,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       installed.dispose();
       syncDynamicStyle(root.ownerDocument, "read-note-highlight-styles", "");
     };
-  }, [viewAnnotations, bodyGeneration, cues]);
+  }, [viewAnnotations, bodyGeneration, cues, selections]);
 
   const sectionOf = (range: Range | undefined) => {
     const root = bodyRef.current;
@@ -430,43 +435,46 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     return placement.range;
   };
   const copyText = async (text: string) => { await navigator.clipboard.writeText(text); };
+  const rangeForAnchor = useCallback((anchor: SelectionCapture) => {
+    const root = bodyRef.current;
+    if (!root) return;
+    const placement = anchorPlacement(root, selections, anchor, cues);
+    return placement.status === "unplaced" ? undefined : placement.range;
+  }, [selections, cues]);
   const jumpTo = (annotation: Annotation) => {
     const root = bodyRef.current;
     if (!root) return;
-    // Approximately too: a stale note jumps to where it is drawn; an unplaced one has no jump in the Notes panel.
-    const range = placedRange(annotation) ?? resolveTextQuoteAnchor(root, annotation.locator, annotation.quote)?.range ??
-      (annotation.timeRange && rangeForMediaTime(root, cues, annotation.timeRange));
+    const range = placedRange(annotation) ?? rangeForAnchor(annotation);
     if (!range) return;
     previewPassage(root, range);
     setActiveAnnotation(annotation.id);
   };
   const captureSelection = useCallback((selection: Selection) => {
     const root = bodyRef.current;
-    if (!root) return undefined;
-    const section = selection.rangeCount ? sectionForRange(root, outline, selection.getRangeAt(0)) : undefined;
-    const captured = renderedTextQuoteSelection(root, selection, section);
-    return captured.kind === "capture" ? captured.capture : undefined;
-  }, [outline]);
+    return root ? capturePassage(root, selection, selections) : undefined;
+  }, [selections]);
   const timeForCapture = (capture: SelectionCapture) => {
     const root = bodyRef.current;
-    if (!root || !cues.length) return;
-    const range = resolveTextQuoteRange(root, capture.locator, capture.quote);
+    if (!root || !cues.length || !selections?.mediaClock) return;
+    const range = rangeForAnchor(capture);
     return range ? readerSelectionTime(root, cues, range) : undefined;
   };
-  const onHighlight = (capture: SelectionCapture, color: Annotation["color"]) => {
+  const annotationTime = (capture: SelectionCapture) => {
     const timeRange = timeForCapture(capture);
-    void add({ ...capture, kind: "highlight", color, view, ...(timeRange ? { timeRange } : {}) });
+    return timeRange && selections?.mediaClock ? { timeRange, mediaClock: selections.mediaClock } : {};
+  };
+  const onHighlight = (capture: SelectionCapture, color: Annotation["color"]) => {
+    void add({ ...capture, kind: "highlight", color, view, ...annotationTime(capture) });
   };
   const onNote = (capture: SelectionCapture) => {
-    const timeRange = timeForCapture(capture);
-    void add({ ...capture, kind: "comment", color: ANNOTATION_COLORS[0]!.color, view, ...(timeRange ? { timeRange } : {}) }, (saved) => {
+    void add({ ...capture, kind: "comment", color: ANNOTATION_COLORS[0]!.color, view, ...annotationTime(capture) }, (saved) => {
       setPanel("notes");
       setActiveAnnotation(saved.id);
       setNoteDraft({ id: saved.id, value: "" });
     });
   };
   const onCopyCapture = (capture: SelectionCapture) => {
-    const range = bodyRef.current ? resolveTextQuoteRange(bodyRef.current, capture.locator, capture.quote) : undefined;
+    const range = rangeForAnchor(capture);
     const timeRange = timeForCapture(capture);
     void copyText(citationFor(material, { quote: capture.quote, ...(timeRange ? { timeRange } : {}) }, sectionOf(range)));
   };
@@ -489,9 +497,9 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   // A report measures the viewport when it is submitted, and finds an attached passage again for its box then.
   const measureReport = useCallback((selection: ReportSelection | undefined) => {
     const viewport = viewportOf(viewportRef.current, fractionRef.current);
-    const range = selection && bodyRef.current ? resolveTextQuoteRange(bodyRef.current, selection.locator, selection.quote) : undefined;
+    const range = selection && rangeForAnchor(selection);
     return { ...(viewport ? { viewport } : {}), ...(range ? { selectionRect: rectOf(range.getBoundingClientRect()) } : {}) };
-  }, []);
+  }, [rangeForAnchor]);
   const report = useCallback((selection?: ReportSelection) => onReport({ measure: measureReport, ...(selection ? { selection } : {}) }), [onReport, measureReport]);
   const reportFromChrome = useCallback(() => report(), [report]);
 
@@ -537,10 +545,10 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
     const root = bodyRef.current;
     if (!jumpToQuote || bodyGeneration === 0 || !root || jumpToQuote.materialId !== material.id || handledQuoteJump.current === jumpToQuote.nonce) return;
     handledQuoteJump.current = jumpToQuote.nonce;
-    const range = resolveQuoteRange(root, jumpToQuote.quote);
+    const range = resolveQuoteRange(root, jumpToQuote.quote, selections);
     if (range) { previewPassage(root, range); flashQuoteRange(root, range); }
     reportQuoteJump({ materialId: material.id, quote: jumpToQuote.quote, found: range !== undefined });
-  }, [jumpToQuote, handledQuoteJump, bodyGeneration, material.id, previewPassage]);
+  }, [jumpToQuote, handledQuoteJump, bodyGeneration, material.id, previewPassage, selections]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -1329,7 +1337,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       annotations={annotations} annotationsError={annotationsError} activeAnnotation={activeAnnotation} noteDraft={noteDraft} onNoteDraftChange={setNoteDraft}
       onJump={(annotation) => { const shown = shownAnnotation(annotation); if (shown) jumpTo(shown); else onJumpAcross(annotation); }} onUpdateNote={updateNote} onDeleteAnnotation={(id) => void remove(id)}
       sectionFor={(annotation) => sectionOf(placedRange(annotation))} placementOf={(annotation) => placements.get(annotation.id)?.status}
-      onPlayTime={hasMedia ? seekAndPlay : undefined}
+      onPlayTime={hasMedia ? seekAndPlay : undefined} mediaClock={selections?.mediaClock}
       onMaterialSaved={onMaterialSaved} onOpenLink={onOpenLink} onOpenMaterial={onOpenMaterial} onOpenSettings={onOpenSettings ? () => onOpenSettings("agent") : undefined} />
   ) : null;
   const videoSplitNode = videoSplitOpen ? (
@@ -1355,7 +1363,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
       <main key={material.id} className="@container/page reader-enter relative grid h-full min-h-0 grid-rows-[2px_minmax(0,1fr)] overflow-hidden bg-content">
         <div className="bg-separator-soft">{prefs.focus ? null : <i className="block h-full w-full origin-left bg-accent opacity-80" style={{ transform: `scaleX(${progress / 100})` }} />}</div>
         <Presence show={findOpen}>{findOpen ? <FindBar root={bodyRef.current} generation={bodyGeneration} onClose={() => setFindOpen(false)} /> : null}</Presence>
-        <SelectionToolbar root={bodyRef.current} viewport={viewportRef.current} capture={captureSelection} onHighlight={onHighlight} onNote={(capture) => void onNote(capture)} onCopy={onCopyCapture} onAsk={(capture) => { setAsked(capture); setPanel("agent"); }} onReport={(capture, rect) => report(reportSelectionOf(capture, rect))} onListen={onListenCapture} />
+        <SelectionToolbar key={identity} root={bodyRef.current} viewport={viewportRef.current} capture={captureSelection} onHighlight={onHighlight} onNote={(capture) => void onNote(capture)} onCopy={onCopyCapture} onAsk={(capture) => { setAsked(capture); setPanel("agent"); }} onReport={(capture, rect) => report(reportSelectionOf(capture, rect))} onListen={onListenCapture} />
         {outline.length > 1 ? (
           <div className="pointer-events-none absolute inset-y-6 right-1.5 z-20 flex items-center">
             <TocRail aria-label="Contents" entries={outline.map((entry) => ({ id: entry.id, label: entry.label, level: entry.level - 1, summary: entry.summary }))} activeId={activeHeading} pinned={tocPinned} resting="hidden" onSelect={(id) => {

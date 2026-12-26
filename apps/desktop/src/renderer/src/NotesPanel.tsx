@@ -71,11 +71,11 @@ function NoteCard({ material, annotation, active, failed, draft, onDraftChange, 
     <li className={`rounded-card bg-content-2 p-3 ${active ? "shadow-[inset_0_0_0_1.5px_var(--accent)]" : "shadow-[inset_0_0_0_1px_var(--separator-soft)]"}`}>
       {placement === "unplaced" ? (
         // The body has no place for it, so the quote is not offered as a jump.
-        <div>{quote}<span className="mt-1.5 block text-[11px] text-label-3">Not in this version of the text, so there is nothing to jump to.</span></div>
+        <div>{quote}<span className="mt-1.5 block text-[11px] text-label-3">No unique location in this version, so there is nothing to jump to.</span></div>
       ) : (
         <button type="button" className="block w-full cursor-default border-0 bg-transparent p-0 text-left" onClick={() => onJump(annotation)}>
           {quote}
-          {placement === "stale" ? <span className="mt-1.5 block text-[11px] text-label-3">Re-placed approximately: the text changed since it was highlighted.</span> : null}
+          {placement === "stale" ? <span className="mt-1.5 block text-[11px] text-label-3">Re-placed approximately using the original playback time.</span> : null}
         </button>
       )}
       {draft?.id === annotation.id ? (
@@ -117,7 +117,7 @@ export function groupByView(material: Pick<MaterialRecord, "views" | "primaryVie
  * The Notes inspector: one card per highlight, notes edited inline, citations copied per note or all at once; grouped by view
  * when notes span several. Notes the reader could not place in this version are listed last, under a line that says so.
  */
-export function NotesPanel({ material, view, annotations: saved, error, activeId, draft, onDraftChange, onJump, onUpdateNote, onDelete, sectionFor, placementOf, onPlayTime }: {
+export function NotesPanel({ material, view, annotations: saved, error, activeId, draft, onDraftChange, onJump, onUpdateNote, onDelete, sectionFor, placementOf, onPlayTime, mediaClock }: {
   material: MaterialRecord;
   /** The view being read: its group comes with no explanation, another view's jump switches there first. */
   view: MaterialViewId;
@@ -132,12 +132,18 @@ export function NotesPanel({ material, view, annotations: saved, error, activeId
   sectionFor: (annotation: Annotation) => string | undefined;
   /** Where the reader placed each note it shows (undefined for the notes it does not show, and in the PDF reader). */
   placementOf?: ((annotation: Annotation) => NotePlacement | undefined) | undefined;
+  mediaClock?: string | undefined;
   onPlayTime?: ((seconds: number) => void) | undefined;
 }) {
   const copyText = async (text: string) => { await navigator.clipboard.writeText(text); };
   const unplacedId = useId();
   const edits = useNoteEdits();
   const annotations = saved.map((a) => edits.get(annotationKey(a))?.annotation ?? a);
+  const forPlayback = (note: Annotation) => {
+    if (!note.timeRange || (mediaClock && note.mediaClock === mediaClock && placementOf?.(note) !== "unplaced")) return note;
+    const { timeRange: _time, mediaClock: _clock, ...untimed } = note;
+    return untimed;
+  };
   const unplaced = annotations.filter((annotation) => placementOf?.(annotation) === "unplaced");
   const placed = annotations.filter((annotation) => placementOf?.(annotation) !== "unplaced");
   const groups = groupByView(material, placed);
@@ -145,7 +151,7 @@ export function NotesPanel({ material, view, annotations: saved, error, activeId
   const grouped = groups.length > 1 || groups.some((group) => group.view !== view);
   const inPlace = (group: MaterialViewId) => group === view;
   const card = (annotation: Annotation) => (
-    <NoteCard key={annotation.id} material={material} annotation={annotation} active={activeId === annotation.id} failed={edits.has(annotationKey(annotation)) && !edits.get(annotationKey(annotation))?.saving} draft={draft} onDraftChange={onDraftChange} onJump={onJump} onUpdateNote={onUpdateNote} onDelete={onDelete} section={sectionFor(annotation)}
+    <NoteCard key={annotation.id} material={material} annotation={forPlayback(annotation)} active={activeId === annotation.id} failed={edits.has(annotationKey(annotation)) && !edits.get(annotationKey(annotation))?.saving} draft={draft} onDraftChange={onDraftChange} onJump={() => onJump(annotation)} onUpdateNote={onUpdateNote} onDelete={onDelete} section={sectionFor(annotation)}
       viewTag={undefined} placement={placementOf?.(annotation)} onPlayTime={onPlayTime} />
   );
   return (
@@ -166,7 +172,7 @@ export function NotesPanel({ material, view, annotations: saved, error, activeId
           <ul className="m-0 grid list-none gap-2 p-0">{unplaced.map(card)}</ul>
         </section>
       ) : null}
-      {annotations.length ? <Button variant="default" size="sm" className="mt-3" onPress={() => void copyText(annotationsMarkdown(material, annotations))}>Copy all as Markdown</Button> : null}
+      {annotations.length ? <Button variant="default" size="sm" className="mt-3" onPress={() => void copyText(annotationsMarkdown(material, annotations.map(forPlayback)))}>Copy all as Markdown</Button> : null}
     </InspectorSection>
   );
 }
