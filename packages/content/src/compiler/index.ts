@@ -90,6 +90,13 @@ function emitFigure(w: PlanWriter, fig: Figure) {
   return w.box(fig.id, "figure", "normal", children, language(fig));
 }
 
+function timestamp(ms: number) {
+  const seconds = Math.floor(ms / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const two = (value: number) => String(value).padStart(2, "0");
+  return (hours ? hours + ":" : "") + two(Math.floor(seconds / 60) % 60) + ":" + two(seconds % 60);
+}
+
 function blocks(w: PlanWriter, body: readonly Block[]): string[] {
   return body.map((node) => emitBlock(w, node));
 }
@@ -185,9 +192,11 @@ function emitBlock(w: PlanWriter, node: Block): string {
       return w.box(id, "div", "supplement", children, lang);
     }
     case "q.utterance": {
-      // A timed transcript participates in cue tracking. Playback commands
-      // come from explicit moment destinations or depictsAt relations.
       const children: string[] = [];
+      const cue = w.policy.playback.get(id);
+      if (cue) children.push(labelControl(w, id, "time", timestamp(cue.startMs), {
+        type: "seek", media: cue.media, atMs: cue.startMs,
+      }));
       if (node.speaker) children.push(w.box(undefined, "div", "speaker", [w.field(id, node.speaker)]));
       return w.box(id, "section", "normal", [...children, ...blocks(w, node.body)], lang);
     }
