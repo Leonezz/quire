@@ -185,10 +185,12 @@ const spans = {
 
 function formatMark(w: Output, node: Extract<Inline, { func: keyof typeof marks | "q.span" }>, actionName?: string) {
   const token = node.func === "q.span" ? spans[node.meaning ?? "other"] : marks[node.func];
-  const marker = token === "*" || token === "**" || token === "~~";
-  if (w.markdown && token) w.write(marker ? token : "<" + token + ">");
+  if (token === "*" || token === "**" || token === "~~") {
+    return w.emphasis(token, () => inlines(w, node.body, actionName));
+  }
+  if (w.markdown && token) w.write("<" + token + ">");
   inlines(w, node.body, actionName);
-  if (w.markdown && token) w.write(marker ? token : "</" + token + ">");
+  if (w.markdown && token) w.write("</" + token + ">");
 }
 
 export function inlines(w: Output, nodes: readonly Inline[], actionName?: string) {

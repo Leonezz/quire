@@ -4,6 +4,7 @@ import { Output, TextWriterError, type TextOutput, type TextWriterOptions } from
 import { table } from "./table";
 
 export { TextWriterError, type TextOutput, type TextWriterOptions } from "./output";
+export { writeTypst, type TypstOptions } from "./typst";
 
 const calloutNames: Record<Callout["kind"], string> = {
   caution: "CAUTION", important: "IMPORTANT", "key-point": "IMPORTANT", note: "NOTE",
