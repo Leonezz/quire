@@ -41,6 +41,8 @@ export function collectReferenceImages(contextOf: typeof precedingContext): Refe
   const declared = (value: string | null) => (value && /^\s*\d+(?:\.\d+)?(?:px)?\s*$/.test(value) ? Number.parseFloat(value) : 0);
   const images = Array.from(document.images, (image) => {
     const rect = image.getBoundingClientRect();
+    const control = image.closest('a[href], button, [role="link"], [role="button"]');
+    const name = control?.getAttribute("aria-label") || image.alt || control?.getAttribute("title") || image.title || "";
     const srcsets = [image.getAttribute("srcset"), image.getAttribute("data-srcset")];
     const picture = image.parentElement?.tagName === "PICTURE" ? image.parentElement : null;
     if (picture) for (const source of Array.from(picture.querySelectorAll("source"))) srcsets.push(source.getAttribute("srcset"), source.getAttribute("data-srcset"));
@@ -49,6 +51,7 @@ export function collectReferenceImages(contextOf: typeof precedingContext): Refe
       lazy: LAZY.map((name) => image.getAttribute(name) ?? "").filter(Boolean),
       srcsets: srcsets.filter((value): value is string => Boolean(value)),
       alt: image.alt || image.title || "",
+      ...(control ? { control: name.trim().slice(0, CONTEXT_CHARS) } : {}),
       width: rect.width, height: rect.height,
       declaredWidth: declared(image.getAttribute("width")), declaredHeight: declared(image.getAttribute("height")),
       naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight,

@@ -114,16 +114,22 @@ const tileOf = (tile: number | null) => (tile === null ? "below the captured til
 const quoted = (label: string, text: string, max = 80) => (text.trim() ? `, ${label} "${clipText(text, max)}"` : "");
 const capped = (lines: string[], total: number, what: string) => (total > INVENTORY_MAX ? [...lines.slice(0, INVENTORY_MAX), `- … and ${total - INVENTORY_MAX} more ${what} not listed`] : lines);
 
-/** "r2 (tile 3, alt "…", caption "…", BROKEN)": every image the reader page shows. */
+/** "r2 (tile 3, alt "…", caption "…", BROKEN)": displayed images and explicitly folded slots. */
 export function describeRenderedImages(images: readonly RenderedImage[]): string[] {
   if (!images.length) return ["- (none: the reader page shows no images)"];
-  return capped(images.map((image) => `- ${image.id} (${tileOf(image.tile)}${quoted("alt", image.alt)}${quoted("caption", image.caption)}${image.broken ? ", BROKEN" : ""})`), images.length, "reader images");
+  return capped(images.map((image) => {
+    const where = image.folded ? "folded, loading deferred" : tileOf(image.tile);
+    const box = image.box ? `, ${image.box.width}×${image.box.height} at (${image.box.left},${image.box.top})` : "";
+    const control = image.control === "" ? ", UNNAMED CONTROL" : quoted("action", image.control ?? "");
+    const failure = image.broken ? image.labelFallback ? ", BROKEN, action label visible" : ", BROKEN" : "";
+    return `- ${image.id} (${where}${box}${control}${quoted("alt", image.alt)}${quoted("caption", image.caption)}${failure})`;
+  }), images.length, "reader images");
 }
 
-/** "o4 (tile 3, 640×420, alt "…") ↔ r2" or "… — not in the reader": every sizeable image of the original. */
+/** "o4 (tile 3, 640×420, alt "…") ↔ r2" or "… — not in the reader": large images and control images in the original. */
 export function describeReferenceImages(images: readonly ReferenceImage[]): string[] {
-  if (!images.length) return ["- (none: the original shows no sizeable images with JavaScript off)"];
-  return capped(images.map((image) => `- ${image.id} (${tileOf(image.tile)}, ${image.width && image.height ? `${image.width}×${image.height}` : "unsized"}${quoted("alt", image.alt)}) ${image.matchedBy ? `↔ ${image.matchedBy}` : "— not in the reader"}`), images.length, "original images");
+  if (!images.length) return ["- (none: no large images or control images on the original with JavaScript off)"];
+  return capped(images.map((image) => `- ${image.id} (${tileOf(image.tile)}, ${image.width && image.height ? `${image.width}×${image.height}` : "unsized"}${quoted("action", image.control ?? "")}${quoted("alt", image.alt)}) ${image.matchedBy ? `↔ ${image.matchedBy}` : "— not in the reader"}`), images.length, "original images");
 }
 
 /** "e3 iframe youtube.com, after "Training setup…", shown in reader: no": every embed in the snapshot. */
@@ -198,10 +204,10 @@ export function buildVisualPrompt(input: PromptInput, plan: ImagePlan): string {
     "FACTS measured in the rendered reader page by the capture program (ground truth, not opinions):",
     ...describeFacts(visual),
     "",
-    "READER IMAGES — every image the reader page shows, in document order (id, tile, alt / caption, BROKEN when it failed to load):",
+    "READER IMAGES — measured boxes use CSS pixels. Check icon size and alignment. A folded slot records an existing control or image awaiting expansion. Its pixels have not been checked. A visible text fallback can preserve the action when a bitmap fails.",
     ...describeRenderedImages(visual.images.rendered),
     "",
-    "ORIGINAL IMAGES — the sizeable images of the original page with JavaScript off, in document order (id, tile, laid-out size, alt), each with the reader image that is the same picture (matched by URL, lazy-load candidates included) or \"not in the reader\":",
+    "ORIGINAL IMAGES — large images and icons in controls with JavaScript off, in document order (id, tile, laid-out size, alt), each with the reader image that is the same picture (matched by URL, lazy-load candidates included) or \"not in the reader\":",
     ...describeReferenceImages(visual.images.reference),
     "",
     "TABLES — every table the reader page shows, in document order (id, tile, rows×columns, empty body cells, first row):",

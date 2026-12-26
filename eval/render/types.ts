@@ -35,7 +35,7 @@ export interface RenderMetrics {
   height: number;
 }
 
-/** One image the reader shows, in document order; `id` is how the judge refers to it ("r1", "r2", …). */
+/** A displayed or explicitly folded use of an image, in document order. */
 export interface RenderedImage {
   id: string;
   /** The 1-based rendered tile the image's top falls in; null when it lies beyond the captured tiles. */
@@ -45,9 +45,16 @@ export interface RenderedImage {
   alt: string;
   caption: string;
   broken: boolean;
+  /** A deferred image behind a closed disclosure has no measured box or tile. */
+  folded?: boolean;
+  box?: { left: number; top: number; width: number; height: number };
+  /** The enclosing action's name, including an explicit empty name. */
+  control?: string;
+  /** The bitmap failed but the action still has a visible text label. */
+  labelFallback?: boolean;
 }
 
-/** One sizeable image on the original page (JavaScript off), in document order; `id` is "o1", "o2", …. */
+/** One large image or control image on the original page (JavaScript off). */
 export interface ReferenceImage {
   id: string;
   tile: number | null;
@@ -55,7 +62,8 @@ export interface ReferenceImage {
   src: string;
   candidates: string[];
   alt: string;
-  /** Laid-out size in CSS px (0 when the page left it unsized); images under 48 px on both sides are not listed. */
+  control?: string;
+  /** Laid-out size in CSS px (0 when the page left it unsized). */
   width: number;
   height: number;
   /** The reader image ("r…") judged to be the same picture by URL (file name stem, size suffixes and query stripped), or null. */
