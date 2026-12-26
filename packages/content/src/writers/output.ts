@@ -26,7 +26,7 @@ export class TextWriterError extends Error {
 type Mapping = ContentProjection["map"][number];
 type Decision = ContentProjection["decisions"][number];
 type Mode = Exclude<Mapping["mode"], "generated">;
-type Target = "markdown" | "plain";
+type Target = "markdown" | "plain" | "typst";
 
 /** A bounded append-only buffer. All offsets are assigned as the final characters
  * are written, including prefixes and escaped text. No search through the result. */
@@ -37,6 +37,9 @@ export class Output {
   private readonly diagnostics: ContentProjection["diagnostics"] = [];
   private readonly boundaries = new Map<string, Set<number>>();
   private readonly urls = new Map<string, string>();
+  private readonly markers: string[] = [];
+  private opened = 0;
+  private readonly spaces: { value: string; node: string | undefined; mode: Mode | undefined; range: Range | undefined }[] = [];
   readonly starts = new Map<string, number>();
   readonly nodes = new Map<string, ContentNode>();
   readonly anchors = new Set<string>();
@@ -68,7 +71,7 @@ export class Output {
         cuts.add(r.range.end);
       } else if (r.kind === "timed" && (!doc.meta.primaryMedia || r.media === doc.meta.primaryMedia)) {
         this.starts.set(r.from, Math.min(this.starts.get(r.from) ?? Infinity, r.startMs));
-      } else if (!this.markdown && r.kind === "sameMeaning" && r.field === "alt" &&
+      } else if (target === "plain" && r.kind === "sameMeaning" && r.field === "alt" &&
           this.nodes.get(r.from)?.func === "image" && this.nodes.get(r.to)?.func === "text") {
         // An explicit equivalence can replace an image's spoken alternative.
         // Equal strings, image positions and caption proximity never suffice.
@@ -98,7 +101,7 @@ export class Output {
     this.diagnostics.push({ node, stage: "project", code, severity: "warning", detail });
   }
 
-  get atLineStart() { return this.offset === 0 || this.chunks.at(-1)?.endsWith("\n") === true; }
+  get atLineStart() { return (this.spaces.at(-1)?.value ?? this.chunks.at(-1))?.endsWith("\n") ?? true; }
   get length() { return this.offset; }
   get mark() { return this.chunks.length; }
   since(mark: number) { return this.chunks.slice(mark).join(""); }
@@ -126,7 +129,7 @@ export class Output {
     if (allowEmpty || this.offset > start) this.record(start, id, "object");
   }
 
-  private append(value: string, node?: string, mode?: Mode, range?: Range) {
+  private emit(value: string, node?: string, mode?: Mode, range?: Range) {
     if (value === "" && mode !== "expand") return;
     const start = this.offset;
     this.bytes += utf8ByteCount(value);
@@ -136,6 +139,39 @@ export class Output {
     this.offset += value.length;
     if (value) this.chunks.push(value);
     this.record(start, node, mode, range);
+  }
+
+  private flushSpaces() {
+    for (const { value, node, mode, range } of this.spaces) this.emit(value, node, mode, range);
+    this.spaces.length = 0;
+  }
+
+  /** GFM delimiters must touch non-whitespace. Delay opening until a real
+   * character arrives and close before trailing space, even through nested marks.
+   * Spaces keep their own source ranges and offsets are assigned only on emit. */
+  emphasis(token: "*" | "**" | "~~", write: () => void) {
+    if (!this.markdown) return write();
+    this.markers.push(token);
+    write();
+    if (this.opened === this.markers.length) {
+      this.emit(token);
+      this.opened--;
+    }
+    this.markers.pop();
+    if (!this.markers.length) this.flushSpaces();
+  }
+
+  private append(value: string, node?: string, mode?: Mode, range?: Range) {
+    if (this.markers.length) {
+      if (!value.trim()) {
+        this.checkCapacity(this.spaces.length + 1);
+        this.spaces.push({ value, node, mode, range });
+        return;
+      }
+      this.flushSpaces();
+      while (this.opened < this.markers.length) this.emit(this.markers[this.opened++]!);
+    }
+    this.emit(value, node, mode, range);
   }
 
   write(value: string, node?: string, mode?: Mode) {
@@ -156,17 +192,19 @@ export class Output {
 
   /** Split only at source scalar boundaries. A timed subrange consequently
    * has a direct mapping even if a preceding emoji takes two UTF-16 units. */
-  leaf(id: string, text: string, encode: (value: string) => string = (s) => s) {
+  leaf(id: string, text: string, encode: (value: string) => string = (s) => s, split?: (ch: string) => boolean) {
     if (!text) return;
     const cuts = this.boundaries.get(id);
     const multiline = !!this.prefix && text.includes("\n");
+    const left = this.markers.length ? text.length - text.trimStart().length : 0;
+    const right = this.markers.length ? text.trimEnd().length : text.length;
     const flush = (part: string, range?: Range) => {
       let value = encode(part);
       if (this.inCell) value = value.replace(/[\r\n]+/gu, " ");
       if (this.prefix && this.atLineStart) this.append(this.prefix);
       this.append(value, id, value === part ? "copy" : "normalize", range);
     };
-    if (!cuts && !multiline) {
+    if (!cuts && !multiline && !split && (!left && right === text.length || right === 0)) {
       flush(text);
       return;
     }
@@ -175,9 +213,16 @@ export class Output {
     let from = 0;
     let position = 0;
     for (const ch of text) {
+      const isolated = split?.(ch);
+      if (isolated && position !== from) {
+        flush(text.slice(from, position), { unit: "scalar", start, end: scalar });
+        start = scalar;
+        from = position;
+      }
       position += ch.length;
       scalar++;
-      if (cuts?.has(scalar) || (multiline && ch === "\n") || position === text.length) {
+      if (isolated || cuts?.has(scalar) || (multiline && ch === "\n") ||
+          position === left || position === right || position === text.length) {
         flush(text.slice(from, position), { unit: "scalar", start, end: scalar });
         start = scalar;
         from = position;

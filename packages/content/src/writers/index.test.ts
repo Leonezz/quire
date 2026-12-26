@@ -145,6 +145,34 @@ describe("mapped Markdown and plain text", () => {
     expect(writePlainText(doc).text.endsWith("  \x60\x60\x60\n\n")).toBe(true);
   });
 
+  it("keeps edge spaces outside GFM delimiters without inventing or dropping source characters", () => {
+    const doc = document([{ func: "par", id: "p", body: [
+      { func: "text", id: "a", text: "We are " },
+      { func: "strong", id: "b", body: [{ func: "text", id: "count", text: "5,613 " }] },
+      { func: "text", id: "c", text: "Rustaceans" },
+      { func: "emph", id: "blank", body: [{ func: "text", id: "d", text: "  " }] },
+      { func: "strong", id: "s", body: [
+        { func: "text", id: "e", text: " " },
+        { func: "emph", id: "i", body: [{ func: "text", id: "f", text: " 😀x " }] },
+        { func: "text", id: "g", text: " " },
+      ] },
+      { func: "strike", id: "h", body: [{ func: "text", id: "j", text: " old " }] },
+    ] }]);
+    const md = writeMarkdown(doc);
+    verify(doc, md);
+    expect(md.text).toBe("We are **5,613** Rustaceans    ***😀x***   ~~old~~ ");
+    expect(writePlainText(doc).text).toBe("We are 5,613 Rustaceans    😀x   old ");
+    expect(md.projection.map.filter((m) => m.inputs[0]?.node === "count")).toMatchObject([
+      { mode: "copy", inputs: [{ range: { start: 0, end: 5 } }], output: { range: { start: 9, end: 14 } } },
+      { mode: "copy", inputs: [{ range: { start: 5, end: 6 } }], output: { range: { start: 16, end: 17 } } },
+    ]);
+    expect(md.projection.map.filter((m) => m.inputs[0]?.node === "f")).toMatchObject([
+      { inputs: [{ range: { start: 0, end: 1 } }] },
+      { inputs: [{ range: { start: 1, end: 3 } }] },
+      { inputs: [{ range: { start: 3, end: 4 } }] },
+    ]);
+  });
+
   it("does not expose storage keys, MIME payloads, or local figures without opt-in", () => {
     const doc = sample("mail");
     const variant = doc.resources[0]!.variants[0]!;
