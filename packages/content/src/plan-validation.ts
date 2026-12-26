@@ -20,12 +20,18 @@ export function validateReaderPlan(plan: ReaderPlan): string[] {
 
   const seen = new Set<string>();
   const path = new Set<string>();
+  const usedAssets = new Set<string>();
+  const usedActions = new Set<string>();
   const tableOf = new Map<string, string>();
   const requireCopy = (id: string | undefined) => {
     if (id !== undefined && !copy.has(id)) errors.add("slot");
   };
+  const requireAsset = (id: string) => {
+    if (!assets.has(id)) errors.add("asset");
+    usedAssets.add(id);
+  };
 
-  function visit(id: string, interactiveParent = false, table?: string, parent?: Op): boolean {
+  function visit(id: string, interactiveParent?: Op, table?: string, parent?: Op): boolean {
     if (path.has(id)) { errors.add("cycle"); return false; }
     if (seen.has(id)) { errors.add("reuse"); return false; }
     if (path.size >= PLAN_LIMITS.maxDepth) { errors.add("depth"); return false; }
@@ -40,6 +46,10 @@ export function validateReaderPlan(plan: ReaderPlan): string[] {
         requireCopy(op.name);
         requireCopy(op.description);
         if (op.element === "table") table = id;
+        if (op.element === "tr" && (parent?.op !== "box" ||
+            !["table", "thead", "tbody", "tfoot"].includes(parent.element))) errors.add("cell-parent");
+        if (["thead", "tbody", "tfoot"].includes(op.element) &&
+            (parent?.op !== "box" || parent.element !== "table")) errors.add("cell-parent");
         break;
       case "text":
         requireCopy(op.copy);
@@ -48,24 +58,27 @@ export function validateReaderPlan(plan: ReaderPlan): string[] {
       case "control":
         if (interactiveParent) errors.add("nested");
         if (!actions.has(op.action)) errors.add("action");
+        usedActions.add(op.action);
         requireCopy(op.name);
         requireCopy(op.title);
         if (!copy.get(op.name)?.trim()) errors.add("missing-name");
-        interactive = true;
+        interactive = op;
         visibleOnFailure = op.nameDisplay === "after";
         break;
       case "fold":
         if (interactiveParent) errors.add("nested");
         requireCopy(op.summary);
-        for (const child of op.summaryChildren ?? []) visit(child, true, table, op);
+        for (const child of op.summaryChildren ?? []) visit(child, op, table, op);
         break;
       case "image":
-        if (!assets.has(op.asset)) errors.add("asset");
+        requireAsset(op.asset);
         if (op.retry && interactiveParent) errors.add("nested");
         requireCopy(op.alt);
         requireCopy(op.title);
         if (op.onError.kind !== "omit") {
           requireCopy(op.onError.copy);
+          if (op.onError.kind === "label" && interactiveParent?.op === "control" &&
+              copy.get(op.onError.copy) !== copy.get(interactiveParent.name)) errors.add("loss");
           visibleOnFailure = !!copy.get(op.onError.copy)?.trim();
         }
         break;
@@ -73,7 +86,8 @@ export function validateReaderPlan(plan: ReaderPlan): string[] {
         requireCopy(op.failure);
         requireCopy(op.label);
         requireCopy(op.syntax);
-        if (!assets.has(op.asset) || (op.poster && !assets.has(op.poster))) errors.add("asset");
+        requireAsset(op.asset);
+        if (op.poster) requireAsset(op.poster);
         if (interactiveParent && ["audio", "video", "code-highlighter"].includes(op.adapter)) errors.add("nested");
         visibleOnFailure = !!copy.get(op.failure)?.trim();
         break;
@@ -112,11 +126,16 @@ export function validateReaderPlan(plan: ReaderPlan): string[] {
   for (const cue of plan.cues) {
     const op = ops.get(cue.target);
     if (!op || !assets.has(cue.clock) || cue.startMs >= cue.endMs) errors.add("cue");
+    usedAssets.add(cue.clock);
     if (cue.utf16) {
       const { start, end } = cue.utf16;
       const text = op?.op === "text" ? copy.get(op.copy) : undefined;
       if (text === undefined || start >= end || !isBoundary(text, start) || !isBoundary(text, end)) errors.add("cue");
     }
   }
+  // The host also inspects the slots to expose available commands. Stale slots
+  // must not advertise an action or grant access to an asset no op requested.
+  if (plan.actions.some((slot) => !usedActions.has(slot.id))) errors.add("action");
+  if (plan.assets.some((slot) => !usedAssets.has(slot.id))) errors.add("asset");
   return [...errors];
 }

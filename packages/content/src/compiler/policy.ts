@@ -79,9 +79,10 @@ export class ReaderPolicy {
       .filter((e) => e.outcome === "mapped" || e.outcome === "merged")
       .map((e) => [e.id, new Set(e.targets)]));
     for (const a of doc.assessments) {
-      if (a.field !== "purpose") continue;
+      const aside = this.nodes.get(a.node)?.func === "q.aside";
+      if (a.field !== "purpose" && !(aside && a.field === "role")) continue;
       if (a.confidence === "high" && a.evidence.some((id) => evidence.get(id)?.has(a.node))) {
-        this.verified.add(a.node);
+        if (a.field === (aside ? "role" : "purpose")) this.verified.add(a.node);
       } else {
         targets.add(a.node);
       }
@@ -99,5 +100,11 @@ export class ReaderPolicy {
     return this.mode === "focus" && !this.protected.has(group.id) &&
       this.verified.has(group.id) && group.purpose === "share" &&
       group.items.every((link) => link.purpose === "share" && link.dest.kind !== "unresolved");
+  }
+
+  collapseSponsor(id: string): boolean {
+    const node = this.nodes.get(id);
+    return node?.func === "q.aside" && node.role === "sponsor" && this.mode === "focus" &&
+      !this.protected.has(id) && this.verified.has(id);
   }
 }

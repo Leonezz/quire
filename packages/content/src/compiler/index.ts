@@ -111,7 +111,13 @@ function emitBlock(w: PlanWriter, node: Block): string {
       return w.box(id, node.purpose === "navigation" ? "nav" : "div", groups[node.purpose], blocks(w, node.body), lang);
     case "q.actions": return emitActions(w, node);
     case "q.disclosure": return emitDisclosure(w, node);
-    case "q.aside": return w.box(id, "aside", "secondary", blocks(w, node.body), lang);
+    case "q.aside": {
+      const closed = w.policy.collapseSponsor(id);
+      const content = w.box(closed ? undefined : id, "aside", "secondary", blocks(w, node.body), lang);
+      if (!closed) return content;
+      w.decide(id, "collapsed", "focus.sponsor.verified");
+      return w.emit(id, { op: "fold", summary: w.copy("Sponsored"), style: "compact", initial: "closed", children: [content] });
+    }
     case "q.divider": return w.emit(id, { op: "break", kind: "rule" });
     case "heading": {
       const title = id === w.doc.meta.titleNode;
