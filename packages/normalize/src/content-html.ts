@@ -1,0 +1,338 @@
+import type { Element, RootContent } from "hast";
+import {
+  walkContent, type Actions, type Block, type Callout, type Heading, type Inline, type Link, type MetadataField,
+  type Terms, type ContentDocument,
+} from "@read/content";
+import { ContentDraft, type SourceInput } from "./content-draft";
+import {
+  Context, type HtmlInput, FLOW_ELEMENT_TAGS, INLINE_CONTAINER_TAGS, bounded, codeText, containsFlowElement,
+  descendants, elementPath, hasClass, hasProperty, isDisplayMathElement, isElement, isFootnoteSection,
+  isStandaloneBlockCode, isText, language, languageFromCode, parseSource, propertyString, sourceAnchor, textContent,
+} from "./html-source";
+import { compact, elementFormula, inlines, inlineText, paragraphs, singleImage } from "./html-inline";
+import { tableBlocks } from "./html-table";
+import { Utf8Budget } from "./output-budget";
+
+export const CALLOUT_KINDS = ["note", "tip", "important", "key-point", "warning", "caution"] as const;
+export type CalloutKind = typeof CALLOUT_KINDS[number];
+
+function callout(el: Element, body: Block[], path: string, c: Context): Callout | undefined {
+  if (!hasProperty(el, "dataCallout")) return;
+  const declared = propertyString(el, "dataCallout")?.trim().toLowerCase();
+  const kind = CALLOUT_KINDS.find((candidate) => candidate === declared) ?? "note";
+  const id = c.id();
+  c.assess(id, "kind", "html.declared-callout", c.loc(path));
+  return { id, func: "q.callout", kind, body, ...language(el) };
+}
+
+function signedInt(el: Element, key: string) {
+  const attr = propertyString(el, key);
+  const num = Number(attr);
+  return attr?.trim() && Number.isSafeInteger(num) ? num : undefined;
+}
+
+function list(el: Element, path: string, c: Context): Block[] {
+  const children = el.children.filter((child): child is Element => isElement(child) && child.tagName === "li");
+  const items = children.flatMap((li, i) => {
+    const body = flow(li.children, elementPath(path, li, i), c);
+    if (!body.length) return [];
+    const flag = propertyString(li, "dataChecked");
+    const id = c.id();
+    c.anchor(li, { id });
+    return [{ id, body, ...language(li), ...(flag === "true" || flag === "false" ? { checked: flag === "true" } : {}) }];
+  });
+  if (!items.length) return flow(el.children, path, c);
+  const base = { id: c.id(), ...language(el) };
+  if (el.tagName === "ul") return [{ ...base, func: "list", items: items.map((item) => ({ ...item, func: "list.item" })) }];
+  const start = signedInt(el, "start");
+  return [{
+    ...base, func: "enum", ...(start !== undefined ? { start } : {}), ...(hasProperty(el, "reversed") ? { reversed: true } : {}),
+    items: items.map((item, i) => {
+      const value = signedInt(children[i]!, "value");
+      return { ...item, func: "enum.item", ...(value !== undefined ? { value } : {}) };
+    }),
+  }];
+}
+
+function stateOf(value: string): MetadataField["state"] {
+  if (/^(?:withdrawn|superseded|replaced|deprecated|obsoleted?|rejected|deferred|stagnant|abandoned|historic|retracted|inactive)\b/iu.test(value)) return "withdrawn";
+  if (/^(?:draft|experimental|proposed|review|last\s+call|candidate|provisional|tentative|stage\s*[0-3]\b|work\s+in\s+progress|beta|pending)\b/iu.test(value)) return "pending";
+  if (/^(?:final|active|accepted|living(?:\s+standard)?|published|approved|stable|complete|implemented)\b/iu.test(value)) return "active";
+  if (/^(?:standards\s+track|best\s+current\s+practice|stage\s*4\b|informational)\b/iu.test(value)) return "informational";
+  return "unknown";
+}
+
+const fieldKind = new Map<string, MetadataField["key"]>([
+  ["status", "status"], ["stage", "status"], ["state", "status"], ["version", "version"],
+  ["venue", "venue"], ["award", "award"], ["year", "year"], ["authors", "author"], ["author", "author"],
+  ["published", "date"], ["date", "date"], ["doi", "doi"], ["paper", "identifier"], ["type", "type"],
+  ["replaces", "replaces"], ["requires", "requires"],
+]);
+
+function definitions(el: Element, path: string, c: Context): Block[] {
+  const entries: Terms["entries"] = [];
+  const pending: Block[] = [];
+  const fields: MetadataField[] = [];
+  const metadata = propertyString(el, "dataVariant") === "metadata";
+  let terms: Inline[][] = [], values: Block[][] = [];
+  function flush() {
+    if (terms.length && values.length) {
+      if (metadata && terms.length === 1) {
+        const label = terms[0]!;
+        const name = inlineText(label).replace(/[:：]\s*$/u, "").trim().toLowerCase();
+        const key = fieldKind.get(name) ?? "other";
+        const id = c.id();
+        const value = values.flat();
+        const content = value[0]?.func === "par" ? inlineText(value[0].body).trim() : "";
+        const state = key === "status" ? stateOf(content) : undefined;
+        fields.push({ id, label, value, key, ...(state ? { state } : {}) });
+        if (state) c.assess(id, "state", "html.metadata-status", c.loc(path), state === "unknown" ? "unknown" : "medium");
+        if (name === "pdf" && c.doc.meta.extent === "abstract") {
+          walkContent(value, (node) => {
+            if (node.func !== "link" || node.dest.kind !== "url" || c.doc.meta.companions?.length) return;
+            c.doc.meta.companions = [{ kind: "pdf", dest: node.dest, name: "Read PDF" }];
+            c.assess(c.doc.meta.id, "companions", "html.publication-pdf", c.loc(path));
+          });
+        }
+      } else entries.push({ id: c.id(), terms, definitions: values });
+    } else {
+      for (const term of terms) pending.push({ id: c.id(), func: "par", body: term });
+      pending.push(...values.flat());
+    }
+    terms = [];
+    values = [];
+  }
+  function emitEntries() {
+    if (entries.length) pending.push({ id: c.id(), func: "terms", entries: entries.splice(0), ...language(el) });
+    if (fields.length) pending.push({ id: c.id(), func: "q.metadata", fields: fields.splice(0), ...language(el) });
+  }
+  const items = el.children.filter(isElement).flatMap((n) => n.tagName === "div" ? n.children.filter(isElement) : [n]);
+  items.forEach((item, i) => {
+    const childPath = elementPath(path, item, i);
+    if (item.tagName === "dt") {
+      if (values.length) flush();
+      const body = compact(inlines(item.children, childPath, c));
+      if (body.length) terms.push(body);
+    } else if (item.tagName === "dd") {
+      const body = flow(item.children, childPath, c);
+      if (body.length) values.push(body);
+    } else {
+      flush();
+      emitEntries();
+      pending.push(...flow([item], childPath, c));
+    }
+  });
+  flush();
+  emitEntries();
+  return pending;
+}
+
+function actionGroup(el: Element, body: Block[], path: string, c: Context): Actions | undefined {
+  if (body.some((block) => block.func !== "par")) return;
+  const links: Link[] = [];
+  for (const block of body) {
+    if (block.func !== "par") return;
+    for (const entry of block.body) {
+      if (entry.func === "text" && !entry.text.trim()) continue;
+      if (entry.func !== "link") return;
+      links.push(entry);
+    }
+  }
+  if (links.length < 2) return;
+  const declared = propertyString(el, "dataFlow");
+  const icons = links.map((link) => singleImage(link.body));
+  const iconRow = icons.every((img) => img?.role === "icon" || img?.role === "emoji");
+  const shares = links.every((link) => link.purpose === "share");
+  const downloads = links.every((link) => link.purpose === "download");
+  if (!shares && !downloads && !iconRow && !declared) return;
+  if (!shares && !downloads && !iconRow && !icons.every((img) => !!img && (img.sourceBox?.widthPx ?? Infinity) <= 36)) return;
+  if (!declared && body.length > 1 && !shares) return;
+  const sourceFlow = declared === "row" || declared === "column" ? declared : body.length === 1 ? "row" : "unknown";
+  const purpose = shares ? "share" : downloads ? "download" : links.every((link) => link.purpose === "navigate") ? "navigate" : "mixed";
+  const name = propertyString(el, "ariaLabel")?.trim() || (shares ? "Share" : downloads ? "Downloads" : "Links");
+  const id = c.id();
+  // Rows may only replace anonymous containers. A named target must remain addressable.
+  if (body.some((block) => block.label || c.referencedAnchors.size && [...c.targets.values()].includes(block.id))) return;
+  c.assess(id, "purpose", shares ? "html.share-group" : "html.link-group", c.loc(path), shares || downloads ? "high" : "medium");
+  return { id, func: "q.actions", purpose, sourceFlow, name, items: links, ...language(el) };
+}
+
+function figure(el: Element, path: string, c: Context): Block[] {
+  const algorithm = hasProperty(el, "dataReaderAlgorithm");
+  const caption = el.children.filter(isElement).filter((n) => n.tagName === "figcaption")
+    .flatMap((n) => flow(n.children, path + "/figcaption", c));
+  const body = flow(el.children.filter((n) => !isElement(n) || n.tagName !== "figcaption"), path, c);
+  if (!body.length) return caption;
+  const first = body[0]!;
+  const kind = algorithm ? "algorithm" : body.length !== 1 ? "compound"
+    : first.func === "table" ? "table" : first.func === "raw" ? "listing"
+    : first.func === "par" && singleImage(first.body) ? "image" : "compound";
+  const image = first.func === "par" ? singleImage(first.body) : undefined;
+  const line = caption.length === 1 && caption[0]?.func === "par" ? caption[0] : undefined;
+  if (image?.alt && line && inlineText(line.body).trim() === image.alt.trim()) {
+    c.doc.relations.push({ kind: "sameMeaning", from: image.id, field: "alt", to: line.id });
+    c.assess(image.id, "alt", "html.identical-caption", c.loc(path));
+  }
+  return [{ id: c.id(), func: "figure", kind, body, ...(caption.length ? { caption } : {}), ...language(el) }];
+}
+
+const scholarly = new Set(["nist-csrc", "iacr-eprint", "acl-anthology"]);
+
+function fromElement(el: Element, path: string, c: Context): Block[] {
+  const tag = el.tagName;
+  if (/^h[1-6]$/u.test(tag)) {
+    const body = compact(inlines(el.children, path, c));
+    if (!body.length) return [];
+    const label = sourceAnchor(el, c, true);
+    const heading: Heading = { id: c.id(), func: "heading", level: Number(tag[1]), body, ...language(el), ...(label ? { label } : {}) };
+    return [heading];
+  }
+  if (tag === "hr") return [{ id: c.id(), func: "q.divider" }];
+  if (tag === "table") return tableBlocks(el, path, c, flow);
+  if (tag === "figure") return figure(el, path, c);
+  if (tag === "math" || isDisplayMathElement(el)) {
+    const math = elementFormula(c, el, true);
+    return math?.block ? [math] : [];
+  }
+  if (tag === "pre" || tag === "code") {
+    const code = el.children.find((n): n is Element => isElement(n) && n.tagName === "code");
+    const syntax = (code && languageFromCode(code)) ?? languageFromCode(el);
+    const info = propertyString(el, "dataMeta")?.trim();
+    const text = bounded(c, codeText(code ?? el));
+    return [{ id: c.id(), func: "raw", block: true, text, ...language(el),
+      ...(syntax ? { syntax } : {}), ...(info ? { info } : {}) }];
+  }
+  if (isFootnoteSection(el)) {
+    const notes = descendants(el, (n) => n.tagName === "li" && !!propertyString(n, "id"));
+    if (notes.length) {
+      const result: Block[] = [];
+      for (const [i, li] of notes.entries()) {
+        const body = flow(li.children, elementPath(path, li, i), c);
+        if (!body.length) continue;
+        const label = sourceAnchor(li, c, true);
+        const id = c.id();
+        c.anchor(li, { id });
+        result.push({ id, func: "q.footnote", body, ...(label ? { label } : {}), numberText: String(i + 1) });
+      }
+      return result;
+    }
+  }
+  if (tag === "ul" || tag === "ol") return list(el, path, c);
+  if (tag === "dl") return definitions(el, path, c);
+  if (tag === "details") {
+    const top = el.children.find((n): n is Element => isElement(n) && n.tagName === "summary");
+    const summary = top ? compact(inlines(top.children, path + "/summary", c)) : [];
+    const body = flow(el.children.filter((n) => n !== top), path, c);
+    if (summary.length && body.length) return [{ id: c.id(), func: "q.disclosure", summary, body, ...language(el) }];
+    return summary.length ? [{ id: c.id(), func: "par", body: summary }] : body;
+  }
+  const format = propertyString(el, "dataSourceFormat");
+  if (tag === "article" && format && scholarly.has(format)) {
+    c.doc.meta.extent = "abstract";
+    c.doc.meta.workKind = format === "nist-csrc" ? "report" : "paper";
+    c.doc.profiles = ["scholarly"];
+    c.assess(c.doc.meta.id, "extent", "html." + format, c.loc(path));
+  }
+  const body = flow(el.children, path, c, tag === "p");
+  if (!body.length) return [];
+  const group = actionGroup(el, body, path, c);
+  if (group) return [group];
+  const lang = language(el);
+  if (tag === "blockquote") return [callout(el, body, path, c) ?? { id: c.id(), func: "quote", block: true, body, ...lang }];
+  if (tag === "section") {
+    const abstract = propertyString(el, "role") === "doc-abstract" || hasClass(el, "abstract");
+    const id = c.id();
+    if (abstract) c.assess(id, "role", "html.abstract-section", c.loc(path));
+    return [{ id, func: "q.section", role: abstract ? "abstract" : "body", body, ...lang }];
+  }
+  if (tag === "aside" || tag === "nav") return [{ id: c.id(), func: "q.aside", role: tag === "nav" ? "navigation" : "sidebar", body, ...lang }];
+  if (hasProperty(el, "dataAlgorithmLine")) {
+    const indent = Math.max(0, Math.min(16, signedInt(el, "dataIndent") ?? 0));
+    const numberText = propertyString(el, "dataLine")?.trim();
+    for (const block of body) if (block.func === "par") {
+      block.role = "algorithm-line";
+      block.indent = indent;
+      if (numberText) block.numberText = numberText;
+    }
+  }
+  if (lang.lang || lang.dir) {
+    if (body.length === 1) return [{ ...lang, ...body[0]! }];
+    return [{ id: c.id(), func: "q.group", purpose: "sequence", body, ...lang }];
+  }
+  return body;
+}
+
+function flow(nodes: readonly RootContent[], parent: string, c: Context, paragraph = false): Block[] {
+  const result: Block[] = [];
+  let run: RootContent[] = [];
+  function flush() {
+    if (run.length) result.push(...paragraphs(inlines(run, parent, c), c));
+    run = [];
+  }
+  for (const [i, el] of nodes.entries()) {
+    if (!isElement(el)) { if (isText(el)) run.push(el); continue; }
+    if (FLOW_ELEMENT_TAGS.has(el.tagName) || isDisplayMathElement(el) ||
+        (el.tagName === "math" && propertyString(el, "display") === "block") ||
+        (!paragraph && el.tagName === "code" && isStandaloneBlockCode(el)) ||
+        (INLINE_CONTAINER_TAGS.has(el.tagName) && containsFlowElement(el))) {
+      flush();
+      const path = elementPath(parent, el, i);
+      const blocks = fromElement(el, path, c);
+      if (blocks[0]) c.anchor(el, blocks[0]);
+      result.push(...blocks);
+    } else run.push(el);
+  }
+  flush();
+  return result;
+}
+
+function bindTitle(c: Context, body: Block[]) {
+  const title = c.input.title;
+  if (!title) return;
+  const comparable = (s: string) => s.normalize("NFKC").replace(/\s+/gu, " ").trim().toLowerCase();
+  const key = comparable(title);
+  const candidates: Heading[] = [];
+  for (const block of body.slice(0, 6)) {
+    if (block.func === "heading") {
+      if (block.level === 1 && comparable(inlineText(block.body)) === key) candidates.push(block);
+      break;
+    }
+    if (block.func === "par" && inlineText(block.body).length > 128) break;
+    if (block.func === "q.section") {
+      const heading = block.body[0];
+      if (heading?.func === "heading" && heading.level === 1 && comparable(inlineText(heading.body)) === key) candidates.push(heading);
+      break;
+    }
+  }
+  const heading = candidates[0];
+  if (heading) {
+    c.doc.meta.titleNode = heading.id;
+    c.assess(c.doc.meta.id, "title-node", "html.matches-capture-title", c.loc("root"));
+    c.rulesApplied.add("generic.bind-page-title");
+  }
+}
+
+export function contentFromHtml(input: HtmlInput) {
+  const c = new Context(input);
+  const root = parseSource(c);
+  const body = flow(root.children, "root", c);
+  c.resolveAnchors();
+  bindTitle(c, body);
+  if (body.length) c.record(c.loc("root"), body.map((n) => n.id));
+  return { document: c.finish(body, input.outputBudgetErrorCode), rulesApplied: [...c.rulesApplied] };
+}
+
+export function contentFromText(value: string, input: Partial<SourceInput> & {
+  maxOutputBytes: number; outputBudgetErrorCode: string;
+}): ContentDocument {
+  const budget = new Utf8Budget(input.maxOutputBytes, input.outputBudgetErrorCode);
+  const c = new ContentDraft({ ...input, raw: input.raw ?? value, kind: input.kind ?? "plain" });
+  const body: Block[] = [];
+  for (const part of value.split(/\r?\n\s*\r?\n/u)) {
+    if (!part.trim()) continue;
+    const id = c.id();
+    body.push({ id, func: "par", body: [c.text(budget.consumeString(part))] });
+  }
+  if (body.length) c.record({ kind: "path", path: "text" }, body.map((n) => n.id));
+  return c.finish(body, input.outputBudgetErrorCode);
+}

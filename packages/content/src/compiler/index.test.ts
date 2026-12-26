@@ -178,6 +178,25 @@ describe("selection and presentation depend on semantics", () => {
 });
 
 describe("typed navigation, assets and fallbacks", () => {
+  it("shows one timestamp per timed utterance on the primary player, honoring authored moment links", () => {
+    const doc = sample("vid");
+    doc.meta.primaryMedia = "video";
+    doc.relations.push({ kind: "timed", from: "turn", media: "video", startMs: 15_000, endMs: 22_000 });
+    const timed = compile(doc);
+    const button = mapped(timed, "turn", "control");
+    expect(copy(timed, button.name)).toBe("00:14");
+    expect(action(timed, "turn")).toEqual({ type: "seek", media: "video", atMs: 14_000 });
+    expect(timed.plan.actions).toHaveLength(2); // one frame, one utterance
+    node(doc, "line", "par").body.push({
+      id: "moment", func: "link", purpose: "play", name: "Jump",
+      dest: { kind: "moment", media: "video", atMs: 16_000 },
+      body: [{ id: "momentText", func: "text", text: "Jump" }],
+    });
+    const explicit = compile(doc);
+    expect(explicit.plan.actions).toHaveLength(2);
+    expect(action(explicit, "moment")).toEqual({ type: "seek", media: "video", atMs: 16_000 });
+  });
+
   it("takes the frame time only from depictsAt, and retains scalar timing across revisions", () => {
     const doc = sample("vid");
     const before = compile(doc);

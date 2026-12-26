@@ -25,6 +25,7 @@ export class ReaderPolicy {
   readonly backlinks = new Map<string, string[]>();
   readonly frames = new Map<string, Frame[]>();
   readonly times = new Map<string, Timed[]>();
+  readonly playback = new Map<string, Timed>();
   readonly protected = new Set<string>();
   private readonly verified = new Set<string>();
 
@@ -32,6 +33,7 @@ export class ReaderPolicy {
     this.mode = options.policy ?? "focus";
     this.resources = new Map(doc.resources.map((r) => [r.id, r]));
     const parents = new Map<string, string>();
+    const hasMoment = new Set<string>();
     const targets = new Set(options.protectedNodes);
     if (doc.meta.titleNode) targets.add(doc.meta.titleNode);
     for (const { dest } of doc.meta.companions ?? []) {
@@ -47,10 +49,26 @@ export class ReaderPolicy {
           targets.add(node.id);
         }
       }
+      if ("dest" in node && node.dest?.kind === "moment" && node.dest.media === doc.meta.primaryMedia) {
+        let owner = parent;
+        while (owner && !hasMoment.has(owner)) {
+          hasMoment.add(owner);
+          owner = parents.get(owner);
+        }
+      }
     }, (record, parent) => parents.set(record.id, parent));
     for (const relation of doc.relations) {
       if (relation.kind === "depictsAt") append(this.frames, relation.from, relation);
-      if (relation.kind === "timed") append(this.times, relation.from, relation);
+      if (relation.kind === "timed") {
+        append(this.times, relation.from, relation);
+        const { from, media, range, startMs } = relation;
+        // A primary playback surface may expose one seek command per utterance.
+        // Word cues alone and secondary clocks do not create more buttons.
+        if (!range && media === doc.meta.primaryMedia && this.nodes.get(from)?.func === "q.utterance" &&
+            !hasMoment.has(from) && startMs < (this.playback.get(from)?.startMs ?? Infinity)) {
+          this.playback.set(from, relation);
+        }
+      }
       if ("to" in relation) targets.add(relation.to);
       targets.add(relation.from);
     }
