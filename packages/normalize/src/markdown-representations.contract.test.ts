@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { compileReaderPlan, validateReaderProjection, writePlainText } from "@read/content";
 
 import { createMarkdownRepresentations, createRepresentations } from "./representations";
 
@@ -13,6 +14,49 @@ describe("scholarly Markdown representations", () => {
       maxOutputBytes: 1024 * 1024,
       outputBudgetErrorCode: "SOURCE_REPRESENTATION_BUDGET_EXCEEDED",
     });
+  const shareCell = (service: string, alt = "Share on " + service) =>
+    `[| ![${alt}](https://images.test/${service})  \n---](https://out.test/${service})`;
+
+  it("recovers a converted layout row of share links without absorbing the next line", () => {
+    const services = ["alpha", "beta", "gamma", "delta"];
+    const row = "| | | " + services.map((service) => shareCell(service)).join(" | ");
+    const { document: doc, rulesApplied } = markdownDocument(row + "  \nOur [research](https://example.test/study).");
+    const group = doc.body[0];
+    expect(group?.func).toBe("q.actions");
+    if (group?.func !== "q.actions") return;
+    expect(group).toMatchObject({ purpose: "share", sourceFlow: "row", items: services.map((service) => ({
+      name: "Share on " + service, purpose: "share", dest: { kind: "url", url: "https://out.test/" + service },
+      body: [{ func: "image", role: "icon", alt: "Share on " + service }],
+    })) });
+    expect(rulesApplied).toContain("markdown.share-layout-row@1");
+    expect(doc.body[1]?.func).toBe("par");
+    expect(writePlainText(doc).text).toContain("Our research.");
+    for (const policy of ["focus", "full"] as const) {
+      const { plan, bindings, projection } = compileReaderPlan(doc, { policy });
+      expect(validateReaderProjection(doc, plan, projection, bindings)).toEqual([]);
+      expect(plan.actions).toHaveLength(5);
+      expect(plan.ops.filter((o) => o.op === "image" && o.size === "glyph-s")).toHaveLength(4);
+      expect(plan.ops.filter((o) => o.op === "fold")).toHaveLength(policy === "focus" ? 1 : 0);
+    }
+    const protectedPlan = compileReaderPlan(doc, { policy: "focus", protectedNodes: [group.items[0]!.id] });
+    expect(protectedPlan.plan.ops.some((o) => o.op === "fold")).toBe(false);
+  });
+
+  it("leaves a single link, mixed purposes, unsafe targets and surrounding prose ungrouped", () => {
+    const first = shareCell("alpha");
+    const both = "| " + first + " | " + shareCell("beta");
+    for (const source of [
+      "| " + first, "| " + first + " | " + shareCell("beta", "Download the chart"),
+      both + " Important note", "Intro " + both, both.replace("https://out.test/beta", "javascript:void"),
+      both.replace("https://out.test/beta", "#section"), both.replace("---]", "Actual text]"),
+    ]) {
+      const { document: doc } = markdownDocument(source);
+      expect(doc.body.some((n) => n.func === "q.actions")).toBe(false);
+      expect(compileReaderPlan(doc, { policy: "focus" }).plan.ops.some((o) => o.op === "fold")).toBe(false);
+      if (source.endsWith("Important note")) expect(writePlainText(doc).text).toContain("Important note");
+    }
+  });
+
   it("binds a leading plain-text H1 as a title without losing its addressable content", () => {
     const result = markdownDocument("# 科技爱好者周刊（第 350 期）：Java 三十周年\n\n这里记录每周值得分享的科技内容。\n\n## 封面图\n\nBody.");
     expect(result.title).toBe("科技爱好者周刊（第 350 期）：Java 三十周年");
