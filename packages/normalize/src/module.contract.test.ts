@@ -1941,6 +1941,76 @@ describe("ContentNormalizationModule", () => {
     ).toBeLessThanOrEqual(4_096);
   });
 
+  it("scopes a reused RSS GUID to its subscription while preserving provider identity and revisions", () => {
+    const load = (base: string, body: string, link = "https://example.test/article") => {
+      const xml = `<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+        <channel xml:base="https://shared.example.test/"><title>Notes</title>
+        <item><guid isPermaLink="false">1</guid><title>Note</title><link>${link}</link>
+        <content:encoded><![CDATA[<p>${body}</p>]]></content:encoded></item></channel></rss>`;
+      const result = normalizeFeedCapture(capture(xml, base));
+      if (!result.ok) throw new Error(JSON.stringify(result.problems));
+      const entry = result.feed.entries[0];
+      return { entry, document: readDocument(entry.materialization.representations) };
+    };
+    const first = load("https://example.test/rss/a", "First version");
+    const other = load("https://example.test/rss/b", "First version");
+    const edited = load("https://example.test/rss/a", "Second version");
+    const moved = load("https://example.test/rss/a", "First version", "https://example.test/moved");
+    expect(first.document.documentId).not.toBe(other.document.documentId);
+    expect(edited.document.documentId).toBe(first.document.documentId);
+    expect(edited.document.revision).not.toBe(first.document.revision);
+    expect(moved.document.documentId).toBe(first.document.documentId);
+    expect(moved.entry.link).toBe("https://example.test/moved");
+    expect(first.entry.externalId).toBe(sha256("1").slice(7));
+    expect(other.entry.externalId).toBe(first.entry.externalId);
+    expect(first.entry.legacyExternalIds).toEqual(["1"]);
+    expect(other.entry.sourceIdentity).toBe(sha256(["rss:guid", "1"].join("\0")));
+    expect(other.entry.sourceIdentity).toBe(first.entry.sourceIdentity);
+  });
+
+  it("separates linked and derived entries without changing their external keys", () => {
+    const xml = `<rss version="2.0"><channel><title>Notes</title>
+      <item><link>https://example.test/post</link><title>Linked</title><description>Same.</description></item>
+      <item><title>First</title><description>Same.</description></item>
+      <item><title>Second</title><description>Same.</description></item>
+    </channel></rss>`;
+    const load = (base: string) => {
+      const result = normalizeFeedCapture(capture(xml, base));
+      if (!result.ok) throw new Error(JSON.stringify(result.problems));
+      return result.feed.entries.map((entry) => ({
+        ...entry, documentId: readDocument(entry.materialization.representations).documentId,
+      }));
+    };
+    const a = load("https://example.test/a");
+    const b = load("https://example.test/b");
+    expect(a).toHaveLength(3);
+    expect(new Set([...a, ...b].map((item) => item.documentId)).size).toBe(6);
+    const derived = sha256("First\n\nSame.").slice(7);
+    expect(a[0].externalId).toBe(sha256("https://example.test/post").slice(7));
+    expect(a[1].legacyExternalIds).toEqual([derived]);
+    expect(a[1].externalId).toBe(sha256(derived).slice(7));
+    expect(a.map((item) => item.externalId)).toEqual(b.map((item) => item.externalId));
+  });
+
+  it("uses declared feed identities for offline Atom and RSS captures", () => {
+    const offline = (xml: string) => {
+      const { budget, capture: { bytes, contentIdentity, mediaType } } = capture(xml);
+      const result = normalizeFeedCapture({ budget, capture: { bytes, contentIdentity, mediaType } });
+      if (!result.ok) throw new Error(JSON.stringify(result.problems));
+      return readDocument(result.feed.entries[0].materialization.representations);
+    };
+    const atom = (id: string, title: string) => offline(`<feed xmlns="http://www.w3.org/2005/Atom">
+      <title>${title}</title><id>urn:feed:${id}</id><entry><id>urn:note:1</id>
+      <title>Note</title><content type="text">Same content.</content></entry></feed>`);
+    expect(atom("a", "Original").documentId).toBe(atom("a", "Renamed").documentId);
+    expect(atom("a", "Original").documentId).not.toBe(atom("b", "Original").documentId);
+    const rss = (path: string) => offline(`<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+      <channel><title>Same publisher</title><link>https://example.test/</link>
+      <atom:link rel="self" href="https://example.test/${path}"/>
+      <item><guid isPermaLink="false">1</guid><title>Note</title><description>Body.</description></item></channel></rss>`);
+    expect(rss("feed-a").documentId).not.toBe(rss("feed-b").documentId);
+  });
+
   it("keeps an entry fingerprint and materialization stable when only a sibling changes", () => {
     const first = `<item><guid>stable-entry</guid><title>Stable</title><description>Same body</description></item>`;
     const beforeXml = `<rss version="2.0"><channel><title>Feed</title>${first}<item><guid>other</guid><title>Other</title><description>Before</description></item></channel></rss>`;
@@ -1961,6 +2031,10 @@ describe("ContentNormalizationModule", () => {
     expect(after.feed.entries[0].materialization.identity).toBe(
       before.feed.entries[0].materialization.identity,
     );
+    const firstDocument = readDocument(before.feed.entries[0].materialization.representations);
+    expect(readDocument(after.feed.entries[0].materialization.representations)).toMatchObject({
+      documentId: firstDocument.documentId, revision: firstDocument.revision,
+    });
     expect(
       after.feed.entries[0].materialization.provenance.captureIdentity,
     ).not.toBe(
