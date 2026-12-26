@@ -7,7 +7,6 @@ import { createPreviewM2, previewArtifacts } from "./previewM2";
 import { createPreviewFeedback } from "./previewFeedback";
 import { createPreviewAccount } from "./previewAccount";
 import { createPreviewM3 } from "./previewM3";
-import { kindOfRecord } from "./previewMeta";
 import { rebuiltArtifacts } from "./previewRebuild";
 import { createPreviewUpdates } from "./previewUpdates";
 import { createPreviewViews } from "./previewViews";
@@ -20,8 +19,8 @@ const samplePdfMaterial = samplePdf as unknown as MaterialRecord;
 // A page the extractor could not read: plain text with a capture, so the rebuild flow has something to rebuild.
 const samplePlainMaterial = samplePlain as unknown as MaterialRecord;
 const samples = [sampleMaterial, samplePdfMaterial, samplePlainMaterial];
-function summaryOf({ id, url, title, byline, publishedAt, fetchedAt, readingMinutes, origin, mediaType, quality, lineage, tags, kind, rebuiltAs, extraction, readyViews }: MaterialRecord): MaterialSummary {
-  return { id, url, title, fetchedAt, readingMinutes, origin, mediaType, quality, tags: tags ?? [], kind: kind ?? kindOfRecord({ origin, mediaType, url }), readyViews, ...(byline ? { byline } : {}), ...(publishedAt ? { publishedAt } : {}), ...(lineage ? { lineage } : {}), ...(rebuiltAs ? { rebuiltAs } : {}), ...(extraction ? { extraction } : {}) };
+function summaryOf({ id, url, title, byline, publication, publishedAt, fetchedAt, readingMinutes, origin, mediaType, quality, lineage, tags, kind, rebuiltAs, extraction, readyViews }: MaterialRecord): MaterialSummary {
+  return { id, url, title, fetchedAt, readingMinutes, origin, mediaType, quality, tags, kind, readyViews, ...(publication ? { publication } : {}), ...(byline ? { byline } : {}), ...(publishedAt ? { publishedAt } : {}), ...(lineage ? { lineage } : {}), ...(rebuiltAs ? { rebuiltAs } : {}), ...(extraction ? { extraction } : {}) };
 }
 const unavailable: OpenUrlResult = { ok: false, code: "PREVIEW_MODE", message: "The engine is not available in the browser preview. Run the desktop app to add material." };
 
@@ -32,9 +31,7 @@ async function corpusIndex(): Promise<MaterialSummary[]> {
   // The Vite dev server answers unknown paths with index.html (200), so the type is the real signal.
   if (response.status === 404 || !(response.headers.get("content-type") ?? "").includes("json")) return [];
   if (!response.ok) throw new Error(`Preview corpus index failed: HTTP ${response.status}`);
-  // The exported index predates tags, kinds and views; the M3 overlay (previewM3.ts) fills the tags in from the overrides.
-  type IndexEntry = Omit<MaterialSummary, "tags" | "kind" | "readyViews"> & Partial<Pick<MaterialSummary, "readyViews">>;
-  return ((await response.json()) as IndexEntry[]).map((entry) => ({ ...entry, tags: [], kind: kindOfRecord(entry), readyViews: entry.readyViews ?? [] }));
+  return response.json();
 }
 
 async function corpusMaterial(id: string): Promise<MaterialRecord | undefined> {

@@ -6,6 +6,9 @@
   "fetchedAt": "2026-09-18T07:12:00.000Z",
   "origin": "web",
   "title": "Notes on a reading loop",
+  "kind": "webpage",
+  "extracted": {"kind":"webpage","title":"Notes on a reading loop","accessed":"2026-09-18","url":"https://example.org/notes/2026/reading-loop"},
+  "meta": {"kind":"webpage","title":"Notes on a reading loop","accessed":"2026-09-18","url":"https://example.org/notes/2026/reading-loop"},
   "readingMinutes": 3,
   "tags": [],
   "quality": {

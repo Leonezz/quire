@@ -2,7 +2,7 @@ import type { LibraryFilter, MaterialMeta, MaterialRecord, MaterialSummary, Read
 import { publicationOf } from "./materialMeta";
 import { bibtexOf } from "../../shared/bibtex";
 import { keepPreviewItem } from "./previewM1";
-import { extractedOfSummary, knownFieldsOf, mergeOverrides, normalizeTags, overlayRecord, overlaySummary } from "./previewMeta";
+import { knownFieldsOf, mergeOverrides, normalizeTags, overlayRecord, overlaySummary } from "./previewMeta";
 import { recordRebuild } from "./previewRebuild";
 import { deleteSession, getSession, listSessions, onPreviewSessionsChanged } from "./previewSessions";
 
@@ -152,7 +152,7 @@ export function createPreviewM3(deps: { getMaterial: (id: string) => Promise<Mat
   const listMaterials = async () => {
     const deleted = deletedIds();
     const overrides = overridesAll();
-    return (await deps.listMaterials()).filter((material) => !deleted.has(material.id)).map((material) => overlaySummary(material, extractedOfSummary(material), overrides[material.id]));
+    return (await deps.listMaterials()).filter((material) => !deleted.has(material.id)).map((material) => overlaySummary(material, overrides[material.id]));
   };
   const requireMaterial = async (id: string) => {
     const record = await getMaterial(id);
