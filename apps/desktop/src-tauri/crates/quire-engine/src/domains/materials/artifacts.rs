@@ -185,7 +185,10 @@ impl MaterialStore {
     )> {
         if artifact_type == "markdown" {
             let body = without_title_heading(source, title);
-            let parts = self.normalizer.normalize_markdown(id, &body, url, MarkdownSource::Artifact).await?;
+            let parts = self
+                .normalizer
+                .normalize_markdown(id, &body, url, MarkdownSource::Artifact)
+                .await?;
             ReaderPayload::require_body(parts.reader.as_ref())?;
             return Ok((
                 "text/markdown".into(),
@@ -204,7 +207,10 @@ impl MaterialStore {
                 .max(2);
             let fence = "`".repeat(longest_ticks + 1);
             let md = format!("{fence}{}\n{source}\n{fence}", language.unwrap_or(""));
-            let parts = self.normalizer.normalize_markdown(id, &md, url, MarkdownSource::Artifact).await?;
+            let parts = self
+                .normalizer
+                .normalize_markdown(id, &md, url, MarkdownSource::Artifact)
+                .await?;
             ReaderPayload::require_body(parts.reader.as_ref())?;
             return Ok((
                 "text/markdown".into(),
@@ -284,7 +290,14 @@ impl MaterialStore {
             updated_at: fetched_at.clone(),
         };
         let (media_type, reader, markdown, plain, reading_mins) = self
-            .build_artifact_fields(&id, &artifact_type, &source, &title, language.as_deref(), &url)
+            .build_artifact_fields(
+                &id,
+                &artifact_type,
+                &source,
+                &title,
+                language.as_deref(),
+                &url,
+            )
             .await?;
         let mut rec = StoredRecord {
             id,
@@ -474,12 +487,16 @@ impl MaterialStore {
             return Ok(None);
         };
         if version == info.version {
-            return Ok((!super::stored::has_empty_body(&record)).then(|| primary_content_of(&record)));
+            return Ok(
+                (!super::stored::has_empty_body(&record)).then(|| primary_content_of(&record))
+            );
         }
         if version > info.version {
             return Ok(None);
         }
-        Ok(self.artifact_revision(id, version)?.and_then(|rev| rev.content))
+        Ok(self
+            .artifact_revision(id, version)?
+            .and_then(|rev| rev.content))
     }
 
     pub async fn restore_artifact(&self, id: &str, version: u32) -> EngineResult<MaterialRecord> {

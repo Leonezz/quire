@@ -46,7 +46,16 @@ impl Normalizer for MockExtractionNormalizer {
         fetched_at: &'a str,
         item: Option<&'a MaterialMeta>,
     ) -> BoxFuture<'a, EngineResult<NormalizedHtml>> {
-        self.normalize_html_with_recipes(source_id, bytes, media_type, final_url, origin, fetched_at, item, &[])
+        self.normalize_html_with_recipes(
+            source_id,
+            bytes,
+            media_type,
+            final_url,
+            origin,
+            fetched_at,
+            item,
+            &[],
+        )
     }
 
     fn normalize_html_with_recipes<'a>(

@@ -82,7 +82,9 @@ impl MaterialStore {
         let Some(bytes) = self.read_optional(&self.view_content_path(id, view))? else {
             return Ok(None);
         };
-        Ok(Some(super::stored::cached_view(serde_json::from_slice(&bytes)?)?))
+        Ok(Some(super::stored::cached_view(serde_json::from_slice(
+            &bytes,
+        )?)?))
     }
 
     pub(super) fn write_view_content(

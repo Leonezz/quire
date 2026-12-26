@@ -4,9 +4,7 @@ use super::model::{
     MaterialViewContent, MediaInfo, NormalizationProblem, PdfInfo, ReaderPayload, TranscriptAnchor,
     SHOWNOTES_VIEW_MEDIA_TYPE, TRANSCRIPT_VIEW_MEDIA_TYPE,
 };
-use crate::domains::feeds::{
-    arxiv_id_of_url, parse_arxiv_paper_url, ArxivUrlKind,
-};
+use crate::domains::feeds::{arxiv_id_of_url, parse_arxiv_paper_url, ArxivUrlKind};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
@@ -126,7 +124,11 @@ pub struct StoredRecord {
     pub lang: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dir: Option<String>,
-    #[serde(default, deserialize_with = "read_cached_reader", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "read_cached_reader",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub reader: Option<ReaderPayload>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub markdown: Option<String>,
@@ -142,12 +144,17 @@ pub struct StoredRecord {
 
 // Only persisted projections are optional. A malformed record, missing source
 // field or filesystem error must never be treated as a missing reader.
-fn read_cached_reader<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ReaderPayload>, D::Error> {
-    Ok(ReaderPayload::cached_value(serde_json::Value::deserialize(d)?))
+fn read_cached_reader<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<ReaderPayload>, D::Error> {
+    Ok(ReaderPayload::cached_value(serde_json::Value::deserialize(
+        d,
+    )?))
 }
 
 pub(super) fn cached_view(mut value: serde_json::Value) -> serde_json::Result<MaterialViewContent> {
-    let reader = value.as_object_mut()
+    let reader = value
+        .as_object_mut()
         .and_then(|v| v.remove("reader"))
         .and_then(ReaderPayload::cached_value);
     let mut content: MaterialViewContent = serde_json::from_value(value)?;
@@ -155,13 +162,15 @@ pub(super) fn cached_view(mut value: serde_json::Value) -> serde_json::Result<Ma
     Ok(content)
 }
 
-fn read_revision_content<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<MaterialViewContent>, D::Error> {
+fn read_revision_content<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<MaterialViewContent>, D::Error> {
     let snapshot = Option::<serde_json::Value>::deserialize(d)?;
     // The author's source is independent of this derived snapshot. A missing
     // or unusable snapshot is regenerated only by an explicit restore.
-    Ok(snapshot.and_then(|value| cached_view(value).ok()).filter(|view| {
-        view.reader.is_some() || view.artifact_body.is_some() || view.pdf.is_some()
-    }))
+    Ok(snapshot
+        .and_then(|value| cached_view(value).ok())
+        .filter(|view| view.reader.is_some() || view.artifact_body.is_some() || view.pdf.is_some()))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -171,7 +180,11 @@ pub struct ArtifactRevision {
     pub updated_at: String,
     pub title: String,
     pub source: String,
-    #[serde(default, deserialize_with = "read_revision_content", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "read_revision_content",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub content: Option<MaterialViewContent>,
 }
 
@@ -349,7 +362,10 @@ pub fn apply_overrides(
 }
 
 pub fn primary_view_of(record: &StoredRecord) -> String {
-    record.primary_view.clone().unwrap_or_else(|| view_id_for_media_type(&record.media_type).into())
+    record
+        .primary_view
+        .clone()
+        .unwrap_or_else(|| view_id_for_media_type(&record.media_type).into())
 }
 
 fn stored_views(record: &StoredRecord) -> Vec<MaterialView> {
@@ -385,12 +401,13 @@ fn companion_pdf_url(record: &StoredRecord) -> Option<String> {
     let is_csrc = source.host_str() == Some("csrc.nist.gov");
     record.reader.as_ref()?.pdfs().iter().find_map(|link| {
         let url = crate::infra::net::assert_public_http_url(link).ok()?;
-        if is_csrc && !(source.path().starts_with("/pubs/")
-            && url.scheme() == "https"
-            && url.host_str() == Some("nvlpubs.nist.gov")
-            && url.port().is_none()
-            && url.path().starts_with("/nistpubs/")
-            && url.path().to_ascii_lowercase().ends_with(".pdf"))
+        if is_csrc
+            && !(source.path().starts_with("/pubs/")
+                && url.scheme() == "https"
+                && url.host_str() == Some("nvlpubs.nist.gov")
+                && url.port().is_none()
+                && url.path().starts_with("/nistpubs/")
+                && url.path().to_ascii_lowercase().ends_with(".pdf"))
         {
             return None;
         }
@@ -454,7 +471,10 @@ pub fn merge_views(previous: &StoredRecord, mut next: StoredRecord) -> StoredRec
     let prev_primary = primary_view_of(previous);
     let mut views = views_of(&next);
     for carried in stored_views(previous) {
-        if carried.id != primary && carried.id != prev_primary && (carried.status != "available" || !views.iter().any(|view| view.id == carried.id)) {
+        if carried.id != primary
+            && carried.id != prev_primary
+            && (carried.status != "available" || !views.iter().any(|view| view.id == carried.id))
+        {
             views = upsert_view(&views, carried);
         }
     }
@@ -671,7 +691,11 @@ mod tests {
             ("supplement", pdf, false),
             ("pdf", "https://example.org/nistpubs/file.pdf", false),
             ("pdf", "https://nvlpubs.nist.gov/nistpubs/file.html", false),
-            ("pdf", "https://nvlpubs.nist.gov:9000/nistpubs/file.pdf", false),
+            (
+                "pdf",
+                "https://nvlpubs.nist.gov:9000/nistpubs/file.pdf",
+                false,
+            ),
         ] {
             let mut record = paper_record(page);
             let mut doc = ReaderPayload::test_document("An article about FIPS 203");

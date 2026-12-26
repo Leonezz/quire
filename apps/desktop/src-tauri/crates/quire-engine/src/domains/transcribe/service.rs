@@ -12,7 +12,9 @@ use crate::domains::youtube::{download_ytdlp_media, parse_youtube_video_id};
 use crate::error::{EngineError, EngineResult};
 use crate::infra::ids::{random_hex_16, valid_hex_16};
 use crate::infra::net::{assert_public_http_url, is_loopback_host, validate_asr_base_url};
-use crate::normalizer::{NormalizeTranscriptInput, Normalizer, TranscriptCueDto, TranscriptMediaKind};
+use crate::normalizer::{
+    NormalizeTranscriptInput, Normalizer, TranscriptCueDto, TranscriptMediaKind,
+};
 use crate::ports::{EventPublisher, NoopYoutubeCookies, YoutubeCookieProvider};
 use futures_util::StreamExt;
 use std::collections::HashMap;

@@ -53,7 +53,10 @@ fn image_references(html: &str) -> Vec<String> {
                 continue;
             };
             match attr[1].to_ascii_lowercase().as_str() {
-                "src" | "data-src" | "data-original" | "data-lazy-src" | "data-url" | "data-actualsrc" if image => {
+                "src" | "data-src" | "data-original" | "data-lazy-src" | "data-url"
+                | "data-actualsrc"
+                    if image =>
+                {
                     add(value.as_str())
                 }
                 "srcset" | "data-srcset" => {

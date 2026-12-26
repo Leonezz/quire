@@ -51,7 +51,9 @@ impl ReaderPayload {
     // A stored reader is disposable. Do not weaken ReaderPayload::deserialize:
     // worker replies and new writes must still fail closed at the wire boundary.
     pub(crate) fn cached(schema: Option<&str>, payload: Option<String>) -> Option<Self> {
-        Self::from_parts(schema?, payload?).ok().filter(Self::has_body)
+        Self::from_parts(schema?, payload?)
+            .ok()
+            .filter(Self::has_body)
     }
 
     pub(super) fn cached_value(value: Value) -> Option<Self> {

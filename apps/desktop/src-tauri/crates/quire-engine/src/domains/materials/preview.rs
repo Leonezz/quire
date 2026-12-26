@@ -354,12 +354,23 @@ mod tests {
             source: previous.markdown.clone().unwrap(),
             content: Some(previous.clone()),
         };
-        atomic_write(&library.revision_path(ID, 1), &serde_json::to_vec(&revision).unwrap()).unwrap();
+        atomic_write(
+            &library.revision_path(ID, 1),
+            &serde_json::to_vec(&revision).unwrap(),
+        )
+        .unwrap();
 
-        let history = library.artifact_version_content(ID, 1).await.unwrap().unwrap();
+        let history = library
+            .artifact_version_content(ID, 1)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(history.reader, previous.reader);
         assert_eq!(history.markdown, previous.markdown);
-        assert_eq!(library.image_references(None).await.unwrap(), [url.to_owned()].into_iter().collect());
+        assert_eq!(
+            library.image_references(None).await.unwrap(),
+            [url.to_owned()].into_iter().collect()
+        );
 
         // A history entry is user-authored source plus an optional cache.
         // Neither a cache miss nor an obsolete envelope may orphan that source.
@@ -372,7 +383,11 @@ mod tests {
             let (_, _, source, title) = library.artifact_at(ID, Some(1)).unwrap().unwrap();
             assert_eq!(source, revision.source);
             assert_eq!(title, revision.title);
-            assert!(library.artifact_version_content(ID, 1).await.unwrap().is_none());
+            assert!(library
+                .artifact_version_content(ID, 1)
+                .await
+                .unwrap()
+                .is_none());
             assert_eq!(fs::read(&path).unwrap(), before);
             wire.as_object_mut().unwrap().remove("content");
         }
@@ -393,7 +408,9 @@ mod tests {
         let (_dir, library) = fixture();
         let mut current = article();
         current.origin = "agent".into();
-        current.media_type = crate::materials::artifact_media_type("html").unwrap().into();
+        current.media_type = crate::materials::artifact_media_type("html")
+            .unwrap()
+            .into();
         current.artifact = Some(crate::materials::model::ArtifactInfo {
             artifact_type: "html".into(),
             language: None,
@@ -407,12 +424,23 @@ mod tests {
             "version": 1, "updatedAt": "2026-11-12", "title": "Original title",
             "source": "<p>Original source</p>"
         });
-        atomic_write(&library.revision_path(ID, 1), &serde_json::to_vec(&version).unwrap()).unwrap();
+        atomic_write(
+            &library.revision_path(ID, 1),
+            &serde_json::to_vec(&version).unwrap(),
+        )
+        .unwrap();
 
-        assert!(library.artifact_version_content(ID, 1).await.unwrap().is_none());
+        assert!(library
+            .artifact_version_content(ID, 1)
+            .await
+            .unwrap()
+            .is_none());
         let restored = library.restore_artifact(ID, 1).await.unwrap();
         assert_eq!(restored.artifact.unwrap().version, 3);
-        assert_eq!(restored.artifact_source.as_deref(), Some("<p>Original source</p>"));
+        assert_eq!(
+            restored.artifact_source.as_deref(),
+            Some("<p>Original source</p>")
+        );
         assert_eq!(restored.plain.as_deref(), Some("Original source"));
         let (_, _, source, _) = library.artifact_at(ID, Some(2)).unwrap().unwrap();
         assert_eq!(source, "<p>Newer source</p>");
@@ -473,8 +501,16 @@ mod tests {
         assert!(!library.can_retry_view(&saved, &unavailable).unwrap());
         let opened = library.get(ID).unwrap().unwrap();
         assert_eq!(opened.ready_views, ["markdown"]);
-        assert_eq!(opened.views.iter().find(|v| v.id == "web").unwrap().status, "available");
-        assert!(library.get_view(ID, "web").unwrap().unwrap().reader.is_none());
+        assert_eq!(
+            opened.views.iter().find(|v| v.id == "web").unwrap().status,
+            "available"
+        );
+        assert!(library
+            .get_view(ID, "web")
+            .unwrap()
+            .unwrap()
+            .reader
+            .is_none());
         assert!(library.set_primary_view(ID, "web").is_err());
         // Simulate an unavailable worker and make sure neither view changed.
         let failure = library.fetch_view(ID, "web").await;
@@ -491,7 +527,10 @@ mod tests {
         assert_eq!(material.ready_views, ["markdown", "web"]);
         assert_eq!(material.reader, opened.reader);
         let rebuilt = library.get_view(ID, "web").unwrap().unwrap();
-        assert_eq!(rebuilt.reader, Some(ReaderPayload::test_text("Archived article")));
+        assert_eq!(
+            rebuilt.reader,
+            Some(ReaderPayload::test_text("Archived article"))
+        );
         assert_eq!(library.capture_bytes(ID).unwrap().unwrap(), HTML);
     }
 
@@ -500,15 +539,21 @@ mod tests {
         let (_dir, library) = fixture();
         library.save_stored(article()).unwrap();
         let path = library.dir().join(format!("{ID}.json"));
-        let mut wire: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let mut wire: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         wire["reader"]["schema"] = serde_json::json!("other");
         let before = serde_json::to_vec(&wire).unwrap();
         atomic_write(&path, &before).unwrap();
         let bytes = b"<p>My archived copy</p>";
         atomic_write(&library.html_path(ID), bytes).unwrap();
 
-        let result = library.open_url("https://example.org/alias", "feed", None).await;
-        let OpenUrlResult::Ok { material, existing, .. } = result else {
+        let result = library
+            .open_url("https://example.org/alias", "feed", None)
+            .await;
+        let OpenUrlResult::Ok {
+            material, existing, ..
+        } = result
+        else {
             panic!("expected the stored copy");
         };
         assert_eq!(existing, Some(true));

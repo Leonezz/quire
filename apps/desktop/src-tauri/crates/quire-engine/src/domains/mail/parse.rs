@@ -204,7 +204,8 @@ pub fn parse_mail(raw: &[u8]) -> ParsedMail {
         .and_then(|a| a.address())
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| s.contains('@'));
-    let (inline_parts, inline_part_issues) = super::inline::referenced_images(&msg, html.as_deref());
+    let (inline_parts, inline_part_issues) =
+        super::inline::referenced_images(&msg, html.as_deref());
     ParsedMail {
         html,
         text,

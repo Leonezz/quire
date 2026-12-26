@@ -118,8 +118,15 @@ impl MailIngest<'_> {
         let learned_rows = super::archive::email_recipe_rows(self.db, &domains);
         let learned_vals = (!learned_rows.is_empty())
             .then(|| learned_rows.iter().map(|r| r.recipe.clone()).collect());
-        let mut issue =
-            normalize_parsed_mail(self.normalizer, &item_id, &parsed, &title, base_url, learned_vals).await;
+        let mut issue = normalize_parsed_mail(
+            self.normalizer,
+            &item_id,
+            &parsed,
+            &title,
+            base_url,
+            learned_vals,
+        )
+        .await;
         super::archive::record_email_recipe_outcome(
             self.db,
             &domains,
@@ -462,8 +469,14 @@ mod tests {
         ) -> BoxFuture<'a, EngineResult<crate::normalizer::NormalizedEmail>> {
             Box::pin(async move {
                 assert!(
-                    input.html.as_deref().is_some_and(|html| html.contains("Hello reader"))
-                        || input.text.as_deref().is_some_and(|text| text.contains("Hello reader"))
+                    input
+                        .html
+                        .as_deref()
+                        .is_some_and(|html| html.contains("Hello reader"))
+                        || input
+                            .text
+                            .as_deref()
+                            .is_some_and(|text| text.contains("Hello reader"))
                 );
                 assert!(input.source_id.as_ref().is_some_and(|id| !id.is_empty()));
                 Ok(crate::normalizer::NormalizedEmail {
@@ -476,7 +489,8 @@ mod tests {
                     title: None,
                     lang: Some("en".into()),
                     web_url: Some("https://stratechery.com/2026/x".into()),
-                    quality: crate::domains::materials::model::ContentNormalizationQuality::default(),
+                    quality: crate::domains::materials::model::ContentNormalizationQuality::default(
+                    ),
                     problems: vec![],
                     extraction: Some(crate::materials::model::ExtractionInfo {
                         origin: "platform_adapter".into(),
@@ -561,7 +575,8 @@ mod tests {
         assert_eq!(items.inbox().unwrap().len(), 1);
         let item = items.inbox().unwrap().remove(0);
         let raw_path = MailMessageStore::latest_raw_path_for_item_on(&db, &item.id)
-            .unwrap().unwrap();
+            .unwrap()
+            .unwrap();
         assert!(raw_path.ends_with("redelivered.eml.gz"));
         let original = fs::read(&raw_path).unwrap();
         let settings = SettingsStore::open(
@@ -569,7 +584,8 @@ mod tests {
             tmp.path().display().to_string(),
             tmp.path().to_str().unwrap(),
             Arc::new(NoSecrets),
-        ).unwrap();
+        )
+        .unwrap();
         let store = MaterialStore::new(
             tmp.path(),
             Default::default(),
@@ -577,7 +593,16 @@ mod tests {
             Arc::new(StubEmailNormalizer),
             Arc::new(settings),
         );
-        let open = || read_item(&item.id, false, &items, &events, &store, &crate::ports::NoopEvents);
+        let open = || {
+            read_item(
+                &item.id,
+                false,
+                &items,
+                &events,
+                &store,
+                &crate::ports::NoopEvents,
+            )
+        };
         let OpenUrlResult::Ok { material, .. } = open().await else {
             panic!("first open should retry normalization from the MIME archive");
         };
@@ -590,7 +615,8 @@ mod tests {
         if html.exists() {
             fs::remove_file(html).unwrap();
         }
-        let mut cached: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let mut cached: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         cached["reader"]["schema"] = serde_json::json!("other");
         cached["capture"] = serde_json::Value::Null;
         let before = serde_json::to_vec(&cached).unwrap();
@@ -610,14 +636,22 @@ mod tests {
 
         let valid = fs::read(&path).unwrap();
         fs::write(&raw_path, b"not a gzip file").unwrap();
-        assert!(matches!(store.revert_material_extraction(&id).await, Err(EngineError::Io(_))));
+        assert!(matches!(
+            store.revert_material_extraction(&id).await,
+            Err(EngineError::Io(_))
+        ));
         assert_eq!(fs::read(&path).unwrap(), valid);
         fs::write(&raw_path, &original).unwrap();
 
         // A genuinely different item sharing the URL has no authority to
         // replace this material, regardless of the order of the receipts.
         assert!(ingest.ingest(&wire("m3", 3, "<b@x>")).await.unwrap());
-        let different = items.inbox().unwrap().into_iter().find(|r| r.id != item.id).unwrap();
+        let different = items
+            .inbox()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id != item.id)
+            .unwrap();
         items.mark_opened(&different.id, &id, false).unwrap();
         let error = store.revert_material_extraction(&id).await.unwrap_err();
         assert_eq!(error.code_or(""), "MAIL_SOURCE_AMBIGUOUS");
@@ -662,7 +696,9 @@ mod tests {
         assert!(items.content(&item.id).unwrap().unwrap().reader.is_none());
 
         use crate::domains::mail::{heal_email_item, read_archived_email_for_item};
-        let parsed = read_archived_email_for_item(&db, &broken.id).unwrap().unwrap();
+        let parsed = read_archived_email_for_item(&db, &broken.id)
+            .unwrap()
+            .unwrap();
         let (healed_content, healed_link, _healed_title, healed_meta, _) =
             heal_email_item(&broken, &items, &StubEmailNormalizer, &parsed)
                 .await
@@ -685,7 +721,10 @@ mod tests {
         );
         // A failed retry keeps the successful result, including the original
         // serialized document and its external projections.
-        assert!(heal_email_item(&broken, &items, &NoWebView, &parsed).await.unwrap().is_none());
+        assert!(heal_email_item(&broken, &items, &NoWebView, &parsed)
+            .await
+            .unwrap()
+            .is_none());
         let unchanged = items.content(&item.id).unwrap().unwrap();
         assert_eq!(unchanged.reader, stored.reader);
         assert_eq!(unchanged.markdown, stored.markdown);
@@ -700,14 +739,21 @@ mod tests {
                     .set(rows::content_reader_schema.eq(schema))
                     .execute(conn)?;
                 Ok(())
-            }).unwrap();
+            })
+            .unwrap();
             let stale = items.content(&item.id).unwrap().unwrap();
             assert!(stale.reader.is_none());
             assert_eq!(stale.markdown, stored.markdown);
             assert_eq!(stale.plain, stored.plain);
         }
-        heal_email_item(&broken, &items, &StubEmailNormalizer, &parsed).await.unwrap().unwrap();
-        assert_eq!(items.content(&item.id).unwrap().unwrap().reader, stored.reader);
+        heal_email_item(&broken, &items, &StubEmailNormalizer, &parsed)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            items.content(&item.id).unwrap().unwrap().reader,
+            stored.reader
+        );
     }
 
     #[test]
