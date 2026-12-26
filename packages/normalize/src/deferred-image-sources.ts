@@ -102,7 +102,7 @@ function srcsetCandidates(value: string): SrcsetCandidate[] {
 }
 
 /** The biggest displayable candidate: by width when the srcset gives widths, else by pixel density. */
-function largestSrcsetCandidate(value: string | undefined): SrcsetCandidate | undefined {
+export function largestSrcsetCandidate(value: string | undefined): SrcsetCandidate | undefined {
   const candidates = srcsetCandidates(value ?? "").filter((candidate) => displayableUrl(candidate.url));
   const sized = candidates.filter((candidate) => candidate.width !== undefined);
   const pool = sized.length ? sized : candidates;

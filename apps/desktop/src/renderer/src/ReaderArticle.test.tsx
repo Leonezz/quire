@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MaterialRecord, MaterialViewContent } from "../../shared/contracts";
 
@@ -15,8 +15,9 @@ import { prepareReaderOutput } from "../../shared/reader-output";
 import articleSample from "./dev/sample-material.json";
 import noteSample from "./dev/sample-plaintext.json";
 import { readerFor, readerText } from "./testContent";
+import { deferred, flush } from "./testApi";
 
-afterEach(() => { cleanup(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const KEY = "c".repeat(64);
 const material = { id: "0123456789abcdef", title: "Charts", finalUrl: "https://example.org/a", url: "https://example.org/a", origin: "web", meta: { kind: "webpage", title: "Charts" } } as unknown as MaterialRecord;
@@ -24,7 +25,135 @@ const content = { view: "web", mediaType: "text/html", readingMinutes: 1, proble
 const base = { material, content, resolveImage: vi.fn(), onOpenLink: vi.fn(), prefs: DEFAULT_PREFS };
 const outputFor = (...args: Parameters<typeof readerFor>) => prepareReaderOutput(readerFor(...args));
 
+function systemScheme(dark: boolean) {
+  const listeners = new Set<() => void>();
+  const query = {
+    matches: dark,
+    addEventListener(type: string, fn: () => void) { if (type === "change") listeners.add(fn); },
+    removeEventListener(type: string, fn: () => void) { if (type === "change") listeners.delete(fn); },
+  };
+  const original = window.matchMedia.bind(window);
+  vi.stubGlobal("matchMedia", (name: string) => name === "(prefers-color-scheme: dark)" ? query : original(name));
+  return {
+    listeners,
+    change(matches: boolean) {
+      act(() => {
+        query.matches = matches;
+        for (const listener of listeners) listener();
+      });
+    },
+  };
+}
+
+// The filenames deliberately contradict the declared resource variants.
+const lightUrl = "https://example.org/dark.png";
+const darkUrl = "https://example.org/light.png";
+const lightImage = "quire-image://cache/" + KEY;
+const darkImage = "quire-image://cache/" + "d".repeat(64);
+function themedOutput() {
+  return outputFor([
+    { func: "par", id: "p", body: [{ id: "chart", func: "image", source: "r", role: "photo", alt: "Dark chart" }] },
+    { func: "q.disclosure", id: "more", summary: [{ func: "text", id: "summary", text: "Data" }],
+      body: [{ func: "par", id: "row", body: [{ func: "text", id: "t", text: "Selected row" }] }] },
+  ], { resources: [{ id: "r", kind: "image", variants: [
+    { id: "a", theme: "dark", mime: "image/png", locator: { kind: "remote", url: darkUrl } },
+    { id: "b", theme: "light", mime: "image/png", locator: { kind: "remote", url: lightUrl } },
+  ] }] });
+}
+
 describe("ReaderArticle", () => {
+  it("updates the declared poster without replacing the playing video", async () => {
+    const system = systemScheme(false);
+    const output = outputFor([{ id: "player", func: "q.media", name: "Talk", source: "recording", poster: "poster" }], {
+      meta: { id: "meta", extent: "full", primaryMedia: "recording" },
+      resources: [
+        { id: "recording", kind: "video", variants: [{ id: "stream", mime: "video/mp4", locator: { kind: "missing", reason: "host" } }] },
+        { id: "poster", kind: "image", variants: [
+          { id: "coverA", theme: "dark", mime: "image/png", locator: { kind: "remote", url: darkUrl } },
+          { id: "coverB", theme: "light", mime: "image/png", locator: { kind: "remote", url: lightUrl } },
+        ] },
+      ],
+    });
+    const videoMaterial: MaterialRecord = {
+      ...material, media: { kind: "video", provider: "web", streamUrl: "https://example.org/talk", transcriptOrigin: "official" },
+    };
+    const view = render(<ReaderArticle {...base} material={videoMaterial} output={output}
+      resolveImage={async (url) => url === lightUrl ? lightImage : darkImage} />);
+    const video = () => view.container.querySelector("video");
+    await waitFor(() => expect(video()?.getAttribute("poster")).toBe(lightImage));
+    const playing = video()!;
+    playing.currentTime = 27;
+    system.change(true);
+    await waitFor(() => expect(video()?.getAttribute("poster")).toBe(darkImage));
+    expect(video()).toBe(playing);
+    expect(playing.currentTime).toBe(27);
+  });
+
+  it("replaces cached variants on system appearance changes without restarting the article", async () => {
+    const system = systemScheme(false);
+    const resolveImage = vi.fn(async (url: string) => url === lightUrl ? lightImage : darkImage);
+    const complete = vi.fn();
+    const view = render(<ReaderArticle {...base} output={themedOutput()} resolveImage={resolveImage} onContentComplete={complete} />);
+    const image = () => view.container.querySelector(".reader-plan img")?.getAttribute("src");
+    await waitFor(() => expect(image()).toBe(lightImage));
+    const viewport = view.container.querySelector<HTMLElement>(".reader-viewport")!;
+    const fold = view.container.querySelector("details")!;
+    fireEvent.click(view.getByText("Data"));
+    await act(flush);
+    viewport.scrollTop = 340;
+    window.getSelection()!.selectAllChildren(view.getByText("Selected row"));
+
+    system.change(true);
+    await waitFor(() => expect(image()).toBe(darkImage));
+    system.change(false);
+    await waitFor(() => expect(image()).toBe(lightImage));
+    expect(resolveImage.mock.calls.map(([url]) => url)).toEqual([lightUrl, darkUrl, lightUrl]);
+    expect(view.container.querySelector("details")).toBe(fold);
+    expect(fold.open).toBe(true);
+    expect(view.container.querySelector(".reader-viewport")?.scrollTop).toBe(340);
+    expect(window.getSelection()?.toString()).toBe("Selected row");
+    expect(complete).toHaveBeenCalledOnce();
+    view.unmount();
+    expect(system.listeners.size).toBe(0);
+  });
+
+  it("aborts the previous scheme's request and ignores a late reply", async () => {
+    const system = systemScheme(true);
+    const slow = deferred<string>();
+    const resolveImage = vi.fn(async (url: string, _signal: AbortSignal) => url === darkUrl ? slow.promise : lightImage);
+    const view = render(<ReaderArticle {...base} output={themedOutput()} resolveImage={resolveImage} />);
+    const [first, signal] = resolveImage.mock.calls[0];
+    expect(first).toBe(darkUrl);
+    expect(signal.aborted).toBe(false);
+    system.change(false);
+    expect(signal.aborted).toBe(true);
+    await waitFor(() => expect(view.getByAltText("Dark chart").getAttribute("src")).toBe(lightImage));
+    await act(async () => { slow.resolve(darkImage); await flush(); });
+    expect(view.getByAltText("Dark chart").getAttribute("src")).toBe(lightImage);
+    expect(resolveImage).toHaveBeenCalledTimes(2);
+  });
+
+  it("only tracks system changes in automatic mode and keeps the pool when the effective theme matches", async () => {
+    const system = systemScheme(true);
+    const resolveImage = vi.fn(async (url: string) => url === lightUrl ? lightImage : darkImage);
+    const props = { ...base, output: themedOutput(), resolveImage };
+    const view = render(<ReaderArticle {...props} />);
+    await act(flush);
+    expect(system.listeners.size).toBe(1);
+    for (const theme of ["dark", "light", "sepia"] as const) {
+      view.rerender(<ReaderArticle {...props} prefs={{ ...DEFAULT_PREFS, theme }} />);
+      expect(system.listeners.size).toBe(0);
+      system.change(false);
+      system.change(true);
+      await act(flush);
+      expect(view.getByAltText("Dark chart").getAttribute("src")).toBe(theme === "dark" ? darkImage : lightImage);
+    }
+    view.rerender(<ReaderArticle {...props} />);
+    await act(flush);
+    expect(system.listeners.size).toBe(1);
+    expect(resolveImage.mock.calls.map(([url]) => url)).toEqual([darkUrl, lightUrl, darkUrl]);
+  });
+
   it("opens the static web and degraded capture samples through the same planner with one title", () => {
     for (const fixture of [articleSample, noteSample]) {
       const output = prepareReaderOutput(fixture.reader as MaterialRecord["reader"]);
