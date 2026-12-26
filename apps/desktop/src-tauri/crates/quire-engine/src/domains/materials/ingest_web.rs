@@ -7,9 +7,9 @@ use super::model::{
 };
 use super::store::MaterialStore;
 use super::stored::{
-    apply_overrides, fallback_extracted_for, has_empty_body, is_arxiv_abs_stub, is_fallback_copy, is_feed_copy,
-    is_html_media, is_pdf, is_unreadable_page, media_type_for_name,
-    merge_views, StoredRecord,
+    apply_overrides, fallback_extracted_for, has_empty_body, is_arxiv_abs_stub, is_fallback_copy,
+    is_feed_copy, is_html_media, is_pdf, is_unreadable_page, media_type_for_name, merge_views,
+    StoredRecord,
 };
 use crate::domains::feeds::model::ItemContent;
 use crate::domains::feeds::{
@@ -1127,7 +1127,11 @@ impl MaterialStore {
         if let Some(ref k) = known {
             // An inbox item sharing a URL cannot supersede an author's own
             // artifact, a native PDF or a material with a media timeline.
-            if k.origin == "agent" || k.artifact_source.is_some() || k.pdf.is_some() || k.media.is_some() {
+            if k.origin == "agent"
+                || k.artifact_source.is_some()
+                || k.pdf.is_some()
+                || k.media.is_some()
+            {
                 return self.decorate(k);
             }
             if !is_unreadable_page(k) {
@@ -1161,16 +1165,25 @@ impl MaterialStore {
             .as_deref()
             .or(input.content.markdown.as_deref())
             .unwrap_or("");
-        let original = if known.is_some() { self.capture_bytes(&id)? } else { None };
+        let original = if known.is_some() {
+            self.capture_bytes(&id)?
+        } else {
+            None
+        };
         let capture = if let Some(ref bytes) = original {
             // A feed fallback can replace a failed derived reader, never the
             // archived source. Reattach an orphaned capture if one exists.
-            Some(known.as_ref().and_then(|r| r.capture.clone()).unwrap_or_else(|| CaptureInfo {
-                byte_length: bytes.len() as u64,
-                media_type: "text/html".into(),
-                sha256: Some(format!("sha256:{}", sha256_hex(bytes))),
-                fetched_at: known.as_ref().map(|r| r.fetched_at.clone()),
-            }))
+            Some(
+                known
+                    .as_ref()
+                    .and_then(|r| r.capture.clone())
+                    .unwrap_or_else(|| CaptureInfo {
+                        byte_length: bytes.len() as u64,
+                        media_type: "text/html".into(),
+                        sha256: Some(format!("sha256:{}", sha256_hex(bytes))),
+                        fetched_at: known.as_ref().map(|r| r.fetched_at.clone()),
+                    }),
+            )
         } else if let Some(ref html_bytes) = input.capture_html {
             if self.settings.get().keep_capture && !html_bytes.is_empty() {
                 fs::create_dir_all(self.dir())?;
@@ -1232,7 +1245,9 @@ impl MaterialStore {
             // A linkless feed entry carries its original body. No web
             // request failed and there is no remote page to retry.
             problems: if input.is_email
-                || link.as_ref().is_some_and(|url| url.scheme() == "quire-feed")
+                || link
+                    .as_ref()
+                    .is_some_and(|url| url.scheme() == "quire-feed")
             {
                 Vec::new()
             } else {

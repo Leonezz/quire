@@ -103,11 +103,15 @@ async fn materialize_email_item(
             let (healed, link, healed_title, healed_meta, healed_extraction) =
                 match heal_email_item(item, items, store.normalizer(), parsed).await {
                     Ok(Some(value)) => value,
-                    Ok(None) => return OpenUrlResult::failure(
-                        "CONTENT_DOCUMENT_MISSING",
-                        "Could not extract a readable document from the archived email.",
-                    ),
-                    Err(error) => return OpenUrlResult::failure("ITEM_SAVE_FAILED", error.to_string()),
+                    Ok(None) => {
+                        return OpenUrlResult::failure(
+                            "CONTENT_DOCUMENT_MISSING",
+                            "Could not extract a readable document from the archived email.",
+                        )
+                    }
+                    Err(error) => {
+                        return OpenUrlResult::failure("ITEM_SAVE_FAILED", error.to_string())
+                    }
                 };
             current_content = Some(healed);
             current_url = link;

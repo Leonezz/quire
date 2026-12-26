@@ -406,10 +406,8 @@ impl MaterialStore {
             } else {
                 stored.title.clone()
             };
-            let archived = crate::domains::mail::read_archived_email_for_material(
-                self.meta.db(),
-                &stored.id,
-            )?;
+            let archived =
+                crate::domains::mail::read_archived_email_for_material(self.meta.db(), &stored.id)?;
             let mut input = NormalizeEmailInput {
                 title: title.clone(),
                 base_url: Some(stored.final_url.clone()),

@@ -8,9 +8,7 @@ use quire_engine::materials::model::{
     Annotation, CorpusImportResult, DeleteMaterialsResult, LibraryFilter, MaterialRecord,
     MaterialSummary, MaterialViewContent, OpenUrlResult, TagCount,
 };
-use quire_engine::materials::{
-    delete_materials, is_material_view_id, query_library, ReaderLink,
-};
+use quire_engine::materials::{delete_materials, is_material_view_id, query_library, ReaderLink};
 use quire_engine::{EngineError, EngineResult};
 use tauri::State;
 

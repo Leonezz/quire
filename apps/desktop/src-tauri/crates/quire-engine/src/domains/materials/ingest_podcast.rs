@@ -6,8 +6,7 @@ use super::model::{
 };
 use super::store::MaterialStore;
 use super::stored::{
-    apply_overrides, byline_of, fallback_extracted_for, is_html_media,
-    StoredRecord,
+    apply_overrides, byline_of, fallback_extracted_for, is_html_media, StoredRecord,
 };
 use crate::domains::feeds::model::{ItemContent, ItemRecord};
 use crate::domains::feeds::{is_audio_stream_url, ApplePodcastEpisode};
@@ -263,7 +262,11 @@ impl MaterialStore {
             notes_plain = sc.plain;
         } else if let Some(desc) = input.shownotes_markdown.filter(|s| !s.trim().is_empty()) {
             let mut formatted_md = desc.clone();
-            if let Ok(parts) = self.normalizer.normalize_markdown(&input.id, &desc, &input.url, source).await {
+            if let Ok(parts) = self
+                .normalizer
+                .normalize_markdown(&input.id, &desc, &input.url, source)
+                .await
+            {
                 notes_reader = parts.reader;
                 if let Some(formatted) = parts.markdown {
                     formatted_md = formatted;

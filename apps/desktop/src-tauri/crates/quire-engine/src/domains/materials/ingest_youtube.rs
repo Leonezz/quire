@@ -6,8 +6,7 @@ use super::model::{
 };
 use super::store::MaterialStore;
 use super::stored::{
-    apply_overrides, byline_of, fallback_extracted_for,
-    upsert_view, views_of, StoredRecord,
+    apply_overrides, byline_of, fallback_extracted_for, upsert_view, views_of, StoredRecord,
 };
 use crate::domains::feeds::model::{ItemContent, ItemRecord};
 use crate::domains::youtube::{
@@ -53,9 +52,7 @@ impl MaterialStore {
                     && m.transcript_origin == "absent"
                     && (m.duration_sec.is_none() || origin == "web")
             });
-            if existing.media.is_some()
-                && (has_transcript || !possibly_bot_gated)
-            {
+            if existing.media.is_some() && (has_transcript || !possibly_bot_gated) {
                 return self
                     .existing_result(
                         existing.clone(),
@@ -75,9 +72,7 @@ impl MaterialStore {
                         && m.transcript_origin == "absent"
                         && (m.duration_sec.is_none() || origin == "web")
                 });
-            if existing.media.is_some()
-                && !needs_cookie_upgrade
-            {
+            if existing.media.is_some() && !needs_cookie_upgrade {
                 return self
                     .existing_result(
                         existing.clone(),
@@ -109,7 +104,11 @@ impl MaterialStore {
 
         if let Some(ref desc) = yt.description {
             let mut formatted_md = desc.clone();
-            if let Ok(parts) = self.normalizer.normalize_markdown(&id, desc, &watch_url, source).await {
+            if let Ok(parts) = self
+                .normalizer
+                .normalize_markdown(&id, desc, &watch_url, source)
+                .await
+            {
                 notes_reader = parts.reader;
                 if let Some(formatted) = parts.markdown {
                     formatted_md = formatted;
@@ -546,7 +545,9 @@ impl MaterialStore {
     ) -> EngineResult<MaterialRecord> {
         let mut record = self.require_stored(id)?;
         if !tx.reader.has_transcript() {
-            return Err(EngineError::validation("The transcript has no timed content for the primary media."));
+            return Err(EngineError::validation(
+                "The transcript has no timed content for the primary media.",
+            ));
         }
         fs::create_dir_all(self.dir())?;
         if overwrite_raw {
@@ -628,7 +629,8 @@ impl MaterialStore {
         // The primary view can be the description. The timed figures belong to
         // the transcript, regardless of the currently selected view.
         let transcript = self.get_view(id, "transcript")?;
-        let existing_keyframes = transcript.as_ref()
+        let existing_keyframes = transcript
+            .as_ref()
             .and_then(|view| view.reader.as_ref())
             .map(ReaderPayload::keyframes)
             .unwrap_or_default();

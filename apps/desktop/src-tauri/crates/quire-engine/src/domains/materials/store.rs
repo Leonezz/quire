@@ -213,7 +213,9 @@ impl MaterialStore {
             let is_placeholder_yt = rec.reader.as_ref().is_some_and(|reader| reader.has_body())
                 && self.settings.get().youtube_connected
                 && rec.media.as_ref().is_some_and(|m| {
-                    m.provider == "youtube" && m.duration_sec.is_none() && m.transcript_origin == "absent"
+                    m.provider == "youtube"
+                        && m.duration_sec.is_none()
+                        && m.transcript_origin == "absent"
                 });
             if is_placeholder_yt {
                 let vid = rec

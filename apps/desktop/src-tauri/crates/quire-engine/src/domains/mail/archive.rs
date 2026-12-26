@@ -98,7 +98,10 @@ pub(super) fn record_email_recipe_outcome(
 
 /// No receipt or an absent file means the source is unavailable. Permission,
 /// database and decompression failures must remain distinguishable from that.
-pub(crate) fn read_archived_email_for_item(db: &Db, item_id: &str) -> EngineResult<Option<super::ParsedMail>> {
+pub(crate) fn read_archived_email_for_item(
+    db: &Db,
+    item_id: &str,
+) -> EngineResult<Option<super::ParsedMail>> {
     let Some(path) = MailMessageStore::latest_raw_path_for_item_on(db, item_id)? else {
         return Ok(None);
     };
@@ -133,7 +136,9 @@ pub(crate) fn read_archived_email_for_material(
             "Multiple email issues are linked to this material. Re-import the original issue.",
         ));
     }
-    let Some(item_id) = item_ids.pop() else { return Ok(None) };
+    let Some(item_id) = item_ids.pop() else {
+        return Ok(None);
+    };
     Ok(read_archived_email_for_item(db, &item_id)?.map(|mail| (item_id, mail)))
 }
 
@@ -143,21 +148,30 @@ pub(crate) async fn heal_email_item(
     items: &ItemStore,
     normalizer: &dyn Normalizer,
     parsed: &super::ParsedMail,
-) -> EngineResult<Option<(
-    ItemContent,
-    String,
-    Option<String>,
-    Option<MaterialMeta>,
-    Option<ExtractionInfo>,
-)>> {
+) -> EngineResult<
+    Option<(
+        ItemContent,
+        String,
+        Option<String>,
+        Option<MaterialMeta>,
+        Option<ExtractionInfo>,
+    )>,
+> {
     let initial_web = find_best_web_version(parsed.html.as_deref(), parsed.text.as_deref());
     let base_url = initial_web.as_deref().unwrap_or(&item.link);
     let domains = email_recipe_domains(parsed.from_address.as_deref(), Some(base_url));
     let learned_rows = email_recipe_rows(items.db(), &domains);
     let learned_vals =
         (!learned_rows.is_empty()).then(|| learned_rows.iter().map(|r| r.recipe.clone()).collect());
-    let mut issue =
-        normalize_parsed_mail(normalizer, &item.id, parsed, &item.title, base_url, learned_vals).await;
+    let mut issue = normalize_parsed_mail(
+        normalizer,
+        &item.id,
+        parsed,
+        &item.title,
+        base_url,
+        learned_vals,
+    )
+    .await;
     // A failed retry must not overwrite a previously extracted document.
     if !issue.content.has_body() {
         return Ok(None);

@@ -359,7 +359,8 @@ mod tests {
     fn a_bad_reader_does_not_hide_or_rewrite_the_record() {
         let (_dir, store) = fixture();
         let path = store.dir().join(format!("{ID}.json"));
-        let mut wire: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let mut wire: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let url = url::Url::parse("https://example.org/").unwrap();
         for invalid in [
             serde_json::json!({"schema":"other","payload":"{}"}),
@@ -411,7 +412,8 @@ mod tests {
         for previous in [None, Some(b"<p>Original</p>".as_slice())] {
             let (_dir, store) = fixture();
             let path = store.dir().join(format!("{ID}.json"));
-            let mut wire: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            let mut wire: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
             wire["reader"]["schema"] = serde_json::json!("other");
             wire["lineage"] = serde_json::json!(["1111111111111111"]);
             fs::write(&path, serde_json::to_vec(&wire).unwrap()).unwrap();
@@ -419,23 +421,25 @@ mod tests {
                 fs::write(store.html_path(ID), html).unwrap();
             }
 
-            let material = store.save_from_feed(FeedMaterialInput {
-                existing_id: Some(ID.into()),
-                is_email: true,
-                url: "https://example.org/".into(),
-                title: "New title".into(),
-                byline: None,
-                published_at: None,
-                lang: None,
-                meta: None,
-                content: ItemContent {
-                    reader: Some(ReaderPayload::test_text("New source")),
-                    markdown: Some("New source".into()),
-                    plain: Some("New source".into()),
-                },
-                capture_html: Some(incoming.to_vec()),
-                extraction: None,
-            }).unwrap();
+            let material = store
+                .save_from_feed(FeedMaterialInput {
+                    existing_id: Some(ID.into()),
+                    is_email: true,
+                    url: "https://example.org/".into(),
+                    title: "New title".into(),
+                    byline: None,
+                    published_at: None,
+                    lang: None,
+                    meta: None,
+                    content: ItemContent {
+                        reader: Some(ReaderPayload::test_text("New source")),
+                        markdown: Some("New source".into()),
+                        plain: Some("New source".into()),
+                    },
+                    capture_html: Some(incoming.to_vec()),
+                    extraction: None,
+                })
+                .unwrap();
             assert_eq!(material.id, ID);
             assert!(material.reader.is_some());
             let expected = previous.unwrap_or(incoming);

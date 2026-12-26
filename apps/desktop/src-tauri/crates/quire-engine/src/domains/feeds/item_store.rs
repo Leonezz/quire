@@ -333,7 +333,8 @@ impl ItemStore {
             };
             // Reject only the detached cache, after the fallible SQLite read.
             // The issue's archive and its external projections remain usable.
-            let reader = ReaderPayload::cached(row.content_reader_schema.as_deref(), row.content_reader);
+            let reader =
+                ReaderPayload::cached(row.content_reader_schema.as_deref(), row.content_reader);
             if reader.is_none() && row.content_markdown.is_none() && row.content_plain.is_none() {
                 return Ok(None);
             }

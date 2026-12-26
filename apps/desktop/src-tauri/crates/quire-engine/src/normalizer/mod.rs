@@ -47,7 +47,9 @@ pub trait Normalizer: Send + Sync {
         item: Option<&'a MaterialMeta>,
         _learned_recipes: &'a [serde_json::Value],
     ) -> BoxFuture<'a, EngineResult<NormalizedHtml>> {
-        self.normalize_html(source_id, bytes, media_type, final_url, origin, fetched_at, item)
+        self.normalize_html(
+            source_id, bytes, media_type, final_url, origin, fetched_at, item,
+        )
     }
 
     fn inspect_capture<'a>(
@@ -282,7 +284,16 @@ impl Normalizer for RpcNormalizerBridge {
         fetched_at: &'a str,
         item: Option<&'a MaterialMeta>,
     ) -> BoxFuture<'a, EngineResult<NormalizedHtml>> {
-        self.normalize_html_with_recipes(source_id, bytes, media_type, final_url, origin, fetched_at, item, &[])
+        self.normalize_html_with_recipes(
+            source_id,
+            bytes,
+            media_type,
+            final_url,
+            origin,
+            fetched_at,
+            item,
+            &[],
+        )
     }
 
     fn normalize_html_with_recipes<'a>(
@@ -385,7 +396,10 @@ impl Normalizer for RpcNormalizerBridge {
         match source {
             MarkdownSource::Document => payload["extractTitle"] = true.into(),
             MarkdownSource::Artifact => payload["artifact"] = true.into(),
-            MarkdownSource::ShowNotes { media_kind, duration_sec } => {
+            MarkdownSource::ShowNotes {
+                media_kind,
+                duration_sec,
+            } => {
                 payload["showNotes"] = true.into();
                 payload["mediaKind"] = serde_json::json!(media_kind);
                 if let Some(seconds) = duration_sec {
