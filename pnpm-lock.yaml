@@ -93,6 +93,9 @@ importers:
       '@vitejs/plugin-react':
         specifier: ^5
         version: 5.2.0(vite@7.3.8(@types/node@22.20.3)(jiti@2.7.0)(lightningcss@1.32.0))
+      '@vitest/browser-playwright':
+        specifier: 4.1.11
+        version: 4.1.11(playwright@1.63.0)(vite@7.3.8(@types/node@22.20.3)(jiti@2.7.0)(lightningcss@1.32.0))(vitest@4.1.11)
       d3:
         specifier: 7.9.0
         version: 7.9.0
@@ -108,6 +111,9 @@ importers:
       mermaid:
         specifier: 12.2.0
         version: 12.2.0
+      playwright:
+        specifier: 1.63.0
+        version: 1.63.0
       recharts:
         specifier: 3.10.1
         version: 3.10.1(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react-is@17.0.2)(react@19.3.0)(redux@5.0.1)
