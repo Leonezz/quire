@@ -40,6 +40,18 @@ const selectedRow = () => screen.getAllByRole("row").find((row) => row.getAttrib
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("InboxView", () => {
+  it("keeps a video enclosure's RSS origin unless the source or entry declares YouTube", () => {
+    api.read = mockRead();
+    render(<Inbox decided={new Set()} initial={[
+      { ...item("a", "Enclosure"), signals: { media: "video", enclosureType: "video/mp4", enclosureUrl: "https://example.org/show.mp4" } },
+      { ...item("b", "Channel"), sourceKind: "youtube", signals: { media: "video" } },
+      { ...item("c", "Atom"), signals: { media: "video", videoId: "abcdefghijk" } },
+    ]} />);
+    const rows = screen.getAllByRole("row");
+    expect(rows.find((row) => row.textContent?.includes("Enclosure"))?.textContent).toContain("RSS");
+    expect(rows.filter((row) => row.textContent?.includes("YouTube"))).toHaveLength(2);
+  });
+
   it("leaves editing, composition, repeated keys and overlay shortcuts alone", async () => {
     api.read = mockRead();
     render(<>

@@ -8,8 +8,32 @@ import { DOCUMENT_SCHEMA, type ContentDocument } from "@read/content";
 import type { ArticleNormalizationOutcome } from "@read/normalize";
 import { expect, it } from "vitest";
 import { planLinkFacts } from "../render/page-facts";
-import { captureInventory, exportCorpus } from "./export";
+import { captureInventory, exportCorpus, preparePreview, previewId } from "./export";
 import { readArticleContent, summarize } from "./summarize";
+
+it("exports the stored web view and the same bibliographic summary without leaking the body into the index", () => {
+  const finalUrl = "https://example.org/publications/article";
+  const fetchedAt = "2026-12-15T07:30:00.000Z";
+  const prepared = preparePreview({
+    slug: "sample", url: "https://example.org/redirect", finalUrl, fetchedAt, framework: "html", generator: "", tags: ["tables"],
+    bytes: new TextEncoder().encode(`<html><head><title>Field notes</title>
+      <meta name="citation_journal_title" content="Field Journal">
+      <meta name="citation_author" content="Ada Lovelace"></head>
+      <body><article><h1>Field notes</h1><p>${"Every record names the captured page and stores an independent copy of the observations. ".repeat(10)}</p></article></body></html>`),
+  });
+  if (!prepared.ok) throw new Error(prepared.summary.problems.join(", "));
+  const { record, entry } = prepared;
+  expect(record).toMatchObject({
+    id: previewId({ slug: "sample", finalUrl }), primaryView: "web", readyViews: ["web"], tags: [],
+    views: [{ id: "web", status: "ready", mediaType: "text/html", url: finalUrl, fetchedAt }],
+    reader: { schema: DOCUMENT_SCHEMA }, kind: "journalArticle", publication: "Field Journal",
+  });
+  expect(record.id).toMatch(/^[a-f0-9]{16}$/);
+  expect(previewId({ slug: "same-url-different-capture", finalUrl })).not.toBe(record.id);
+  expect(record.meta).toEqual(record.extracted);
+  expect(entry).toMatchObject({ id: record.id, slug: "sample", readyViews: record.readyViews, kind: record.kind, byline: record.byline, publication: record.publication });
+  for (const field of ["reader", "plain", "markdown", "meta", "extracted", "problems"]) expect(entry).not.toHaveProperty(field);
+});
 
 it("summarizes only verified content, including nested tables and explicit losses", () => {
   const doc: ContentDocument = {

@@ -82,7 +82,7 @@ export function QualityBanner({ material, low, onOpenLink, onOpenMaterial, onRep
     return (
       <div className="mb-6 grid gap-2 rounded-card bg-content-2 p-4 text-[13px] text-label-2">
         <strong className="text-[16px] text-label">{tooLarge ? "This page is too large to extract in full." : "Could not extract an article from this page."}</strong>
-        <span>{material.plain?.trim() ? "A plain text preview follows. " : null}{original} for the full page.</span>
+        {original && <span>{original} for the full page.</span>}
         {actions}
       </div>
     );

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { MaterialRecord } from "../../shared/contracts";
+import type { MaterialRecord, MaterialSummary } from "../../shared/contracts";
+import sample from "./dev/sample-material.json";
 import { mockRead } from "./testApi";
 import { readerFor, readerText } from "./testContent";
 
@@ -10,6 +11,22 @@ vi.mock("./api", () => ({ get read() { return api.read; }, isPreview: true }));
 
 import { RenderHarness, RenderQueryError } from "./RenderHarness";
 import { parseRenderQuery, proxyImageResolver, waitForArticleReady } from "./renderReadiness";
+
+// A capture at the demo's URL must still open its own bytes.
+const snapshot = {
+  slug: "preview-roundtrip", url: sample.finalUrl, finalUrl: sample.finalUrl, fetchedAt: "2026-12-15T07:30:00.000Z", framework: "html", generator: "", tags: [],
+  bytes: new TextEncoder().encode(`<html><head><title>Field records</title>
+    <meta name="citation_journal_title" content="Field Journal">
+    <meta name="citation_author" content="Research and Development"></head>
+    <body><article><h1>Field records</h1><p>${"The census team counted the nests in every plot before comparing the results. ".repeat(10)}</p></article></body></html>`),
+};
+// Load both production modules during collection. The Node exporter stays out of the web target.
+const [{ preparePreview }, { read: preview }] = await Promise.all([
+  vi.importActual<{
+    preparePreview(input: typeof snapshot): { ok: true; entry: MaterialSummary; record: MaterialRecord } | { ok: false; summary: { problems: string[] } };
+  }>("../../../../../eval/src/export"),
+  vi.importActual<typeof import("./api")>("./api"),
+]);
 
 const html = document.documentElement;
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear(); });
@@ -28,6 +45,27 @@ function material(overrides: Partial<MaterialRecord> = {}): MaterialRecord {
 }
 
 describe("RenderHarness", () => {
+  it("opens the actual evaluation export through the browser preview and its view overlay", async () => {
+    const prepared = preparePreview(snapshot);
+    if (!prepared.ok) throw new Error(prepared.summary.problems.join(", "));
+    const { entry, record } = prepared;
+    expect(record.id).not.toBe(sample.id);
+    api.read = preview;
+    vi.stubGlobal("fetch", async (path: string) => {
+      if (path === "/dev/corpus/index.json") return Response.json([entry]);
+      if (path === `/dev/corpus/${record.id}.json`) return Response.json(record);
+      throw new Error(`Unexpected preview request: ${path}`);
+    });
+    const row = (await preview.listMaterials()).find((item) => item.id === record.id);
+    expect(row).toMatchObject({ kind: "journalArticle", byline: record.byline, publication: "Field Journal", readyViews: ["web"] });
+    expect(await preview.getMaterial(record.id)).toMatchObject({ primaryView: "web", reader: record.reader, meta: record.meta });
+    render(<RenderHarness id={record.id} />);
+    await waitFor(() => expect(html.dataset.renderReady || html.dataset.renderError).toBeTruthy(), { timeout: 5_000 });
+    expect(html.dataset.renderError).toBeUndefined();
+    expect(html.dataset.renderReady).toBe("1");
+    expect(document.querySelector('article[data-view="web"] [data-reader-schema="reader.plan.v1"]')?.textContent).toContain("The census team counted the nests");
+  });
+
   it("renders the article alone and flags ready once the body is up", async () => {
     api.read = mockRead({ getMaterial: vi.fn(async () => material()) });
     render(<RenderHarness id="0123456789abcdef" />);

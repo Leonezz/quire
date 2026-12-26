@@ -1,6 +1,8 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import type { MaterialRecord } from "../../shared/contracts";
-import { applyOverrides, extractedOf, kindOfRecord, mergeOverrides } from "./previewMeta";
+import { applyOverrides, mergeOverrides, overlayRecord, overlaySummary } from "./previewMeta";
+import sample from "./dev/sample-material.json";
 
 describe("preview metadata model", () => {
   it("merges like the engine: undefined keeps, empty clears, values replace", () => {
@@ -16,12 +18,17 @@ describe("preview metadata model", () => {
     expect(() => mergeOverrides({}, { creators: [{ role: "author", name: " " }] })).toThrow(/needs a name/);
   });
 
-  it("lays overrides over the extracted values and derives extracted from a legacy record", () => {
+  it("keeps explicit metadata and the display byline without deriving either from the URL or punctuation", () => {
     expect(applyOverrides({ title: "E", date: "2020" }, { title: "O" })).toEqual({ title: "O", date: "2020" });
-    const legacy = { id: "m", url: "https://arxiv.org/abs/1", finalUrl: "https://arxiv.org/abs/1", title: "T", byline: "A and B", publishedAt: "2020-01-02T00:00:00.000Z", fetchedAt: "2026-09-18T00:00:00.000Z", readingMinutes: 1, origin: "web", mediaType: "text/html", lang: "en", quality: { completeness: "declared_full", conformance: "conformant", identityConfidence: "strong", safety: "safe", warnings: [] }, tags: [], problems: [] } as unknown as MaterialRecord;
-    expect(extractedOf(legacy)).toEqual({ kind: "preprint", title: "T", creators: [{ role: "author", name: "A" }, { role: "author", name: "B" }], date: "2020-01-02", accessed: "2026-09-18", language: "en", url: "https://arxiv.org/abs/1" });
-    expect(kindOfRecord({ origin: "agent", mediaType: "text/markdown", url: "agent://x" })).toBe("note");
-    expect(kindOfRecord({ origin: "feed", mediaType: "text/html", url: "https://blog.example" })).toBe("blogPost");
-    expect(kindOfRecord({ origin: "web", mediaType: "application/pdf", url: "https://x/y.pdf" })).toBe("document");
+    const byline = "Research and Development; A & B";
+    const url = "https://arxiv.org/about";
+    const extracted = { kind: "webpage" as const, title: "About", creators: [{ role: "author" as const, name: byline }] };
+    const source: MaterialRecord = { ...sample as unknown as MaterialRecord, url, finalUrl: url, byline, extracted, meta: extracted };
+    const row = overlaySummary(source, { title: "Edited" });
+    expect(row).toMatchObject({ title: "Edited", kind: "webpage", byline });
+    expect(overlayRecord(source, undefined)).toMatchObject({ kind: "webpage", byline, meta: extracted });
+    const overrides = { kind: "report" as const, creators: [{ role: "author" as const, name: "Ada" }] };
+    expect(overlayRecord(source, overrides)).toMatchObject({ byline: "Ada", kind: "report", extracted });
+    expect(overlaySummary(source, overrides)).toMatchObject({ byline: "Ada", kind: "report" });
   });
 });

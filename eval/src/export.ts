@@ -10,6 +10,7 @@ import { parseHTML } from "../../packages/normalize/node_modules/linkedom";
 import { extractPage } from "../../apps/desktop/src/normalizer/metadata";
 import { readingMinutes } from "../../apps/desktop/src/normalizer/reading-time";
 import { creatorsText } from "../../apps/desktop/src/renderer/src/materialMeta";
+import type { MaterialRecord, MaterialSummary } from "../../apps/desktop/src/shared/contracts";
 import { ROOT, normalizeSnapshot, snapshots, type Snapshot } from "./corpus";
 import { imageNodesOf, type PayloadImage } from "../render/images";
 import type { PlanLink } from "../render/page-facts";
@@ -18,7 +19,7 @@ import { readArticleContent, summarize } from "./summarize";
 export const OUT = join(ROOT, "out");
 export const PREVIEW = join(ROOT, "..", "apps", "desktop", "src", "renderer", "public", "dev", "corpus");
 
-export interface IndexEntry { id: string; slug: string; [key: string]: unknown }
+export interface IndexEntry extends MaterialSummary { slug: string }
 interface CaptureInventory { imageNodes: PayloadImage[]; links: PlanLink[] }
 export interface ExportResult { exported: { slug: string; id: string; inventory: CaptureInventory }[]; failed: { slug: string; problems: string[] }[] }
 
@@ -63,9 +64,9 @@ export function captureInventory(doc: ContentDocument): CaptureInventory {
   return { imageNodes, links };
 }
 
-/** The preview corpus id of a page: a short hash of its final URL. */
-export function previewId(finalUrl: string): string {
-  return createHash("sha256").update(finalUrl).digest("hex").slice(0, 16);
+/** A snapshot may share its final URL with a built-in demo or another corpus entry. */
+export function previewId({ slug, finalUrl }: Pick<Snapshot, "slug" | "finalUrl">): string {
+  return createHash("sha256").update(JSON.stringify(["evaluation", slug, finalUrl])).digest("hex").slice(0, 16);
 }
 
 function visibleText(html: string) {
@@ -77,7 +78,8 @@ function visibleText(html: string) {
 
 type Exported = { ok: true; slug: string; id: string; entry: IndexEntry; inventory: CaptureInventory } | { ok: false; slug: string; problems: string[] };
 
-function exportOne(snapshot: Snapshot): Exported {
+/** Build the exact records consumed by the desktop preview, independently of disk I/O. */
+export function preparePreview(snapshot: Snapshot) {
   const outcome = normalizeSnapshot(snapshot);
   const content = readArticleContent(outcome);
   const summary = summarize(outcome, content);
@@ -89,41 +91,56 @@ function exportOne(snapshot: Snapshot): Exported {
       summary.problems.push("CONTENT_PROJECTION_INVALID", String(error));
     }
   }
-  const dir = join(OUT, snapshot.slug);
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "source.txt"), visibleText(new TextDecoder().decode(snapshot.bytes)));
-  writeFileSync(join(dir, "summary.json"), JSON.stringify({ slug: snapshot.slug, url: snapshot.finalUrl, framework: snapshot.framework, tags: snapshot.tags, ...summary }, null, 2));
-  if (!outcome.ok || !content.ok || !inventory) {
-    const problems = summary.problems;
-    writeFileSync(join(dir, "extracted.md"), `(extraction failed: ${problems.join(", ")})\n`);
-    rmSync(join(PREVIEW, `${previewId(snapshot.finalUrl)}.json`), { force: true });
-    return { ok: false, slug: snapshot.slug, problems };
-  }
+  if (!outcome.ok || !content.ok || !inventory) return { ok: false as const, summary };
   const reps = outcome.article.materialization.representations;
   const by = (schema: string) => reps.find((r) => r.schema === schema)?.content;
   const markdown = by("agent.gfm.v1") ?? "";
-  writeFileSync(join(dir, "extracted.md"), markdown);
-  const id = previewId(snapshot.finalUrl);
+  const id = previewId(snapshot);
   const plain = by("selection.text.v1");
   const { meta } = extractPage({
     html: snapshot.bytes, url: snapshot.finalUrl, mediaType: "text/html", origin: "web",
     fetchedAt: snapshot.fetchedAt, fallback: outcome.article,
   });
   const byline = creatorsText(meta.creators);
-  const record = {
-    id, url: snapshot.url, finalUrl: snapshot.finalUrl, title: meta.title ?? outcome.article.title,
-    extracted: meta, meta, lang: outcome.article.lang, dir: outcome.article.dir,
+  const listed: MaterialSummary = {
+    id, url: snapshot.url, title: meta.title ?? outcome.article.title,
+    kind: meta.kind ?? "webpage", tags: meta.tags ?? [], readyViews: ["web"],
     ...(byline ? { byline } : {}),
     ...(meta.date ? { publishedAt: meta.date } : {}),
+    ...(meta.publication ? { publication: meta.publication } : {}),
     fetchedAt: snapshot.fetchedAt, readingMinutes: readingMinutes(plain ?? markdown), origin: "web", mediaType: "text/html",
+    quality: outcome.article.materialization.quality,
+  };
+  const record: MaterialRecord = {
+    ...listed, finalUrl: snapshot.finalUrl, extracted: meta, meta, lang: outcome.article.lang, dir: outcome.article.dir,
+    primaryView: "web",
+    views: [{ id: "web", label: "Web", url: snapshot.finalUrl, mediaType: listed.mediaType, status: "ready", fetchedAt: snapshot.fetchedAt }],
     reader: { schema: DOCUMENT_SCHEMA, payload: content.payload },
     markdown, ...(plain ? { plain } : {}),
-    quality: outcome.article.materialization.quality, problems: outcome.problems,
+    problems: outcome.problems,
   };
+  return { ok: true as const, summary, inventory, record, entry: { ...listed, slug: snapshot.slug } };
+}
+
+function exportOne(snapshot: Snapshot): Exported {
+  const prepared = preparePreview(snapshot);
+  const { summary } = prepared;
+  const dir = join(OUT, snapshot.slug);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "source.txt"), visibleText(new TextDecoder().decode(snapshot.bytes)));
+  writeFileSync(join(dir, "summary.json"), JSON.stringify({ slug: snapshot.slug, url: snapshot.finalUrl, framework: snapshot.framework, tags: snapshot.tags, ...summary }, null, 2));
+  if (!prepared.ok) {
+    const problems = summary.problems;
+    writeFileSync(join(dir, "extracted.md"), `(extraction failed: ${problems.join(", ")})\n`);
+    rmSync(join(PREVIEW, `${previewId(snapshot)}.json`), { force: true });
+    return { ok: false, slug: snapshot.slug, problems };
+  }
+  const { record, entry, inventory } = prepared;
+  const { id } = record;
+  writeFileSync(join(dir, "extracted.md"), record.markdown ?? "");
   writeFileSync(join(PREVIEW, `${id}.json`), JSON.stringify(record));
-  const { reader: _reader, markdown: _md, plain: _plain, problems: _problems, meta: _meta, extracted: _extracted, ...listed } = record;
-  return { ok: true, slug: snapshot.slug, id, inventory, entry: { ...listed, slug: snapshot.slug } };
+  return { ok: true, slug: snapshot.slug, id, inventory, entry };
 }
 
 function readIndex(): IndexEntry[] {

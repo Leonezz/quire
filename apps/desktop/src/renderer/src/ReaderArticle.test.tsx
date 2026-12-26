@@ -223,13 +223,14 @@ describe("ReaderArticle", () => {
     expect(Number(leading())).toBeGreaterThan(initial);
   });
 
-  it("does not promise a preview or show a reading time when there is no text", () => {
+  it.each(["", "Stale search index"])("does not promise a preview when the reader is missing (plain export %j)", (plain) => {
     const quality: MaterialRecord["quality"] = { completeness: "none", conformance: "recoverable", safety: "degraded_plaintext", identityConfidence: "derived", warnings: [] };
-    const empty: MaterialRecord = { ...material, plain: "", quality, problems: [{ code: "SOURCE_ARTICLE_TOO_LARGE", severity: "fatal", scope: "capture", recoverBy: "none" }] };
+    const empty: MaterialRecord = { ...material, plain, quality, problems: [{ code: "SOURCE_ARTICLE_TOO_LARGE", severity: "fatal", scope: "capture", recoverBy: "none" }] };
     const banner = <QualityBanner material={empty} low onOpenLink={vi.fn()} onOpenMaterial={vi.fn()} onReport={vi.fn()} rebuild="idle" />;
     const { container } = render(<ReaderArticle material={empty} content={content} output={prepareReaderOutput(undefined)} prefs={DEFAULT_PREFS} banner={banner} resolveImage={vi.fn()} onOpenLink={vi.fn()} />);
     expect(container.textContent).toContain("too large");
-    expect(container.textContent).not.toMatch(/preview follows|1 min/);
+    expect(container.querySelector('[data-reader-error="missing"]')).toBeTruthy();
+    expect(container.textContent).not.toMatch(/preview follows|1 min|Stale search index/);
     expect(container.querySelector("a")?.getAttribute("href")).toBe(material.finalUrl);
   });
 
