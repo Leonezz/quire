@@ -1,13 +1,93 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { feedItemMeta, gistOf, parseFeed } from "./feeds";
+import { prepareReaderOutput } from "../shared/reader-output";
+import { feedItemMeta, gistOf, parseFeed, type ItemInput } from "./feeds";
 
 const fixture = (name: string) => readFile(join(__dirname, "__fixtures__", name));
 const NOW = () => new Date("2026-09-18T12:00:00Z");
 
+function rssItems(...entries: string[]) {
+  const xml = `<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+    <channel><title>Notes</title><link>https://notes.example.test/</link><description>Notes</description>
+    ${entries.map((entry, index) => `<item><title>Note ${index}</title><guid isPermaLink="false">note-${index}</guid>${entry}</item>`).join("")}
+    </channel></rss>`;
+  return parseFeed(new TextEncoder().encode(xml), "application/rss+xml", "https://notes.example.test/rss", NOW).items;
+}
+
+function readingCopy(item: ItemInput) {
+  expect(item.summaryOnly).toBe(false);
+  const output = prepareReaderOutput(item.content?.reader);
+  if (!output.ok) throw new Error(`Unreadable feed item: ${output.reason}`);
+  return output;
+}
+
 describe("parseFeed", () => {
-  it("maps an RSS 2.0 feed: full entries carry content and signals, short ones are summary-only", async () => {
+  it("keeps a full image-only entry through reader preparation without synthesizing an article link", async () => {
+    const url = "https://notes.example.test/chart.png";
+    const [item] = rssItems(`<content:encoded><![CDATA[<figure><img alt="" width="640" height="400" src="${url}"></figure>]]></content:encoded>`);
+    expect(item!.link).toBe("");
+    expect(item!.content?.plain).toBeUndefined();
+    expect(item!.signals.figures).toBe(true);
+    const output = readingCopy(item!);
+    expect(output.header.extent).toBe("full");
+    const image = output.plan.ops.find((op) => op.op === "image");
+    const asset = output.plan.assets.find((a) => a.id === image?.asset);
+    expect(asset).toBeDefined();
+    await expect(output.resolveAsset(asset!.binding, new AbortController().signal, {
+      materialId: "item", theme: "light", resolveImage: async (src) => src,
+    })).resolves.toBe(url);
+  });
+
+  it("preserves short declared RSS bodies including figures, executable examples and tables", () => {
+    const entries = [
+      "<p>今天下雪了。</p>",
+      '<p>See <img src="https://notes.example.test/plot.png" alt="Plot"> here.</p>',
+      '<pre><code class="language-js">let n = 1;</code></pre>',
+      "<table><tr><th>Count</th><td>12</td></tr></table>",
+    ].map((body, i) => `<link>https://notes.example.test/${i}</link><content:encoded><![CDATA[${body}]]></content:encoded>`);
+    const [short, mixed, code, table] = rssItems(...entries).map(readingCopy);
+    expect(short!.plan.copy.map((c) => c.value)).toContain("今天下雪了。");
+    expect(mixed!.plan.ops.some((op) => op.op === "image")).toBe(true);
+    expect(mixed!.plan.copy.map((c) => c.value).join(" ")).toContain("here.");
+    const surface = code!.plan.ops.find((op) => op.op === "surface");
+    expect(surface?.adapter).toBe("code-highlighter");
+    expect(code!.getSource(code!.plan.assets.find((a) => a.id === surface?.asset)!.binding)).toBe("let n = 1;");
+    expect(table!.plan.ops.filter((op) => op.op === "cell").map((op) => op.as)).toEqual(["th", "td"]);
+    expect(table!.plan.copy.map((c) => c.value)).toContain("12");
+  });
+
+  it("keeps empty markup, tracking pixels and short ambiguous RSS descriptions summary-only", () => {
+    const items = rssItems(
+      '<content:encoded><![CDATA[<img width="1" height="1" src="https://notes.example.test/track" alt="">]]></content:encoded>',
+      "<content:encoded><![CDATA[<hr><pre>   </pre>]]></content:encoded>",
+      "",
+      "<description>Just a teaser</description>",
+      `<description>${"word ".repeat(155)}</description>`,
+    );
+    expect(items).toHaveLength(5);
+    for (const item of items.slice(0, 4)) {
+      expect(item.summaryOnly).toBe(true);
+      expect(item.content).toBeUndefined();
+    }
+    expect(items[3]!.gist).toBe("Just a teaser");
+    expect(readingCopy(items[4]!).header.extent).toBe("unknown");
+  });
+
+  it("retains linkless Atom content while an explicit summary stays a summary at any length", () => {
+    const xml = `<feed xmlns="http://www.w3.org/2005/Atom"><title>Notes</title>
+      <entry><id>urn:note:a</id><title>A</title><content type="text">Hi.</content></entry>
+      <entry><id>urn:note:b</id><title>B</title><summary type="html"><![CDATA[<img src="https://notes.example.test/preview.png"><p>${"summary ".repeat(170)}</p>]]></summary></entry>
+    </feed>`;
+    const [full, summary] = parseFeed(new TextEncoder().encode(xml), "application/atom+xml", "https://notes.example.test/feed", NOW).items;
+    expect(full!.link).toBe("");
+    expect(readingCopy(full!).plan.copy.map((c) => c.value)).toContain("Hi.");
+    expect(summary!.summaryOnly).toBe(true);
+    expect(summary!.content).toBeUndefined();
+    expect(summary!.gist).toContain("summary");
+  });
+
+  it("maps an RSS 2.0 feed with full entries and ambiguous descriptions", async () => {
     const feed = parseFeed(new Uint8Array(await fixture("blog.rss")), "application/rss+xml", "https://systems.example.test/feed.xml", NOW);
     expect(feed.title).toBe("Systems Notes");
     expect(feed.siteUrl).toBe("https://systems.example.test/");

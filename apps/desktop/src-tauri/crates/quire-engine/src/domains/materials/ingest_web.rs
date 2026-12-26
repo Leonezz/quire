@@ -1110,6 +1110,11 @@ impl MaterialStore {
     }
 
     pub fn save_from_feed(&self, input: FeedMaterialInput) -> EngineResult<MaterialRecord> {
+        if !input.is_email && input.url.trim().is_empty() {
+            return Err(crate::error::EngineError::validation(
+                "A feed material requires an article URL or a stable source item locator.",
+            ));
+        }
         let link = Url::parse(&input.url).ok();
         let known = if let Some(ref eid) = input.existing_id {
             self.read_stored(eid)?
@@ -1224,7 +1229,11 @@ impl MaterialStore {
             markdown: input.content.markdown,
             plain: input.content.plain,
             time_anchors: None,
-            problems: if input.is_email {
+            // A linkless feed entry carries its original body. No web
+            // request failed and there is no remote page to retry.
+            problems: if input.is_email
+                || link.as_ref().is_some_and(|url| url.scheme() == "quire-feed")
+            {
                 Vec::new()
             } else {
                 vec![NormalizationProblem {

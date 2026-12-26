@@ -27,7 +27,23 @@ async fn materialize_feed_item(
     store: &MaterialStore,
     meta: Option<MaterialMeta>,
 ) -> OpenUrlResult {
-    let page = store.open_url(&item.link, "feed", meta.clone()).await;
+    // Atom content and RSS entries with an opaque GUID may have no public
+    // page. Give each source item its own stable local identity and keep the
+    // private locator entirely out of the web fetch path.
+    let (url, page) = if item.link.trim().is_empty() {
+        (
+            format!("quire-feed://item/{}", item.id),
+            OpenUrlResult::failure(
+                "CONTENT_DOCUMENT_MISSING",
+                "This feed entry has no article link or saved reading copy.",
+            ),
+        )
+    } else {
+        (
+            item.link.clone(),
+            store.open_url(&item.link, "feed", meta.clone()).await,
+        )
+    };
     if matches!(page, OpenUrlResult::Ok { .. }) {
         return page;
     }
@@ -39,7 +55,7 @@ async fn materialize_feed_item(
     match store.save_from_feed(FeedMaterialInput {
         existing_id: None,
         is_email: false,
-        url: item.link.clone(),
+        url,
         title: item.title.clone(),
         byline: None,
         published_at: Some(item.published_at.clone()),
@@ -251,4 +267,152 @@ pub async fn keep_item(
     publisher: &dyn EventPublisher,
 ) -> OpenUrlResult {
     apply_item_action(ItemAction::Keep, id, items, events, store, publisher).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domains::feeds::{
+        item_id_for,
+        model::{ItemContent, ItemInput, ItemSignals},
+    };
+    use crate::infra::{db::Db, ids::id_for};
+    use crate::materials::{model::ReaderPayload, MetaStore};
+    use crate::normalizer::RpcNormalizerBridge;
+    use crate::ports::NoopEvents;
+    use crate::settings::{SecretEncryptor, SettingsStore};
+    use crate::EngineResult;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    struct NoSecrets;
+    impl SecretEncryptor for NoSecrets {
+        fn available(&self) -> bool {
+            false
+        }
+        fn encrypt(&self, _: &str) -> EngineResult<String> {
+            unreachable!()
+        }
+        fn decrypt(&self, _: &str) -> EngineResult<String> {
+            unreachable!()
+        }
+    }
+
+    fn library() -> EngineResult<(tempfile::TempDir, ItemStore, EventStore, MaterialStore)> {
+        let tmp = tempfile::tempdir()?;
+        let db = Arc::new(Db::open_in_memory()?);
+        let settings = SettingsStore::open(
+            tmp.path().join("settings.json"),
+            tmp.path().display().to_string(),
+            tmp.path().to_str().unwrap(),
+            Arc::new(NoSecrets),
+        )?;
+        let store = MaterialStore::new(
+            tmp.path(),
+            Default::default(),
+            MetaStore::new(db.clone()),
+            Arc::new(RpcNormalizerBridge::new()),
+            Arc::new(settings),
+        );
+        Ok((tmp, ItemStore::new(db.clone()), EventStore::new(db), store))
+    }
+
+    fn entry(external_id: &str, reader: Option<ReaderPayload>) -> ItemInput {
+        ItemInput {
+            external_id: external_id.into(),
+            title: "Notes".into(),
+            link: String::new(),
+            published_at: "2026-09-18T12:00:00Z".into(),
+            gist: String::new(),
+            reading_minutes: 1,
+            signals: ItemSignals::default(),
+            summary_only: reader.is_none(),
+            content: reader.map(|reader| ItemContent {
+                reader: Some(reader),
+                markdown: None,
+                plain: None,
+            }),
+            meta: None,
+        }
+    }
+
+    fn opened(result: OpenUrlResult) -> MaterialRecord {
+        match result {
+            OpenUrlResult::Ok { material, .. } => *material,
+            OpenUrlResult::Err { code, message, .. } => panic!("{code}: {message}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn linkless_bodies_are_stable_per_item_and_source_without_a_page_fetch(
+    ) -> EngineResult<()> {
+        let (_tmp, items, events, store) = library()?;
+        let mut doc = ReaderPayload::test_document("");
+        doc["body"][0]["body"][0] = json!({
+            "id":"chart", "func":"image", "role":"unknown", "source":"img", "alt":""
+        });
+        doc["resources"] = json!([{"id":"img","kind":"image","variants":[{
+            "id":"src","mime":"image/png","locator":{"kind":"remote","url":"https://example.org/chart.png"}
+        }]}]);
+        let mut saved = Vec::new();
+        for (source, guid, body) in [
+            ("s", "a", ReaderPayload::test_from_doc(doc)),
+            ("s", "b", ReaderPayload::test_text("Short.")),
+            ("t", "a", ReaderPayload::test_text("Another source.")),
+        ] {
+            items.upsert(source, "Notes", "feed", &[entry(guid, Some(body.clone()))])?;
+            let id = item_id_for(source, guid);
+            let mat = opened(read_item(&id, false, &items, &events, &store, &NoopEvents).await);
+            assert_eq!(mat.url, format!("quire-feed://item/{id}"));
+            assert!(mat.problems.is_empty());
+            assert_eq!(mat.reader.as_ref(), Some(&body));
+            let item = items.get(&id)?.unwrap();
+            assert!(item.link.is_empty());
+            assert_eq!(item.material_id.as_ref(), Some(&mat.id));
+            let reopened = opened(keep_item(&id, &items, &events, &store, &NoopEvents).await);
+            assert_eq!(reopened.id, mat.id);
+            saved.push((mat.id, body));
+        }
+        // Re-read after all saves, including the same GUID from another feed.
+        for (id, expected) in saved {
+            assert_eq!(store.get(&id)?.unwrap().reader, Some(expected));
+        }
+        items.upsert("s", "Notes", "feed", &[entry("empty", None)])?;
+        let empty = item_id_for("s", "empty");
+        let result = read_item(&empty, false, &items, &events, &store, &NoopEvents).await;
+        assert!(
+            matches!(result, OpenUrlResult::Err { code, .. } if code == "CONTENT_DOCUMENT_MISSING")
+        );
+        assert!(items.get(&empty)?.unwrap().material_id.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn linked_feed_fallback_still_uses_the_canonical_article_url() -> EngineResult<()> {
+        let (_tmp, _, _, store) = library()?;
+        let input = |url: &str| FeedMaterialInput {
+            existing_id: None,
+            is_email: false,
+            url: url.into(),
+            title: "Notes".into(),
+            byline: None,
+            published_at: None,
+            lang: None,
+            meta: None,
+            content: entry("a", Some(ReaderPayload::test_text("Short.")))
+                .content
+                .unwrap(),
+            capture_html: None,
+            extraction: None,
+        };
+        assert!(store.save_from_feed(input("  ")).is_err());
+        let mat = store.save_from_feed(input("https://example.org/notes?utm_source=rss#part"))?;
+        assert_eq!(mat.id, id_for("https://example.org/notes"));
+        assert_eq!(mat.problems[0].code, "FEED_CONTENT_FALLBACK");
+        assert_eq!(
+            store.save_from_feed(input("https://example.org/notes"))?.id,
+            mat.id
+        );
+        Ok(())
+    }
 }
