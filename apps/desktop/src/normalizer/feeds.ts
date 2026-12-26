@@ -88,23 +88,36 @@ export function gistOf(plain: string): string {
   return `${window.slice(0, wordEnd > 0 ? wordEnd : GIST_CHARS).trim()}…`;
 }
 
-interface ReaderScan { code: boolean; math: boolean; figures: boolean }
+interface ReaderScan { code: boolean; math: boolean; figures: boolean; readable: boolean }
 
 function scanReader(payload: string | undefined): ReaderScan {
-  const found: ReaderScan = { code: false, math: false, figures: false };
+  const found: ReaderScan = { code: false, math: false, figures: false, readable: false };
   if (!payload) return found;
   const doc = decodeDocument(payload);
   if (!doc.ok) return found;
+  const available = new Set(doc.value.resources
+    .filter((resource) => resource.variants.some((v) => v.locator.kind !== "missing"))
+    .map((resource) => resource.id));
   walkContent(doc.value.body, (node) => {
     if (node.func === "raw" && node.block) found.code = true;
     if (node.func === "math.equation") found.math = true;
     if (node.func === "image" || node.func === "figure") found.figures = true;
+    // Count actual document leaves. A rule, empty table or generated writer
+    // label is not evidence of a body, and an image need not have alt text.
+    if (node.func === "text" || node.func === "raw") found.readable ||= !!node.text.trim();
+    if (node.func === "image" && node.role !== "decorative") found.readable ||= available.has(node.source);
+    if (node.func === "math.equation") {
+      found.readable ||= node.forms.some((form) => form.format === "image" ? available.has(form.source) : !!form.value.trim());
+    }
   });
   return found;
 }
 
 export function signalsOf(content: ItemContent, lang: string | undefined, media?: NormalizedFeedMedia): ItemSignals {
-  const scan = scanReader(content.reader?.payload);
+  return signalsFromScan(scanReader(content.reader?.payload), lang, media);
+}
+
+function signalsFromScan(scan: ReaderScan, lang: string | undefined, media?: NormalizedFeedMedia): ItemSignals {
   const { code, math } = scan;
   return {
     ...(code ? { code } : {}),
@@ -138,10 +151,14 @@ export function itemOf(entry: NormalizedFeedEntry, lang: string | undefined, now
   const plain = content.plain ?? "";
   const gistSource = entry.media ? stripShowNotesBoilerplate(content.markdown ?? plain) || plain : plain;
   const completeness = entry.materialization.quality.completeness;
-  const carriesFullText = completeness === "declared_full" || completeness === "ambiguous";
+  const scan = scanReader(content.reader?.payload);
+  // RSS content:encoded and Atom content explicitly supply the entry body.
+  // Reserve the length heuristic for descriptions of unknown completeness.
+  const carriesBody = scan.readable && (completeness === "declared_full" ||
+    (completeness === "ambiguous" && wordCount(plain) >= SUMMARY_WORDS));
   const summaryOnly = entry.media
     ? !entry.media.transcripts?.length && wordCount(plain) < SUMMARY_WORDS
-    : !carriesFullText || wordCount(plain) < SUMMARY_WORDS;
+    : !carriesBody;
   const keepContent = entry.media
     ? Boolean(plain || content.markdown || content.reader)
     : !summaryOnly;
@@ -154,7 +171,7 @@ export function itemOf(entry: NormalizedFeedEntry, lang: string | undefined, now
     readingMinutes: entry.media?.durationSec
       ? Math.max(1, Math.round(entry.media.durationSec / 60))
       : readingMinutes(plain),
-    signals: signalsOf(content, lang, entry.media),
+    signals: signalsFromScan(scan, lang, entry.media),
     summaryOnly,
     ...(keepContent ? { content } : {}),
   };
