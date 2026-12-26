@@ -6,6 +6,7 @@ import { decode, OUTPUT_LIMITS, type DecodeResult } from "./decode";
 
 export * from "./document";
 export * from "./projection";
+export { compileReaderPlan, ReaderCompileError, type CompiledReader, type ReaderOptions } from "./compiler";
 export { PLAN_SCHEMA, readerPlanSchema, type ReaderPlan } from "./plan";
 export { CONTENT_LIMITS, type DecodeResult } from "./decode";
 export { validateReaderPlan } from "./plan-validation";

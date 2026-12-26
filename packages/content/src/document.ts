@@ -24,7 +24,7 @@ const dest = z.discriminatedUnion("kind", [
 ]);
 
 const meta = z.strictObject({
-  id, titleNode: id.optional(), authors: z.array(nonEmpty).optional(), publication: nonEmpty.optional(),
+  id, titleNode: id.optional(), primaryMedia: id.optional(), authors: z.array(nonEmpty).optional(), publication: nonEmpty.optional(),
   date: nonEmpty.optional(), doi: nonEmpty.optional(), canonical: webUrl.optional(), issue: nonEmpty.optional(),
   extent: z.enum(["full", "abstract", "summary", "excerpt", "index", "partial", "unknown"]),
   workKind: z.enum(["article", "newsletter", "journal-article", "preprint", "paper", "report", "standard",
