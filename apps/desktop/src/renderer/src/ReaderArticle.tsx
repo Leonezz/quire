@@ -1,4 +1,4 @@
-import { memo, useCallback, useRef } from "react";
+import { memo, useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import type { ReactNode, Ref } from "react";
 import { ReaderPlanSurface, revealPlanTarget } from "@read/reader";
 import { MEDIA_SCHEME, type ArtifactInfo, type ArtifactType, type MaterialRecord, type MaterialViewContent } from "../../shared/contracts";
@@ -9,6 +9,18 @@ import { ReaderArticleHeader, type ArticlePdfAction } from "./ReaderArticleHeade
 import { prefsStyle, type ReadingPrefs } from "./readingPrefs";
 
 const ignoreMaterial = () => undefined;
+
+/** Changing the effective scheme replaces the asset pool without remounting the plan. */
+function useAssetTheme(theme: ReadingPrefs["theme"]): "light" | "dark" {
+  const system = useMemo(() => theme === "system" && typeof window !== "undefined"
+    ? window.matchMedia?.("(prefers-color-scheme: dark)") : undefined, [theme]);
+  const subscribe = useCallback((update: () => void) => {
+    system?.addEventListener("change", update);
+    return () => system?.removeEventListener("change", update);
+  }, [system]);
+  const dark = useSyncExternalStore(subscribe, () => system?.matches ?? false, () => false);
+  return theme === "dark" || dark ? "dark" : "light";
+}
 
 const ARTIFACT_TYPE_LABELS: Record<ArtifactType, string> = { markdown: "", code: "Code", html: "HTML", svg: "SVG", react: "Interactive", mermaid: "Diagram" };
 
@@ -71,11 +83,14 @@ export const ReaderArticle = memo(function ReaderArticle({
   const materialId = material.id;
   const primaryStream = material.media && material.media.provider !== "youtube"
     ? MEDIA_SCHEME + "://stream/" + encodeURIComponent(materialId) : undefined;
+  const theme = useAssetTheme(prefs.theme);
   const resolveAsset = useCallback(async (binding: string, signal: AbortSignal) => {
     if (!output.ok) return;
-    const dark = prefs.theme === "dark" || (prefs.theme === "system" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
-    return output.resolveAsset(binding, signal, { materialId, resolveImage, primaryStream, theme: dark ? "dark" : "light" });
-  }, [output, materialId, resolveImage, primaryStream, prefs.theme]);
+    return output.resolveAsset(binding, signal, { materialId, resolveImage, theme });
+  }, [output, materialId, resolveImage, theme]);
+  const resolveStream = useCallback(async (binding: string, signal: AbortSignal) => {
+    if (output.ok && !signal.aborted) return output.resolveStream(binding, primaryStream);
+  }, [output, primaryStream]);
   const onAction = useCallback((binding: string, gesture: { external: boolean }) => {
     if (!output.ok) return;
     output.activate(binding, gesture.external, {
@@ -101,7 +116,7 @@ export const ReaderArticle = memo(function ReaderArticle({
         {hero}
         {banner ? <div data-reader-chrome="" className="select-none [&_[role=alert]]:select-text">{banner}</div> : null}
         {content.artifactBody ? null : output.ok ? <>
-          <ReaderPlanSurface plan={output.plan} resolveAsset={resolveAsset} hostAssetSchemes={READER_ASSET_SCHEMES}
+          <ReaderPlanSurface plan={output.plan} resolveAsset={resolveAsset} resolveStream={resolveStream} hostAssetSchemes={READER_ASSET_SCHEMES}
             getSource={output.getSource} onAction={onAction} eager={eager} onContentComplete={onContentComplete} />
           {material.origin === "agent" && onOpenMaterial ?
             <ArtifactReferences material={material} ids={output.materialIds} onOpenMaterial={onOpenMaterial} /> : null}

@@ -5,7 +5,7 @@ import {
 } from "@read/content";
 import {
   bounded, type Context, descendants, elementPath, hasClass, hasProperty, imageFromElement, isElement,
-  isFootnoteBacklink, isText, language, loss, propertyString, safeDest, sameDocumentTargetAnchor,
+  isFootnoteBacklink, isText, language, loss, propertyString, registerPicture, safeDest, sameDocumentTargetAnchor,
   serializeMathMl, sourceAnchor, textContent,
 } from "./html-source";
 import { splitShowNotesTimestamps } from "./shownotes";
@@ -332,6 +332,7 @@ function inlineElement(el: Element, path: string, c: Context, linked: boolean): 
     if (eq && !eq.block) return [eq];
   }
   if (tag === "a" && isFootnoteBacklink(el)) return [];
+  if (tag === "picture") registerPicture(el, c);
   if (tag === "ruby") {
     const reading = inlines(el.children.filter((n) => isElement(n) && n.tagName === "rt"), path, c, linked);
     const body = inlines(el.children.filter((n) => !isElement(n) || !["rt", "rp"].includes(n.tagName)), path, c, linked);

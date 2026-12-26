@@ -8,6 +8,8 @@ export interface ReaderPlanSurfaceProps {
   onAction?: (binding: string, gesture: { external: boolean }) => void;
   /** Returns an owned asset URL. Never pass a remote URL to the browser. */
   resolveAsset?: AssetResolver;
+  /** Audio and video streams have a lifetime independent of themed images and posters. */
+  resolveStream?: AssetResolver;
   hostAssetSchemes?: readonly string[];
   /** Only the formula and code adapters can ask for a literal. */
   getSource?: (binding: string) => string | undefined;
@@ -32,6 +34,7 @@ export type Runtime = ReturnType<typeof indexPlan> &
   Pick<ReaderPlanSurfaceProps, "onAction" | "getSource"> & {
     namespace: string;
     pool: PlanAssets;
+    streams: PlanAssets;
     schedule: Map<string, number[]>;
   };
 

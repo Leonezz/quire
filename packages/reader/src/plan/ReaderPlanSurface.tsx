@@ -128,12 +128,13 @@ const Operation = memo(function Operation({
 });
 
 function PlanView({
-  plan, onAction, resolveAsset, hostAssetSchemes, getSource, eager, onContentComplete,
+  plan, onAction, resolveAsset, resolveStream, hostAssetSchemes, getSource, eager, onContentComplete,
 }: ReaderPlanSurfaceProps) {
   const namespace = "reader-" + useId() + "-";
   const immediate = eager || (typeof document !== "undefined" && document.documentElement.hasAttribute("data-render"));
   const index = useMemo(() => indexPlan(plan), [plan]);
   const pool = useMemo(() => new PlanAssets(resolveAsset, hostAssetSchemes), [plan, resolveAsset, hostAssetSchemes]);
+  const streams = useMemo(() => new PlanAssets(resolveStream, hostAssetSchemes), [plan, resolveStream, hostAssetSchemes]);
   const schedule = useMemo(() => {
     if (immediate || typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
       return { count: 0, ends: new Map<string, number[]>() };
@@ -141,8 +142,8 @@ function PlanView({
     return flowSchedule(plan.root, index);
   }, [immediate, index, plan.root]);
   const runtime = useMemo<Runtime>(() => ({
-    ...index, namespace, pool, onAction, getSource, schedule: schedule.ends,
-  }), [index, namespace, pool, onAction, getSource, schedule.ends]);
+    ...index, namespace, pool, streams, onAction, getSource, schedule: schedule.ends,
+  }), [index, namespace, pool, streams, onAction, getSource, schedule.ends]);
 
   const [through, setThrough] = useState(INITIAL_BLOCKS);
   const complete = schedule.count <= MIN_CHUNKED_BLOCKS || through >= schedule.count;

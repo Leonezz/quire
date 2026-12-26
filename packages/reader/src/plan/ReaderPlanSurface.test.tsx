@@ -296,11 +296,12 @@ describe("ReaderPlanSurface", () => {
     await mount({
       plan, getSource,
       resolveAsset: async (binding) => binding === "b5" ? undefined : "blob:" + binding,
+      resolveStream: async (binding) => "blob:stream-" + binding,
     });
     expect(target("eq").querySelector("math mi")?.textContent).toBe("x");
     expect(target("code").querySelector("pre code")?.textContent).toBe(literal);
     expect(target("code").querySelector("b")).toBeNull();
-    expect(target("video").querySelector("video")?.getAttribute("src")).toBe("blob:b2");
+    expect(target("video").querySelector("video")?.getAttribute("src")).toBe("blob:stream-b2");
     expect(target("video").querySelector("video")?.getAttribute("poster")).toBe("blob:b3");
     expect(target("page").querySelector("img")?.alt).toBe("总线接线");
     expect(target("missing").textContent).toBe("播放此处");

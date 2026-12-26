@@ -16,6 +16,7 @@ import {
   type ResourceVariant, type SourceLoc,
 } from "@read/content";
 import { ContentDraft, type SourceInput } from "./content-draft";
+import { DISPLAYABLE_SOURCE_TYPE, largestSrcsetCandidate } from "./deferred-image-sources";
 import {
   inferImageDprFromUrl,
   minDefinedCap,
@@ -78,7 +79,7 @@ export const FLOW_ELEMENT_TAGS = new Set([
 ]);
 const SANITIZER_TAG_NAMES = new Set([
   ...(defaultSchema.tagNames ?? []),
-  "abbr", "bdi", "bdo", "ruby", "rt", "rp", "time", "picture", "s",
+  "abbr", "bdi", "bdo", "ruby", "rt", "rp", "time", "picture", "source", "s",
   "annotation",
   "article",
   "aside",
@@ -178,6 +179,7 @@ const sanitizerSchema: SanitizeOptions = {
     pre: appendAttributes("pre", ["className", "dataLang", "dataLanguage", "dataMeta"]),
     ul: ["className", ...(defaultSchema.attributes?.ul ?? [])],
     section: appendAttributes("section", ["className", "role"]),
+    source: ["media", "srcSet", "dataSrcset", "type"],
     span: appendAttributes("span", ["className", "role"]),
     td: appendAttributes("td", ["align", "colSpan", "rowSpan", "headers"]),
     th: appendAttributes("th", ["align", "colSpan", "rowSpan", "headers", "scope"]),
@@ -212,6 +214,7 @@ export interface HtmlInput extends Partial<SourceInput> {
 }
 
 export class Context extends ContentDraft {
+  readonly pictureSources = new WeakMap<Element, Omit<ResourceVariant, "id">[]>();
   readonly citations = new Map<string, number>();
   readonly referencedAnchors = new Set<string>();
   readonly footnoteTargets = new Set<string>();
@@ -837,11 +840,44 @@ function imageVariants(raw: string, context: Context): Omit<ResourceVariant, "id
   return url && isWebUrl(url) ? [{ mime: "image/*", locator: { kind: "remote", url } }] : [];
 }
 
+// Only a color-scheme query declares a themed rendition. A viewport-dependent
+// crop may have different meaning and cannot substitute for the fallback.
+export function registerPicture(picture: Element, context: Context) {
+  const img = picture.children.find((node): node is Element => isElement(node) && node.tagName === "img");
+  if (!img) return;
+  const variants: Omit<ResourceVariant, "id">[] = [];
+  for (const child of picture.children) {
+    if (child === img || variants.length === 2) break;
+    if (!isElement(child) || child.tagName !== "source") continue;
+    const mime = propertyString(child, "type")?.split(";")[0]?.trim().toLowerCase();
+    if (mime && !DISPLAYABLE_SOURCE_TYPE.test(mime)) continue;
+    const media = propertyString(child, "media")?.trim() ?? "";
+    const scheme = /^(?:(?:only\s+)?screen\s+and\s+)?\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)$/iu.exec(media)?.[1]?.toLowerCase();
+    if (media && (!scheme || variants.some((v) => v.theme === scheme))) continue;
+    const candidate = largestSrcsetCandidate(propertyString(child, "dataSrcset") ?? propertyString(child, "srcSet"));
+    if (!candidate) continue;
+    const url = safeUrl(candidate.url, context.baseUri, "image");
+    if (!url || !isWebUrl(url)) continue;
+    // No later source is selectable once an unconditional source has matched.
+    if (scheme !== "dark" && scheme !== "light") break;
+    variants.push({
+      theme: scheme, mime: mime || "image/*", locator: { kind: "remote", url },
+      ...(candidate.density > 1 && candidate.density <= 8 ? { density: candidate.density } : {}),
+    });
+  }
+  if (variants.length) context.pictureSources.set(img, variants);
+}
+
 export function imageFromElement(element: Element, path: string, context: Context): Inline | undefined {
   const src = propertyString(element, "src")?.trim() ?? "";
   const alt = propertyString(element, "alt");
   const title = propertyString(element, "title")?.trim();
   const variants = imageVariants(src, context);
+  const alternates = context.pictureSources.get(element);
+  if (alternates) {
+    variants.push(...alternates);
+    context.rulesApplied.add("html.picture-color-scheme@1");
+  }
   const variant = variants[0];
   if (!variant) {
     loss(context, { code: "UNSAFE_IMAGE_DROPPED", fallback: alt?.trim() ? "text" : "omitted", sourcePath: path, sourceTag: "img" });
@@ -865,8 +901,9 @@ export function imageFromElement(element: Element, path: string, context: Contex
     ...(widthPx ? { widthPx } : {}), ...(heightPx ? { heightPx } : {}), ...(maxWidthPx ? { maxWidthPx } : {}),
   };
   // Author CSS sizes are use-site constraints. They do not prove the resource's intrinsic dimensions.
-  if (geometry.dpr) variant.density = geometry.dpr;
-  const source = context.resource("image", variants, url + "\0" + (geometry.dpr ?? 1));
+  if (geometry.dpr && !variant.theme) variant.density = geometry.dpr;
+  const key = url + "\0" + (geometry.dpr ?? 1) + (alternates ? "\0" + JSON.stringify(alternates) : "");
+  const source = context.resource("image", variants, key);
   const id = context.id();
   const classes = classNames(element).join(" ");
   const role: Image["role"] = /(?:^|\s)(?:emoji|emoticon|twemoji)(?:$|\s)/iu.test(classes) ? "emoji"

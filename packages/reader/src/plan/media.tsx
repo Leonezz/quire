@@ -124,7 +124,8 @@ export function PlanImage({ op, runtime }: { op: Image; runtime: Runtime }) {
 
 function HostedMedia({ op, runtime }: { op: Surface; runtime: Runtime }) {
   const { active, placeholder } = useVisibility();
-  const asset = useAsset(runtime.pool, runtime.asset(op.asset), active);
+  const pool = op.adapter === "video" || op.adapter === "audio" ? runtime.streams : runtime.pool;
+  const asset = useAsset(pool, runtime.asset(op.asset), active);
   const poster = useAsset(runtime.pool, op.poster ? runtime.asset(op.poster) : undefined, active);
   const label = runtime.text(op.label);
   if (asset.status === "unresolved") return <span data-plan-failure="placeholder">{runtime.text(op.failure)}</span>;

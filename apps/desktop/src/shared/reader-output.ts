@@ -16,7 +16,6 @@ export const READER_ASSET_SCHEMES = Object.freeze([IMAGE_SCHEME + ":", MEDIA_SCH
 interface AssetHost {
   materialId: string;
   resolveImage: ImageResolver;
-  primaryStream?: string;
   theme: "light" | "dark";
 }
 
@@ -66,6 +65,7 @@ export interface PreparedReader {
   cues: readonly ReaderCue[];
   getSource(binding: string): string | undefined;
   resolveAsset(binding: string, signal: AbortSignal, host: AssetHost): Promise<string | undefined>;
+  resolveStream(binding: string, primaryStream?: string): string | undefined;
   activate(binding: string, external: boolean, host: ActionHost): void;
 }
 export type ReaderOutput = PreparedReader | { ok: false; reason: "missing" | "invalid" | "projection" };
@@ -259,7 +259,12 @@ function project(document: ContentDocument, context: ReaderContext): ReaderOutpu
       if (signal.aborted || slot?.type !== "resource") return;
       const item = resources.get(slot.resource);
       if (item?.kind === "image") return resolveImage(item, host, signal);
-      if (item && item.id === meta.primaryMedia && (item.kind === "audio" || item.kind === "video")) return host.primaryStream;
+    },
+    resolveStream(binding, primaryStream) {
+      const slot = resolve(binding);
+      if (slot?.type !== "resource" || slot.resource !== meta.primaryMedia) return;
+      const kind = resources.get(slot.resource)?.kind;
+      if (kind === "audio" || kind === "video") return primaryStream;
     },
     activate(binding, external, host) {
       const slot = resolve(binding);
