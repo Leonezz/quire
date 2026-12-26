@@ -1,5 +1,8 @@
-import { compileDeclarativeRecipe, hostIs, squeeze } from "../../recipe-compiler";
+import { compileDeclarativeRecipe, squeeze } from "../../recipe-compiler";
 import type { ArticlePlatformExtractor } from "../../types";
+import { publicationPdf, scholarlyPage } from "./scholarly-venues";
+
+const DOWNLOAD_LINKS = "a.mobile-submission-download[href], a.download-pdf[href], .full-text a[href]";
 
 function extractAbsAuthors(document: Document): string | undefined {
   const names = Array.from(document.querySelectorAll("#abs .authors a, .authors a"))
@@ -24,10 +27,9 @@ export const arxivAbsAdapter: ArticlePlatformExtractor = {
   key: "arxiv-abs",
   version: "1",
   apply({ document, source }) {
-    if (!hostIs(source, "arxiv.org") || !/^\/abs\//u.test(source.pathname)) {
-      return undefined;
-    }
-    if (!document.querySelector("#abs, blockquote.abstract")) return undefined;
+    if (!scholarlyPage("arxiv-abs", source)) return undefined;
+    if (!document.querySelector("#abs blockquote.abstract, .leftcolumn blockquote.abstract")) return undefined;
+    const pdf = publicationPdf(document, source, "arxiv-abs", DOWNLOAD_LINKS + ", #download-button-info a[href]");
     const title = extractAbsTitle(document);
     const byline = extractAbsAuthors(document);
 
@@ -42,7 +44,6 @@ export const arxivAbsAdapter: ArticlePlatformExtractor = {
       removeSelectors: [
         ".subheader",
         "#download-button-info",
-        ".mobile-submission-download",
         ".extra-services",
         ".abs-button",
         ".bib-modal",
@@ -61,7 +62,17 @@ export const arxivAbsAdapter: ArticlePlatformExtractor = {
         const abs = root.querySelector("blockquote.abstract");
         if (abs) {
           abs.querySelectorAll(".descriptor").forEach((d) => d.remove());
+          if (!squeeze(abs.textContent)) return;
+          const downloads = new Set<Element>();
+          for (const link of Array.from(root.querySelectorAll(DOWNLOAD_LINKS))) {
+            if (abs.contains(link)) continue;
+            const group = link.closest(".full-text");
+            if (group && !group.contains(abs)) downloads.add(group);
+            if (pdf?.duplicates(link)) link.remove();
+            else if (!group) downloads.add(link);
+          }
           const section = doc.createElement("section");
+          section.setAttribute("role", "doc-abstract");
           const h2 = doc.createElement("h2");
           h2.textContent = "Abstract";
           const p = doc.createElement("p");
@@ -69,7 +80,17 @@ export const arxivAbsAdapter: ArticlePlatformExtractor = {
             p.appendChild(abs.firstChild);
           }
           section.append(h2, p);
-          abs.replaceWith(section);
+          const article = doc.createElement("article");
+          article.setAttribute("role", "article");
+          article.setAttribute("data-source-format", "arxiv-abs");
+          article.innerHTML = pdf?.html ?? "";
+          article.prepend(section);
+          // Keep alternative formats with the abstract. A link-only block
+          // before the article would otherwise be pruned as site navigation.
+          for (const group of downloads) {
+            if (squeeze(group.textContent) || group.matches("a[href]") || group.querySelector("a[href]")) article.append(group);
+          }
+          abs.replaceWith(article);
         }
       },
       skipTailPrune: true,

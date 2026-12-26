@@ -73,9 +73,44 @@ describe("source to semantic document to reader", () => {
   });
 
   it("can finish capturing an abstract page without claiming the whole work is present", () => {
-    const doc = read('<article data-source-format="nist-csrc"><h2>Abstract</h2><p>Summary.</p><dl data-variant="metadata"><dt>PDF</dt><dd><a href="/paper">Download</a></dd></dl></article>', { coverage: "full" });
-    expect(doc.meta).toMatchObject({ extent: "abstract", workKind: "report", companions: [{ kind: "pdf", dest: { url: "https://example.org/paper" } }] });
+    const html = '<article data-source-format="nist-csrc"><section role="doc-abstract"><h2>Abstract</h2><p>Summary.</p></section><div data-group="download-pdf"><a href="https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf" download>PDF</a></div></article>';
+    const doc = read(html, { baseUri: "https://csrc.nist.gov/pubs/fips/203/final", coverage: "full" });
+    expect(doc.meta).toMatchObject({ extent: "abstract", workKind: "report", companions: [{ kind: "pdf", dest: { url: "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf" } }] });
     expect(doc.sources[0]?.coverage).toBe("full");
+    expect(all(doc).some((n) => n.func === "link")).toBe(false);
+    expect(read(html).meta).toEqual({ id: "meta", canonical: "https://example.org/page", extent: "unknown" });
+  });
+
+  it("leaves unrelated downloads, differing targets and authored labels in the abstract body", () => {
+    const doc = read(`<article data-source-format="arxiv-abs"><section role="doc-abstract"><p>Summary.</p></section>
+      <div data-group="download-pdf"><a href="/pdf/2401.01234" download>PDF</a></div>
+      <div data-group="download-pdf"><a href="/pdf/2401.01234" download>PDF</a></div>
+      <div data-group="download-pdf"><a href="/pdf/2401.01234v2" download>PDF</a></div>
+      <div data-group="citation-pdf"><a href="/pdf/2202.00002" download>PDF</a></div>
+      <div data-group="download-pdf"><a href="/pdf/2401.01234" download>Annotated <em>copy</em></a></div>
+      <div data-group="download-pdf"><a href="/pdf/2401.01234" download title="See the correction on page 4">PDF</a></div>
+      </article>`, { baseUri: "https://arxiv.org/abs/2401.01234" });
+    expect(doc.meta.companions).toEqual([{ name: "Read PDF", kind: "pdf", dest: { kind: "url", url: "https://arxiv.org/pdf/2401.01234" } }]);
+    expect(all(doc).filter((n) => n.func === "link")).toMatchObject([
+      { dest: { url: "https://arxiv.org/pdf/2401.01234v2" } },
+      { dest: { url: "https://arxiv.org/pdf/2202.00002" } },
+      { name: "Annotated copy" },
+      { name: "PDF", title: "See the correction on page 4" },
+    ]);
+  });
+
+  it("retains source indices for block and inline evidence after consuming PDF declarations", () => {
+    const pdf = '<div data-group="download-pdf"><a href="/pdf/2401.01234" download>PDF</a></div>';
+    const doc = read('<article data-source-format="arxiv-abs"><section role="doc-abstract">Summary.</section>' +
+      pdf + pdf + '<blockquote data-callout="note">Note</blockquote> See <a href="https://x.com/intent/tweet?text=paper">Share</a></article>',
+      { baseUri: "https://arxiv.org/abs/2401.01234" });
+    function evidencePath(by: string) {
+      const id = doc.assessments.find((a) => a.by === by)?.evidence[0];
+      return doc.provenance.find((entry) => entry.id === id)?.loc;
+    }
+    expect(evidencePath("html.publication-pdf")).toEqual({ kind: "dom", path: "root/article[0]/div[1]/a[0]" });
+    expect(evidencePath("html.declared-callout")).toEqual({ kind: "dom", path: "root/article[0]/blockquote[3]" });
+    expect(evidencePath("html.share-endpoint")).toEqual({ kind: "dom", path: "root/article[0]/a[5]" });
   });
 
   it("resolves internal footnotes and heading links with the same document namespace", () => {
