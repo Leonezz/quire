@@ -168,7 +168,7 @@ async function captureRendered(input, warnings) {
     const tables = buildRenderedTables(facts.tables.map(({ top, ...table }) => ({ ...table, tile: tileAt(top, plan.tiles) })));
     const code = buildRenderedCode(facts.code.map((block) => ({ text: block.text, tile: tileAt(block.top, plan.tiles) })));
     // What the reader shows that an embed can be recognised by: its links, media and (original) image URLs.
-    const shownUrls = [...facts.links, ...facts.media, ...images.map((image) => image.src).filter(Boolean)];
+    const shownUrls = [...facts.links, ...facts.media, ...images.filter((image) => !image.folded).map((image) => image.src).filter(Boolean)];
     return { tiles, height: Math.round(facts.box.height), truncated: plan.truncated, metrics, images, tables, code, shownUrls };
   } finally {
     await context.close();

@@ -157,6 +157,21 @@ describe("mode and maxImages (config.json + --mode)", () => {
 describe("buildVisualPrompt (rubric v6)", () => {
   const prompt = (overrides: Partial<VisualInput> = {}, max = 10) => { const case_ = input({ visual: visual(overrides) }); return buildVisualPrompt(case_, planImages(case_.visual!, max)); };
 
+  it("reports measured icon positions separately from unopened and failed controls", () => {
+    const text = prompt({ images: {
+      reference: [{ ...originalImages()[0]!, width: 18, height: 18, control: "Send" }],
+      rendered: [
+        { ...readerImages()[0]!, control: "Send", box: { width: 18, height: 18, left: 20, top: 72 } },
+        { ...readerImages()[0]!, id: "r2", folded: true, tile: null, control: "More" },
+        { ...readerImages()[1]!, id: "r3", labelFallback: true, control: "Save" },
+      ],
+    } });
+    expect(text).toContain('r1 (tile 1, 18×18 at (20,72), action "Send"');
+    expect(text).toContain('o1 (tile 1, 18×18, action "Send"');
+    expect(text).toContain('r2 (folded, loading deferred, action "More"');
+    expect(text).toContain('r3 (tile 3, action "Save", BROKEN, action label visible)');
+  });
+
   it("carries the standard: sources of truth, the boundary table, the three layers and the severity lists", () => {
     const text = prompt();
     for (const line of [...SOURCES_OF_TRUTH, ...ARTICLE_BOUNDARY, ...THREE_LAYERS, ...SEVERITY_RULES]) expect(text).toContain(line);

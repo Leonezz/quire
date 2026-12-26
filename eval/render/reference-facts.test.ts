@@ -33,6 +33,17 @@ describe("precedingContext", () => {
 });
 
 describe("referenceFactsScript", () => {
+  it("records the owning action independently of the size and resource name", () => {
+    const { document } = parseHTML(`<html><body>
+      <a href="/one" aria-label="Send"><img src="one.png"></a>
+      <button><img src="two.png" alt="Save"></button><img src="three.png" alt="Decoration">
+    </body></html>`);
+    const images = Array.from(document.querySelectorAll("img"));
+    const run = new Function("document", "window", "return " + referenceFactsScript());
+    const facts = run({ body: document.body, images }, { scrollY: 0 });
+    expect(facts.images.map((image: { control?: string }) => image.control)).toEqual(["Send", "Save", undefined]);
+  });
+
   it("is an evaluable call of the collector with the walker", () => {
     const script = referenceFactsScript();
     expect(script.startsWith("(function collectReferenceImages(")).toBe(true);

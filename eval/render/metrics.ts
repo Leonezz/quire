@@ -174,11 +174,12 @@ export function buildRenderedCode(code: readonly { text: string; tile: number | 
 
 /** RenderMetrics for one page; failedImageSources are the image fetches the capture answered with an error. */
 export function buildMetrics(facts: PageFacts, title: string, failedImageSources: readonly string[] = []): RenderMetrics {
-  const broken = facts.images.filter((image) => image.broken);
+  const visible = facts.images.filter((image) => !image.folded);
+  const broken = visible.filter((image) => image.broken);
   const headings = headingChecks(facts.headings, title);
   return {
     internalLinks: { total: facts.internalLinks.total, broken: facts.internalLinks.missing.length, samples: facts.internalLinks.missing.slice(0, MAX_SAMPLES) },
-    images: { total: facts.images.length, broken: broken.length, brokenSrc: brokenImageSources(facts.images, failedImageSources) },
+    images: { total: visible.length, broken: broken.length, brokenSrc: brokenImageSources(visible, failedImageSources) },
     overflow: classifyOverflow(facts.overflow),
     rawMarkup: scanRawMarkup(facts.prose),
     mathErrors: countMathErrors(facts),

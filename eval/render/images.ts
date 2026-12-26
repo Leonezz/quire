@@ -149,7 +149,7 @@ export function parseSrcset(value: string): string[] {
 }
 
 const CAPTION_CHARS = 160;
-/** An image is listed on the original page when it is at least this big on one side (laid out or declared). */
+/** Non-interactive images must reach this threshold on at least one side. */
 export const MIN_REFERENCE_SIDE = 48;
 const DATA_URI_SHOWN = 40;
 
@@ -207,7 +207,7 @@ export function imageNodesOf(doc: ContentDocument, walk: typeof walkContent, ope
 }
 
 /** What the reader page reports per image element (page-facts `images`). */
-export interface RenderedImageFact {
+export interface RenderedImageFact extends Pick<RenderedImage, "box" | "folded" | "control" | "labelFallback"> {
   op?: string;
   /** The original URL when the page knows it (the capture's blob → source map, or a real src), else "". */
   original: string;
@@ -228,13 +228,17 @@ export function alignImageSources(facts: readonly Pick<RenderedImageFact, "origi
 export function buildRenderedImages(facts: readonly RenderedImageFact[], payload: readonly PayloadImage[]): RenderedImage[] {
   const sources = alignImageSources(facts, payload);
   return facts.map((fact, index) => ({
-    id: `r${index + 1}`, tile: fact.tile, src: shortenDataUri(sources[index] ?? ""),
+    id: `r${index + 1}`, tile: fact.folded ? null : fact.tile, src: shortenDataUri(sources[index] ?? ""),
     alt: clip(fact.alt, CAPTION_CHARS), caption: clip(fact.caption, CAPTION_CHARS), broken: fact.broken,
+    ...(fact.folded ? { folded: true } : fact.box ? { box: fact.box } : {}),
+    ...(fact.control !== undefined ? { control: clip(fact.control, CAPTION_CHARS) } : {}),
+    ...(fact.labelFallback ? { labelFallback: true } : {}),
   }));
 }
 
 /** What the original page reports per <img> (reference-facts). */
 export interface ReferenceImageFact {
+  control?: string;
   /** currentSrc, else the resolved src attribute (may be ""). */
   src: string;
   /** Lazy-load attributes, raw: data-src, data-original, data-lazy-src. */
@@ -275,7 +279,16 @@ export function referenceCandidates(fact: Pick<ReferenceImageFact, "src" | "lazy
   return [...new Set(raw.map((value) => absolute(value, base)).filter((value): value is string => value !== undefined))];
 }
 
-const isListed = (fact: ReferenceImageFact) => Math.max(fact.width, fact.height) >= MIN_REFERENCE_SIDE || (fact.width * fact.height === 0 && Math.max(fact.declaredWidth, fact.declaredHeight) >= MIN_REFERENCE_SIDE);
+function isListed(fact: ReferenceImageFact) {
+  if (Math.max(fact.width, fact.height) >= MIN_REFERENCE_SIDE) return true;
+  const unsized = !fact.width || !fact.height;
+  if (unsized && Math.max(fact.declaredWidth, fact.declaredHeight) >= MIN_REFERENCE_SIDE) return true;
+  // A control is useful even when its only visible content is an 18px icon.
+  // Keep a width-only declaration, but never promote pixels or hidden chrome.
+  if (fact.control === undefined || fact.ariaHidden) return false;
+  const sides = [fact.width || fact.declaredWidth, fact.height || fact.declaredHeight];
+  return sides.some((side) => side > 1) && sides.every((side) => !side || side > 1);
+}
 
 const keySet = (candidates: readonly string[]) => new Set(candidates.flatMap((url) => { const keys = imageKeys(url); return [keys.path && `p:${keys.path}`, keys.stem && `s:${keys.stem}`].filter(Boolean) as string[]; }));
 
@@ -312,8 +325,8 @@ function isBarePlaceholder(fact: ReferenceImageFact, candidates: readonly string
 }
 
 /**
- * The sizeable images of the original page, in document order: laid out at 48 px or more on one side, or
- * left unsized (lazy) with a declared size of 48 px or more. Listed once: an image that is the same picture
+ * Large images and images in actions, in document order. Distinct controls can share an icon.
+ * Listed once: a non-interactive image that is the same picture
  * as the one listed just before it (a lazy <img> followed by its <noscript> copy), and dropped: an image
  * with no URL of its own (a data: blur-up or lazy placeholder) that is aria-hidden, 1×1, or laid over a
  * neighbouring listed image's box.
@@ -326,7 +339,8 @@ export function buildReferenceImages(facts: readonly ReferenceImageFact[], base:
     if (isBarePlaceholder(fact, candidates)) continue;
     const keys = keySet(candidates);
     const previous = listed.at(-1);
-    if (previous && [...keys].some((key) => previous.keys.has(key))) continue;
+    if (previous && fact.control === undefined && previous.fact.control === undefined &&
+        [...keys].some((key) => previous.keys.has(key))) continue;
     listed.push({ fact, candidates, keys });
   }
   const placeholder = (index: number) => {
@@ -335,6 +349,7 @@ export function buildReferenceImages(facts: readonly ReferenceImageFact[], base:
     return [listed[index - 1], listed[index + 1]].some((neighbour) => neighbour !== undefined && neighbour.candidates.length > 0 && sameBox(entry.fact, neighbour.fact));
   };
   return listed.filter((_, index) => !placeholder(index)).map(({ fact, candidates }) => ({
+    ...(fact.control !== undefined ? { control: clip(fact.control, CAPTION_CHARS) } : {}),
     tile: fact.tile, src: absolute(fact.src, base) ?? shortenDataUri(fact.src), candidates, alt: clip(fact.alt, CAPTION_CHARS), width: Math.round(fact.width), height: Math.round(fact.height), context: clip(fact.context, CAPTION_CHARS),
   }));
 }
@@ -343,5 +358,5 @@ export function buildReferenceImages(facts: readonly ReferenceImageFact[], base:
 export function linkImages(reference: readonly Omit<ReferenceImage, "id" | "matchedBy">[], rendered: readonly RenderedImage[]): ReferenceImage[] {
   const withIds = reference.map((image, index) => ({ id: `o${index + 1}`, ...image }));
   const matches = matchImages(withIds, rendered);
-  return withIds.map((image) => ({ id: image.id, tile: image.tile, src: image.src, candidates: image.candidates, alt: image.alt, width: image.width, height: image.height, matchedBy: matches.get(image.id) ?? null, context: image.context }));
+  return withIds.map((image) => ({ ...image, matchedBy: matches.get(image.id) ?? null }));
 }

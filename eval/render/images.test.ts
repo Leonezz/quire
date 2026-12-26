@@ -185,6 +185,29 @@ describe("shortenDataUri", () => {
 const fact = (over: Partial<ReferenceImageFact>): ReferenceImageFact => ({ src: "", lazy: [], srcsets: [], alt: "", width: 0, height: 0, declaredWidth: 0, declaredHeight: 0, naturalWidth: 640, naturalHeight: 480, ariaHidden: false, context: "", top: 0, tile: 1, ...over });
 
 describe("buildReferenceImages", () => {
+  it("lists individual icon controls even with a shared URL, without counting pixels or hidden decorations", () => {
+    const icon = "https://e.com/icon.png";
+    const reference = buildReferenceImages([
+      fact({ src: icon, control: "Send", width: 18, height: 18 }),
+      fact({ src: icon, control: "Forward", declaredWidth: 18 }),
+      fact({ src: icon, control: "Hidden", width: 18, height: 18, ariaHidden: true }),
+      fact({ src: icon, control: "", width: 1, height: 1 }),
+      fact({ src: "https://e.com/decoration.png", width: 22, height: 22 }),
+    ], "https://e.com/");
+    const common = { original: "", alt: "", caption: "", tile: 1, broken: false };
+    const box = { left: 42, top: 96, width: 18, height: 18 };
+    const rendered = buildRenderedImages([
+      { ...common, op: "send", control: "Send", folded: true },
+      { ...common, original: icon, control: "Forward", box },
+    ], [{ op: "send", url: icon, alt: "" }]);
+    expect(rendered[0]).toMatchObject({ src: icon, folded: true, tile: null, broken: false, control: "Send" });
+    expect(rendered[0]?.box).toBeUndefined();
+    expect(rendered[1]).toMatchObject({ box, control: "Forward" });
+    expect(linkImages(reference, rendered)).toMatchObject([
+      { control: "Send", matchedBy: "r1" }, { control: "Forward", matchedBy: "r2" },
+    ]);
+  });
+
   it("lists images 48 px or more on one side, or unsized with such a declared size", () => {
     const images = buildReferenceImages([
       fact({ src: "https://e.com/icon.png", width: 32, height: 32 }),

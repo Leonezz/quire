@@ -101,7 +101,9 @@ describe("buildMetrics", () => {
     const facts: PageFacts = {
       internalLinks: { total: 7, missing: ["Listing 4-1", "†"] },
       found: true, operations: [], box: { left: 0, top: 0, width: 1280, height: 4000.4 }, documentScrolls: true, documentHeight: 4000, text: "Title\none two three",
-      prose: ["one $x$ two"], images: [{ src: "", broken: true, label: "fig", original: "", alt: "fig", caption: "", top: 0 }, { src: "blob:a", broken: false, label: "", original: "https://e.com/a.png", alt: "", caption: "", top: 10 }], links: [], media: [],
+      prose: ["one $x$ two"], images: [
+        { op: "folded", src: "", broken: false, folded: true, label: "", original: "", alt: "", caption: "", top: 0 },
+        { src: "", broken: true, label: "fig", original: "", alt: "fig", caption: "", top: 0 }, { src: "blob:a", broken: false, label: "", original: "https://e.com/a.png", alt: "", caption: "", top: 10 }], links: [], media: [],
       overflow: [candidate({ exceeds: true, path: "img", width: 1300 })], math: [], strayMathErrors: 0,
       headings: [heading("Title", { inBody: false })], counts: { codeBlocks: 1, tables: 2, figures: 3, lists: 4, footnotes: 5 },
       lists: [{ marked: true, items: 3 }, { marked: false, items: 2 }, { marked: false, items: 0 }],

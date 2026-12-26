@@ -40,11 +40,11 @@ export interface PageFacts {
   /** Visible prose text, grouped by block, without code, math or hidden nodes. */
   prose: string[];
   /**
-   * Every visible <img> and reader image placeholder in document order; a placeholder (`data-reader-image`
-   * unresolved/loading) is broken and has no src. `original` is the URL before the capture's proxy (the
-   * blob: → source map the capture's init script keeps, or a real src), "" when unknown; `top` is page y.
+   * Visible images and explicit deferred slots inside a closed disclosure.
+   * A deferred slot has no geometry, decoded pixels or network result yet.
+   * `original` is the URL before the capture's proxy, "" when unknown.
    */
-  images: { op?: string; src: string; broken: boolean; label: string; original: string; alt: string; caption: string; top: number }[];
+  images: (Omit<import("./images").RenderedImageFact, "tile"> & { src: string; label: string; top: number })[];
   /** Absolute hrefs of the article's links and srcs of its media (video, audio, iframe, source, embed, object), for matching embeds. */
   links: string[];
   internalLinks: { total: number; missing: string[] };
@@ -156,18 +156,35 @@ export function collectPageFacts(selectors: FactSelectors): PageFacts {
   const realSrc = (src: string) => (src && !src.startsWith("blob:") ? src : "");
   const operations = Array.from(article.querySelectorAll("[data-reader-op]"), (element) => element.getAttribute("data-reader-op")!);
   const visible = (element: Element) => element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
-  const images = Array.from(article.querySelectorAll("img, [data-reader-image]:not(img)")).filter(visible).map((element) => {
+  const images: PageFacts["images"] = [];
+  for (const element of Array.from(article.querySelectorAll("img, [data-reader-image]:not(img)"))) {
     const op = element.getAttribute("data-reader-op") ?? undefined;
+    const folded = !!op && element.getAttribute("data-reader-image") === "deferred" &&
+      !!element.closest("details:not([open])") && !visible(element);
+    if (!folded && !visible(element)) continue;
+    const control = element.closest('a[role="link"], a[href], button');
     const caption = (element.closest("figure")?.querySelector("figcaption") as HTMLElement | null)?.innerText ?? "";
-    const top = element.getBoundingClientRect().top + window.scrollY;
+    const rect = element.getBoundingClientRect();
+    const top = rect.top + window.scrollY;
+    const location = {
+      ...(op ? { op } : {}), caption, top,
+      ...(control ? { control: control.getAttribute("aria-label") ?? "" } : {}),
+      ...(folded ? { folded: true } : { box: {
+        left: Math.round(rect.left + window.scrollX), top: Math.round(top),
+        width: Math.round(rect.width), height: Math.round(rect.height),
+      } }),
+    };
     if (element instanceof HTMLImageElement) {
       const src = element.currentSrc || element.src || element.getAttribute("src") || "";
-      return { op, src, broken: !element.complete || element.naturalWidth === 0, label: element.alt || element.title || "", original: blobSources?.get(src) ?? realSrc(src), alt: element.alt, caption, top };
+      images.push({ ...location, src, broken: !element.complete || element.naturalWidth === 0,
+        label: element.alt || element.title || "", original: blobSources?.get(src) ?? realSrc(src), alt: element.alt });
+      continue;
     }
     const alt = element.getAttribute("aria-label") || element.firstChild?.textContent?.trim() || "";
     const label = element.getAttribute("title") || alt;
-    return { op, src: "", broken: true, label, original: "", alt, caption, top };
-  });
+    const fallback = control && element.getAttribute("data-plan-failure") === "label" && alt;
+    images.push({ ...location, src: "", broken: !folded, label, original: "", alt, ...(fallback ? { labelFallback: true } : {}) });
+  }
   const links = Array.from(article.querySelectorAll<HTMLAnchorElement>("a[href]:not([data-reader-op])"), (link) => link.href).filter(Boolean);
   const fragments = Array.from(article.querySelectorAll<HTMLAnchorElement>('a[href^="#"]:not([data-reader-op])'));
   const targets = new Set(Array.from(article.querySelectorAll("[id], a[name]")).flatMap((el) => [el.id, el.getAttribute("name")]));
