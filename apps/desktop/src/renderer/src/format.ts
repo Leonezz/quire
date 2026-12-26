@@ -92,7 +92,7 @@ export function itemOriginBadge(item: Pick<ItemRecord, "sourceKind" | "signals">
   if (item.sourceKind === "email") return { label: "Email", tone: "accent" };
   if (item.sourceKind === "arxiv") return { label: "arXiv", tone: "neutral" };
   if (item.sourceKind === "podcast" || item.signals.media === "audio") return { label: "Podcast", tone: "neutral" };
-  if (item.sourceKind === "youtube" || item.signals.media === "video") return { label: "YouTube", tone: "neutral" };
+  if (item.sourceKind === "youtube" || item.signals.videoId) return { label: "YouTube", tone: "neutral" };
   return { label: "RSS", tone: "neutral" };
 }
 
