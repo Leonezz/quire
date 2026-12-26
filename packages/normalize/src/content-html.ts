@@ -1,5 +1,5 @@
 import type { Element, Root, RootContent } from "hast";
-import type { Actions, Block, Callout, ContentDocument, Heading, Inline, Link, MetadataField, Terms } from "@read/content";
+import type { Actions, Block, Callout, ContentDocument, Heading, Image, Inline, Link, MetadataField, Terms } from "@read/content";
 import { ContentDraft, type SourceInput } from "./content-draft";
 import {
   Context, type HtmlInput, FLOW_ELEMENT_TAGS, INLINE_CONTAINER_TAGS, bounded, codeText, containsFlowElement,
@@ -115,6 +115,41 @@ function definitions(el: Element, path: string, c: Context): Block[] {
   flush();
   emitEntries();
   return pending;
+}
+
+/** Some mail-to-Markdown conversions put a one-cell layout table *inside*
+ * each link. Match the complete parsed row after URL validation. Neither
+ * punctuation nor a single share label is enough to change a paragraph. */
+function markdownShareRow(block: Block, path: string, c: Context): Block[] | undefined {
+  if (block.func !== "par" || block.label || block.body[0]?.func !== "text") return;
+  const boundary = block.body.findIndex((n) => n.func === "linebreak");
+  const count = boundary < 0 ? block.body.length : boundary;
+  if (count < 4 || count % 2) return;
+  const cells: { link: Link; image: Image; name: string }[] = [];
+  for (let i = 0; i < count; i += 2) {
+    const divider = block.body[i]!, link = block.body[i + 1]!;
+    if (divider.func !== "text" || !/^\s*\|[|\s]*$/u.test(divider.text) || divider.label ||
+        link.func !== "link" || link.dest.kind !== "url" || link.body.length !== 4 ||
+        (link.purpose !== "navigate" && link.purpose !== "share")) return;
+    const [bar, image, br, rule] = link.body;
+    if (bar?.func !== "text" || bar.text.trim() !== "|" || bar.label ||
+        image?.func !== "image" || image.role !== "unknown" ||
+        br?.func !== "linebreak" || br.label || rule?.func !== "text" || rule.text.trim() !== "---" || rule.label) return;
+    const name = image.alt?.trim();
+    if (!name || !/^share on \S/iu.test(name)) return;
+    cells.push({ link, image, name });
+  }
+  const by = "markdown.share-layout-row";
+  const items = cells.map(({ link, image, name }): Link => {
+    c.assess(link.id, "purpose", by, c.loc(path));
+    c.assess(image.id, "role", by, c.loc(path));
+    return { ...link, purpose: "share", name, body: [{ ...image, role: "icon" }] };
+  });
+  c.assess(block.id, "purpose", by, c.loc(path));
+  c.rulesApplied.add(by + "@1");
+  const group: Actions = { id: block.id, func: "q.actions", name: "Share", purpose: "share", sourceFlow: "row", items };
+  const rest = boundary < 0 ? [] : block.body.slice(boundary + 1);
+  return rest.length ? [group, { ...block, id: c.id(), body: rest }] : [group];
 }
 
 function actionGroup(el: Element, body: Block[], path: string, c: Context): Actions | undefined {
@@ -285,6 +320,10 @@ function fromElement(el: Element, path: string, c: Context): Block[] {
   const consumed = tag === "article" ? publicationDownloads(el, path, c) : undefined;
   const body = flow(el.children, path, c, tag === "p", consumed);
   if (!body.length) return [];
+  if (tag === "p" && c.input.kind === "markdown" && body.length === 1) {
+    const row = markdownShareRow(body[0]!, path, c);
+    if (row) return row;
+  }
   const group = actionGroup(el, body, path, c);
   if (group) return [group];
   const lang = language(el);
