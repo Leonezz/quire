@@ -61,7 +61,7 @@ describe("HighlightsView", () => {
     expect(within(screen.getByRole("article")).getByText(revised.note)).toBeTruthy();
   });
 
-  it("keeps the draft through another failure and retries directly into the active search", async () => {
+  it("keeps the draft through another failure and retries directly into the active search", async ({ onTestFinished }) => {
     localStorage.setItem(`read:preview-annotations:${first.materialId}`, JSON.stringify([first]));
     const retry = deferred<Annotation>();
     const save = vi.spyOn(read, "saveAnnotation").mockRejectedValueOnce(new Error("disk full")).mockReturnValueOnce(retry.promise);
@@ -70,25 +70,32 @@ describe("HighlightsView", () => {
     const draft = "Check the original proof";
     act(() => reader.result.current.updateNote(first.id, draft));
     reader.unmount();
+    // Drive both the initial query and the debounced searches explicitly.
+    // The save queue and preview store still settle through their real promises.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const runQuery = () => act(async () => { await vi.runOnlyPendingTimersAsync(); });
     const { onOpenMaterial } = show();
-    const article = await screen.findByRole("article");
+    await runQuery();
+    const article = screen.getByRole("article");
     expect(within(article).getByText(draft)).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toContain("Cache keys");
     const search = screen.getByLabelText("Search highlights");
     fireEvent.change(search, { target: { value: "proof" } });
-    await screen.findByText("No matching highlights.");
+    await runQuery();
+    expect(screen.getByText("No matching highlights.")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Retry save" }));
     const busy = screen.getByRole("button", { name: "Saving…" });
     expect(busy.hasAttribute("disabled")).toBe(true);
-    fireEvent.click(busy);
-    await act(flush);
+    await act(async () => { fireEvent.click(busy); });
     expect(save).toHaveBeenCalledTimes(2);
-    await act(async () => { retry.reject(new Error("still full")); await flush(); });
+    await act(async () => { retry.reject(new Error("still full")); });
     expect(screen.getByRole("alert").textContent).toContain(draft);
 
-    fireEvent.click(screen.getByRole("button", { name: "Retry save" }));
-    expect((await screen.findByRole("row")).textContent).toContain(draft);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry save" })); });
+    await runQuery();
+    expect(screen.getByRole("row").textContent).toContain(draft);
     expect(screen.getByDisplayValue("proof")).toBe(search);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(save).toHaveBeenCalledTimes(3);
