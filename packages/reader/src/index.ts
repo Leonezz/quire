@@ -1,3 +1,4 @@
+export * from "./plan";
 export { ReaderDocumentSurface, readerDocumentOverview, readerImageLimits } from "./ReaderDocumentSurface";
 export type { ReaderDocumentSurfaceProps, ReaderFallback } from "./ReaderDocumentSurface";
 export { resolveReaderDocument } from "./registry";

@@ -15,6 +15,20 @@ function documentWith(...body: Block[]): ContentDocument {
 }
 
 describe("containment and reference semantics", () => {
+  it("requires an explicit primary clock to reference a local audio or video resource", () => {
+    const doc = documentWith();
+    doc.meta.primaryMedia = "track";
+    expect(validateSemantics(doc)).toContain("primary-media");
+    doc.resources.push({
+      id: "track", kind: "image",
+      variants: [{ id: "variant", mime: "image/png", locator: { kind: "blob", key: "local" } }],
+    });
+    expect(validateSemantics(doc)).toContain("primary-media");
+    doc.resources[0]!.kind = "audio";
+    doc.resources[0]!.variants[0]!.mime = "audio/mp4";
+    expect(validateSemantics(doc)).toEqual([]);
+  });
+
   it("visits named slots in reading order, skipping opaque extension data", () => {
     const doc = contentDocumentSchema.parse(docs.tech);
     const extension = doc.body.at(-1)!;

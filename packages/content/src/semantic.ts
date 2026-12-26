@@ -212,6 +212,7 @@ export function validateSemantics(doc: ContentDocument): string[] {
   }
 
   if (doc.meta.titleNode && nodes.get(doc.meta.titleNode)?.func !== "heading") errors.add("title-node");
+  if (doc.meta.primaryMedia && !isMedia(resources.get(doc.meta.primaryMedia))) errors.add("primary-media");
   if (doc.meta.canonical && !isWebUrl(doc.meta.canonical)) errors.add("url");
   for (const companion of doc.meta.companions ?? []) checkDest(companion.dest);
   let remaining = MAX_TABLE_SLOTS;
