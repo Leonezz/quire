@@ -1,3 +1,4 @@
+import { walkContent, type ContentDocument } from "@read/content";
 import { sha256Hex, utf8ByteCount } from "./sha256";
 
 import type {
@@ -69,6 +70,20 @@ type CandidateResult = {
   values: Candidate[];
   warnings: NormalizationProblem[];
 };
+
+// An explicitly empty image alternative contributes no selection text. Check
+// the actual uses in the sanitized body, not just the resource inventory.
+function hasImageContent(doc: ContentDocument): boolean {
+  const available = new Set(doc.resources
+    .filter((r) => r.kind === "image" && r.variants.some((v) => v.locator.kind !== "missing"))
+    .map((r) => r.id));
+  if (!available.size) return false;
+  let found = false;
+  walkContent(doc.body, (n) => {
+    if (n.func === "image" && n.role !== "decorative" && available.has(n.source)) found = true;
+  });
+  return found;
+}
 
 function problem(code: string, severity: NormalizationProblem["severity"], recoverBy: NormalizationProblem["recoverBy"], scope: NormalizationProblem["scope"]): NormalizationProblem {
   return { code, recoverBy, scope, severity };
@@ -952,7 +967,8 @@ function normalizeEntry(input: {
         title,
       });
       const selection = representationResult.representations.find((value) => value.purpose === "selection");
-      if (selectedCandidate.role !== "external" && selectedCandidate.sourcePath !== "fallback.title" && !selection?.content.trim()) {
+      if (selectedCandidate.role !== "external" && selectedCandidate.sourcePath !== "fallback.title" &&
+          !selection?.content.trim() && !hasImageContent(representationResult.document)) {
         candidateWarnings.push(problem("SOURCE_CONTENT_CANDIDATE_EMPTY", "warning", "generic-fallback", "candidate"));
         continue;
       }

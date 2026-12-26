@@ -712,10 +712,10 @@ describe("Platform-first Email Newsletter extractors", () => {
       ],
     });
     const sponsors = nodes.filter((n) => n.func === "q.aside").filter((n) => n.role === "sponsor");
-    expect(sponsors).toHaveLength(2);
+    expect(sponsors).toHaveLength(3);
     const sponsored = sponsors.flatMap((n) => contentNodes(n.body));
     const sponsorText = sponsored.filter((n) => n.func === "text").map((n) => n.text).join(" ");
-    for (const text of ["In partnership with", "JetBrains s.r.o.", "Multiplayer mode is still broken", "Jira Product Discovery", "Get Started for Free"]) {
+    for (const text of ["In partnership with", "JetBrains s.r.o.", "Get Started for Free"]) {
       expect(sponsorText).toContain(text);
     }
     const resources = new Set(sponsored.filter((n) => n.func === "image").map((n) => n.source));
@@ -723,9 +723,16 @@ describe("Platform-first Email Newsletter extractors", () => {
       r.variants.flatMap((v) => v.locator.kind === "remote" ? [v.locator.url] : []));
     expect(sponsorImages.map((url) => url.split("/").pop())).toEqual(["atlassian.png", "jetbrains.png", "seeed.png", "ad_banner.png"]);
     const adLinks = sponsored.filter((n) => n.func === "link").flatMap((n) => n.dest.kind === "url" ? [n.dest.url] : []);
-    expect(adLinks).toEqual(expect.arrayContaining([adLogoHref, adImgHref, adTextHref, adCtaHref]));
+    expect(adLinks).toEqual(expect.arrayContaining([adLogoHref, adImgHref, adCtaHref]));
+    expect(adLinks).not.toContain(adTextHref);
     expect(adLinks).not.toContain(editorialHref);
     expect(sponsorText).not.toMatch(/Want something mentioned|esp-radio|That’s a wrap/u);
+    // A neighbouring heading, unlinked copy and a paragraph mixing a tracked
+    // link with prose have no independent evidence for folding the entire row.
+    const visible = doc.body.filter((node) => node.func !== "q.aside");
+    expect(textContent(visible)).toMatch(/Multiplayer mode is still broken.*A PM can summarize.*Jira Product Discovery helps product teams/u);
+    const mixedLink = contentNodes(visible).find((node) => node.func === "link" && node.dest.kind === "url" && node.dest.url === adTextHref);
+    expect(mixedLink).toBeDefined();
 
     const focus = compileReaderPlan(doc, { policy: "focus" });
     const full = compileReaderPlan(doc, { policy: "full" });
@@ -735,7 +742,7 @@ describe("Platform-first Email Newsletter extractors", () => {
     }
     for (const result of [focus, full]) {
       const mapped = new Set(result.projection.map.flatMap((m) => m.inputs.map((i) => i.node)));
-      for (const node of [...share!.items, ...sponsored.filter((n) => n.func === "link" || n.func === "image")]) {
+      for (const node of [mixedLink!, ...share!.items, ...sponsored.filter((n) => n.func === "link" || n.func === "image")]) {
         expect(mapped.has(node.id)).toBe(true);
       }
     }

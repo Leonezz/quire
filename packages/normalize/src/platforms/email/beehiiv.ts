@@ -16,7 +16,7 @@ const COPYRIGHT_LINE_RE = /^(?:copyright\s*)?©/iu;
 const BACK_TO_TOP_RE = /^back\s+to\s+top$/iu;
 const SENDGRID_TOKEN_RE =
   /^https:\/\/link\.mail\.beehiiv\.com\/ss\/c\/(u001\.[^/?#]+)/iu;
-const AD_NETWORK_QUERY_RE = /[?&](?:_bhiiv=opp_|bhcl_id=)/iu;
+const AD_NETWORK_QUERY_RE = /[?&](?:_bhiiv=opp_|bhcl_id=)[^&#\s]+/iu;
 const WORD_OR_DIGIT_RE = /[\p{L}\p{N}]/u;
 const EMOJI_OR_SYMBOL_RE = /[\p{Extended_Pictographic}\p{So}]/u;
 const SOCIAL_IMG_SELECTOR =
@@ -25,9 +25,7 @@ const SOCIAL_IMG_SELECTOR =
 const MIN_SENDGRID_TOKEN_LEN = 120;
 const MIN_AD_SHARED_PREFIX_LEN = 64;
 const MAX_PARTNER_LOGO_WIDTH = 320;
-const MAX_AD_SPAN_GAP = 4;
-const MAX_AD_SPAN_ROWS = 14;
-const MAX_AD_SPAN_TEXT = 2000;
+const EDITORIAL_STRUCTURE = "h1, h2, h3, h4, h5, h6, ul, ol, dl, pre, code, blockquote, figure, th, math, audio, video, details";
 
 function isTrackingBeehiivUrl(rawUrl: string): boolean {
   try {
@@ -128,7 +126,7 @@ function isAdNetworkHref(href: string, adTokens: readonly string[]): boolean {
 }
 
 function isSponsorLogoStripRow(row: Element): boolean {
-  if (row.querySelector("h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote")) return false;
+  if (row.querySelector(EDITORIAL_STRUCTURE)) return false;
   const imgs = Array.from(row.querySelectorAll("img"));
   if (imgs.length === 0) return false;
 
@@ -143,21 +141,29 @@ function isSponsorLogoStripRow(row: Element): boolean {
     if (widthCap === undefined || widthCap > MAX_PARTNER_LOGO_WIDTH) return false;
   }
 
+  if (Array.from(row.querySelectorAll("a[href]")).some((link) => !link.querySelector("img") || squeeze(link.textContent))) return false;
   const text = squeeze(row.textContent);
-  if (!text) return true;
-  if (text.length > 120) return false;
+  // Small linked images alone can also be navigation or sharing controls.
+  if (!text || text.length > 120) return false;
+  // A copyright paragraph must account for all the text, including any text
+  // nodes outside paragraphs in a layout table.
+  const paragraphs = Array.from(row.querySelectorAll("p")).map((p) => squeeze(p.textContent)).filter(Boolean);
+  return paragraphs.length > 0 && paragraphs.every((line) => COPYRIGHT_LINE_RE.test(line)) &&
+    paragraphs.join("").replace(/\s/gu, "") === text.replace(/\s/gu, "");
+}
 
-  const paragraphs = Array.from(row.querySelectorAll("p"))
-    .map((p) => squeeze(p.textContent))
-    .filter(Boolean);
-  if (paragraphs.length > 0) {
-    return paragraphs.every((line) => COPYRIGHT_LINE_RE.test(line));
-  }
-  const lines = (row.textContent ?? "")
-    .split(/\r?\n/u)
-    .map((line) => squeeze(line))
-    .filter(Boolean);
-  return lines.length > 0 && lines.every((line) => COPYRIGHT_LINE_RE.test(line));
+/** A tracked link is evidence for that link alone. Prose, headings, other
+ * destinations and unlinked images in the same row keep the whole row visible. */
+function isAdOnlyRow(row: Element, tokens: readonly string[]): boolean {
+  if (row.querySelector(EDITORIAL_STRUCTURE)) return false;
+  const links = Array.from(row.querySelectorAll("a[href]"));
+  if (!links.length || !links.every((a) => isAdNetworkHref(a.getAttribute("href") ?? "", tokens))) return false;
+  const text = squeeze(row.textContent);
+  if (text.length > 120 || links.map((a) => a.textContent).join("").replace(/\s/gu, "") !== text.replace(/\s/gu, "")) return false;
+  return Array.from(row.querySelectorAll("img")).every((img) => {
+    const link = img.closest("a[href]");
+    return link && row.contains(link);
+  });
 }
 
 /** Preserve the authored links and copy together, without letting tracking
@@ -185,97 +191,46 @@ function sponsorGroup(rows: Element[]) {
 function identifyAdNetworkBlocks(body: Element): void {
   const adNetworkTokens: string[] = [];
   const topRows = getTopLevelRows(body);
-  const bannerToRemove = new Set<Element>();
+  const banners = new Set<Element>();
 
   for (let i = 0; i < topRows.length; i += 1) {
     const row = topRows[i]!;
     if (row.querySelector("h1, h2, ul, ol")) break;
-    if (row.querySelector("h3")) continue;
+    if (row.querySelector(EDITORIAL_STRUCTURE)) continue;
+    const images = Array.from(row.querySelectorAll("img"));
+    if (!images.length) continue;
     const text = squeeze(row.textContent);
-    if (text.length > 120) continue;
+    const partnerLabel = PARTNER_BANNER_RE.test(text);
+    const networkLogos = !text && images.every((img) => img.matches("img[src*='/uploads/ad_network/']"));
+    if (!partnerLabel && !networkLogos) continue;
+    if (images.some((img) => !img.closest("a[href]"))) continue;
+    const links = Array.from(row.querySelectorAll("a[href]"));
+    if (!links.length || !links.every((a) => a.querySelector("img") && !squeeze(a.textContent))) continue;
 
-    const hasAdLogo = row.querySelector("img[src*='/uploads/ad_network/']") !== null;
-    const hasPartnerLabelAndLogo =
-      PARTNER_BANNER_RE.test(text) && row.querySelector("a[href] img") !== null;
-    if (!hasAdLogo && !hasPartnerLabelAndLogo) continue;
-
-    for (const a of Array.from(row.querySelectorAll("a[href]"))) {
+    for (const a of links) {
       const token = extractSendgridToken(a.getAttribute("href") ?? "");
       if (token) adNetworkTokens.push(token);
     }
-    bannerToRemove.add(row);
-
+    banners.add(row);
     const nextRow = topRows[i + 1];
     if (nextRow && isSponsorLogoStripRow(nextRow)) {
-      bannerToRemove.add(nextRow);
+      banners.add(nextRow);
       i += 1;
     }
   }
 
-  const banners = [...bannerToRemove];
-
-  // Strip matching Beehiiv Ad Network native sponsored sections (e.g. Jira Product Discovery).
-  const rows = getTopLevelRows(body).filter((row) => !bannerToRemove.has(row));
-  const matchedIndices: number[] = [];
-  for (let i = 0; i < rows.length; i += 1) {
-    const row = rows[i]!;
-    if (row.querySelector("h1, ul, ol, pre, blockquote")) continue;
-    const hasAdLink = Array.from(row.querySelectorAll("a[href]")).some((a) =>
-      isAdNetworkHref(a.getAttribute("href") ?? "", adNetworkTokens),
-    );
-    if (hasAdLink) matchedIndices.push(i);
-  }
-
-  const spans: Array<[number, number]> = [];
-  for (const idx of matchedIndices) {
-    const prev = spans.at(-1);
-    if (prev && idx - prev[1] <= MAX_AD_SPAN_GAP) {
-      let safeGap = true;
-      for (let g = prev[1] + 1; g < idx; g += 1) {
-        if (rows[g]!.querySelector("h1, ul, ol, pre, blockquote")) {
-          safeGap = false;
-          break;
-        }
-      }
-      if (safeGap) {
-        prev[1] = idx;
-        continue;
-      }
+  // Coalesce only contiguous, independently identified sponsor rows. Moving a
+  // later banner to an earlier one would also reorder the full reading view.
+  let group: Element[] = [];
+  for (const row of topRows) {
+    if (banners.has(row) || isAdOnlyRow(row, adNetworkTokens)) {
+      group.push(row);
+    } else if (group.length) {
+      sponsorGroup(group);
+      group = [];
     }
-    spans.push([idx, idx]);
   }
-
-  for (const [firstIdx, lastIdx] of spans) {
-    let startIdx = firstIdx;
-    if (firstIdx > 0) {
-      const leading = rows[firstIdx - 1]!;
-      const leadingText = squeeze(leading.textContent);
-      if (
-        leading.querySelector("h2, h3, h4") &&
-        !leading.querySelector("h1, ul, ol, pre, blockquote, img") &&
-        leadingText.length <= 160
-      ) {
-        startIdx = firstIdx - 1;
-      }
-    }
-
-    const rowCount = lastIdx - startIdx + 1;
-    if (rowCount > MAX_AD_SPAN_ROWS) continue;
-    let totalText = 0;
-    let hasProtected = false;
-    for (let i = startIdx; i <= lastIdx; i += 1) {
-      const row = rows[i]!;
-      if (row.querySelector("h1, ul, ol, pre, blockquote")) {
-        hasProtected = true;
-        break;
-      }
-      totalText += squeeze(row.textContent).length;
-    }
-    if (hasProtected || totalText > MAX_AD_SPAN_TEXT) continue;
-
-    sponsorGroup(rows.slice(startIdx, lastIdx + 1));
-  }
-  if (banners.length) sponsorGroup(banners);
+  if (group.length) sponsorGroup(group);
 }
 
 /** Beehiiv often wraps each header icon in a nested table inside an anchor.
@@ -512,21 +467,10 @@ function cleanupFallbackChrome(body: Element): void {
     }
   }
 
-  for (const el of Array.from(body.querySelectorAll(".copyright"))) {
-    if (!el.parentNode || !body.contains(el)) continue;
-    el.closest("tr")?.remove() ?? el.remove();
-  }
-  for (const el of Array.from(body.querySelectorAll("table, div, p, tr"))) {
-    if (!el.parentNode || !body.contains(el)) continue;
-    const text = squeeze(el.textContent);
-    if (
-      text.length > 0 &&
-      text.length <= 420 &&
-      /\bpowered\s+by\s+beehiiv\b|\bupdate\s+your\s+email\s+preferences\b/iu.test(text) &&
-      !el.querySelector("h1, h2, h3, pre, blockquote")
-    ) {
-      el.remove();
-    }
+  // Let the shared footer pass examine individual utility rows after layout
+  // tables are unwrapped. A matched phrase must never erase a parent table.
+  for (const link of Array.from(body.querySelectorAll("a[href]"))) {
+    if (/^powered by beehiiv$/iu.test(squeeze(link.textContent)) && !link.querySelector("img")) link.remove();
   }
 }
 
