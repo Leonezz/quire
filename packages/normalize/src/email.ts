@@ -52,10 +52,17 @@ const TINY_FONT_STYLE_RE = /(?:^|;)\s*font-size\s*:\s*[01](?:\.0+)?px(?:\s|;|$|!
 const TRACKING_SRC_RE =
   /(?:\/open\/\d+\/|\/track\/open\b|list-manage\.com\/track\/|\/wf\/open\b|[?&](?:upn|trk)=|\/pixel(?:\.gif|\.png)?(?:\?|$)|\/beacon(?:\.gif|\.png)?(?:\?|$))/iu;
 
-const UNSUBSCRIBE_TEXT_RE =
-  /\b(?:unsubscribe|stop\s+getting\s+this\s+(?:newsletter|email)|change\s+your\s+email\s+address|manage\s+(?:your\s+)?(?:preferences|subscription)|update\s+(?:your\s+)?preferences|email\s+preferences|opt[\s-]out|why\s+did\s+i\s+get\s+this)\b|退订|取消订阅|管理订阅/iu;
+const SUBSCRIPTION_ACTION_RE =
+  /^(?:unsubscribe(?: here| from this (?:newsletter|email))?|stop getting this (?:newsletter|email)|change your email address|(?:manage|update) (?:your )?(?:email )?(?:preferences|subscription)|email preferences|opt[ -]out|why did i get this|(?:点击)?(?:退订|取消订阅|管理订阅))[.?!。？]?$/iu;
 
-const COPYRIGHT_FOOTER_RE = /^(?:©|copyright\b|sent\s+to\b|you\s+are\s+receiving\s+this\b|mailing\s+address\b)/iu;
+function subscriptionFooter(block: Element, text: string): boolean {
+  if (text.length > 420 || !block.querySelector("a[href]")) return false;
+  // Match the entire utility row. A link named "Unsubscribe" in a report
+  // about subscriptions does not make the surrounding prose disposable.
+  return text.split(/\s*(?:[|·•]|\bor\b|\band\b|或)\s*/iu).every((part) => SUBSCRIPTION_ACTION_RE.test(part));
+}
+
+const COPYRIGHT_FOOTER_RE = /^(?:(?:copyright\s*)?©\uFE0F?\s*|copyright\s+)\d{4}\b/iu;
 
 const TRACKING_WEB_URL_RE = /(?:convertkit-mail\d*|link\.mail\.beehiiv)\.com/iu;
 const TRAILING_SEP_RE = /[\s\u00A0]*[|·•—–-]+[\s\u00A0]*$/u;
@@ -264,32 +271,26 @@ export function preprocessEmailHtml(
   const unwrappedTables = unwrapLayoutTables(document, body, "email");
   if (unwrappedTables > 0) rulesApplied.push("email.unwrap-layout-tables@1");
 
-  // Prune trailing unsubscribe / postal-address footer blocks.
+  // Only trim a contiguous footer. A standalone, undated credit may belong
+  // to the article; require a subscription action or a dated notice nearby.
   const blocks = [...body.querySelectorAll("p, div")].filter((el) => !el.querySelector("p, div, table, ul, ol, pre, blockquote"));
-  let removedFooter = 0;
-  let sawUnsubscribe = false;
+  const footer: Element[] = [];
+  let confirmed = false;
   for (let i = blocks.length - 1; i >= 0 && i >= blocks.length - 8; i--) {
     const block = blocks[i]!;
-    if (block.querySelector("img")) break;
+    if (block.closest("li, blockquote, pre, aside, figure") ||
+        block.querySelector("img, picture, code, math, audio, video, h1, h2, h3, h4, h5, h6")) break;
     const text = (block.textContent ?? "").replace(/\s+/gu, " ").trim();
-    if (!text) {
-      block.remove();
-      continue;
-    }
-    if (text.length <= 420 && UNSUBSCRIBE_TEXT_RE.test(text)) {
-      block.remove();
-      sawUnsubscribe = true;
-      removedFooter += 1;
-      continue;
-    }
-    if ((sawUnsubscribe || i >= blocks.length - 3) && text.length <= 240 && COPYRIGHT_FOOTER_RE.test(text)) {
-      block.remove();
-      removedFooter += 1;
-      continue;
-    }
-    if (sawUnsubscribe) break;
+    if (!text) continue;
+    if (subscriptionFooter(block, text)) confirmed = true;
+    else if (text.length <= 240 && !block.querySelector("a[href]") && COPYRIGHT_FOOTER_RE.test(text)) confirmed = true;
+    else if (!text.startsWith("©") || text.length > 120 || block.querySelector("a[href]")) break;
+    footer.push(block);
   }
-  if (removedFooter > 0) rulesApplied.push("email.strip-footer@1");
+  if (confirmed) {
+    for (const block of footer) block.remove();
+    rulesApplied.push("email.strip-footer@1");
+  }
 
   const plainFallback = (body.textContent ?? "").replace(/[ \t]+\n/gu, "\n").replace(/\n{3,}/gu, "\n\n").replace(/[ \t]{2,}/gu, " ").trim();
   const cleanedHtml = body.innerHTML.trim();

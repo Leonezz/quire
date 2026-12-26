@@ -8,7 +8,7 @@ import {
   applyArticleSiteAdapter,
   articleSiteAdapterRule,
 } from "./article-site-adapters";
-import { decodeDocument, writeMarkdown, writePlainText, type ContentDocument, type ContentNode } from "@read/content";
+import { compileReaderPlan, decodeDocument, validateReaderProjection, writeMarkdown, writePlainText, type ContentDocument, type ContentNode } from "@read/content";
 import { contentFromHtml } from "./content-html";
 import { contentNodes, readDocument } from "./content-test";
 import { parseXmlDocument, rawText } from "./xml";
@@ -1828,6 +1828,32 @@ describe("ContentNormalizationModule", () => {
     expect(selection).toMatchObject({ schema: "selection.text.v1" });
     expect(selection?.content).toContain("Hello paper");
     expect(entry.materialization.identity).toMatch(/^sha256:[a-f0-9]{64}$/);
+  });
+
+  it("keeps a full image-only entry even when the selection projection is empty", () => {
+    const xml = `<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>Charts</title>
+      <item><guid isPermaLink="false">chart</guid><title>Results</title><link>https://example.test/chart</link>
+        <content:encoded><![CDATA[<figure><img src="/chart.png" alt="" width="640" height="400"></figure>]]></content:encoded>
+        <description>Summary only</description></item>
+      <item><guid isPermaLink="false">pixel</guid><title>Pixel</title><link>https://example.test/pixel</link>
+        <content:encoded><![CDATA[<img src="/pixel.gif" alt="" width="1" height="1">]]></content:encoded>
+        <description>Readable summary</description></item>
+    </channel></rss>`;
+    const result = normalizeFeedCapture(capture(xml));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const chart = result.feed.entries[0].materialization;
+    expect(chart.provenance.selectedCandidate.sourcePath).toBe("rss.channel.item.content:encoded");
+    expect(chart.quality.warnings.map((w) => w.code)).not.toContain("SOURCE_CONTENT_CANDIDATE_EMPTY");
+    const doc = readDocument(chart.representations);
+    expect(imageUrls(doc)).toEqual(["https://example.test/chart.png"]);
+    expect(writePlainText(doc).text).toBe("");
+    const { plan, projection, bindings } = compileReaderPlan(doc);
+    expect(validateReaderProjection(doc, plan, projection, bindings)).toEqual([]);
+    expect(plan.ops.filter((op) => op.op === "image")).toMatchObject([{ widthPx: 640, heightPx: 400 }]);
+    const pixel = result.feed.entries[1].materialization;
+    expect(pixel.provenance.selectedCandidate.sourcePath).toBe("rss.channel.item.description");
+    expect(writePlainText(readDocument(pixel.representations)).text).toBe("Readable summary");
   });
 
   it("falls back to a readable summary when the higher-ranked full candidate sanitizes to empty", () => {
