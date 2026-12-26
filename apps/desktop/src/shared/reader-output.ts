@@ -10,6 +10,7 @@ import {
 } from "@read/content/locator";
 import { IMAGE_SCHEME, MEDIA_SCHEME, type Annotation, type MaterialRecord, type MediaInfo } from "./contracts";
 
+export type ReaderContentPolicy = NonNullable<ReaderOptions["policy"]>;
 export type ImageResolver = (url: string, signal: AbortSignal) => Promise<string | undefined>;
 export const READER_ASSET_SCHEMES = Object.freeze([IMAGE_SCHEME + ":", MEDIA_SCHEME + ":"]);
 
