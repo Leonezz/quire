@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
-import type { ReaderOptions } from "@read/content";
+import type { ReaderContentPolicy } from "../../shared/reader-output";
 import { read } from "./api";
 
 // Reading settings are global: one set of values for every material. They live in localStorage
@@ -14,7 +14,7 @@ export type ReadingPrefs = {
   justify: boolean;
   focus: boolean;
   /** A projection of the saved document, independent of focus mode's window chrome. */
-  contentPolicy: NonNullable<ReaderOptions["policy"]>;
+  contentPolicy: ReaderContentPolicy;
 };
 
 export const DEFAULT_PREFS: ReadingPrefs = { font: "sans", size: 18, measure: "normal", lineHeight: "comfortable", theme: "system", justify: false, focus: false, contentPolicy: "focus" };

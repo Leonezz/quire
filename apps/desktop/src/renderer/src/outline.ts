@@ -1,4 +1,4 @@
-import type { ReaderPlan } from "@read/content";
+import type { ReaderPlan } from "@read/content/plan";
 import { findPlanTarget } from "@read/reader";
 
 export interface OutlineEntry {
