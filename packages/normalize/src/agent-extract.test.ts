@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { DOCUMENT_SCHEMA, type ContentDocument } from "@read/content";
 
+import { summarizeContent } from "./agent-extract/report";
 import {
   applyAgentExtractionSpec,
   decodeCaptureBytesToHtml,
@@ -23,6 +25,66 @@ function encode(html: string): Uint8Array {
 }
 
 describe("Agent Extraction Layer (@read/normalize)", () => {
+  it("reports explicit resource and figure semantics, including partial table and code loss", () => {
+    const doc: ContentDocument = {
+      schema: DOCUMENT_SCHEMA, documentId: "lecture", revision: "rev1", profiles: ["transcript"],
+      meta: { id: "meta", extent: "full", primaryMedia: "stream" },
+      sources: [{ id: "capture", kind: "transcript", coverage: "full", retention: "stored" }],
+      body: [
+        { id: "frame", func: "figure", kind: "keyframe", body: [
+          { id: "paragraph", func: "par", body: [
+            { id: "image", func: "image", role: "keyframe", source: "still", alt: "Board" },
+          ] },
+        ] },
+        { id: "paragraph2", func: "par", body: [
+          { id: "icon", func: "image", role: "icon", source: "still", sourceBox: { maxWidthPx: 20 } },
+        ] },
+        { id: "table", func: "table", rows: 1, columns: 1, headRows: 0, footRows: 0, cells: [
+          { id: "cell", func: "table.cell", x: 0, y: 0, rowspan: 1, colspan: 1, header: false,
+            body: [{ id: "code", func: "raw", block: true, text: "let pin = 2;" }] },
+        ] },
+      ],
+      resources: [
+        { id: "stream", kind: "video", durationMs: 20_000, variants: [
+          { id: "video", mime: "video/mp4", locator: { kind: "remote", url: "https://lecture.example/board.mp4" } },
+        ] },
+        { id: "still", kind: "image", variants: [
+          { id: "png", mime: "image/png", widthPx: 320, heightPx: 180,
+            locator: { kind: "figure", url: "quire-figure://0123456789abcdef/1.png" } },
+        ] },
+      ],
+      relations: [{ kind: "depictsAt", from: "frame", media: "stream", atMs: 12_345 }],
+      assessments: [], provenance: [], diagnostics: [],
+    };
+    const meta = { origin: "agent_blocks", reusableForDomain: false, title: "Lecture", rawPreCount: 2, rawDataTableCount: 2 } as const;
+    const reportFor = (document: ContentDocument) => {
+      const content = JSON.stringify(document);
+      return summarizeContent([{ schema: DOCUMENT_SCHEMA, purpose: "reader", content, contentIdentity: sha256Identity(content) }], meta);
+    };
+    const result = reportFor(doc);
+    expect(result.ok).toBe(true);
+    expect(result.counts).toMatchObject({ codeBlocks: 1, tables: 1, figures: 1, images: 2 });
+    expect(result.mediaOutline[0]).toMatchObject({
+      role: "keyframe", locator: "figure", resourceId: "still", figureId: "frame",
+      depictsAt: { media: "stream", atMs: 12_345 }, width: 320, height: 180,
+    });
+    expect(result.mediaOutline[1]).toMatchObject({ role: "icon", resourceId: "still", maxDisplayWidth: 20 });
+    expect(result.mediaOutline[1]).not.toHaveProperty("figureId");
+    expect(result.diagnostics.map((d) => d.code)).toEqual(expect.arrayContaining(["DATA_TABLES_DROPPED", "CODE_BLOCKS_DROPPED"]));
+    const inline = structuredClone(doc);
+    const data = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+    inline.resources[1]!.variants.unshift({
+      id: "inline", mime: "image/gif", widthPx: 1, heightPx: 1, locator: { kind: "inline", data },
+    });
+    const withInline = reportFor(inline);
+    expect(withInline.mediaOutline[0]).toMatchObject({ locator: "inline", width: 1, height: 1 });
+    expect(withInline.mediaOutline[0]).not.toHaveProperty("url");
+    expect(JSON.stringify(withInline)).not.toContain(data);
+    expect(summarizeContent([], meta).ok).toBe(false);
+    expect(reportFor({ ...doc, body: [], relations: [] }).ok).toBe(false);
+    expect(reportFor({ ...doc, resources: [] }).ok).toBe(false);
+  });
+
   it("decodes smart punctuation and the euro sign under a Windows-1252 alias", () => {
     const head = '<meta charset="iso-8859-1">';
     const bytes = Uint8Array.of(...encode(head), 0x93, 0x80, 0x94, 0x97, 0xe9);
@@ -332,14 +394,18 @@ describe("Agent Extraction Layer (@read/normalize)", () => {
     expect(report.mediaOutline).toHaveLength(2);
     expect(report.mediaOutline[0]).toMatchObject({
       index: 0,
-      role: "figure",
+      role: "unknown",
+      locator: "remote",
+      url: "https://cdn.digest.dev/acme-banner.png",
       position: "before_first_heading",
       externalLink: true,
       linkHost: "acme-sponsor.example",
     });
     expect(report.mediaOutline[1]).toMatchObject({
       index: 1,
-      role: "inline",
+      role: "unknown",
+      locator: "remote",
+      url: "https://cdn.digest.dev/icon.png",
       position: "in_body",
       maxDisplayWidth: 20,
       externalLink: false,

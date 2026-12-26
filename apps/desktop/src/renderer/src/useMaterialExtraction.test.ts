@@ -5,6 +5,7 @@ import type { MaterialRecord } from "../../shared/contracts";
 
 const ask = vi.fn(async () => ({ ok: true as const, sessionId: "s1" }));
 const refreshMaterialExtraction = vi.fn<(id: string) => Promise<MaterialRecord>>();
+const revertMaterialExtraction = vi.fn<(id: string) => Promise<MaterialRecord>>();
 
 vi.mock("./agentStore", () => ({
   agentStore: { ask: (...args: unknown[]) => ask(...(args as [])) },
@@ -14,7 +15,7 @@ vi.mock("./agentStore", () => ({
 vi.mock("./api", () => ({
   read: {
     refreshMaterialExtraction: (id: string) => refreshMaterialExtraction(id),
-    revertMaterialExtraction: vi.fn(),
+    revertMaterialExtraction: (id: string) => revertMaterialExtraction(id),
   },
   isPreview: false,
 }));
@@ -25,6 +26,7 @@ afterEach(() => {
   cleanup();
   ask.mockClear();
   refreshMaterialExtraction.mockReset();
+  revertMaterialExtraction.mockReset();
 });
 
 let nextId = 0;
@@ -44,6 +46,35 @@ const stale = (overrides: Partial<MaterialRecord> = {}): MaterialRecord => ({
 const flush = async () => { await act(async () => { await Promise.resolve(); await Promise.resolve(); }); };
 
 describe("useMaterialExtraction", () => {
+  it("re-extracts an archived message with no HTML capture only on request", async () => {
+    const material = stale({ origin: "email", capture: undefined });
+    const onMaterialSaved = vi.fn();
+    const options = { material, panelSession: undefined, onRevealAgentPanel: vi.fn(), onMaterialSaved };
+    const { result, rerender } = renderHook(
+      (temporary) => useMaterialExtraction({ ...options, temporary }), { initialProps: true },
+    );
+    expect(result.current.onReextract).toBeUndefined();
+    rerender(false);
+    await flush();
+    expect(result.current.onRebuild).toBeUndefined();
+    expect(ask).not.toHaveBeenCalled();
+    expect(refreshMaterialExtraction).not.toHaveBeenCalled();
+    expect(revertMaterialExtraction).not.toHaveBeenCalled();
+    revertMaterialExtraction.mockResolvedValue(material);
+    await act(async () => { result.current.onReextract!(); });
+    expect(revertMaterialExtraction).toHaveBeenCalledWith(material.id);
+    expect(onMaterialSaved).toHaveBeenCalledWith(material);
+  });
+
+  it("can replace an invalid cache using the archived message", () => {
+    const material = stale({ origin: "email", capture: undefined, reader: { schema: "content.document.v1", payload: "{" } });
+    const { result } = renderHook(() => useMaterialExtraction({
+      material, panelSession: undefined, onRevealAgentPanel: vi.fn(), onMaterialSaved: vi.fn(),
+    }));
+    expect(result.current.onReextract).toBeTypeOf("function");
+    expect(result.current.onRebuild).toBeUndefined();
+  });
+
   it("routes only uncontracted, degraded or provisional captures to the agent", () => {
     expect(needsAgentExtraction(stale())).toBe(true);
     const safe = stale().quality;

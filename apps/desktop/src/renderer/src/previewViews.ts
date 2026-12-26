@@ -53,11 +53,8 @@ function contentOf(base: MaterialRecord, view: MaterialViewId, stored: StoredVie
   return { view, mediaType: MEDIA_TYPES.pdf, pdf: fetched.pdf, readingMinutes: base.readingMinutes, quality: base.quality, problems: [] };
 }
 
-const legacyViews = (views: MaterialView[] | undefined): MaterialView[] => (views ?? []).filter((v) => v.id !== ("text" as MaterialViewId));
-const legacyReadyViews = (ids: MaterialViewId[] | undefined): MaterialViewId[] => (ids ?? []).filter((id) => id !== ("text" as MaterialViewId));
-
 function overlayRecord(base: MaterialRecord, stored: StoredViews): MaterialRecord {
-  const views = legacyViews(base.views).map((view) => overlayView(view, stored));
+  const views = base.views.map((view) => overlayView(view, stored));
   const primaryView = stored.primary && viewOf(views, stored.primary)?.status === "ready" ? stored.primary : base.primaryView;
   const readyViews = views.filter((view) => view.status === "ready").map((view) => view.id);
   if (primaryView === base.primaryView) return { ...base, views, readyViews };
@@ -70,7 +67,7 @@ function overlayRecord(base: MaterialRecord, stored: StoredViews): MaterialRecor
 
 function overlaySummary(summary: MaterialSummary, stored: StoredViews): MaterialSummary {
   const fetched = Object.keys(stored.fetched ?? {}) as MaterialViewId[];
-  const readyViews = [...new Set([...legacyReadyViews(summary.readyViews), ...fetched])];
+  const readyViews = [...new Set([...(summary.readyViews ?? []), ...fetched])];
   const mediaType = stored.primary && readyViews.includes(stored.primary) ? MEDIA_TYPES[stored.primary] : summary.mediaType;
   return { ...summary, readyViews, mediaType };
 }

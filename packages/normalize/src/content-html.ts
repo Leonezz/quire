@@ -1,4 +1,4 @@
-import type { Element, RootContent } from "hast";
+import type { Element, Root, RootContent } from "hast";
 import {
   walkContent, type Actions, type Block, type Callout, type Heading, type Inline, type Link, type MetadataField,
   type Terms, type ContentDocument,
@@ -37,18 +37,17 @@ function list(el: Element, path: string, c: Context): Block[] {
     const body = flow(li.children, elementPath(path, li, i), c);
     if (!body.length) return [];
     const flag = propertyString(li, "dataChecked");
-    const id = c.id();
-    c.anchor(li, { id });
-    return [{ id, body, ...language(li), ...(flag === "true" || flag === "false" ? { checked: flag === "true" } : {}) }];
+    const item = { id: c.id(), body, ...language(li), ...(flag === "true" || flag === "false" ? { checked: flag === "true" } : {}) };
+    c.anchor(li, item);
+    return [{ item, value: signedInt(li, "value") }];
   });
   if (!items.length) return flow(el.children, path, c);
   const base = { id: c.id(), ...language(el) };
-  if (el.tagName === "ul") return [{ ...base, func: "list", items: items.map((item) => ({ ...item, func: "list.item" })) }];
+  if (el.tagName === "ul") return [{ ...base, func: "list", items: items.map(({ item }) => ({ ...item, func: "list.item" })) }];
   const start = signedInt(el, "start");
   return [{
     ...base, func: "enum", ...(start !== undefined ? { start } : {}), ...(hasProperty(el, "reversed") ? { reversed: true } : {}),
-    items: items.map((item, i) => {
-      const value = signedInt(children[i]!, "value");
+    items: items.map(({ item, value }) => {
       return { ...item, func: "enum.item", ...(value !== undefined ? { value } : {}) };
     }),
   }];
@@ -128,10 +127,10 @@ function definitions(el: Element, path: string, c: Context): Block[] {
 }
 
 function actionGroup(el: Element, body: Block[], path: string, c: Context): Actions | undefined {
-  if (body.some((block) => block.func !== "par")) return;
   const links: Link[] = [];
   for (const block of body) {
-    if (block.func !== "par") return;
+    // Replacing a named container would strand a fragment target.
+    if (block.func !== "par" || block.label) return;
     for (const entry of block.body) {
       if (entry.func === "text" && !entry.text.trim()) continue;
       if (entry.func !== "link") return;
@@ -141,7 +140,15 @@ function actionGroup(el: Element, body: Block[], path: string, c: Context): Acti
   if (links.length < 2) return;
   const declared = propertyString(el, "dataFlow");
   const icons = links.map((link) => singleImage(link.body));
-  const iconRow = icons.every((img) => img?.role === "icon" || img?.role === "emoji");
+  if (c.producerKey === "email" && propertyString(el, "dataGroup") === "share" &&
+      links.every((link, i) => link.dest.kind === "url" && !!icons[i] && /^share on \S/iu.test(link.name))) {
+    for (const link of links) {
+      link.purpose = "share";
+      c.assess(link.id, "purpose", "email.beehiiv.share", c.loc(path));
+    }
+  }
+  const iconRow = icons.every((img) => img?.role === "icon" || img?.role === "emoji" ||
+    (img?.role === "unknown" && (img.sourceBox?.widthPx ?? Infinity) <= 32 && (img.sourceBox?.heightPx ?? Infinity) <= 32));
   const shares = links.every((link) => link.purpose === "share");
   const downloads = links.every((link) => link.purpose === "download");
   if (!shares && !downloads && !iconRow && !declared) return;
@@ -151,18 +158,31 @@ function actionGroup(el: Element, body: Block[], path: string, c: Context): Acti
   const purpose = shares ? "share" : downloads ? "download" : links.every((link) => link.purpose === "navigate") ? "navigate" : "mixed";
   const name = propertyString(el, "ariaLabel")?.trim() || (shares ? "Share" : downloads ? "Downloads" : "Links");
   const id = c.id();
-  // Rows may only replace anonymous containers. A named target must remain addressable.
-  if (body.some((block) => block.label || c.referencedAnchors.size && [...c.targets.values()].includes(block.id))) return;
+  for (const image of icons) {
+    if (image?.role === "unknown" && (iconRow || (image.sourceBox?.widthPx ?? Infinity) <= 36)) {
+      image.role = "icon";
+      c.assess(image.id, "role", "html.compact-action-images", c.loc(path), "medium");
+    }
+  }
   c.assess(id, "purpose", shares ? "html.share-group" : "html.link-group", c.loc(path), shares || downloads ? "high" : "medium");
   return { id, func: "q.actions", purpose, sourceFlow, name, items: links, ...language(el) };
 }
 
 function figure(el: Element, path: string, c: Context): Block[] {
   const algorithm = hasProperty(el, "dataReaderAlgorithm");
-  const caption = el.children.filter(isElement).filter((n) => n.tagName === "figcaption")
-    .flatMap((n) => flow(n.children, path + "/figcaption", c));
+  const captions = el.children.filter(isElement).filter((n) => n.tagName === "figcaption");
   const body = flow(el.children.filter((n) => !isElement(n) || n.tagName !== "figcaption"), path, c);
+  // Only move a single, trailing inline credit to the credit slot. A nested
+  // credit may inherit a link, language or emphasis from the surrounding caption.
+  const candidates = captions.flatMap((caption) =>
+    descendants(caption, (n) => hasClass(n, "credit") || hasClass(n, "source")));
+  const last = captions.at(-1)?.children.filter((n) => !isText(n) || n.value.trim()).at(-1);
+  const creditNode = body.length && last && isElement(last) && candidates.length === 1 && candidates[0] === last &&
+    !FLOW_ELEMENT_TAGS.has(last.tagName) && !containsFlowElement(last) ? last : undefined;
+  const caption = captions.flatMap((n, i) =>
+    flow(creditNode ? n.children.filter((child) => child !== creditNode) : n.children, elementPath(path, n, i), c));
   if (!body.length) return caption;
+  const credit = creditNode ? compact(inlines([creditNode], path + "/credit", c)) : [];
   const first = body[0]!;
   const kind = algorithm ? "algorithm" : body.length !== 1 ? "compound"
     : first.func === "table" ? "table" : first.func === "raw" ? "listing"
@@ -173,7 +193,10 @@ function figure(el: Element, path: string, c: Context): Block[] {
     c.doc.relations.push({ kind: "sameMeaning", from: image.id, field: "alt", to: line.id });
     c.assess(image.id, "alt", "html.identical-caption", c.loc(path));
   }
-  return [{ id: c.id(), func: "figure", kind, body, ...(caption.length ? { caption } : {}), ...language(el) }];
+  const id = c.id();
+  if (credit.length) c.assess(id, "credit", "html.marked-figure-credit", c.loc(path));
+  return [{ id, func: "figure", kind, body, ...(caption.length ? { caption } : {}),
+    ...(credit.length ? { credit } : {}), ...language(el) }];
 }
 
 const scholarly = new Set(["nist-csrc", "iacr-eprint", "acl-anthology"]);
@@ -245,6 +268,11 @@ function fromElement(el: Element, path: string, c: Context): Block[] {
     if (abstract) c.assess(id, "role", "html.abstract-section", c.loc(path));
     return [{ id, func: "q.section", role: abstract ? "abstract" : "body", body, ...lang }];
   }
+  if (tag === "aside" && c.producerKey === "email" && propertyString(el, "dataGroup") === "sponsor") {
+    const id = c.id();
+    c.assess(id, "role", "email.beehiiv.sponsor", c.loc(path));
+    return [{ id, func: "q.aside", role: "sponsor", body, ...lang }];
+  }
   if (tag === "aside" || tag === "nav") return [{ id: c.id(), func: "q.aside", role: tag === "nav" ? "navigation" : "sidebar", body, ...lang }];
   if (hasProperty(el, "dataAlgorithmLine")) {
     const indent = Math.max(0, Math.min(16, signedInt(el, "dataIndent") ?? 0));
@@ -312,14 +340,18 @@ function bindTitle(c: Context, body: Block[]) {
   }
 }
 
-export function contentFromHtml(input: HtmlInput) {
+export function contentFromTree(input: HtmlInput, tree?: Root) {
   const c = new Context(input);
-  const root = parseSource(c);
+  const root = parseSource(c, tree);
   const body = flow(root.children, "root", c);
-  c.resolveAnchors();
+  c.resolveAnchors(body);
   bindTitle(c, body);
   if (body.length) c.record(c.loc("root"), body.map((n) => n.id));
   return { document: c.finish(body, input.outputBudgetErrorCode), rulesApplied: [...c.rulesApplied] };
+}
+
+export function contentFromHtml(input: HtmlInput) {
+  return contentFromTree(input);
 }
 
 export function contentFromText(value: string, input: Partial<SourceInput> & {

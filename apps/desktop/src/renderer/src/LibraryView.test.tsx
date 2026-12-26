@@ -154,7 +154,7 @@ describe("LibraryView delete", () => {
 
   it("only clears the deleted material's view and positions after deletion succeeds", async () => {
     const id = "aaaaaaaaaaaaaaaa";
-    const keys = (mid: string) => [documentReadingPositionKey(`${mid}:web:reader.document.v2`), readerStateKey(`${mid}:pdf`), `read:view:${mid}`];
+    const keys = (mid: string) => [documentReadingPositionKey(`${mid}:web:test-output-identity`), readerStateKey(`${mid}:pdf`), `read:view:${mid}`];
     for (const key of [...keys(id), ...keys(id + "b")]) localStorage.setItem(key, "saved");
     api.read = mockRead({ deleteMaterials: vi.fn(async () => ({})).mockRejectedValueOnce(new Error("Busy")) });
     render(<SelectingLibrary initial={new Set([id])} />);

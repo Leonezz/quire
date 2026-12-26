@@ -6,7 +6,7 @@ use super::model::{
 };
 use super::store::MaterialStore;
 use super::stored::{
-    apply_overrides, byline_of, fallback_extracted_for, is_html_media, is_single_paragraph_reader,
+    apply_overrides, byline_of, fallback_extracted_for, is_html_media,
     StoredRecord,
 };
 use crate::domains::feeds::model::{ItemContent, ItemRecord};
@@ -15,7 +15,7 @@ use crate::infra::ids::id_for;
 use crate::infra::net::{assert_public_http_url, fetch_page, FEED_ACCEPT, PAGE_ACCEPT};
 use crate::infra::text::reading_minutes;
 use crate::infra::time::now_iso;
-use crate::normalizer::NormalizeTranscriptInput;
+use crate::normalizer::{MarkdownSource, NormalizeTranscriptInput, TranscriptMediaKind};
 use serde::Deserialize;
 use std::fs;
 use url::Url;
@@ -249,6 +249,10 @@ impl MaterialStore {
             }
         }
 
+        let source = MarkdownSource::ShowNotes {
+            media_kind: TranscriptMediaKind::Audio,
+            duration_sec: input.duration_sec,
+        };
         let mut notes_reader: Option<ReaderPayload> = None;
         let mut notes_md: Option<String> = None;
         let mut notes_plain: Option<String> = None;
@@ -257,26 +261,9 @@ impl MaterialStore {
             notes_reader = sc.reader;
             notes_md = sc.markdown;
             notes_plain = sc.plain;
-            if notes_reader.is_none() || is_single_paragraph_reader(&notes_reader) {
-                if let Some(md) = notes_md.clone().or_else(|| notes_plain.clone()) {
-                    if let Ok(parts) = self.normalizer.normalize_shownotes(&md, &input.url).await {
-                        if parts.reader.is_some() {
-                            notes_reader = parts.reader;
-                        }
-                        if let Some(formatted) = parts.markdown {
-                            notes_md = Some(formatted);
-                        }
-                        if chapters.is_empty() {
-                            if let Some(ch) = parts.chapters {
-                                chapters = ch;
-                            }
-                        }
-                    }
-                }
-            }
         } else if let Some(desc) = input.shownotes_markdown.filter(|s| !s.trim().is_empty()) {
             let mut formatted_md = desc.clone();
-            if let Ok(parts) = self.normalizer.normalize_shownotes(&desc, &input.url).await {
+            if let Ok(parts) = self.normalizer.normalize_markdown(&input.id, &desc, &input.url, source).await {
                 notes_reader = parts.reader;
                 if let Some(formatted) = parts.markdown {
                     formatted_md = formatted;
@@ -297,6 +284,7 @@ impl MaterialStore {
                             if let Ok(norm) = self
                                 .normalizer
                                 .normalize_html(
+                                    &input.id,
                                     &page.bytes,
                                     &page.media_type,
                                     &page.final_url,
@@ -316,13 +304,14 @@ impl MaterialStore {
             }
         }
 
-        if notes_plain.as_deref().unwrap_or("").trim().is_empty()
+        if notes_reader.is_none()
+            && notes_plain.as_deref().unwrap_or("").trim().is_empty()
             && notes_md.as_deref().unwrap_or("").trim().is_empty()
         {
             let fallback = "No show notes were provided for this episode.".to_string();
             if let Ok(parts) = self
                 .normalizer
-                .normalize_markdown(&fallback, &input.url)
+                .normalize_markdown(&input.id, &fallback, &input.url, source)
                 .await
             {
                 notes_reader = parts.reader;
@@ -386,6 +375,9 @@ impl MaterialStore {
             if let Ok(tx) = self
                 .normalizer
                 .normalize_transcript(NormalizeTranscriptInput {
+                    source_id: Some(input.id.clone()),
+                    media_kind: Some(TranscriptMediaKind::Audio),
+                    duration_sec: input.duration_sec,
                     raw_text: Some(raw_text),
                     media_type: Some(eff_type),
                     cues: None,
@@ -399,7 +391,7 @@ impl MaterialStore {
                 })
                 .await
             {
-                if !tx.time_anchors.is_empty() {
+                if tx.reader.has_transcript() {
                     transcript_source_url = cand.url.clone();
                     normalized_tx = Some(tx);
                     break;

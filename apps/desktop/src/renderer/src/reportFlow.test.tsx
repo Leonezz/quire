@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { highlightArticle } from "./testContent";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MaterialRecord, RenderingFeedback } from "../../shared/contracts";
@@ -21,7 +22,7 @@ const material: MaterialRecord = {
   id: ID, url: "https://example.org/a", finalUrl: "https://example.org/a", title: "CSS Custom Highlight API", fetchedAt: "2026-09-18T00:00:00.000Z", origin: "web", tags: [], kind: "webpage", problems: [],
   views: [{ id: "web", label: "Web", url: "https://example.org/a", mediaType: "text/html", status: "ready" }], primaryView: "web", readyViews: ["web"], mediaType: "text/html", readingMinutes: 3, quality, extracted, meta: extracted,
   capture: { byteLength: 20_000, mediaType: "text/html" },
-  markdown: "## Concepts\n\nThe API provides a mechanism for styling arbitrary text ranges on a document by using JavaScript.\n\n## Usage\n\nMore words follow here.",
+  reader: highlightArticle(),
 };
 const packaged: RenderingFeedback = {
   id: "fb9", createdAt: "2026-10-13T09:00:00.000Z", materialId: ID, url: material.url, title: material.title, view: "web", kinds: [], note: "", app: { version: "test", platform: "darwin", normalize: "0.1" },
@@ -44,7 +45,7 @@ async function mount(record: MaterialRecord = material) {
 
 function selectInBody(text: string) {
   const paragraph = [...document.querySelectorAll("p")].find((element) => element.textContent?.includes(text))!;
-  const node = paragraph.firstChild!;
+  const node = paragraph.querySelector("[data-plan-text]")!.firstChild!;
   const start = node.textContent!.indexOf(text);
   const range = document.createRange();
   range.setStart(node, start);

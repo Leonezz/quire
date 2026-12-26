@@ -4,7 +4,7 @@ import {
   htmlStructureWithinBudget,
   jsonByteLengthWithin,
 } from "./output-budget";
-import { readerDocumentV2FromHtml } from "./reader-document-v2";
+import { contentFromHtml } from "./content-html";
 import { createRepresentations } from "./representations";
 
 const ERROR_CODE = "SOURCE_REPRESENTATION_BUDGET_EXCEEDED";
@@ -226,8 +226,8 @@ describe("content normalization output budgets", () => {
     expect(jsonByteLengthWithin(value, 8_192, ERROR_CODE)).toBe(Buffer.byteLength(serialized, "utf8"));
   });
 
-  it("removes only a duplicate leading page title and preserves the first body block", () => {
-    const result = readerDocumentV2FromHtml({
+  it("binds a duplicate leading page title and preserves the first body block", () => {
+    const result = contentFromHtml({
       baseUri: "https://example.test/article",
       html: "<h1>Bounded output</h1><p>First evidence block must survive.</p><h2>Method</h2>",
       maxDepth: 40,
@@ -237,12 +237,11 @@ describe("content normalization output budgets", () => {
       title: "Bounded output",
     });
 
-    expect(result.document.children).toEqual([
-      { children: [{ type: "text", value: "First evidence block must survive." }], type: "paragraph" },
-      { children: [{ type: "text", value: "Method" }], depth: 2, type: "heading" },
-    ]);
-    expect(result.document.losses).toEqual([
-      expect.objectContaining({ code: "DUPLICATE_PAGE_TITLE_REMOVED" }),
+    expect(result.document.meta.titleNode).toBe(result.document.body[0]?.id);
+    expect(result.document.body).toMatchObject([
+      { func: "heading", level: 1, body: [{ text: "Bounded output" }] },
+      { func: "par", body: [{ func: "text", text: "First evidence block must survive." }] },
+      { func: "heading", level: 2, body: [{ text: "Method" }] },
     ]);
   });
 
@@ -258,10 +257,10 @@ describe("content normalization output budgets", () => {
     expect(() => createRepresentations(input)).toThrowError(ERROR_CODE);
   });
 
-  it("bounds long image URL, alt, and title fields while mapping Reader v2", () => {
+  it("bounds long image URL, alt, and title fields while mapping the semantic document", () => {
     const html = `<figure><img src="https://example.test/${"u".repeat(2_000)}" alt="${"a".repeat(2_000)}" title="${"t".repeat(2_000)}"></figure>`;
 
-    expect(() => readerDocumentV2FromHtml({
+    expect(() => contentFromHtml({
       baseUri: "https://example.test/article",
       html,
       maxDepth: 40,
@@ -272,10 +271,10 @@ describe("content normalization output budgets", () => {
     })).toThrowError(ERROR_CODE);
   });
 
-  it("bounds code and math payloads while mapping Reader v2", () => {
+  it("bounds code and math payloads while mapping the semantic document", () => {
     const html = `<pre><code>${"c".repeat(2_000)}</code></pre><div class="math display">\\[${"m".repeat(2_000)}\\]</div>`;
 
-    expect(() => readerDocumentV2FromHtml({
+    expect(() => contentFromHtml({
       baseUri: "https://example.test/article",
       html,
       maxDepth: 40,
@@ -289,7 +288,7 @@ describe("content normalization output budgets", () => {
   it("bounds a loss-heavy unsupported-element tree during the audit traversal", () => {
     const html = "<custom><span>x</span></custom>".repeat(100);
 
-    expect(() => readerDocumentV2FromHtml({
+    expect(() => contentFromHtml({
       baseUri: "https://example.test/article",
       html,
       maxDepth: 40,

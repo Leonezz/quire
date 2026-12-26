@@ -1,78 +1,33 @@
 // @vitest-environment jsdom
+import type { ReaderPlan } from "@read/content";
 import { describe, expect, it } from "vitest";
-import { outlineOf } from "./outline";
+import { outlineOf, sectionForRange } from "./outline";
 
-function makeArticle(html: string): HTMLElement {
-  const article = document.createElement("article");
-  article.innerHTML = html;
-  return article;
-}
+const plan = {
+  copy: [{ id: "a", value: "Model" }, { id: "b", value: "Results" }, { id: "c", value: "Editor’s summary" }],
+  outline: [
+    { target: "p1", label: "a", level: 2, summary: "c" },
+    { target: "p2", label: "b", level: 7 },
+  ],
+} as ReaderPlan;
 
-describe("outlineOf", () => {
-  it("extracts headings and opening prose summaries including list bullets", () => {
-    const root = makeArticle(`
-      <h2>检查一下 iPhone 18 Pro 最新的一次识别</h2>
-      <p>查了最新一次拍摄（今天 23:15:25）：LiDAR 确实在采集数据，但这次没有产出有效尺寸。</p>
-      <ul>
-        <li><p>已保存 256×192 深度图。</p></li>
-        <li>已记录相机内参。</li>
-      </ul>
-      <h3>细节</h3>
-      <p>第二段正文说明。</p>
-    `);
-
-    const entries = outlineOf(root);
-    expect(entries).toHaveLength(2);
-    expect(entries[0]).toMatchObject({
-      label: "检查一下 iPhone 18 Pro 最新的一次识别",
-      level: 2,
-      summary: "查了最新一次拍摄（今天 23:15:25）：LiDAR 确实在采集数据，但这次没有产出有效尺寸。\n• 已保存 256×192 深度图。\n• 已记录相机内参。",
-    });
-    expect(entries[1]).toMatchObject({
-      label: "细节",
-      level: 3,
-      summary: "第二段正文说明。",
-    });
+describe("reader outline", () => {
+  it("uses explicit plan labels, levels and summaries without inspecting document text", () => {
+    expect(outlineOf(plan)).toEqual([
+      { id: "p1", label: "Model", level: 2, summary: "Editor’s summary" },
+      { id: "p2", label: "Results", level: 7 },
+    ]);
+    expect(outlineOf({ ...plan, outline: [] })).toEqual([]);
   });
 
-  it("omits summary when a heading is immediately followed by another heading", () => {
-    const root = makeArticle(`
-      <h2>Architecture</h2>
-      <h3>Encoder</h3>
-      <p>Six identical layers.</p>
-    `);
-
-    const entries = outlineOf(root);
-    expect(entries[0]?.summary).toBeUndefined();
-    expect(entries[1]?.summary).toBe("Six identical layers.");
-  });
-
-  it("skips figures, code blocks, and tables when pulling a section summary", () => {
-    const root = makeArticle(`
-      <h2>Benchmarks</h2>
-      <figure><figcaption>Figure 1: latency</figcaption></figure>
-      <pre><code>const x = 1;</code></pre>
-      <table><tr><td>12ms</td></tr></table>
-      <p>Median latency dropped by 40% after caching.</p>
-    `);
-
-    const entries = outlineOf(root);
-    expect(entries[0]?.summary).toBe("Median latency dropped by 40% after caching.");
-  });
-
-  it("does not duplicate nested list items or paragraphs inside blockquotes", () => {
-    const root = makeArticle(`
-      <h2>Notes</h2>
-      <blockquote><p>Quoted insight.</p></blockquote>
-      <ul>
-        <li>
-          Top item
-          <ul><li>Nested item</li></ul>
-        </li>
-      </ul>
-    `);
-
-    const entries = outlineOf(root);
-    expect(entries[0]?.summary).toBe("Quoted insight.\n• Top item\n• Nested item");
+  it("locates a citation section by plan targets despite unrelated headings", () => {
+    const root = document.createElement("article");
+    root.innerHTML = '<div data-reader-plan="r-"><div data-reader-op="p1" id="r-p1">First</div>' +
+      '<h2>Unrelated</h2><p>Claim</p><div data-reader-op="p2" id="r-p2">Second</div></div>';
+    const range = document.createRange();
+    range.selectNodeContents(root.querySelector("p")!);
+    expect(sectionForRange(root, outlineOf(plan), range)).toBe("Model");
+    range.selectNodeContents(root.querySelector("#r-p2")!);
+    expect(sectionForRange(root, outlineOf(plan), range)).toBe("Model › Results");
   });
 });

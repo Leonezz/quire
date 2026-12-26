@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { normalizeWebArticle } from "./article";
+import { contentNodes, readDocument } from "./content-test";
 
 function htmlCapture(url: string, html: string) {
   return {
@@ -45,11 +46,14 @@ describe("Community proposal & RFC adapters", () => {
     expect(plain).toContain("Standards Track");
     expect(plain).not.toContain("guido at python.org");
     expect(plain).not.toContain("Post-History");
-    const v2 = JSON.parse(out.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content);
-    const headings = JSON.stringify(v2.children.filter((n: { type: string }) => n.type === "heading"));
-    expect(headings).not.toContain('"type":"link"');
-    const pepDl = v2.children.find((n: { type: string }) => n.type === "descriptionList");
-    expect(pepDl?.variant).toBe("metadata");
+    const document = readDocument(out.article.materialization.representations);
+    const headings = contentNodes(document.body).filter((n) => n.func === "heading");
+    expect(headings.length).toBeGreaterThan(0);
+    for (const heading of headings) {
+      expect(contentNodes(heading.body).some((n) => n.func === "link")).toBe(false);
+    }
+    const metadata = document.body.find((n) => n.func === "q.metadata");
+    expect(metadata?.fields.find((f) => f.key === "status")?.state).toBe("active");
   });
 
   it("normalizes Ethereum EIPs with split authors, badge status fallback, and sprite removal", () => {
@@ -83,8 +87,10 @@ describe("Community proposal & RFC adapters", () => {
     expect(plain).toContain("EIP-2718");
     expect(plain).not.toContain("@vbuterin");
     expect(plain).not.toContain("Table of Contents");
-    const eipV2 = JSON.parse(out.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content);
-    expect(eipV2.children.find((n: { type: string }) => n.type === "descriptionList")?.variant).toBe("metadata");
+    const document = readDocument(out.article.materialization.representations);
+    const metadata = document.body.find((n) => n.func === "q.metadata");
+    expect(metadata?.fields.find((f) => f.key === "status")?.state).toBe("active");
+    expect(metadata?.fields.some((f) => f.key === "requires")).toBe(true);
   });
 
   it("normalizes XMPP XEPs without UNSAFE_LINK_DROPPED losses for xmpp: URIs", () => {
@@ -117,13 +123,10 @@ describe("Community proposal & RFC adapters", () => {
     expect(out.article.title).toBe("XEP-0384: OMEMO Encryption");
     expect(out.article.byline).toBe("Andreas Straub, Daniel Gultsch");
     expect(out.article.publishedAt).toBe("2026-04-06T00:00:00.000Z");
-    const v2 = JSON.parse(out.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content);
-    const dls = v2.children.filter((n: { type: string }) => n.type === "descriptionList");
-    expect(dls).toHaveLength(2);
-    expect(dls[0]?.variant).toBe("metadata");
-    expect(dls[1]?.variant).toBeUndefined();
-    const unsafeLosses = (v2.losses ?? []).filter((l: { code: string }) => l.code === "UNSAFE_LINK_DROPPED");
-    expect(unsafeLosses).toHaveLength(0);
+    const document = readDocument(out.article.materialization.representations);
+    const lists = document.body.filter((n) => n.func === "q.metadata" || n.func === "terms");
+    expect(lists.map((n) => n.func)).toEqual(["q.metadata", "terms"]);
+    expect(document.diagnostics.filter((d) => d.code === "UNSAFE_LINK_DROPPED")).toHaveLength(0);
     const plain = out.article.materialization.representations.find((r) => r.schema === "selection.text.v1")!.content;
     expect(plain).toContain("End-to-end encryption");
     expect(plain).toContain("WARNING: This Standards-Track document is Experimental.");
@@ -149,7 +152,12 @@ describe("Community proposal & RFC adapters", () => {
     if (!out.ok) return;
     expect(out.article.title).toBe("Rust RFC 2094: nll");
     expect(out.article.publishedAt).toBe("2017-08-02T00:00:00.000Z");
-    const v2 = JSON.parse(out.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content);
-    expect(v2.children.find((n: { type: string }) => n.type === "descriptionList")?.variant).toBe("metadata");
+    const document = readDocument(out.article.materialization.representations);
+    const metadata = document.body.find((n) => n.func === "q.metadata");
+    const links = contentNodes(metadata ? [metadata] : []).filter((n) => n.func === "link");
+    expect(links.map((n) => n.dest)).toEqual([
+      { kind: "url", url: "https://github.com/rust-lang/rfcs/pull/2094" },
+      { kind: "url", url: "https://github.com/rust-lang/rust/issues/43234" },
+    ]);
   });
 });

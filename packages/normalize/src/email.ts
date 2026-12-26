@@ -18,6 +18,9 @@ export interface EmailNormalizeBudget {
 }
 
 export interface EmailNormalizeInput {
+  sourceId?: string;
+  inlineParts?: readonly import("./html-source").InlinePart[];
+  inlinePartIssues?: readonly import("./html-source").InlinePartIssue[];
   html?: string;
   text?: string;
   title: string;
@@ -141,6 +144,8 @@ export function preprocessEmailHtml(
   // Hidden preheaders, email client signatures / forward headers (Outlook #Signature / #divRplyFwdMsg), and invisible blocks.
   let removedHidden = 0;
   for (const el of [...body.querySelectorAll("*")]) {
+    // These classifications are authored by the adapters below.
+    el.removeAttribute("data-group");
     const id = (el.getAttribute("id") ?? "").toLowerCase().replace(/^x_/u, "");
     const cls = (el.getAttribute("class") ?? "").toLowerCase();
     const style = el.getAttribute("style") ?? "";
@@ -307,17 +312,19 @@ function buildMaterialization(
   safety: ContentMaterialization["quality"]["safety"] = "safe",
 ): ContentMaterialization {
   const sourceIdentity = sha256Identity(rawSource);
+  const missing = representations.length === 0;
+  const full = !missing && safety === "safe";
   return {
     identity: representations[0]?.contentIdentity ?? sourceIdentity,
     provenance: {
       captureIdentity: sourceIdentity,
       producer: { evidence: [], key: "email", version: "1" },
       rulesApplied,
-      selectedCandidate: { mediaType, role: "full", sourcePath: "mime" },
+      selectedCandidate: { mediaType, role: full ? "full" : "ambiguous", sourcePath: "mime" },
     },
     quality: {
-      completeness: "declared_full",
-      conformance: "conformant",
+      completeness: missing ? "none" : full ? "declared_full" : "ambiguous",
+      conformance: full ? "conformant" : "recoverable",
       identityConfidence: "strong",
       safety,
       warnings,
@@ -327,8 +334,24 @@ function buildMaterialization(
   };
 }
 
+function unavailableEmail(
+  raw: string, mediaType: "text/html" | "text/plain", rulesApplied: string[], problems: NormalizationProblem[],
+): EmailNormalizeResult {
+  const warnings: NormalizationProblem[] = [
+    ...problems, { code: "EMAIL_NO_READABLE_BODY", scope: "representation", severity: "warning", recoverBy: "reopen" },
+  ];
+  return {
+    materialization: buildMaterialization(raw, mediaType, [], rulesApplied, warnings, "rejected"),
+    rulesApplied, problems: warnings,
+  };
+}
+
 export function normalizeEmail(input: EmailNormalizeInput): EmailNormalizeResult {
   const title = input.title.trim() || "(no subject)";
+  const source = {
+    kind: "mime", profile: "newsletter", sourceId: input.sourceId || input.baseUrl, extent: "full",
+    coverage: "full", raw: input.html || input.text || "",
+  } as const;
   const problems: NormalizationProblem[] = [];
 
   if (input.html && input.html.trim().length > 0) {
@@ -339,6 +362,7 @@ export function normalizeEmail(input: EmailNormalizeInput): EmailNormalizeResult
       try {
         const built = createRepresentations({
           ...(effectiveBase ? { baseUri: effectiveBase } : {}),
+          ...source, lang: pre.lang, inlineParts: input.inlineParts, inlinePartIssues: input.inlinePartIssues,
           content: pre.cleanedHtml,
           maxDepth: input.budget.maxDepth,
           maxNodes: input.budget.maxNodes,
@@ -349,7 +373,7 @@ export function normalizeEmail(input: EmailNormalizeInput): EmailNormalizeResult
           title: effectiveTitle,
         });
         const sel = built.representations.find((r) => r.schema === "selection.text.v1")?.content.trim() ?? "";
-        if (sel.length > 0 || built.representations.some((r) => r.schema === "reader.document.v2")) {
+        if (sel.length > 0 || built.document.body.length > 0) {
           const mergedRules = [...pre.rulesApplied, ...built.rulesApplied.filter((r) => !pre.rulesApplied.includes(r))];
           return {
             materialization: buildMaterialization(input.html, "text/html", built.representations, mergedRules, built.problems),
@@ -366,8 +390,16 @@ export function normalizeEmail(input: EmailNormalizeInput): EmailNormalizeResult
     }
 
     const fallbackText = (input.text?.trim() || pre.plainFallback).trim();
+    if (!fallbackText) return {
+      ...unavailableEmail(input.html, "text/html", pre.rulesApplied, problems),
+      ...(pre.title ? { title: pre.title } : {}),
+      ...(pre.webUrl ? { webUrl: pre.webUrl } : {}),
+      ...(pre.lang ? { lang: pre.lang } : {}),
+    };
+    if (!problems.length) problems.push({ code: "EMAIL_TEXT_FALLBACK", recoverBy: "none", scope: "representation", severity: "warning" });
     const textBuilt = createRepresentations({
       ...(effectiveBase ? { baseUri: effectiveBase } : {}),
+      ...source, lang: pre.lang, extent: "partial", coverage: "partial",
       content: fallbackText,
       maxDepth: input.budget.maxDepth,
       maxNodes: input.budget.maxNodes,
@@ -384,7 +416,7 @@ export function normalizeEmail(input: EmailNormalizeInput): EmailNormalizeResult
         textBuilt.representations,
         [...pre.rulesApplied, ...textBuilt.rulesApplied],
         problems,
-        problems.length > 0 ? "degraded_plaintext" : "safe",
+        "degraded_plaintext",
       ),
       ...(pre.title ? { title: pre.title } : {}),
       ...(pre.webUrl ? { webUrl: pre.webUrl } : {}),
@@ -395,18 +427,11 @@ export function normalizeEmail(input: EmailNormalizeInput): EmailNormalizeResult
   }
 
   const plain = (input.text ?? "").trim();
+  if (!plain) return unavailableEmail(input.text ?? "", "text/plain", [], problems);
   const baseUri = safeHttpBase(input.baseUrl);
-  if (!plain) {
-    const emptyMd = `# ${title}`;
-    const reps: ContentRepresentation[] = [
-      { content: "", contentIdentity: sha256Identity(""), purpose: "selection", schema: "selection.text.v1" },
-      { content: emptyMd, contentIdentity: sha256Identity(emptyMd), purpose: "agent", schema: "agent.gfm.v1" },
-    ];
-    return { materialization: buildMaterialization("", "text/plain", reps, [], []), rulesApplied: [], problems: [] };
-  }
   const built = createRepresentations({
     ...(baseUri ? { baseUri } : {}),
-    content: plain,
+    ...source, content: plain,
     maxDepth: input.budget.maxDepth,
     maxNodes: input.budget.maxNodes,
     maxOutputBytes: input.budget.maxOutputBytes,

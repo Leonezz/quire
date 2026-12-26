@@ -127,10 +127,10 @@ async function highlighter() {
 }
 
 function normalizedLanguage(language: string | null) {
-  const normalized = language?.trim().toLowerCase() ?? "text";
-  if (["plain", "plaintext", "text", "txt"].includes(normalized)) return "text";
+  const normalized = language?.trim().toLowerCase();
+  if (!normalized) return;
   if (Object.hasOwn(languageLoaders, normalized)) return normalized as SupportedLanguage;
-  return languageAliases[normalized];
+  return Object.hasOwn(languageAliases, normalized) ? languageAliases[normalized] : undefined;
 }
 
 async function ensureLanguage(language: SupportedLanguage) {
@@ -156,10 +156,7 @@ function cacheHighlight(key: string, value: Promise<HighlightedCode | undefined>
   }
 }
 
-function highlight(code: string, language: string | null) {
-  if (code.length > MAX_HIGHLIGHT_CHARACTERS) return Promise.resolve(undefined);
-  const normalized = normalizedLanguage(language);
-  if (!normalized) return Promise.resolve(undefined);
+function highlight(code: string, normalized: SupportedLanguage) {
   const key = `${normalized}\0${code}`;
   const cached = highlightCache.get(key);
   if (cached) return cached;
@@ -167,7 +164,7 @@ function highlight(code: string, language: string | null) {
   const pending = (async (): Promise<HighlightedCode | undefined> => {
     try {
       const instance = await highlighter();
-      if (normalized !== "text") await ensureLanguage(normalized);
+      await ensureLanguage(normalized);
       const result = instance.codeToTokens(code, {
         defaultColor: "light-dark()",
         lang: normalized,
@@ -188,18 +185,17 @@ function highlight(code: string, language: string | null) {
 }
 
 export const RichCodeBlock = memo(function RichCodeBlock({
-  anchorProps,
   language,
-  meta,
   value,
 }: {
-  anchorProps?: { "data-reader-anchor"?: string; id?: string };
   language: string | null;
-  meta: string | null;
   value: string;
 }) {
   const preRef = useRef<HTMLPreElement | null>(null);
-  const [highlighted, setHighlighted] = useState<HighlightedCode>();
+  const grammar = value.length <= MAX_HIGHLIGHT_CHARACTERS ? normalizedLanguage(language) : undefined;
+  const [result, setResult] = useState<{ grammar: SupportedLanguage; value: string; highlight?: HighlightedCode }>();
+  const settled = result?.grammar === grammar && result?.value === value;
+  const highlighted = settled ? result.highlight : undefined;
   const [copyStatus, setCopyStatus] = useState<"Copied" | "Copy failed">();
   useEffect(() => {
     if (!copyStatus) return;
@@ -218,10 +214,10 @@ export const RichCodeBlock = memo(function RichCodeBlock({
   useEffect(() => {
     let active = true;
     let cancelVisibility: (() => void) | undefined;
-    setHighlighted(undefined);
+    if (!grammar) return;
     const startHighlight = () => {
-      void highlight(value, language).then((result) => {
-        if (active && result) setHighlighted(result);
+      void highlight(value, grammar).then((tokens) => {
+        if (active) setResult({ grammar, value, highlight: tokens });
       });
     };
     const element = preRef.current;
@@ -238,7 +234,7 @@ export const RichCodeBlock = memo(function RichCodeBlock({
       active = false;
       cancelVisibility?.();
     };
-  }, [language, value]);
+  }, [grammar, value]);
 
   const label = language ? `Scrollable ${language} code` : "Scrollable code";
   const block = (
@@ -247,13 +243,12 @@ export const RichCodeBlock = memo(function RichCodeBlock({
       role="region"
       className="reader-document-code"
       data-language={language ?? undefined}
-      data-meta={meta ?? undefined}
       data-reader-code={highlighted ? "highlighted" : "raw"}
+      data-reader-code-enhancement={!grammar ? "skipped" : settled ? "settled" : "pending"}
       ref={preRef}
       tabIndex={0}
-      {...anchorProps}
     >
-      <code className={language ? `language-${language}` : undefined}>
+      <code>
         {highlighted
           ? highlighted.lines.map((line, lineIndex) => (
               <span className="reader-code-line" key={lineIndex}>
@@ -273,8 +268,6 @@ export const RichCodeBlock = memo(function RichCodeBlock({
       </code>
     </pre>
   );
-  // Diagram spacing is meaningful and the source often has a separate caption.
-  if (meta === "artwork") return block;
   return (
     <div className="reader-code-block">
       <div className="reader-code-tools" data-reader-chrome="">

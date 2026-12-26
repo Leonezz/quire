@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "description": "Renders reader.document v1/v2 with math, code, find, text-quote anchoring and CSS highlights. Browser only.",
+  "description": "Executes compiled reader plans with math, code, find, selection and annotations.",
   "exports": {
     ".": "./src/index.ts",
     "./reader.css": "./src/reader.css",
@@ -20,16 +20,12 @@
   },
   "dependencies": {
     "@read/content": "workspace:*",
-    "@read/normalize": "workspace:*",
-    "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1",
     "katex": "^0.18.4",
     "@shikijs/core": "4.4.3",
     "@shikijs/engine-javascript": "4.4.3",
     "@shikijs/langs": "4.4.3",
     "@shikijs/themes": "4.4.3",
-    "approx-string-match": "2.0.0",
-    "zod": "4.4.3"
+    "approx-string-match": "2.0.0"
   },
   "devDependencies": {
     "react": "19.3.0",

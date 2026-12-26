@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { MaterialRecord, MaterialViewContent } from "../../shared/contracts";
 import { isPreview, read } from "./api";
 import { contentOfRecord, isPdfContent } from "./materialViews";
-import { ReaderArticle, type ImageResolver } from "./ReaderArticle";
+import { ReaderArticle } from "./ReaderArticle";
+import { prepareReaderOutput, readerErrors, type ImageResolver, type PreparedReader } from "../../shared/reader-output";
 import { DEFAULT_PREFS } from "./readingPrefs";
 import { proxyImageResolver, RENDER_TIMEOUT_MS, waitForArticleReady, type RenderTheme } from "./renderReadiness";
 
@@ -15,11 +16,12 @@ export interface RenderHarnessProps {
   /** The column's width in CSS pixels; the window's width when omitted. */
   width?: number | undefined;
   theme?: RenderTheme | undefined;
-  /** How long to wait for images, math and fonts before reporting ready with a warning. */
+  /** How long to wait for images, code, math and fonts before reporting ready with a warning. */
   timeoutMs?: number | undefined;
 }
 
-type Loaded = { status: "loading" } | { status: "ready"; material: MaterialRecord; content: MaterialViewContent } | { status: "error"; message: string };
+type Article = { material: MaterialRecord; content: MaterialViewContent; output: PreparedReader };
+type Loaded = { status: "loading" } | ({ status: "ready" } & Article) | { status: "error"; message: string };
 
 const html = () => document.documentElement;
 const ignoreLink = () => undefined;
@@ -29,13 +31,14 @@ function setFlag(name: "renderReady" | "renderWarning" | "renderError", value: s
 }
 
 /** The primary view's document content, or why the harness cannot render it. */
-async function loadArticle(id: string): Promise<{ material: MaterialRecord; content: MaterialViewContent }> {
+async function loadArticle(id: string): Promise<Article> {
   const material = await read.getMaterial(id);
   if (!material) throw new Error(`No material with id "${id}" (the preview corpus is public/dev/corpus/<id>.json; run the eval export).`);
   const content = contentOfRecord(material);
   if (isPdfContent(content)) throw new Error(`Material "${id}" is a PDF; the render harness renders document views only.`);
-  if (!content.reader) throw new Error(`Material "${id}" has no reader payload (reader.document); re-run the eval export.`);
-  return { material, content };
+  const output = prepareReaderOutput(content.reader);
+  if (!output.ok) throw new Error(readerErrors[output.reason]);
+  return { material, content, output };
 }
 
 /** Marks the page as a render harness for the length of the mount: the theme is fixed, and the page grows with the article. */
@@ -64,6 +67,10 @@ export function RenderHarness({ id, width, theme = "light", timeoutMs = RENDER_T
 
   useEffect(() => {
     let cancelled = false;
+    warnings.current.clear();
+    setFlag("renderReady", undefined);
+    setFlag("renderError", undefined);
+    setFlag("renderWarning", undefined);
     setLoaded({ status: "loading" });
     loadArticle(id)
       .then((article) => { if (!cancelled) setLoaded({ status: "ready", ...article }); })
@@ -78,8 +85,10 @@ export function RenderHarness({ id, width, theme = "light", timeoutMs = RENDER_T
     const controller = new AbortController();
     waitForArticleReady(root, { timeoutMs, signal: controller.signal })
       .then((pending) => {
-        const fallback = root.querySelector<HTMLElement>("[data-reader-fallback]")?.dataset.readerFallback;
-        const all = [...pending, ...warnings.current, ...(fallback ? [`reader-fallback:${fallback}`] : [])];
+        if (controller.signal.aborted) return;
+        const all = [...pending, ...warnings.current];
+        if (root.querySelector('[data-reader-image="unresolved"]')) all.push("images-unresolved");
+        if (root.querySelector('[data-plan-failure]:not([data-reader-image])')) all.push("adapter-unavailable");
         setFlag("renderWarning", all.length ? all.join(" ") : undefined);
         setFlag("renderReady", "1");
       })
@@ -96,7 +105,7 @@ export function RenderHarness({ id, width, theme = "light", timeoutMs = RENDER_T
   return (
     <div data-render-article="" className="@container/page min-h-screen bg-content" style={width === undefined ? undefined : { width: `${width}px` }}>
       {loaded.status === "ready"
-        ? <ReaderArticle material={loaded.material} content={loaded.content} prefs={DEFAULT_PREFS} resolveImage={resolveImage} onOpenLink={ignoreLink} scrolls={false} bodyRef={bodyRef} />
+        ? <ReaderArticle material={loaded.material} content={loaded.content} output={loaded.output} prefs={{ ...DEFAULT_PREFS, theme }} eager resolveImage={resolveImage} onOpenLink={ignoreLink} scrolls={false} bodyRef={bodyRef} />
         : <p className="p-10 text-[13px] text-label-3">Loading {id}…</p>}
     </div>
   );

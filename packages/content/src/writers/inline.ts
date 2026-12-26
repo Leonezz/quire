@@ -98,6 +98,12 @@ function inlineLink(w: Output, node: Link | XRef) {
     w.write("[^" + note + "]", id);
     return;
   }
+  if (note && node.numberText !== undefined) {
+    w.write("[");
+    field(w, id, node.numberText);
+    w.write("]");
+    return;
+  }
   const body = () => {
     if (note) w.write("[");
     const start = w.length;

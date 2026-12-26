@@ -154,8 +154,8 @@ function Adapter({ op, runtime }: { op: Surface; runtime: Runtime }) {
       }
       if (value === undefined) return <span data-plan-failure="placeholder">{runtime.text(op.failure)}</span>;
       return op.adapter === "code-highlighter"
-        ? <RichCodeBlock language={op.syntax ? runtime.text(op.syntax) : null} meta={null} value={value} />
-        : <MathFormula display={op.style === "math-block"} format={op.adapter} label={runtime.text(op.label)} value={value} />;
+        ? <RichCodeBlock language={op.syntax ? runtime.text(op.syntax) : null} value={value} />
+        : <MathFormula display={op.style === "math-block"} failure={runtime.text(op.failure)} format={op.adapter} label={runtime.text(op.label)} value={value} />;
     }
     case "audio":
     case "video":

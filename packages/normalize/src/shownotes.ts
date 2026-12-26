@@ -304,35 +304,7 @@ export function formatShowNotesMarkdown(raw: string): string {
   return blocks.join("\n\n").replace(/\n{3,}/gu, "\n\n").trim();
 }
 
-/**
- * Detects when a stored `shownotes` reader payload collapsed structured show notes into a flat
- * paragraph without headings or lists (for example from an earlier plain-text import), so the
- * reader surface can upgrade the view immediately from its Markdown/plain text.
- */
-export function isCollapsedShowNotesReader(
-  payload: string | undefined,
-  formattedMarkdown: string,
-): boolean {
-  if (!formattedMarkdown.trim()) return false;
-  if (!payload) return true;
-  let parsed: { children?: Array<{ type?: string }> };
-  try {
-    parsed = JSON.parse(payload) as { children?: Array<{ type?: string }> };
-  } catch {
-    return true;
-  }
-  const children = Array.isArray(parsed.children) ? parsed.children : [];
-  if (children.length === 0) return true;
-  const hasRichStructure = children.some(
-    (node) => node.type === "heading" || node.type === "list" || node.type === "blockquote" || node.type === "table",
-  );
-  if (hasRichStructure) return false;
-  const formattedBlocks = formattedMarkdown.split(/\n{2,}/u).filter(Boolean);
-  const formattedHasStructure = /^(?:#{1,6}\s|-\s|\*\s|---)/mu.test(formattedMarkdown);
-  return formattedHasStructure || formattedBlocks.length > children.length;
-}
-
-const RENDER_TIMESTAMP_TOKEN =
+const SOURCE_TIMESTAMP_TOKEN =
   /(^|(?<=[\s\[(\u4e00-\u9fff]))(\[(?:\d{1,2}:[0-5]\d(?::[0-5]\d)?)\]|\((?:\d{1,2}:[0-5]\d(?::[0-5]\d)?)\)|\d{1,2}:[0-5]\d(?::[0-5]\d)?)(?=$|[\s\])\-–—:：·|.,，。；;！!？?])/gu;
 
 /**
@@ -343,7 +315,7 @@ export function splitShowNotesTimestamps(value: string): ShowNotesTextPart[] {
   if (!value.includes(":")) return [value];
   const parts: ShowNotesTextPart[] = [];
   let cursor = 0;
-  for (const match of value.matchAll(RENDER_TIMESTAMP_TOKEN)) {
+  for (const match of value.matchAll(SOURCE_TIMESTAMP_TOKEN)) {
     const token = match[2];
     const start = match.index !== undefined ? match.index + (match[1]?.length ?? 0) : -1;
     if (!token || start < cursor) continue;

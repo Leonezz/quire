@@ -14,6 +14,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@read/content':
+        specifier: workspace:*
+        version: link:../../packages/content
       '@read/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -185,6 +188,9 @@ importers:
 
   eval:
     dependencies:
+      '@read/content':
+        specifier: workspace:*
+        version: link:../packages/content
       '@read/normalize':
         specifier: workspace:*
         version: link:../packages/normalize
@@ -261,15 +267,9 @@ importers:
       remark-parse:
         specifier: 11.0.0
         version: 11.0.0
-      remark-stringify:
-        specifier: ^11.0.0
-        version: 11.0.0
       unified:
         specifier: 11.0.5
         version: 11.0.5
-      zod:
-        specifier: 4.4.3
-        version: 4.4.3
     devDependencies:
       '@types/hast':
         specifier: ^3
@@ -294,9 +294,6 @@ importers:
       '@read/content':
         specifier: workspace:*
         version: link:../content
-      '@read/normalize':
-        specifier: workspace:*
-        version: link:../normalize
       '@shikijs/core':
         specifier: 4.4.3
         version: 4.4.3
@@ -315,15 +312,6 @@ importers:
       katex:
         specifier: ^0.18.4
         version: 0.18.7
-      react-markdown:
-        specifier: ^10.1.0
-        version: 10.1.0(@types/react@19.3.0)(react@19.3.0)
-      remark-gfm:
-        specifier: ^4.0.1
-        version: 4.0.1
-      zod:
-        specifier: 4.4.3
-        version: 4.4.3
     devDependencies:
       '@types/react':
         specifier: ^19

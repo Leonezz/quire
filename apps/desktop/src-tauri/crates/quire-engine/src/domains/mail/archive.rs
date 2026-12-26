@@ -96,61 +96,60 @@ pub(super) fn record_email_recipe_outcome(
     }
 }
 
-fn read_raw_eml_bytes_for_item(item_id: &str, items: &ItemStore) -> Option<Vec<u8>> {
-    let path = MailMessageStore::latest_raw_path_for_item_on(items.db(), item_id)
-        .ok()
-        .flatten()?;
-    let gz_bytes = std::fs::read(&path).ok()?;
+/// No receipt or an absent file means the source is unavailable. Permission,
+/// database and decompression failures must remain distinguishable from that.
+pub(crate) fn read_archived_email_for_item(db: &Db, item_id: &str) -> EngineResult<Option<super::ParsedMail>> {
+    let Some(path) = MailMessageStore::latest_raw_path_for_item_on(db, item_id)? else {
+        return Ok(None);
+    };
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
     let mut raw = Vec::new();
-    GzDecoder::new(&gz_bytes[..]).read_to_end(&mut raw).ok()?;
-    Some(raw)
+    GzDecoder::new(file).read_to_end(&mut raw)?;
+    Ok(Some(parse_mail(&raw)))
 }
 
-/// Reads the HTML MIME body (as UTF-8 bytes) from an archived `.eml.gz` for `item_id`, if present.
-pub fn read_archived_email_html(item_id: &str, items: &ItemStore) -> Option<Vec<u8>> {
-    let raw = read_raw_eml_bytes_for_item(item_id, items)?;
-    let parsed = parse_mail(&raw);
-    parsed.html.map(|h| h.into_bytes())
+/// Re-extraction needs both the plain-text alternative and the original CID bindings.
+pub(crate) fn read_archived_email_for_material(
+    db: &Db,
+    material_id: &str,
+) -> EngineResult<Option<(String, super::ParsedMail)>> {
+    let mut item_ids = db.with_conn(|conn| {
+        Ok(items::table
+            .filter(items::material_id.eq(material_id))
+            .filter(items::source_kind.eq(super::EMAIL_KIND))
+            .select(items::id)
+            .limit(2)
+            .load::<String>(conn)?)
+    })?;
+    // Distinct issues can advertise the same web URL. The most recent message
+    // must never silently replace an earlier issue's saved body.
+    if item_ids.len() > 1 {
+        return Err(crate::error::EngineError::coded(
+            "MAIL_SOURCE_AMBIGUOUS",
+            "Multiple email issues are linked to this material. Re-import the original issue.",
+        ));
+    }
+    let Some(item_id) = item_ids.pop() else { return Ok(None) };
+    Ok(read_archived_email_for_item(db, &item_id)?.map(|mail| (item_id, mail)))
 }
 
-/// Reads the `text/plain` MIME body from the archived `.eml.gz` linked to `material_id`, if present.
-pub fn read_archived_email_text_for_material(db: &Db, material_id: &str) -> Option<String> {
-    let item_id = db
-        .with_conn(|conn| {
-            let id = items::table
-                .filter(items::material_id.eq(material_id))
-                .order(items::fetched_at.desc())
-                .select(items::id)
-                .first::<String>(conn)
-                .optional()?;
-            Ok(id)
-        })
-        .ok()
-        .flatten()?;
-    let path = MailMessageStore::latest_raw_path_for_item_on(db, &item_id)
-        .ok()
-        .flatten()?;
-    let gz_bytes = std::fs::read(&path).ok()?;
-    let mut raw = Vec::new();
-    GzDecoder::new(&gz_bytes[..]).read_to_end(&mut raw).ok()?;
-    parse_mail(&raw).text
-}
-
-/// Re-parses and normalizes an already-ingested newsletter item from its archived `.eml.gz`
-/// when an earlier build left `content_reader` empty.
-pub async fn heal_email_item(
+/// Retry a failed initial normalization from the same MIME message used for capture.
+pub(crate) async fn heal_email_item(
     item: &ItemRecord,
     items: &ItemStore,
     normalizer: &dyn Normalizer,
-) -> Option<(
+    parsed: &super::ParsedMail,
+) -> EngineResult<Option<(
     ItemContent,
     String,
     Option<String>,
     Option<MaterialMeta>,
     Option<ExtractionInfo>,
-)> {
-    let raw = read_raw_eml_bytes_for_item(&item.id, items)?;
-    let parsed = parse_mail(&raw);
+)>> {
     let initial_web = find_best_web_version(parsed.html.as_deref(), parsed.text.as_deref());
     let base_url = initial_web.as_deref().unwrap_or(&item.link);
     let domains = email_recipe_domains(parsed.from_address.as_deref(), Some(base_url));
@@ -158,13 +157,17 @@ pub async fn heal_email_item(
     let learned_vals =
         (!learned_rows.is_empty()).then(|| learned_rows.iter().map(|r| r.recipe.clone()).collect());
     let mut issue =
-        normalize_parsed_mail(normalizer, &parsed, &item.title, base_url, learned_vals).await;
+        normalize_parsed_mail(normalizer, &item.id, parsed, &item.title, base_url, learned_vals).await;
+    // A failed retry must not overwrite a previously extracted document.
+    if !issue.content.has_body() {
+        return Ok(None);
+    }
     record_email_recipe_outcome(items.db(), &domains, &learned_rows, issue.extraction.as_mut());
     let resolved_web = issue.web_url.or(initial_web);
     let final_link = resolved_web.clone().unwrap_or_else(|| item.link.clone());
     let healed_title = issue.title.clone();
 
-    let mut meta = items.meta(&item.id).ok().flatten().unwrap_or_default();
+    let mut meta = items.meta(&item.id)?.unwrap_or_default();
     if meta.kind.is_none() {
         meta.kind = Some("newsletter".into());
     }
@@ -175,24 +178,28 @@ pub async fn heal_email_item(
         meta.title = Some(title.clone());
     }
 
-    if let Err(error) = items.update_content(
+    let mut signals = item.signals.clone();
+    signals.extraction = issue.extraction.clone();
+    if issue.lang.is_some() {
+        signals.lang = issue.lang;
+    }
+    items.update_content(
         &item.id,
         &final_link,
         healed_title.as_deref(),
         issue.reading_minutes,
         &issue.gist,
         &issue.content,
+        &signals,
         Some(&meta),
-    ) {
-        tracing::warn!(target: "quire::mail", %error, "could not cache extracted email content");
-    }
-    Some((
+    )?;
+    Ok(Some((
         issue.content,
         final_link,
         healed_title,
         Some(meta),
         issue.extraction,
-    ))
+    )))
 }
 
 #[cfg(test)]

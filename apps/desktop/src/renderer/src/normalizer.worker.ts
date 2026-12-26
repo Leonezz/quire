@@ -1,6 +1,8 @@
 import "./workerDomShim";
 import {
   applyAgentExtractionSpec,
+  contentFromText,
+  type EmailNormalizeInput,
   extractDescriptionChapters,
   formatShowNotesMarkdown,
   inspectCapturedHtml,
@@ -83,6 +85,14 @@ function decodeSiblingSamples(raw: unknown): SiblingCaptureSample[] {
 }
 
 async function runJob(op: string, payload: Record<string, unknown>): Promise<unknown> {
+  const sourceId = typeof payload.sourceId === "string" ? payload.sourceId : undefined;
+  const mediaKind = payload.mediaKind === "video" || payload.mediaKind === "audio" ? payload.mediaKind : undefined;
+  const durationSec = typeof payload.durationSec === "number" ? payload.durationSec : undefined;
+  const media = {
+    ...(sourceId ? { sourceId } : {}),
+    ...(mediaKind ? { mediaKind: mediaKind as "audio" | "video" } : {}),
+    ...(durationSec !== undefined ? { durationSec } : {}),
+  };
   if (op === "normalizeHtml") {
     const bytes = fromBase64(String(payload.bytesBase64 ?? ""));
     const mediaType = String(payload.mediaType ?? "text/html");
@@ -93,7 +103,7 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
     const learnedRecipes = Array.isArray(payload.learnedRecipes)
       ? (payload.learnedRecipes as SerializableExtractionRecipe[])
       : undefined;
-    const outcome = normalizeWebArticle({ baseLocator: finalUrl, bytes, mediaType }, learnedRecipes);
+    const outcome = normalizeWebArticle({ baseLocator: finalUrl, bytes, mediaType }, learnedRecipes, sourceId);
 
     if (!outcome.ok) {
       const plain = outcome.fallbackText ?? "";
@@ -108,8 +118,14 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
         ...(item ? { item } : {}),
       });
       const canonicalUrl = canonicalLinkOf(page.canonical, finalUrl);
+      const document = contentFromText(plain, {
+        ...NORMALIZE_BUDGET, ...(sourceId ? { sourceId } : {}), baseUri: finalUrl,
+        kind: "html", profile: "article", extent: "partial", coverage: "partial",
+        outputBudgetErrorCode: "SOURCE_ARTICLE_OUTPUT_BUDGET_EXCEEDED",
+      });
       return {
         title,
+        ...(plain ? { reader: { schema: document.schema, payload: JSON.stringify(document) } } : {}),
         plain,
         readingMinutes: readingMinutes(plain),
         quality: degradedQuality(outcome.problems),
@@ -164,6 +180,9 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
       ? (payload.learnedRecipes as SerializableExtractionRecipe[])
       : undefined;
     const outcome = normalizeEmail({
+      ...(sourceId ? { sourceId } : {}),
+      ...(Array.isArray(payload.inlineParts) ? { inlineParts: payload.inlineParts as NonNullable<EmailNormalizeInput["inlineParts"]> } : {}),
+      ...(Array.isArray(payload.inlinePartIssues) ? { inlinePartIssues: payload.inlinePartIssues as NonNullable<EmailNormalizeInput["inlinePartIssues"]> } : {}),
       ...(html !== undefined ? { html } : {}),
       ...(text !== undefined ? { text } : {}),
       title,
@@ -205,6 +224,7 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
       ...(fallbackTitle ? { fallbackTitle } : {}),
       mediaType,
       spec,
+      ...(sourceId ? { sourceId } : {}),
       budget: NORMALIZE_BUDGET,
       ...(siblings.length ? { siblings } : {}),
     });
@@ -224,6 +244,7 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
       ...(fallbackTitle ? { fallbackTitle } : {}),
       mediaType,
       spec,
+      ...(sourceId ? { sourceId } : {}),
       budget: NORMALIZE_BUDGET,
       ...(siblings.length ? { siblings } : {}),
     });
@@ -293,12 +314,13 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
     const content = isShowNotes ? formatShowNotesMarkdown(raw) : raw;
     const baseUri = String(payload.baseUri ?? "https://file.local/");
     const extractTitle = !isShowNotes && Boolean(payload.extractTitle);
-    const parts = markdownParts(content, baseUri, { extractLeadingTitle: extractTitle });
+    const parts = markdownParts(content, baseUri, { ...media, showNotes: isShowNotes, artifact: payload.artifact === true, extractLeadingTitle: extractTitle });
     const chapters = isShowNotes ? extractDescriptionChapters(content) : undefined;
     return {
       ...(parts.reader ? { reader: parts.reader } : {}),
       ...(parts.title ? { title: parts.title } : {}),
-      markdown: content,
+      markdown: parts.markdown,
+      plain: parts.plain,
       readingMinutes: parts.readingMinutes,
       ...(chapters?.length ? { chapters } : {}),
     };
@@ -344,6 +366,7 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
       throw new Error("Transcript contained no timed cues.");
     }
     const normalized = normalizeTranscript(cues, {
+      ...media,
       ...(chapters ? { chapters } : {}),
       ...(keyframes ? { keyframes } : {}),
       ...(title ? { title } : {}),
@@ -402,6 +425,7 @@ async function runJob(op: string, payload: Record<string, unknown>): Promise<unk
       throw new Error(`Refined transcript validation failed:\n- ${checked.issues.join("\n- ")}`);
     }
     const normalized = normalizeTranscript(checked.cues, {
+      ...media,
       chapters: checked.chapters,
       preserveParagraphs: true,
       ...(keyframes ? { keyframes } : {}),

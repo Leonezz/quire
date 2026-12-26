@@ -1,6 +1,7 @@
 pub mod annotations;
 pub mod artifacts;
 pub mod bibtex;
+mod content;
 pub mod extraction;
 pub mod figures;
 pub mod identity;

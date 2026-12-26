@@ -15,6 +15,7 @@ pub(super) struct NormalizedIssue {
 
 pub(super) async fn normalize_parsed_mail(
     normalizer: &dyn Normalizer,
+    source_id: &str,
     parsed: &ParsedMail,
     title: &str,
     base_url: &str,
@@ -33,10 +34,13 @@ pub(super) async fn normalize_parsed_mail(
         if parsed.html.is_some() || parsed.text.is_some() {
             match normalizer
                 .normalize_email(NormalizeEmailInput {
+                    source_id: Some(source_id.to_string()),
                     html: parsed.html.clone(),
                     text: parsed.text.clone(),
                     title: title.to_string(),
                     base_url: Some(base_url.to_string()),
+                    inline_parts: parsed.inline_parts.clone(),
+                    inline_part_issues: parsed.inline_part_issues.clone(),
                     learned_recipes,
                 })
                 .await
@@ -67,7 +71,7 @@ pub(super) async fn normalize_parsed_mail(
                     )
                 }
                 Err(e) => {
-                    tracing::warn!(target: "quire::mail", error = %e, "normalize_email failed; falling back to plain text");
+                    tracing::warn!(target: "quire::mail", error = %e, "No content document. Keep the raw email and text for indexing and retry extraction on open.");
                     let md = (!fallback_plain.is_empty()).then(|| fallback_plain.clone());
                     (
                         ItemContent {

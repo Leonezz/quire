@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentEvent, AgentResult, AgentRun, AgentStatus } from "../../shared/contracts";
 import { FINISHED_TTL_MS, SWAP_GRACE_MS, createAgentStore, runningCount, type AgentStoreApi } from "./agentStore";
+import { prepareReaderOutput } from "../../shared/reader-output";
+import { rebuiltArtifactOf } from "./previewRebuild";
 import { createPreviewM2, PREVIEW_AGENT_SWITCH, previewArtifacts } from "./previewM2";
 import { getSession, SESSIONS_KEY } from "./previewSessions";
 
@@ -30,6 +32,22 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("preview article references", () => {
   afterEach(() => { localStorage.removeItem(PREVIEW_AGENT_SWITCH); localStorage.removeItem(SESSIONS_KEY); });
+
+  it("prepares demo articles and rebuilds with typed source references only", () => {
+    localStorage.setItem(PREVIEW_AGENT_SWITCH, "demo");
+    const original = previewArtifacts()[0]!;
+    const source = prepareReaderOutput(original.reader);
+    if (!source.ok) throw new Error(source.reason);
+    expect(source.materialIds).toEqual(original.lineage);
+    const text = "An identifier [deadbeefdeadbeef] in the captured prose.";
+    const rebuilt = rebuiltArtifactOf({ ...original, plain: text, markdown: "## Do not import this export" });
+    const output = prepareReaderOutput(rebuilt.reader);
+    if (!output.ok) throw new Error(output.reason);
+    expect(output.materialIds).toEqual([original.id]);
+    expect(output.plan.copy.some((c) => c.value === text)).toBe(true);
+    expect(rebuilt.plain).toContain(text);
+    expect(rebuilt.markdown).not.toContain("Do not import this export");
+  });
 
   it("reads articles in order and stores references on the question only", async () => {
     localStorage.setItem(PREVIEW_AGENT_SWITCH, "demo");

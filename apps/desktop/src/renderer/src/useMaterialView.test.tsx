@@ -2,6 +2,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MaterialRecord, MaterialView, MaterialViewContent } from "../../shared/contracts";
+import { readerText } from "./testContent";
 import { deferred, flush, mockRead } from "./testApi";
 
 const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi").mockRead> }));
@@ -21,7 +22,7 @@ function record(views: MaterialView[], primaryView: MaterialRecord["primaryView"
   const base = { id: "m1", url: "https://example.org/a", finalUrl: "https://example.org/a", title: "A page", fetchedAt: "2026-09-18T00:00:00.000Z", origin: "web" as const, tags: [], kind: "webpage" as const, problems: [], views, primaryView, readyViews: views.filter((view) => view.status === "ready").map((view) => view.id), extracted, meta: extracted };
   return primaryView === "pdf"
     ? { ...base, mediaType: "application/pdf", pdf: pdfInfo, readingMinutes: 30, quality }
-    : { ...base, mediaType: "text/html", markdown: "# A page", readingMinutes: 3, quality };
+    : { ...base, mediaType: "text/html", reader: readerText("A page"), markdown: "# A page", readingMinutes: 3, quality };
 }
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
@@ -32,7 +33,7 @@ describe("useMaterialView", () => {
     const material = record([webView, pdfAvailable]);
     const { result } = renderHook(() => useMaterialView(material));
     expect(result.current.view).toBe("web");
-    expect(result.current.content).toEqual({ status: "ready", content: { view: "web", mediaType: "text/html", markdown: "# A page", readingMinutes: 3, quality, problems: [] } });
+    expect(result.current.content).toEqual({ status: "ready", content: { view: "web", mediaType: "text/html", reader: material.reader, readingMinutes: 3, quality, problems: [] } });
     expect(api.read.getMaterialView).not.toHaveBeenCalled();
   });
 

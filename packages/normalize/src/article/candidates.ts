@@ -23,6 +23,26 @@ const NAVIGATION_HEAVY_RICH_UNITS = new Set([8, 10, 11]);
 
 export function documentFromHtml(html: string, source: string) {
   const parsed = parseHTML(html).document as unknown as DocumentLike;
+  // LinkeDOM uses the first element of an HTML fragment as documentElement.
+  // Reading its .body would then create a body *inside* the article. Bounding
+  // extraction to a clone of that article would duplicate its entire content.
+  if (parsed.documentElement?.localName !== "html") {
+    const shell = parsed.createElement("html");
+    const head = parsed.createElement("head");
+    const body = parsed.createElement("body");
+    shell.append(head, body);
+    for (const child of Array.from(parsed.childNodes)) {
+      if (child.nodeType === 10) continue; // Keep the doctype on the document.
+      const tag = child.nodeType === 1 ? (child as Element).localName : undefined;
+      if (tag === "head" || tag === "body") {
+        const target = tag === "head" ? head : body;
+        for (const attr of Array.from((child as Element).attributes)) target.setAttribute(attr.name, attr.value);
+        for (const node of Array.from(child.childNodes)) target.appendChild(node);
+        child.remove();
+      } else body.appendChild(child);
+    }
+    parsed.appendChild(shell);
+  }
   for (const wrapper of Array.from(parsed.querySelectorAll("font, center"))) {
     const parent = wrapper.parentNode;
     if (!parent) continue;

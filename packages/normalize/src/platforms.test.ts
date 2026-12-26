@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { normalizeArticleCapture } from "./article";
 import { normalizeEmail } from "./email";
-import type { ReaderDocumentV2 } from "./reader-document-v2-contract";
-import { readerDocumentV2ToGfm, readerDocumentV2ToPlainText } from "./reader-document-v2-serialize";
+import { compileReaderPlan, DOCUMENT_SCHEMA, writeMarkdown, writePlainText, type ContentDocument, type ContentNode, type Figure, type Table } from "@read/content";
+import { contentNodes, readDocument } from "./content-test";
 import { sha256Identity } from "./representations";
 
 const ARTICLE_BUDGET = {
@@ -32,49 +32,59 @@ function captureHtml(html: string, url: string) {
   };
 }
 
-describe("Single IR serializers (ReaderDocumentV2 -> GFM & Plain)", () => {
-  it("serializes callouts, code, tables, math, figures, and footnotes from ReaderDocumentV2 without Turndown", () => {
-    const doc: ReaderDocumentV2 = {
-      type: "root",
-      losses: [],
-      children: [
-        {
-          type: "blockquote",
-          callout: "key-point",
-          children: [{ type: "paragraph", children: [{ type: "text", value: "Single IR keeps representations aligned." }] }],
-        },
-        {
-          type: "paragraph",
-          children: [
-            { type: "text", value: "Inline formula " },
-            { type: "math", display: false, format: "tex", label: null, value: "E = mc^2" },
-            { type: "text", value: " with note" },
-            { type: "footnoteReference", identifier: "1", label: "1" },
-            { type: "text", value: "." },
-          ],
-        },
-        {
-          type: "figure",
-          media: [{ type: "image", url: "https://example.com/arch.png", alt: "Architecture", title: null }],
-          caption: [{ type: "text", value: "Figure 1: Pipeline" }],
-          credit: [],
-        },
-        {
-          type: "code",
-          lang: "rust",
-          meta: null,
-          value: "fn main() {\n    println!(\"ok\");\n}",
-        },
-        {
-          type: "footnoteDefinition",
-          identifier: "1",
-          label: "1",
-          children: [{ type: "paragraph", children: [{ type: "text", value: "Footnote body." }] }],
-        },
-      ],
-    };
+function textContent(body: readonly ContentNode[]) {
+  return contentNodes(body).filter((n) => n.func === "text").map((n) => n.text).join("");
+}
 
-    const gfm = readerDocumentV2ToGfm(doc, { title: "Architecture Note" });
+function tableCaption(figures: Figure[], table: Table) {
+  const wrapper = figures.find((fig) => fig.body.some((block) => block.id === table.id));
+  return textContent(wrapper?.caption ?? []);
+}
+
+function texForms(nodes: readonly ContentNode[]) {
+  return nodes.filter((n) => n.func === "math.equation").flatMap((eq) =>
+    eq.forms.flatMap((form) => form.format === "tex" ? [form.value] : []));
+}
+
+describe("Content document projections", () => {
+  it("writes callouts, code, tables, math, figures, and footnotes from one validated model", () => {
+    const doc: ContentDocument = {
+      schema: DOCUMENT_SCHEMA, documentId: "architecture", revision: "r1", profiles: ["technical"],
+      meta: { id: "meta", extent: "full" },
+      sources: [{ id: "capture", kind: "markdown", coverage: "full", retention: "stored" }],
+      body: [
+        { id: "notice", func: "q.callout", kind: "key-point", body: [
+          { id: "p1", func: "par", body: [{ id: "t1", func: "text", text: "Single IR keeps representations aligned." }] },
+        ] },
+        { id: "p2", func: "par", body: [
+          { id: "t2", func: "text", text: "Inline formula " },
+          { id: "equation", func: "math.equation", block: false, agreement: "single", forms: [{ id: "tex", format: "tex", value: "E = mc^2" }] },
+          { id: "t3", func: "text", text: " with note" },
+          { id: "note-ref", func: "ref", kind: "footnote", dest: { kind: "node", target: "note" }, body: [] },
+          { id: "end", func: "text", text: "." },
+        ] },
+        { id: "fig", func: "figure", kind: "image", body: [
+          { id: "p3", func: "par", body: [{ id: "image", func: "image", role: "diagram", source: "arch", alt: "Architecture" }] },
+        ], caption: [{ id: "caption", func: "par", body: [{ id: "t4", func: "text", text: "Figure 1: Pipeline" }] }] },
+        { id: "data", func: "table", columns: 1, rows: 2, headRows: 1, footRows: 0, cells: [
+          { id: "key", func: "table.cell", x: 0, y: 0, colspan: 1, rowspan: 1, header: true, scope: "col",
+            body: [{ id: "p4", func: "par", body: [{ id: "t5", func: "text", text: "Stage" }] }] },
+          { id: "value", func: "table.cell", x: 0, y: 1, colspan: 1, rowspan: 1, header: false,
+            body: [{ id: "p5", func: "par", body: [{ id: "t6", func: "text", text: "Normalize" }] }] },
+        ] },
+        { id: "code", func: "raw", block: true, syntax: "rust", text: "fn main() {\n    println!(\"ok\");\n}" },
+        { id: "note", func: "q.footnote", numberText: "1", body: [
+          { id: "p6", func: "par", body: [{ id: "t7", func: "text", text: "Footnote body." }] },
+        ] },
+      ],
+      resources: [{ id: "arch", kind: "image", variants: [
+        { id: "png", mime: "image/png", locator: { kind: "remote", url: "https://example.com/arch.png" } },
+      ] }],
+      assessments: [], provenance: [], diagnostics: [], relations: [],
+    };
+    const verified = readDocument([{ schema: DOCUMENT_SCHEMA, content: JSON.stringify(doc) }]);
+    const gfm = writeMarkdown(verified, { title: "Architecture Note" }).text;
+    expect(gfm).toContain("| Normalize |");
     expect(gfm).toContain("# Architecture Note");
     expect(gfm).toContain("> [!IMPORTANT]\n> Single IR keeps representations aligned.");
     expect(gfm).toContain("$E = mc^2$");
@@ -84,7 +94,8 @@ describe("Single IR serializers (ReaderDocumentV2 -> GFM & Plain)", () => {
     expect(gfm).toContain("```rust\nfn main()");
     expect(gfm).toContain("[^1]: Footnote body.");
 
-    const plain = readerDocumentV2ToPlainText(doc);
+    const plain = writePlainText(verified).text;
+    expect(plain).toContain("Normalize");
     expect(plain).toContain("Single IR keeps representations aligned.");
     expect(plain).toContain("Figure 1: Pipeline");
     expect(plain).toContain("Footnote body.");
@@ -230,15 +241,15 @@ describe("Platform-first Web & Academic extractors", () => {
     expect(outcome.problems).toEqual([]);
     expect(outcome.article.title).toBe("The AI Engineer");
     expect(outcome.article.materialization.provenance.rulesApplied).toContain("article.site-adapter.substack@1");
-    expect(outcome.article.materialization.representations.some((r) => (r.schema as string) === "reader.document.v1")).toBe(false);
+    expect(outcome.article.materialization.representations.filter((r) => r.purpose === "reader").map((r) => r.schema)).toEqual([DOCUMENT_SCHEMA]);
 
     const gfm = outcome.article.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
     expect(gfm).toContain("*Why foundation models create a new discipline*");
     expect(gfm).toContain("https://substack-post-media.s3.amazonaws.com/public/images/spectrum.png");
     expect(gfm).toContain("*The AI Engineering Spectrum*");
     expect(gfm).not.toContain("Subscribe now to get every issue");
-    const reader = JSON.parse(outcome.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content) as ReaderDocumentV2;
-    expect(reader.children.filter((n) => n.type === "heading")).toHaveLength(1);
+    const doc = readDocument(outcome.article.materialization.representations);
+    expect(contentNodes(doc.body).filter((n) => n.func === "heading" && n.id !== doc.meta.titleNode)).toHaveLength(1);
     expect(gfm).toContain("## Postscript");
     expect(gfm).toContain("Closing footnote kept intact without tail truncation.");
   });
@@ -272,16 +283,17 @@ describe("Platform-first Web & Academic extractors", () => {
 
     expect(outcome.article.byline).toBe("Andrej Karpathy");
     expect(outcome.article.materialization.provenance.rulesApplied).toContain("article.site-adapter.medium@1");
-    const v2 = JSON.parse(outcome.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content) as ReaderDocumentV2;
-    const figure = v2.children.find((n) => n.type === "figure");
+    const doc = readDocument(outcome.article.materialization.representations);
+    const nodes = contentNodes(doc.body);
+    const figure = nodes.find((n) => n.func === "figure");
     expect(figure).toBeDefined();
-    if (figure?.type === "figure") {
-      expect(figure.media[0]?.url).toBe("https://miro.medium.com/v2/resize:fit:1400/fig1.png");
-    }
-    const code = v2.children.find((n) => n.type === "code");
-    expect(code).toMatchObject({
-      type: "code",
-      value: "z = 1 / (1 + np.exp(-np.dot(W, x)))\ndx = np.dot(W.T, z * (1 - z))\ndW = np.outer(z * (1 - z), x)",
+    const image = contentNodes(figure!.body).find((n) => n.func === "image");
+    expect(doc.resources.find((r) => r.id === image?.source)?.variants[0]?.locator).toEqual({
+      kind: "remote", url: "https://miro.medium.com/v2/resize:fit:1400/fig1.png",
+    });
+    expect(nodes.find((n) => n.func === "raw" && n.block)).toMatchObject({
+      func: "raw", block: true,
+      text: "z = 1 / (1 + np.exp(-np.dot(W, x)))\ndx = np.dot(W.T, z * (1 - z))\ndW = np.outer(z * (1 - z), x)",
     });
     const gfm = outcome.article.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
     expect(gfm).not.toContain("Press enter or click to view image");
@@ -602,7 +614,7 @@ describe("Platform-first Email Newsletter extractors", () => {
     expect(gfm).not.toContain("Update your email preferences");
   });
 
-  it("normalizes structured Beehiiv #content-blocks issues, strips header/ads/back-to-top, converts quotes & headings, and preserves TOC anchors", () => {
+  it("normalizes structured Beehiiv #content-blocks issues, separates sponsorships and sharing, converts quotes & headings, and preserves TOC anchors", () => {
     const adPrefix = `u001.${"AbCdEfGhIjKlMnOpQrStUvWxYz0123456789".repeat(3)}AdNet`;
     const adLogoHref = `https://link.mail.beehiiv.com/ss/c/${adPrefix}_LOGO_00001/4wo/abc/h5/sig`;
     const adImgHref = `https://link.mail.beehiiv.com/ss/c/${adPrefix}_IMG__00002/4wo/abc/h107/sig`;
@@ -689,24 +701,48 @@ describe("Platform-first Email Newsletter extractors", () => {
     expect(res.rulesApplied).toContain("email.platform.beehiiv@1");
 
     const gfm = res.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
-    const v2 = JSON.parse(
-      res.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content,
-    ) as { children: Array<Record<string, unknown>> };
+    const doc = readDocument(res.materialization.representations);
+    const nodes = contentNodes(doc.body);
+    const share = nodes.find((n) => n.func === "q.actions");
+    expect(share).toMatchObject({
+      purpose: "share", sourceFlow: "row",
+      items: [
+        { purpose: "share", name: "share on facebook", dest: { kind: "url", url: "https://link.mail.beehiiv.com/fb" } },
+        { purpose: "share", name: "share on twitter", dest: { kind: "url", url: "https://link.mail.beehiiv.com/x" } },
+      ],
+    });
+    const sponsors = nodes.filter((n) => n.func === "q.aside").filter((n) => n.role === "sponsor");
+    expect(sponsors).toHaveLength(2);
+    const sponsored = sponsors.flatMap((n) => contentNodes(n.body));
+    const sponsorText = sponsored.filter((n) => n.func === "text").map((n) => n.text).join(" ");
+    for (const text of ["In partnership with", "JetBrains s.r.o.", "Multiplayer mode is still broken", "Jira Product Discovery", "Get Started for Free"]) {
+      expect(sponsorText).toContain(text);
+    }
+    const resources = new Set(sponsored.filter((n) => n.func === "image").map((n) => n.source));
+    const sponsorImages = doc.resources.filter((r) => resources.has(r.id)).flatMap((r) =>
+      r.variants.flatMap((v) => v.locator.kind === "remote" ? [v.locator.url] : []));
+    expect(sponsorImages.map((url) => url.split("/").pop())).toEqual(["atlassian.png", "jetbrains.png", "seeed.png", "ad_banner.png"]);
+    const adLinks = sponsored.filter((n) => n.func === "link").flatMap((n) => n.dest.kind === "url" ? [n.dest.url] : []);
+    expect(adLinks).toEqual(expect.arrayContaining([adLogoHref, adImgHref, adTextHref, adCtaHref]));
+    expect(adLinks).not.toContain(editorialHref);
+    expect(sponsorText).not.toMatch(/Want something mentioned|esp-radio|That’s a wrap/u);
 
+    const focus = compileReaderPlan(doc, { policy: "focus" });
+    const full = compileReaderPlan(doc, { policy: "full" });
+    for (const group of [share!, ...sponsors]) {
+      expect(focus.projection.decisions).toContainEqual(expect.objectContaining({ node: group.id, disposition: "collapsed" }));
+      expect(full.projection.decisions).not.toContainEqual(expect.objectContaining({ node: group.id, disposition: "collapsed" }));
+    }
+    for (const result of [focus, full]) {
+      const mapped = new Set(result.projection.map.flatMap((m) => m.inputs.map((i) => i.node)));
+      for (const node of [...share!.items, ...sponsored.filter((n) => n.func === "link" || n.func === "image")]) {
+        expect(mapped.has(node.id)).toBe(true);
+      }
+    }
     expect(gfm).not.toContain("December 18, 2026 |");
     expect(gfm).not.toContain("Read online");
-    expect(gfm).not.toContain("share on facebook");
-    expect(gfm).not.toContain("share on twitter");
-    expect(gfm).not.toContain("In partnership with");
-    expect(gfm).not.toContain("atlassian.png");
-    expect(gfm).not.toContain("jetbrains.png");
-    expect(gfm).not.toContain("JetBrains s.r.o.");
-    expect(gfm).not.toContain("seeed.png");
     expect(gfm).not.toContain("Back to Top");
-    expect(gfm).not.toContain("Multiplayer mode is still broken");
-    expect(gfm).not.toContain("Jira Product Discovery");
-    expect(gfm).not.toContain("Get Started for Free");
-    expect(gfm).not.toContain("ad_banner.png");
+    expect(JSON.stringify(doc.resources)).not.toContain("pixel/ho.gif");
     expect(gfm).not.toContain("Powered by beehiiv");
     expect(gfm).not.toContain("# The Embedded Rustacean Issue #87\n\nDecember");
     expect(gfm).toContain("Want something mentioned?");
@@ -720,14 +756,14 @@ describe("Platform-first Email Newsletter extractors", () => {
     expect(gfm).toContain("esp-radio v1.0.0-rc.0 released");
     expect(gfm).toContain("That’s a wrap!");
 
-    // Check internal TOC targetAnchor survived layout-table unwrapping.
-    const v2Json = JSON.stringify(v2);
-    expect(v2Json).toContain('"targetAnchor":"news-article-roundup"');
-    expect(v2Json).toContain('"anchor":"news-article-roundup"');
-    // Check partial bold preserved inside We are **5,613** Rustaceans.
-    const h4 = v2.children.find((n) => n.type === "heading" && n.depth === 4);
+    // The original fragment now resolves directly to the live heading node.
+    const target = nodes.find((n) => n.label === "news-article-roundup");
+    expect(target).toMatchObject({ func: "heading", level: 2 });
+    expect(nodes.some((n) => n.func === "link" && n.dest.kind === "node" && n.dest.target === target?.id)).toBe(true);
+    const h4 = nodes.filter((n) => n.func === "heading").find((n) => n.level === 4);
     expect(h4).toBeDefined();
-    expect(JSON.stringify(h4)).toContain('"type":"strong"');
+    const bold = contentNodes(h4!.body).find((n) => n.func === "strong");
+    expect(textContent(bold!.body).trim()).toBe("5,613");
   });
 
   it("preserves Beehiiv welcome emails that have #content-blocks without #header", () => {
@@ -1006,9 +1042,7 @@ describe("Platform-first Email Newsletter extractors", () => {
     if (!out.ok) return;
 
     expect(out.article.byline).toBe("Noam Shazeer");
-    const readerJson = out.article.materialization.representations.find(
-      (r) => r.schema === "reader.document.v2",
-    )!.content;
+    const doc = readDocument(out.article.materialization.representations);
     const gfm = out.article.materialization.representations.find(
       (r) => r.schema === "agent.gfm.v1",
     )!.content;
@@ -1016,37 +1050,34 @@ describe("Platform-first Email Newsletter extractors", () => {
     expect(gfm).not.toContain("\\vskip");
     expect(gfm).toContain("## Abstract");
     expect(gfm).not.toContain("footnotemark");
-    expect(gfm).toContain("shifts[^ltx-1]:");
-    expect(gfm).toContain("[^ltx-1]: We argue that this formulation");
+    expect(gfm).toContain("shifts[^1]:");
+    expect(gfm).toContain("[^1]: We argue that this formulation");
 
-    const doc = JSON.parse(readerJson);
-    const nodes: Array<Record<string, unknown>> = [];
-    const walk = (n: Record<string, unknown>) => {
-      nodes.push(n);
-      if (Array.isArray(n.children)) n.children.forEach((c) => walk(c as Record<string, unknown>));
-    };
-    walk(doc);
-
-    expect(nodes.filter((n) => n.type === "table")).toHaveLength(0);
-    const displayMaths = nodes.filter((n) => n.type === "math" && n.display === true);
+    const nodes = contentNodes(doc.body);
+    expect(nodes.filter((n) => n.func === "table")).toHaveLength(0);
+    const displayMaths = nodes.filter((n) => n.func === "math.equation" && n.block);
     expect(displayMaths).toHaveLength(2);
-    expect(String(displayMaths[0]?.value)).toContain("\\tag*{(1)}");
-    expect(String(displayMaths[1]?.value)).toContain("\\begin{aligned}");
-    expect(String(displayMaths[1]?.value)).toContain("\\tag*{(2)}");
+    const tex = texForms(displayMaths);
+    expect(tex[0]).toContain("\\tag*{(1)}");
+    expect(tex[1]).toContain("\\begin{aligned}");
+    expect(tex[1]).toContain("\\tag*{(2)}");
 
-    expect(nodes.some((n) => n.type === "footnoteReference")).toBe(true);
-    expect(nodes.some((n) => n.type === "footnoteDefinition")).toBe(true);
-
-    const list = nodes.find((n) => n.type === "list") as { children: unknown[] } | undefined;
-    expect(list?.children).toHaveLength(2);
+    const note = nodes.find((n) => n.func === "q.footnote");
+    expect(note).toBeDefined();
+    expect(nodes.find((n) => n.func === "ref" && n.kind === "footnote")).toMatchObject({
+      dest: { kind: "node", target: note!.id },
+    });
+    expect(nodes.find((n) => n.func === "enum")?.items).toHaveLength(2);
     expect(gfm).not.toMatch(/1\.\s+1\./u);
 
-    const figures = nodes.filter((n) => n.type === "figure") as Array<{ media: Array<Record<string, unknown>>; caption: Array<{ value?: string }> }>;
+    const figures = nodes.filter((n) => n.func === "figure");
     expect(figures.length).toBeGreaterThanOrEqual(3);
-    expect(figures[0]!.media[0]!.width).toBeUndefined();
-    expect(figures[0]!.media[0]!.maxDisplayWidth).toBeUndefined();
-    expect(figures.some((f) => f.caption.some((c) => c.value?.includes("(a)")))).toBe(true);
-    expect(figures.some((f) => f.caption.some((c) => c.value?.includes("(b)")))).toBe(true);
+    const image = contentNodes(figures[0]!.body).find((n) => n.func === "image");
+    expect(image).toBeDefined();
+    expect(image?.sourceBox?.widthPx).toBeUndefined();
+    expect(image?.sourceBox?.maxWidthPx).toBeUndefined();
+    expect(figures.some((f) => textContent(f.caption ?? []).includes("(a)"))).toBe(true);
+    expect(figures.some((f) => textContent(f.caption ?? []).includes("(b)"))).toBe(true);
   });
 
   it("keeps inline math inline in arXiv LaTeXML algorithms, table cells, and footnotes", () => {
@@ -1078,107 +1109,39 @@ describe("Platform-first Email Newsletter extractors", () => {
     expect(out.ok).toBe(true);
     if (!out.ok) return;
 
-    const doc = JSON.parse(
-      out.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content,
-    ) as Record<string, unknown>;
+    const doc = readDocument(out.article.materialization.representations);
+    const nodes = contentNodes(doc.body);
+    const allMaths = nodes.filter((n) => n.func === "math.equation");
+    expect(allMaths.filter((m) => m.block)).toHaveLength(0);
+    expect(texForms(allMaths)).toEqual(expect.arrayContaining(["d_k = 64", "\\theta", "n", "K{=}4", "10^{-4}"]));
 
-    const allMaths: Array<{ display: boolean; value: string }> = [];
-    const tableCells: Array<Record<string, unknown>> = [];
-    let algorithm: Record<string, unknown> | undefined;
-    let footnote: Record<string, unknown> | undefined;
-
-    const walk = (node: unknown) => {
-      if (!node || typeof node !== "object") return;
-      const n = node as Record<string, unknown>;
-      if (n.type === "math") allMaths.push({ display: Boolean(n.display), value: String(n.value) });
-      if (n.type === "tableCell") tableCells.push(n);
-      if (n.type === "algorithm" && n.anchor === "alg1") algorithm = n;
-      if (n.type === "footnoteDefinition") footnote = n;
-      for (const key of ["children", "caption", "head", "bodies", "foot"]) {
-        const value = n[key];
-        if (Array.isArray(value)) value.forEach(walk);
-        else if (value) walk(value);
-      }
-    };
-    walk(doc);
-
-    expect(allMaths.filter((m) => m.display)).toHaveLength(0);
-    expect(allMaths.map((m) => m.value)).toEqual(
-      expect.arrayContaining(["d_k = 64", "\\theta", "n", "K{=}4", "10^{-4}"]),
-    );
-
-    expect(algorithm).toEqual({
-      type: "algorithm",
-      anchor: "alg1",
-      caption: [
-        { type: "strong", children: [{ type: "text", value: "Algorithm 1" }] },
-        { type: "text", value: "  Training loop" },
-      ],
-      children: [
-        {
-          type: "algorithmLine",
-          number: "1:",
-          indent: 0,
-          children: [
-            { type: "strong", children: [{ type: "text", value: "while" }] },
-            { type: "text", value: " training " },
-            { type: "strong", children: [{ type: "text", value: "do" }] },
-          ],
-        },
-        {
-          type: "algorithmLine",
-          number: "2:",
-          indent: 1,
-          children: [
-            { type: "strong", children: [{ type: "text", value: "for" }] },
-            { type: "text", value: " " },
-            { display: false, format: "tex", label: null, type: "math", value: "n" },
-            { type: "text", value: " teachers " },
-            { type: "strong", children: [{ type: "text", value: "do" }] },
-          ],
-        },
-        {
-          type: "algorithmLine",
-          number: "3:",
-          indent: 2,
-          children: [
-            { type: "text", value: "Student " },
-            { display: false, format: "tex", label: null, type: "math", value: "\\theta" },
-          ],
-        },
-      ],
+    const algorithm = nodes.filter((n) => n.func === "figure").find((n) => n.kind === "algorithm" && n.label === "alg1");
+    expect(algorithm).toBeDefined();
+    expect(nodes.some((n) => n.func === "link" && n.dest.kind === "node" && n.dest.target === algorithm!.id)).toBe(true);
+    expect(textContent(algorithm!.caption ?? []).replace(/\s+/gu, " ")).toBe("Algorithm 1 Training loop");
+    expect(contentNodes(algorithm!.caption ?? []).find((n) => n.func === "strong")).toMatchObject({
+      body: [{ func: "text", text: "Algorithm 1" }],
     });
-
+    const tex = (value: string) => ({ func: "math.equation", block: false, forms: [{ format: "tex", value }] });
+    const text = (value: string) => ({ func: "text", text: value });
+    const strong = (value: string) => ({ func: "strong", body: [text(value)] });
+    expect(algorithm!.body).toMatchObject([
+      { func: "par", role: "algorithm-line", numberText: "1:", indent: 0, body: [
+        strong("while"), text(" training "), strong("do"),
+      ] },
+      { func: "par", role: "algorithm-line", numberText: "2:", indent: 1, body: [
+        strong("for"), text(" "), tex("n"), text(" teachers "), strong("do"),
+      ] },
+      { func: "par", role: "algorithm-line", numberText: "3:", indent: 2, body: [
+        text("Student "), tex("\\theta"),
+      ] },
+    ]);
+    const tableCells = nodes.filter((n) => n.func === "table.cell");
     expect(tableCells).toHaveLength(2);
-    expect(tableCells[0]?.children).toEqual([
-      {
-        type: "paragraph",
-        children: [
-          { type: "text", value: "AJB (" },
-          { display: false, format: "tex", label: null, type: "math", value: "K{=}4" },
-          { type: "text", value: ")" },
-        ],
-      },
-    ]);
-    expect(tableCells[1]?.children).toEqual([
-      {
-        type: "paragraph",
-        children: [
-          { display: false, format: "tex", label: null, type: "math", value: "10^{-4}" },
-        ],
-      },
-    ]);
-
-    expect(footnote?.children).toEqual([
-      {
-        type: "paragraph",
-        children: [
-          { type: "text", value: "For " },
-          { display: false, format: "tex", label: null, type: "math", value: "d_k = 64" },
-          { type: "text", value: " we scale." },
-        ],
-      },
-    ]);
+    expect(tableCells[0]?.body).toMatchObject([{ func: "par", body: [text("AJB ("), tex("K{=}4"), text(")")] }]);
+    expect(tableCells[1]?.body).toMatchObject([{ func: "par", body: [tex("10^{-4}")] }]);
+    const footnote = nodes.find((n) => n.func === "q.footnote");
+    expect(footnote?.body).toMatchObject([{ func: "par", body: [text("For "), tex("d_k = 64"), text(" we scale.")] }]);
   });
 
   it("preserves resizebox tables, multi-subtable captions, booktabs headers, and highlights", () => {
@@ -1249,74 +1212,44 @@ describe("Platform-first Email Newsletter extractors", () => {
     expect(out.ok).toBe(true);
     if (!out.ok) return;
 
-    const doc = JSON.parse(
-      out.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content,
-    ) as { losses: Array<{ sourceTag: string }>; children: Array<Record<string, unknown>> };
-
-    expect(doc.losses.filter((l) => l.sourceTag === "table")).toEqual([]);
-
-    const tables: Array<Record<string, unknown>> = [];
-    const walk = (node: unknown) => {
-      if (!node || typeof node !== "object") return;
-      const n = node as Record<string, unknown>;
-      if (n.type === "table") tables.push(n);
-      if (Array.isArray(n.children)) n.children.forEach(walk);
-    };
-    walk(doc);
-
+    const doc = readDocument(out.article.materialization.representations);
+    expect(doc.provenance.filter((e) => e.reason?.endsWith(".table"))).toEqual([]);
+    const nodes = contentNodes(doc.body);
+    const tables = nodes.filter((n) => n.func === "table");
+    const figures = nodes.filter((n) => n.func === "figure");
     expect(tables).toHaveLength(5);
+    const [t1, t4a, t4b, s1, s2] = tables;
 
-    // Table 1 (resizebox wrapper unwrapped) keeps bold, underline, alignment, and row scope
-    const t1 = tables[0] as {
-      caption: Array<{ value?: string }>;
-      head: { children: Array<{ children: Array<{ scope: string | null; align: string | null }> }> };
-      bodies: Array<{ children: Array<{ children: Array<{ header: boolean; scope: string | null; align: string | null; children: Array<{ children: unknown[] }> }> }> }>;
-    };
-    expect(t1.caption[0]?.value).toBe("Table 1: Scaled table.");
-    expect(t1.head.children[0]?.children.map((c) => ({ scope: c.scope, align: c.align }))).toEqual([
+    // The scaled wrapper must not change inline emphasis, alignment or row scope.
+    expect(tableCaption(figures, t1!)).toBe("Table 1: Scaled table.");
+    expect(t1!.headRows).toBe(1);
+    expect(t1!.cells.filter((c) => c.y === 0)).toMatchObject([
       { scope: "col", align: "left" },
       { scope: "col", align: "right" },
       { scope: "col", align: "right" },
     ]);
-    const t1Row = t1.bodies[0]!.children[0]!.children;
-    expect(t1Row[0]).toMatchObject({ header: true, scope: "row", align: "left" });
-    expect(t1Row[1]?.children[0]?.children).toEqual([
-      { type: "strong", children: [{ type: "text", value: "96.7" }] },
+    const row = t1!.cells.filter((c) => c.y === 1);
+    expect(row[0]).toMatchObject({ header: true, scope: "row", align: "left" });
+    expect(row[1]?.body).toMatchObject([
+      { func: "par", body: [{ func: "strong", body: [{ func: "text", text: "96.7" }] }] },
     ]);
-    expect(t1Row[2]?.children[0]?.children).toEqual([
-      { type: "insert", children: [{ type: "text", value: "94.2" }] },
+    expect(row[2]?.body).toMatchObject([
+      { func: "par", body: [{ func: "q.span", meaning: "insert", body: [{ func: "text", text: "94.2" }] }] },
     ]);
 
-    // Table 4 keeps shared outer caption in a paragraph and assigns (a)/(b) captions to each subtable
-    const t4a = tables[1] as { caption: Array<{ value?: string }> };
-    const t4b = tables[2] as { caption: Array<{ value?: string }> };
-    expect(t4a.caption[0]?.value).toBe("(a) RL");
-    expect(t4b.caption[0]?.value).toBe("(b) Few-step distillation");
-    expect(JSON.stringify(doc)).toContain("Table 4: Additional applications.");
-
-    // A1.T1 promotes single booktabs header row
-    const s1 = tables[3] as {
-      head: { children: Array<{ children: Array<{ header: boolean; scope: string | null }> }> } | null;
-      bodies: Array<{ children: unknown[] }>;
-    };
-    expect(s1.head?.children).toHaveLength(1);
-    expect(s1.head?.children[0]?.children.map((c) => ({ header: c.header, scope: c.scope }))).toEqual([
-      { header: true, scope: "col" },
-      { header: true, scope: "col" },
+    expect(tableCaption(figures, t4a!)).toBe("(a) RL");
+    expect(tableCaption(figures, t4b!)).toBe("(b) Few-step distillation");
+    expect(textContent(doc.body)).toContain("Table 4: Additional applications.");
+    expect(s1).toMatchObject({ headRows: 1, rows: 2, footRows: 0 });
+    expect(s1!.cells.filter((c) => c.y === 0)).toMatchObject([
+      { header: true, scope: "col" }, { header: true, scope: "col" },
     ]);
-    expect(s1.bodies[0]?.children).toHaveLength(1);
-
-    // A1.T2 promotes two-row grouped booktabs header with colgroup scope and tbody row scope
-    const s2 = tables[4] as {
-      head: { children: Array<{ children: Array<{ header: boolean; scope: string | null; colSpan: number }> }> } | null;
-      bodies: Array<{ children: Array<{ children: Array<{ header: boolean; scope: string | null }> }> }>;
-    };
-    expect(s2.head?.children).toHaveLength(2);
-    expect(s2.head?.children[0]?.children.map((c) => ({ header: c.header, scope: c.scope, colSpan: c.colSpan }))).toEqual([
-      { header: true, scope: "col", colSpan: 1 },
-      { header: true, scope: "colgroup", colSpan: 2 },
+    expect(s2).toMatchObject({ headRows: 2, rows: 3, footRows: 0 });
+    expect(s2!.cells.filter((c) => c.y === 0)).toMatchObject([
+      { header: true, scope: "col", colspan: 1 },
+      { header: true, scope: "colgroup", colspan: 2 },
     ]);
-    expect(s2.bodies[0]?.children[0]?.children[0]).toMatchObject({ header: true, scope: "row" });
+    expect(s2!.cells.find((c) => c.y === 2 && c.x === 0)).toMatchObject({ header: true, scope: "row" });
   });
 
   it("extracts non-listingline arXiv LaTeXML algorithms (list, tabular, and paragraph/br forms)", () => {
@@ -1360,39 +1293,15 @@ describe("Platform-first Email Newsletter extractors", () => {
     const out = normalizeArticleCapture(captureHtml(html, "https://arxiv.org/html/2612.99999v1"));
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    const doc = JSON.parse(
-      out.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content,
-    ) as { children: Array<Record<string, unknown>> };
-
-    const algorithms: Array<{
-      anchor?: string;
-      caption: Array<{ value?: string }>;
-      children: Array<{ number: string | null; indent: number; children: unknown[] }>;
-    }> = [];
-    const walk = (node: unknown) => {
-      if (!node || typeof node !== "object") return;
-      const n = node as Record<string, unknown>;
-      if (n.type === "algorithm") algorithms.push(n as (typeof algorithms)[number]);
-      if (Array.isArray(n.children)) n.children.forEach(walk);
-    };
-    walk(doc);
-
-    expect(algorithms).toHaveLength(3);
-    expect(algorithms[0]?.anchor).toBe("alg-list");
-    expect(algorithms[0]?.children.map((l) => ({ number: l.number, indent: l.indent }))).toEqual([
-      { number: "1:", indent: 0 },
-      { number: "2:", indent: 1 },
-    ]);
-    expect(algorithms[1]?.anchor).toBe("alg-table");
-    expect(algorithms[1]?.children.map((l) => ({ number: l.number, indent: l.indent }))).toEqual([
-      { number: "1:", indent: 0 },
-      { number: "2:", indent: 1 },
-    ]);
-    expect(algorithms[2]?.anchor).toBe("alg-para");
-    expect(algorithms[2]?.children.map((l) => ({ number: l.number, indent: l.indent }))).toEqual([
-      { number: "1:", indent: 0 },
-      { number: "2:", indent: 1 },
-    ]);
+    const doc = readDocument(out.article.materialization.representations);
+    const algorithms = contentNodes(doc.body).filter((n) => n.func === "figure").filter((n) => n.kind === "algorithm");
+    expect(algorithms.map((n) => n.label)).toEqual(["alg-list", "alg-table", "alg-para"]);
+    for (const algorithm of algorithms) {
+      expect(algorithm.body).toMatchObject([
+        { func: "par", role: "algorithm-line", numberText: "1:", indent: 0 },
+        { func: "par", role: "algorithm-line", numberText: "2:", indent: 1 },
+      ]);
+    }
   });
 
   it("preserves nested tabular data, caption-only figure.ltx_table, and broadened booktabs headers without false positives", () => {
@@ -1462,46 +1371,23 @@ describe("Platform-first Email Newsletter extractors", () => {
     const out = normalizeArticleCapture(captureHtml(html, "https://arxiv.org/html/2612.88888v1"));
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    const doc = JSON.parse(
-      out.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content,
-    ) as { losses: Array<{ code: string; sourceTag: string }>; children: Array<Record<string, unknown>> };
-
-    expect(doc.losses.filter((l) => l.code === "FIGURE_WITHOUT_SUPPORTED_MEDIA")).toEqual([]);
-    expect(doc.losses.filter((l) => l.sourceTag === "table")).toEqual([]);
-
-    const tables: Array<{
-      caption: Array<{ value?: string }>;
-      head: { children: Array<{ children: Array<{ header: boolean }> }> } | null;
-      bodies: Array<{ children: unknown[] }>;
-    }> = [];
-    const anchors: string[] = [];
-    const walk = (node: unknown) => {
-      if (!node || typeof node !== "object") return;
-      const n = node as Record<string, unknown>;
-      if (typeof n.anchor === "string") anchors.push(n.anchor);
-      if (n.type === "table") tables.push(n as (typeof tables)[number]);
-      if (Array.isArray(n.children)) n.children.forEach(walk);
-    };
-    walk(doc);
-
+    const doc = readDocument(out.article.materialization.representations);
+    expect(doc.diagnostics.some((d) => d.code === "FIGURE_WITHOUT_SUPPORTED_MEDIA")).toBe(false);
+    expect(doc.provenance.filter((e) => e.reason?.endsWith(".table"))).toEqual([]);
+    const nodes = contentNodes(doc.body);
+    const tables = nodes.filter((n) => n.func === "table");
+    const figures = nodes.filter((n) => n.func === "figure");
     expect(tables).toHaveLength(5);
-    expect(anchors).toContain("A7.T6");
-    // Nested tabular flattened cleanly while preserving outer table and both cell lines
-    expect(JSON.stringify(tables[0])).toContain("Alpha");
-    expect(JSON.stringify(tables[0])).toContain("(v2)");
-    // Caption-only figure.ltx_table attached caption and promoted 2-row bottom-ruled header
-    expect(tables[1]?.caption[0]?.value).toBe("Table 2: Detached caption table.");
-    expect(tables[1]?.head?.children).toHaveLength(2);
-    expect(tables[1]?.bodies[0]?.children).toHaveLength(1);
-    // Single midrule header without top rule (S4.T2)
-    expect(tables[2]?.head?.children).toHaveLength(1);
-    expect(tables[2]?.bodies[0]?.children).toHaveLength(2);
-    // Column header cells in tbody (S4.T3)
-    expect(tables[3]?.head?.children).toHaveLength(1);
-    expect(tables[3]?.head?.children[0]?.children.every((c) => c.header)).toBe(true);
-    expect(tables[3]?.bodies[0]?.children).toHaveLength(1);
-    // Negative case: plain all-ruled grid without header styling stays without thead
-    expect(tables[4]?.head).toBeNull();
-    expect(tables[4]?.bodies[0]?.children).toHaveLength(3);
+    expect(nodes.map((n) => n.label)).toContain("A7.T6");
+    const nestedCell = tables[0]!.cells.find((c) => c.x === 0 && c.y === 1);
+    expect(textContent(nestedCell!.body)).toContain("Alpha");
+    expect(textContent(nestedCell!.body)).toContain("(v2)");
+    expect(tableCaption(figures, tables[1]!)).toBe("Table 2: Detached caption table.");
+    expect(tables[1]).toMatchObject({ headRows: 2, rows: 3, footRows: 0 });
+    expect(tables[2]).toMatchObject({ headRows: 1, rows: 3, footRows: 0 });
+    expect(tables[3]).toMatchObject({ headRows: 1, rows: 2, footRows: 0 });
+    expect(tables[3]!.cells.filter((c) => c.y === 0).every((c) => c.header)).toBe(true);
+    // All-ruled grids do not imply a header.
+    expect(tables[4]).toMatchObject({ headRows: 0, rows: 3, footRows: 0 });
   });
 });

@@ -4,6 +4,9 @@ import { documentReadingPositionKey } from "@read/reader";
 import { SplitGroup } from "@read/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MaterialRecord, ReaderLink } from "../../shared/contracts";
+import { prepareReaderOutput } from "../../shared/reader-output";
+import { readerFor, readerText } from "./testContent";
+import { DEFAULT_PREFS, loadPrefs, setReadingPrefs } from "./readingPrefs";
 import { deferred, flush, mockRead } from "./testApi";
 
 const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi").mockRead> }));
@@ -22,9 +25,15 @@ const article: MaterialRecord = {
   id, url, finalUrl: url, title: meta.title, fetchedAt: "2026-09-18T00:00:00Z",
   origin: "web", tags: [], kind: "webpage", problems: [], extracted: meta, meta,
   views: [{ id: "web", label: "Web", url, mediaType: "text/html", status: "ready" }],
-  primaryView: "web", readyViews: ["web"], mediaType: "text/html", readingMinutes: 1, markdown: "A short article.",
+  primaryView: "web", readyViews: ["web"], mediaType: "text/html", readingMinutes: 1, reader: readerText("A short article."), markdown: "A short article.",
   quality: { completeness: "declared_full", conformance: "conformant", identityConfidence: "strong", safety: "safe", warnings: [] },
 };
+
+function positionKey(id: string, reader: MaterialRecord["reader"]) {
+  const output = prepareReaderOutput(reader);
+  if (!output.ok) throw new Error(output.reason);
+  return documentReadingPositionKey([id, "web", output.plan.key.outputIdentity].join(":"));
+}
 
 beforeEach(() => {
   vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => { cb(0); return 1; });
@@ -38,21 +47,60 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   forgetReadingProgress([id]);
+  setReadingPrefs(DEFAULT_PREFS);
   localStorage.clear();
   vi.restoreAllMocks();
 });
 
 describe("MaterialReader publication views", () => {
+  it("switches content policy on the same revision and allows local expansion in focused mode", async () => {
+    const reader = readerFor([{
+      id: "extra", func: "q.disclosure", summary: [{ id: "summary", func: "text", text: "More details" }],
+      body: [{ id: "paragraph", func: "par", body: [{ id: "text", func: "text", text: "Original details." }] }],
+    }]);
+    const focused = prepareReaderOutput(reader);
+    const full = prepareReaderOutput(reader, { policy: "full" });
+    if (!focused.ok || !full.ok) throw new Error("Invalid reader output");
+    expect(full.plan.key.revision).toBe(focused.plan.key.revision);
+    expect(full.plan.key.projectionId).not.toBe(focused.plan.key.projectionId);
+
+    vi.mocked(api.read.getMaterial).mockResolvedValue({ ...article, reader });
+    const { container } = render(<MaterialReader id={id} onOpenLink={vi.fn()} onOpenMaterial={vi.fn()} />);
+    await act(flush);
+    const disclosure = () => container.querySelector<HTMLDetailsElement>(".reader-plan details")!;
+    expect(disclosure().open).toBe(false);
+    fireEvent.click(screen.getByText("More details"));
+    expect(disclosure().open).toBe(true);
+    fireEvent.click(screen.getByText("More details"));
+    expect(disclosure().open).toBe(false);
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Reading settings" })); await flush(); });
+    const choose = async (name: string) => {
+      const choice = screen.getByRole("radio", { name });
+      await act(async () => { fireEvent.click(choice); await flush(); });
+      expect(choice.getAttribute("aria-checked")).toBe("true");
+    };
+    await choose("Full");
+    expect(disclosure().open).toBe(true);
+    expect(loadPrefs()).toMatchObject({ contentPolicy: "full", focus: false });
+    await choose("Focused");
+    expect(disclosure().open).toBe(false);
+    expect(loadPrefs().contentPolicy).toBe("focus");
+    expect(disclosure().textContent).toContain("Original details.");
+    expect(api.read.getMaterial).toHaveBeenCalledTimes(1);
+  });
+
   it("downloads the companion on the same record and keeps the abstract available when retrying", async () => {
     const paper: MaterialRecord = {
       ...article,
       meta: { kind: "conferencePaper", pages: "41-54", doi: "10.1234/example" },
-      reader: { schema: "reader.document.v2", payload: JSON.stringify({
-        type: "root", losses: [], children: [
-          { type: "heading", depth: 2, children: [{ type: "text", value: "Abstract" }] },
-          { type: "paragraph", children: [{ type: "text", value: "Original research." }] },
-        ],
-      }) },
+      reader: readerFor([
+        { id: "heading", func: "heading", level: 2, body: [{ id: "heading-text", func: "text", text: "Abstract" }] },
+        { id: "par", func: "par", body: [{ id: "body-text", func: "text", text: "Original research." }] },
+      ], {
+        meta: { id: "meta", extent: "abstract", workKind: "paper",
+          companions: [{ kind: "pdf", name: "Download & read PDF", dest: { kind: "url", url: url + ".pdf" } }] },
+      }),
       views: [...article.views, { id: "pdf", label: "PDF", url: url + ".pdf", mediaType: "application/pdf", status: "available" }],
     };
     vi.mocked(api.read.getMaterial).mockResolvedValue(paper);
@@ -61,13 +109,14 @@ describe("MaterialReader publication views", () => {
     const { container } = render(<MaterialReader id={id} onOpenLink={openLink} onOpenMaterial={vi.fn()} />);
     await act(flush);
     const header = container.querySelector(".reader-header")!;
-    expect(header.textContent).toContain("pp. 41–54");
-    expect(header.textContent).not.toContain("1 min");
+    expect(header.textContent).toContain("pp. 41-54");
+    expect(header.textContent).toContain("1 min");
     fireEvent.click(screen.getByRole("button", { name: "Download & read PDF" }));
     await act(flush);
     expect(api.read.fetchMaterialView).toHaveBeenCalledExactlyOnceWith(id, "pdf");
     expect(screen.getByText("Original research.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Retry PDF" }));
+    expect(screen.getByText("PDF download failed. Try again.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Download & read PDF" }));
     await act(flush);
     expect(api.read.fetchMaterialView).toHaveBeenCalledTimes(2);
     expect(openLink).not.toHaveBeenCalled();
@@ -79,9 +128,18 @@ describe("MaterialReader publication views", () => {
 describe("links in the reader", () => {
   const secondUrl = "https://example.test/linked";
   const otherUrl = "https://example.test/stored";
-  const source = { ...article, markdown: `[Read more](${secondUrl}) · [Also cited](${otherUrl})` };
-  const linked = { ...article, title: "Linked article", id: "aaaaaaaaaaaaaaaa", url: secondUrl, finalUrl: secondUrl, markdown: `A linked paragraph.\n\n[Another reference](${otherUrl})` };
-  const other = { ...article, title: "Already saved", id: "bbbbbbbbbbbbbbbb", url: otherUrl, finalUrl: otherUrl, markdown: "From my library." };
+  const link = (id: string, name: string, url: string) => ({
+    func: "link" as const, id, name, dest: { kind: "url" as const, url }, purpose: "navigate" as const,
+    body: [{ id: id + "-text", func: "text" as const, text: name }],
+  });
+  const source = { ...article, reader: readerFor([{ id: "sources", func: "par", body: [
+    link("more", "Read more", secondUrl), { id: "break", func: "text", text: " · " }, link("cited", "Also cited", otherUrl),
+  ] }]), markdown: `[Read more](${secondUrl}) · [Also cited](${otherUrl})` };
+  const linked = { ...article, reader: readerFor([
+    { id: "intro", func: "par", body: [{ id: "text", func: "text", text: "A linked paragraph." }] },
+    { id: "reference", func: "par", body: [link("ref", "Another reference", otherUrl)] },
+  ]), title: "Linked article", id: "aaaaaaaaaaaaaaaa", url: secondUrl, finalUrl: secondUrl, markdown: `A linked paragraph.\n\n[Another reference](${otherUrl})` };
+  const other = { ...article, reader: readerText("From my library."), title: "Already saved", id: "bbbbbbbbbbbbbbbb", url: otherUrl, finalUrl: otherUrl, markdown: "From my library." };
   const preview = { material: linked, previewId: "preview-one" };
   const press = async (name: string | RegExp) => {
     fireEvent.click(screen.getByRole("button", { name }));
@@ -126,7 +184,7 @@ describe("links in the reader", () => {
     expect(api.read.listAnnotations).toHaveBeenCalledWith(other.id);
     expect(api.read.recordReadingEvent).not.toHaveBeenCalled();
     expect(result.current).toBeUndefined();
-    expect(localStorage.getItem(documentReadingPositionKey(linked.id + ":web"))).toBeNull();
+    expect(localStorage.getItem(positionKey(linked.id, linked.reader))).toBeNull();
     await press(/Back to Linked article/);
     expect(viewport().scrollTop).toBe(980);
     fireEvent.keyDown(document.body, { metaKey: true, key: "[" });
@@ -149,7 +207,7 @@ describe("links in the reader", () => {
     expect((screen.getByRole("button", { name: /Forward to/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("refreshes the source on return if the library changed during a temporary read", async () => {
+  it("refreshes the source without applying pixel offsets from an older output revision", async () => {
     const listeners = new Set<() => void>();
     api.read.onLibraryChanged = (listener) => {
       listeners.add(listener);
@@ -158,13 +216,13 @@ describe("links in the reader", () => {
     await mount();
     scroll(411);
     await follow("Read more");
-    vi.mocked(api.read.getMaterial).mockResolvedValue({ ...source, markdown: "Revised article." });
+    vi.mocked(api.read.getMaterial).mockResolvedValue({ ...source, reader: readerText("Revised article."), markdown: "Revised article." });
     act(() => { for (const notify of listeners) notify(); });
     expect(screen.getByText("A linked paragraph.")).toBeTruthy();
     expect(api.read.getMaterial).not.toHaveBeenCalledWith(linked.id);
     await press(/Back to An article/);
     expect(screen.getByText("Revised article.")).toBeTruthy();
-    expect(viewport().scrollTop).toBe(411);
+    expect(viewport().scrollTop).toBe(0);
   });
 
   it("keeps deliberate browser gestures external and handles errors without leaving the article", async () => {
@@ -352,7 +410,7 @@ describe("MaterialReader progress", () => {
     await preview.readItem(item.id);
     await preview.recordReadingEvent("finished", mid);
     rememberReadingProgress(mid, "document", 1, true);
-    localStorage.setItem(documentReadingPositionKey(`${mid}:web`), JSON.stringify({ version: 1, top: 1000, scrollHeight: 1500, progress: 1 }));
+    localStorage.setItem(positionKey(mid, article.reader), JSON.stringify({ version: 1, top: 1000, scrollHeight: 1500, progress: 1 }));
     const summary = renderHook(() => useReadingProgress().get(mid));
     const shell = { listToolbar: null, trailing: null, agentPanel: undefined };
     const queue = async () => (

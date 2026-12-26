@@ -274,7 +274,7 @@ export function normalizePdfCapture(
   try {
     const representationResult = createRepresentations({
       baseUri: source,
-      content: text,
+      content: text, sourceId: source, kind: "pdf", extent: truncated ? "partial" : "full", coverage: truncated ? "partial" : "full",
       maxDepth: 40,
       maxNodes: 100_000,
       maxOutputBytes,

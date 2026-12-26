@@ -10,6 +10,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { PayloadImage } from "./images";
 
 export const IMAGE_ENDPOINT = "/__render/image";
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -71,17 +72,14 @@ async function download(raw: string): Promise<ImageOutcome> {
   }
 }
 
-/** Image URLs in a reader.document payload (the JSON string or its parsed tree): every `{type: "image", url}` node. */
-export function imageUrlsOf(payload: unknown): string[] {
+/** Ordered unique network requests. Inline, cached and unavailable resources stay local. */
+export function imageUrlsOf(images: readonly PayloadImage[]): string[] {
   const urls = new Set<string>();
-  const visit = (node: unknown): void => {
-    if (Array.isArray(node)) { node.forEach(visit); return; }
-    if (!node || typeof node !== "object") return;
-    const record = node as Record<string, unknown>;
-    if (record.type === "image" && typeof record.url === "string" && record.url) urls.add(record.url);
-    Object.values(record).forEach(visit);
-  };
-  visit(typeof payload === "string" ? JSON.parse(payload) : payload);
+  for (const image of images) {
+    for (const url of [image.url, ...image.variants ?? []]) {
+      if (/^https?:\/\//i.test(url)) urls.add(url);
+    }
+  }
   return [...urls];
 }
 

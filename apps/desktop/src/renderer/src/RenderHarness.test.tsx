@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MaterialRecord } from "../../shared/contracts";
 import { mockRead } from "./testApi";
+import { readerFor, readerText } from "./testContent";
 
 const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi").mockRead> }));
 vi.mock("./api", () => ({ get read() { return api.read; }, isPreview: true }));
@@ -13,7 +14,6 @@ import { parseRenderQuery, proxyImageResolver, waitForArticleReady } from "./ren
 const html = document.documentElement;
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear(); });
 
-const payload = { type: "root", losses: [], children: [{ type: "paragraph", children: [{ type: "text", value: "The body of the article." }] }] };
 function material(overrides: Partial<MaterialRecord> = {}): MaterialRecord {
   const extracted = { kind: "webpage" as const, title: "Attention", url: "https://example.org/a", creators: [{ name: "Lilian Weng" }] };
   // Low quality on purpose: the app would show its quality banner here, the harness must not.
@@ -22,7 +22,7 @@ function material(overrides: Partial<MaterialRecord> = {}): MaterialRecord {
   return {
     id: "0123456789abcdef", url: "https://example.org/a", finalUrl: "https://example.org/a", title: "Attention", fetchedAt: "2026-09-18T00:00:00.000Z", origin: "web", tags: [], kind: "webpage",
     problems: quality.warnings, views: [view], primaryView: "web", readyViews: ["web"], extracted, meta: extracted, mediaType: "text/html", readingMinutes: 17, quality,
-    markdown: "The body of the article.", reader: { schema: "reader.document.v2", payload: JSON.stringify(payload) },
+    markdown: "Do not show the internal export.", reader: readerText("The body of the article."),
     ...overrides,
   } as unknown as MaterialRecord;
 }
@@ -41,7 +41,7 @@ describe("RenderHarness", () => {
     expect(article.textContent).toContain("example.org");
     expect(article.textContent).toContain("Lilian Weng");
     expect(article.textContent).toContain("The body of the article.");
-    expect(article.querySelector('[data-reader-schema="reader.document.v2"]')).not.toBeNull();
+    expect(article.querySelector('[data-reader-schema="reader.plan.v1"]')).not.toBeNull();
   });
 
   it("shows no app chrome: no toolbar, panels, banners or Open original link", async () => {
@@ -92,18 +92,38 @@ describe("RenderHarness", () => {
     expect(html.dataset.renderError).toBeUndefined();
     api.read = mockRead({ getMaterial: vi.fn(async () => material({ reader: undefined })) });
     render(<RenderHarness id="0123456789abcdef" />);
-    await waitFor(() => expect(html.dataset.renderError).toMatch(/no reader payload/));
+    await waitFor(() => expect(html.dataset.renderError).toMatch(/no readable content/));
   });
 
   it("reports ready with a warning when an image never settles", async () => {
-    const figure = { type: "figure", caption: [], credit: [], media: [{ type: "image", alt: "A dog", title: null, url: "https://example.org/dog.png" }] };
-    const withImage = { ...payload, children: [...payload.children, figure] };
+    const reader = readerFor([{ id: "p", func: "par", body: [
+      { func: "image", id: "image", role: "photo", alt: "A dog", source: "photo" },
+    ] }], { resources: [{ id: "photo", kind: "image", variants: [
+      { id: "variant", mime: "image/png", locator: { kind: "remote", url: "https://example.org/dog.png" } },
+    ] }] });
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
-    api.read = mockRead({ getMaterial: vi.fn(async () => material({ reader: { schema: "reader.document.v2", payload: JSON.stringify(withImage) } } as Partial<MaterialRecord>)) });
+    api.read = mockRead({ getMaterial: vi.fn(async () => material({ reader })) });
     render(<RenderHarness id="0123456789abcdef" timeoutMs={150} />);
     await waitFor(() => expect(html.dataset.renderReady).toBe("1"), { timeout: 2_000 });
     expect(document.querySelector('[data-reader-image="loading"]')).not.toBeNull();
     expect(html.dataset.renderWarning).toBe("images-timeout");
+  });
+
+  it("does not count a header-only capture as a successful page render", async () => {
+    api.read = mockRead({ getMaterial: vi.fn(async () => material({ reader: readerFor([]) })) });
+    render(<RenderHarness id="empty" />);
+    await waitFor(() => expect(html.dataset.renderError).toMatch(/no readable content/));
+    expect(html.dataset.renderReady).toBeUndefined();
+    expect(document.querySelector("[data-reader-plan]")).toBeNull();
+  });
+
+  it("rejects an invalid document even when a Markdown export exists", async () => {
+    const reader = { ...readerText("good"), payload: "{broken" };
+    api.read = mockRead({ getMaterial: vi.fn(async () => material({ reader })) });
+    render(<RenderHarness id="broken" />);
+    await waitFor(() => expect(html.dataset.renderError).toMatch(/invalid/));
+    expect(html.dataset.renderReady).toBeUndefined();
+    expect(screen.queryByText("Do not show the internal export.")).toBeNull();
   });
 
   it("flags a malformed query", () => {
@@ -152,9 +172,16 @@ describe("waitForArticleReady", () => {
     const root = document.createElement("article");
     await expect(waitForArticleReady(root, { timeoutMs: 60, pollMs: 10 })).rejects.toThrow(/did not render/);
   });
+  it("distinguishes a pending highlighter from a skipped or completed adapter", async () => {
+    const root = document.createElement("article");
+    root.innerHTML = '<div data-reader-schema="reader.plan.v1"><pre data-reader-code-enhancement="pending"></pre></div>';
+    await expect(waitForArticleReady(root, { timeoutMs: 0 })).resolves.toEqual(["code-timeout"]);
+    root.querySelector("pre")!.dataset.readerCodeEnhancement = "skipped";
+    await expect(waitForArticleReady(root)).resolves.toEqual([]);
+  });
   it("waits for pending math, then resolves without warnings", async () => {
     const root = document.createElement("article");
-    root.innerHTML = '<div data-reader-schema="reader.document.v2"><span data-reader-math-enhancement="pending"></span></div>';
+    root.innerHTML = '<div data-reader-schema="reader.plan.v1"><span data-reader-math-enhancement="pending"></span></div>';
     const done = waitForArticleReady(root, { timeoutMs: 2_000, pollMs: 10 });
     setTimeout(() => { root.querySelector("span")!.dataset.readerMathEnhancement = "settled"; }, 40);
     await expect(done).resolves.toEqual([]);

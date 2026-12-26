@@ -327,8 +327,8 @@ export const VIDEO_FIXTURES: readonly MediaFixture[] = [
       { startSec: Math.floor(karpathyCues[2]!.startSec), title: "Byte-Pair Encoding on UTF-8" },
     ],
     keyframes: [
-      { timeSec: 0, url: "quire-figure://1111111111111111/0.png", width: 320, height: 180 },
-      { timeSec: Math.floor(karpathyCues[2]!.startSec), url: "quire-figure://1111111111111111/1.png", width: 320, height: 180 },
+      { timeSec: 0, url: "quire-figure://1111111111111111/1.png", width: 320, height: 180 },
+      { timeSec: Math.floor(karpathyCues[2]!.startSec), url: "quire-figure://1111111111111111/2.png", width: 320, height: 180 },
     ],
     expectedChapters: ["Why Tokenization Matters", "Byte-Pair Encoding on UTF-8"],
     probes: [
@@ -353,8 +353,8 @@ export const VIDEO_FIXTURES: readonly MediaFixture[] = [
       `00:${String(Math.floor(threeBlueCues[2]!.startSec)).padStart(2, "0")} Softmax Routing and Value Blending`,
     ].join("\n"),
     keyframes: [
-      { timeSec: 0, url: "quire-figure://2222222222222222/0.png", width: 320, height: 180 },
-      { timeSec: Math.floor(threeBlueCues[2]!.startSec), url: "quire-figure://2222222222222222/1.png", width: 320, height: 180 },
+      { timeSec: 0, url: "quire-figure://2222222222222222/1.png", width: 320, height: 180 },
+      { timeSec: Math.floor(threeBlueCues[2]!.startSec), url: "quire-figure://2222222222222222/2.png", width: 320, height: 180 },
     ],
     expectedChapters: ["Queries and Keys", "Softmax Routing and Value Blending"],
     probes: [
@@ -415,7 +415,7 @@ export const VIDEO_FIXTURES: readonly MediaFixture[] = [
       "00:00 Exponential Family and Canonical Links",
       `00:${String(Math.floor(cs229Cues[4]!.startSec)).padStart(2, "0")} Generative vs Discriminative Classifiers`,
     ].join("\n"),
-    keyframes: [{ timeSec: 0, url: "quire-figure://3333333333333333/0.png", width: 320, height: 180 }],
+    keyframes: [{ timeSec: 0, url: "quire-figure://3333333333333333/1.png", width: 320, height: 180 }],
     expectedChapters: ["Exponential Family and Canonical Links", "Generative vs Discriminative Classifiers"],
     probes: [
       { phrase: "welcome everyone to lecture four", expectedSec: cs229Cues[0]!.startSec },
@@ -515,8 +515,8 @@ export const VIDEO_FIXTURES: readonly MediaFixture[] = [
       `- [00:${String(Math.floor(tokioCues[2]!.startSec)).padStart(2, "0")}] LIFO Slot and Cooperative Task Budgets`,
     ].join("\n"),
     keyframes: [
-      { timeSec: 0, url: "quire-figure://4444444444444444/0.png", width: 320, height: 180 },
-      { timeSec: Math.floor(tokioCues[2]!.startSec), url: "quire-figure://4444444444444444/1.png", width: 320, height: 180 },
+      { timeSec: 0, url: "quire-figure://4444444444444444/1.png", width: 320, height: 180 },
+      { timeSec: Math.floor(tokioCues[2]!.startSec), url: "quire-figure://4444444444444444/2.png", width: 320, height: 180 },
     ],
     expectedChapters: ["Local Run Queues and Ring Buffers", "LIFO Slot and Cooperative Task Budgets"],
     probes: [

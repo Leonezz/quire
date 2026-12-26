@@ -2,7 +2,7 @@ import { parseHTML } from "linkedom";
 
 import { preextractArticleDocument } from "../article-preextract";
 import { unwrapLayoutTables } from "../layout-tables";
-import type { ReaderV2CalloutKind } from "../reader-document-v2-contract";
+import type { CalloutKind } from "../content-html";
 import type {
   ArticlePlatformApplication,
   ArticlePlatformExtractor,
@@ -38,7 +38,7 @@ export function withDefaultByline(
   };
 }
 
-export function mapCalloutClassToKind(rawClass: string): ReaderV2CalloutKind {
+export function mapCalloutClassToKind(rawClass: string): CalloutKind {
   const cls = rawClass.toLowerCase();
   if (/\b(?:danger|error|caution|critical|deprecated|failure|bug)\b/u.test(cls)) {
     return "caution";
@@ -58,7 +58,7 @@ export function mapCalloutClassToKind(rawClass: string): ReaderV2CalloutKind {
 export function replaceWithCalloutBlockquote(
   doc: Document,
   el: Element,
-  kind: ReaderV2CalloutKind,
+  kind: CalloutKind,
   titleEl: Element | null,
   bodyContainer?: Element | null,
 ): void {

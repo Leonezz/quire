@@ -160,7 +160,29 @@ function isSponsorLogoStripRow(row: Element): boolean {
   return lines.length > 0 && lines.every((line) => COPYRIGHT_LINE_RE.test(line));
 }
 
-function stripAdNetworkBlocks(body: Element): void {
+/** Preserve the authored links and copy together, without letting tracking
+ * wrappers turn them into independent full-width figures. */
+function sponsorGroup(rows: Element[]) {
+  const first = rows[0];
+  if (!first?.parentElement) return;
+  const document = first.ownerDocument;
+  const group = document.createElement("aside");
+  group.setAttribute("data-group", "sponsor");
+  for (const row of rows) {
+    const line = document.createElement("div");
+    line.setAttribute("data-flow", "row");
+    for (const cell of Array.from(row.children)) {
+      while (cell.firstChild) line.appendChild(cell.firstChild);
+    }
+    group.appendChild(line);
+    if (row !== first) row.remove();
+  }
+  const cell = document.createElement("td");
+  cell.appendChild(group);
+  first.replaceChildren(cell);
+}
+
+function identifyAdNetworkBlocks(body: Element): void {
   const adNetworkTokens: string[] = [];
   const topRows = getTopLevelRows(body);
   const bannerToRemove = new Set<Element>();
@@ -190,12 +212,10 @@ function stripAdNetworkBlocks(body: Element): void {
     }
   }
 
-  for (const row of bannerToRemove) {
-    row.remove();
-  }
+  const banners = [...bannerToRemove];
 
   // Strip matching Beehiiv Ad Network native sponsored sections (e.g. Jira Product Discovery).
-  const rows = getTopLevelRows(body);
+  const rows = getTopLevelRows(body).filter((row) => !bannerToRemove.has(row));
   const matchedIndices: number[] = [];
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i]!;
@@ -253,10 +273,34 @@ function stripAdNetworkBlocks(body: Element): void {
     }
     if (hasProtected || totalText > MAX_AD_SPAN_TEXT) continue;
 
-    for (let i = startIdx; i <= lastIdx; i += 1) {
-      rows[i]!.remove();
-    }
+    sponsorGroup(rows.slice(startIdx, lastIdx + 1));
   }
+  if (banners.length) sponsorGroup(banners);
+}
+
+/** Beehiiv often wraps each header icon in a nested table inside an anchor.
+ * Capture that one action row before selecting #content-blocks. */
+function headerActions(body: Element, document: Document) {
+  const header = body.querySelector("#header");
+  if (!header) return;
+  const row = document.createElement("div");
+  row.setAttribute("data-flow", "row");
+  row.setAttribute("data-group", "share");
+  const seen = new Set<string>();
+  for (const image of Array.from(header.querySelectorAll("a[href] img"))) {
+    const name = squeeze(image.getAttribute("alt"));
+    const href = image.closest("a")?.getAttribute("href")?.trim();
+    if (!href || !/^share on \S/iu.test(name) || seen.has(href)) continue;
+    seen.add(href);
+    const link = document.createElement("a");
+    link.setAttribute("href", href);
+    link.setAttribute("aria-label", name);
+    const copy = image.cloneNode(true) as Element;
+    copy.setAttribute("class", "social-icon");
+    link.appendChild(copy);
+    row.appendChild(link);
+  }
+  return row.children.length ? row : undefined;
 }
 
 function convertQuoteBlocks(body: Element, document: Document): void {
@@ -489,7 +533,7 @@ function cleanupFallbackChrome(body: Element): void {
 /**
  * Beehiiv HTML emails (e.g. The Embedded Rustacean, TLDR-style Beehiiv publications):
  * scope to `#content-blocks` when present, recover the canonical post URL from `text/plain`,
- * strip Beehiiv Ad Network sponsor banners and matched native ads, convert quote boxes and
+ * identify Beehiiv sponsor banners and matched native ads, convert quote boxes and
  * category labels into semantic blocks, clean up emoji-`<br>` headings, and remove utility chrome.
  */
 export const beehiivEmailAdapter: EmailPlatformAdapter = {
@@ -499,6 +543,7 @@ export const beehiivEmailAdapter: EmailPlatformAdapter = {
   },
   transform({ body, document, rawText, title }) {
     const rulesApplied = ["email.platform.beehiiv@1"];
+    const actions = headerActions(body, document);
     const webUrl = extractCanonicalWebUrlFromText(rawText) ?? findReadOnlineHref(body);
 
     const contentBlocks = body.querySelector("#content-blocks");
@@ -530,7 +575,11 @@ export const beehiivEmailAdapter: EmailPlatformAdapter = {
       cleanupFallbackChrome(body);
     }
 
-    stripAdNetworkBlocks(body);
+    identifyAdNetworkBlocks(body);
+    if (actions && !body.querySelector("#header")) {
+      body.prepend(actions);
+      rulesApplied.push("email.platform.beehiiv.actions@1");
+    }
     convertQuoteBlocks(body, document);
     removeBackToTopLinks(body);
     normalizeHeadings(body, document, scopedToContentBlocks);

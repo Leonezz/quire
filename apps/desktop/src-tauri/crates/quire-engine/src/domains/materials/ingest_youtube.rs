@@ -6,8 +6,8 @@ use super::model::{
 };
 use super::store::MaterialStore;
 use super::stored::{
-    apply_overrides, byline_of, extract_keyframes_from_reader, fallback_extracted_for,
-    is_legacy_collapsed_shownotes, upsert_view, views_of, StoredRecord,
+    apply_overrides, byline_of, fallback_extracted_for,
+    upsert_view, views_of, StoredRecord,
 };
 use crate::domains::feeds::model::{ItemContent, ItemRecord};
 use crate::domains::youtube::{
@@ -21,8 +21,8 @@ use crate::infra::net::{assert_public_http_url, fetch_page};
 use crate::infra::text::reading_minutes;
 use crate::infra::time::now_iso;
 use crate::normalizer::{
-    NormalizeTranscriptInput, NormalizedTranscriptResult, RefineTranscriptInput,
-    StoryboardCropInputRegion, TranscriptCueDto, TranscriptKeyframeDto,
+    MarkdownSource, NormalizeTranscriptInput, NormalizedTranscriptResult, RefineTranscriptInput,
+    StoryboardCropInputRegion, TranscriptCueDto, TranscriptKeyframeDto, TranscriptMediaKind,
 };
 use base64::Engine;
 use std::fs;
@@ -54,7 +54,6 @@ impl MaterialStore {
                     && (m.duration_sec.is_none() || origin == "web")
             });
             if existing.media.is_some()
-                && !is_legacy_collapsed_shownotes(existing)
                 && (has_transcript || !possibly_bot_gated)
             {
                 return self
@@ -77,7 +76,6 @@ impl MaterialStore {
                         && (m.duration_sec.is_none() || origin == "web")
                 });
             if existing.media.is_some()
-                && !is_legacy_collapsed_shownotes(existing)
                 && !needs_cookie_upgrade
             {
                 return self
@@ -101,13 +99,17 @@ impl MaterialStore {
                 .await
                 .map_err(|e| (e.code, e.message))?;
 
+        let source = MarkdownSource::ShowNotes {
+            media_kind: TranscriptMediaKind::Video,
+            duration_sec: yt.duration_sec,
+        };
         let mut notes_reader: Option<ReaderPayload> = None;
         let mut notes_md: Option<String> = None;
         let mut notes_plain: Option<String> = None;
 
         if let Some(ref desc) = yt.description {
             let mut formatted_md = desc.clone();
-            if let Ok(parts) = self.normalizer.normalize_shownotes(desc, &watch_url).await {
+            if let Ok(parts) = self.normalizer.normalize_markdown(&id, desc, &watch_url, source).await {
                 notes_reader = parts.reader;
                 if let Some(formatted) = parts.markdown {
                     formatted_md = formatted;
@@ -126,11 +128,14 @@ impl MaterialStore {
             notes_plain = fc.plain;
         }
 
-        if notes_plain.as_deref().unwrap_or("").trim().is_empty() {
+        if notes_reader.is_none()
+            && notes_plain.as_deref().unwrap_or("").trim().is_empty()
+            && notes_md.as_deref().unwrap_or("").trim().is_empty()
+        {
             let fallback = "No video description was provided.".to_string();
             if let Ok(parts) = self
                 .normalizer
-                .normalize_markdown(&fallback, &watch_url)
+                .normalize_markdown(&id, &fallback, &watch_url, source)
                 .await
             {
                 notes_reader = parts.reader;
@@ -269,6 +274,9 @@ impl MaterialStore {
                 if let Ok(tx) = self
                     .normalizer
                     .normalize_transcript(NormalizeTranscriptInput {
+                        source_id: Some(id.clone()),
+                        media_kind: Some(TranscriptMediaKind::Video),
+                        duration_sec: yt.duration_sec,
                         raw_text: Some(raw_text),
                         media_type: Some(cap_page.media_type),
                         cues: None,
@@ -286,7 +294,7 @@ impl MaterialStore {
                     })
                     .await
                 {
-                    if !tx.time_anchors.is_empty() {
+                    if tx.reader.has_transcript() {
                         caption_url_used = candidate_url.to_string();
                         transcript_origin = if track.is_auto {
                             "auto_captions".into()
@@ -313,6 +321,9 @@ impl MaterialStore {
                 if let Ok(tx) = self
                     .normalizer
                     .normalize_transcript(NormalizeTranscriptInput {
+                        source_id: Some(id.clone()),
+                        media_kind: Some(TranscriptMediaKind::Video),
+                        duration_sec: yt.duration_sec,
                         raw_text: Some(raw_text),
                         media_type: Some(cap_media_type),
                         cues: None,
@@ -330,7 +341,7 @@ impl MaterialStore {
                     })
                     .await
                 {
-                    if !tx.time_anchors.is_empty() {
+                    if tx.reader.has_transcript() {
                         transcript_origin = if is_auto || all_declared_auto {
                             "auto_captions".into()
                         } else {
@@ -534,6 +545,9 @@ impl MaterialStore {
         overwrite_raw: bool,
     ) -> EngineResult<MaterialRecord> {
         let mut record = self.require_stored(id)?;
+        if !tx.reader.has_transcript() {
+            return Err(EngineError::validation("The transcript has no timed content for the primary media."));
+        }
         fs::create_dir_all(self.dir())?;
         if overwrite_raw {
             if let Ok(raw_json) = serde_json::to_string(&tx.cues) {
@@ -611,16 +625,25 @@ impl MaterialStore {
                 record.title
             ))
         })?;
-        let existing_keyframes = extract_keyframes_from_reader(record.reader.as_ref());
+        // The primary view can be the description. The timed figures belong to
+        // the transcript, regardless of the currently selected view.
+        let transcript = self.get_view(id, "transcript")?;
+        let existing_keyframes = transcript.as_ref()
+            .and_then(|view| view.reader.as_ref())
+            .map(ReaderPayload::keyframes)
+            .unwrap_or_default();
         let tx = self
             .normalizer
             .refine_transcript(RefineTranscriptInput {
+                source_id: Some(record.id.clone()),
+                media_kind: record.media.as_ref().and_then(TranscriptMediaKind::of),
+                duration_sec: record.media.as_ref().and_then(|m| m.duration_sec),
                 markdown: refined_markdown.to_string(),
                 raw_cues,
                 keyframes: if existing_keyframes.is_empty() {
                     None
                 } else {
-                    Some(existing_keyframes)
+                    Some(existing_keyframes.to_vec())
                 },
                 title: Some(record.title.clone()),
             })

@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { normalizeWebArticle } from "./article";
-import {
-  parseReaderDocumentV2,
-  readerDocumentV2Schema,
-  type ReaderDocumentV2,
-  type ReaderV2FlowNode,
-} from "./reader-document-v2-contract";
+import { contentNodes, readDocument } from "./content-test";
 
 function htmlCapture(url: string, html: string) {
   return {
@@ -13,25 +8,6 @@ function htmlCapture(url: string, html: string) {
     bytes: new TextEncoder().encode(html),
     mediaType: "text/html",
   };
-}
-
-function parseV2(content: string): ReaderDocumentV2 {
-  const raw = JSON.parse(content) as unknown;
-  const parsed = parseReaderDocumentV2(raw);
-  expect(parsed).toBeDefined();
-  expect(readerDocumentV2Schema.safeParse(raw).success).toBe(true);
-  return parsed!;
-}
-
-function walk(node: unknown, visit: (n: Record<string, unknown>) => void) {
-  if (!node || typeof node !== "object") return;
-  const rec = node as Record<string, unknown>;
-  visit(rec);
-  for (const key of ["children", "caption", "credit", "media", "bodies"]) {
-    if (Array.isArray(rec[key])) rec[key].forEach((c) => walk(c, visit));
-  }
-  if (rec.head) walk(rec.head, visit);
-  if (rec.foot) walk(rec.foot, visit);
 }
 
 describe("Web & language specification adapters", () => {
@@ -74,9 +50,7 @@ describe("Web & language specification adapters", () => {
       "article.site-adapter.w3c-whatwg-spec@1",
     );
 
-    const doc = parseV2(
-      outcome.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content,
-    );
+    const doc = readDocument(outcome.article.materialization.representations);
     const plain = outcome.article.materialization.representations.find(
       (r) => r.schema === "selection.text.v1",
     )!.content;
@@ -84,25 +58,20 @@ describe("Web & language specification adapters", () => {
     expect(plain).toContain("[RFC3986]");
     expect(plain).not.toContain("Ignore annotation noise");
 
-    let hasStrongDfn = false;
-    let hasEmphasisVar = false;
-    let hasWebidl = false;
-    let hasNoteCallout = false;
-    walk(doc, (n) => {
-      if (n.type === "strong" && JSON.stringify(n.children).includes("URL parser")) hasStrongDfn = true;
-      if (n.type === "emphasis" && JSON.stringify(n.children).includes("input")) hasEmphasisVar = true;
-      if (n.type === "code" && n.lang === "webidl") hasWebidl = true;
-      if (n.type === "blockquote" && n.callout === "note") hasNoteCallout = true;
-    });
-    expect(hasStrongDfn).toBe(true);
-    expect(hasEmphasisVar).toBe(true);
-    expect(hasWebidl).toBe(true);
-    expect(hasNoteCallout).toBe(true);
-    expect(
-      doc.losses.filter((l) => l.code === "UNSUPPORTED_ELEMENT" && (l.sourceTag === "dfn" || l.sourceTag === "var")),
-    ).toHaveLength(0);
-    const biblioDl = doc.children.find((n) => n.type === "descriptionList");
-    expect(biblioDl?.type === "descriptionList" ? biblioDl.variant : undefined).toBeUndefined();
+    const nodes = contentNodes(doc.body);
+    expect(nodes).toContainEqual(expect.objectContaining({
+      func: "q.span", meaning: "term", body: [expect.objectContaining({ func: "text", text: "URL parser" })],
+    }));
+    expect(nodes).toContainEqual(expect.objectContaining({
+      func: "emph", body: [expect.objectContaining({ func: "text", text: "input" })],
+    }));
+    expect(nodes).toContainEqual(expect.objectContaining({ func: "raw", block: true, syntax: "webidl" }));
+    expect(nodes).toContainEqual(expect.objectContaining({ func: "q.callout", kind: "note" }));
+    expect(doc.diagnostics.filter((d) =>
+      d.code === "UNSUPPORTED_ELEMENT" && /^(dfn|var)\./u.test(d.detail),
+    )).toHaveLength(0);
+    const references = nodes.find((n) => n.func === "terms");
+    expect(references?.entries[0]?.terms).toMatchObject([[{ func: "text", text: "[RFC3986]" }]]);
   });
 
   it("matches static ReSpec documents", () => {
@@ -152,36 +121,24 @@ describe("Web & language specification adapters", () => {
       "article.site-adapter.tc39-ecmarkup@1",
     );
 
-    const doc = parseV2(
-      outcome.article.materialization.representations.find((r) => r.schema === "reader.document.v2")!.content,
-    );
+    const doc = readDocument(outcome.article.materialization.representations);
     const plain = outcome.article.materialization.representations.find(
       (r) => r.schema === "selection.text.v1",
     )!.content;
     expect(plain).not.toContain("Toggle shortcuts help");
 
-    const headingDepths: number[] = [];
-    let hasNote = false;
-    let hasInlineCode = false;
-    const visitFlow = (nodes: readonly ReaderV2FlowNode[]) => {
-      for (const n of nodes) {
-        if (n.type === "heading") headingDepths.push(n.depth);
-        if (n.type === "blockquote" && n.callout === "note") hasNote = true;
-        if (n.type === "section") visitFlow(n.children);
-      }
-    };
-    visitFlow(doc.children);
-    walk(doc, (n) => {
-      if (n.type === "inlineCode" && n.value === "TypeError") hasInlineCode = true;
-    });
-    expect(headingDepths).toEqual([2, 3]);
-    expect(hasNote).toBe(true);
-    expect(hasInlineCode).toBe(true);
-    const stageDl = doc.children.find((n) => n.type === "descriptionList");
-    expect(stageDl?.type === "descriptionList" ? stageDl.variant : undefined).toBe("metadata");
-    expect(JSON.stringify(stageDl)).toContain("Stage 3 Draft");
-    expect(
-      doc.losses.filter((l) => l.code === "UNSUPPORTED_ELEMENT" && l.sourceTag.startsWith("emu-")),
-    ).toHaveLength(0);
+    const nodes = contentNodes(doc.body);
+    expect(nodes.filter((n) => n.func === "heading").map((n) => n.level)).toEqual([2, 3]);
+    expect(nodes).toContainEqual(expect.objectContaining({ func: "q.callout", kind: "note" }));
+    expect(nodes).toContainEqual(expect.objectContaining({ func: "raw", block: false, text: "TypeError" }));
+    const metadata = nodes.find((n) => n.func === "q.metadata");
+    const stage = metadata?.fields.find((f) => f.key === "status");
+    expect(stage?.state).toBe("pending");
+    expect(contentNodes(stage?.value ?? [])).toContainEqual(expect.objectContaining({
+      func: "text", text: "Stage 3 Draft",
+    }));
+    expect(doc.diagnostics.filter((d) =>
+      d.code === "UNSUPPORTED_ELEMENT" && d.detail.startsWith("emu-"),
+    )).toHaveLength(0);
   });
 });

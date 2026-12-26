@@ -347,11 +347,104 @@ mod tests {
         let record: StoredRecord = serde_json::from_value(serde_json::json!({
             "id": ID, "url":"https://example.org/", "finalUrl":"https://example.org/",
             "fetchedAt":"2026-12-10", "title":"A title", "origin":"web", "readingMinutes":1,
-            "mediaType":"text/plain", "plain":"Foo_bar 100% 阅读资料 café a\"b"
+            "mediaType":"text/plain", "plain":"Foo_bar 100% 阅读资料 café a\"b",
+            "reader": crate::materials::model::ReaderPayload::test_text("Foo_bar 100% 阅读资料 café a\"b")
         }))
         .unwrap();
         store.save_stored(record).unwrap();
         (dir, store)
+    }
+
+    #[test]
+    fn a_bad_reader_does_not_hide_or_rewrite_the_record() {
+        let (_dir, store) = fixture();
+        let path = store.dir().join(format!("{ID}.json"));
+        let mut wire: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let url = url::Url::parse("https://example.org/").unwrap();
+        for invalid in [
+            serde_json::json!({"schema":"other","payload":"{}"}),
+            serde_json::json!({"schema":"content.document.v1","payload":"{"}),
+            serde_json::json!({"schema":"content.document.v1"}),
+            serde_json::json!(false),
+        ] {
+            wire["reader"] = invalid;
+            let before = serde_json::to_vec(&wire).unwrap();
+            fs::write(&path, &before).unwrap();
+            let record = store.get(ID).unwrap().unwrap();
+            assert!(record.reader.is_none());
+            assert_eq!(record.title, "A title");
+            assert_eq!(record.plain.as_deref(), wire["plain"].as_str());
+            assert_eq!(store.list().unwrap().len(), 1);
+            assert_eq!(store.search("foo_bar").unwrap().len(), 1);
+            assert_eq!(store.find_by_url(&url).unwrap().unwrap().id, ID);
+            assert_eq!(fs::read(&path).unwrap(), before);
+        }
+        wire.as_object_mut().unwrap().remove("title");
+        fs::write(&path, serde_json::to_vec(&wire).unwrap()).unwrap();
+        assert!(store.read_stored(ID).is_err());
+    }
+
+    #[tokio::test]
+    async fn an_unusable_previous_snapshot_cannot_replace_the_current_record() {
+        let (_dir, store) = fixture();
+        let path = store.dir().join(format!("{ID}.json"));
+        let before = fs::read(&path).unwrap();
+        let previous_path = store.prev_snapshot_path(ID);
+        let mut previous: serde_json::Value = serde_json::from_slice(&before).unwrap();
+        previous["title"] = serde_json::json!("Previous title");
+        previous["reader"]["schema"] = serde_json::json!("other");
+        let wire = serde_json::to_vec(&previous).unwrap();
+        fs::write(&previous_path, &wire).unwrap();
+        let error = store.revert_material_extraction(ID).await.unwrap_err();
+        assert_eq!(error.code_or(""), "CONTENT_DOCUMENT_MISSING");
+        assert_eq!(fs::read(path).unwrap(), before);
+        assert_eq!(fs::read(previous_path).unwrap(), wire);
+    }
+
+    #[test]
+    fn replacing_a_failed_reader_retains_the_first_available_html_capture() {
+        use crate::domains::feeds::model::ItemContent;
+        use crate::materials::model::ReaderPayload;
+        use crate::materials::FeedMaterialInput;
+
+        let incoming = b"<p>New source</p>".as_slice();
+        for previous in [None, Some(b"<p>Original</p>".as_slice())] {
+            let (_dir, store) = fixture();
+            let path = store.dir().join(format!("{ID}.json"));
+            let mut wire: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            wire["reader"]["schema"] = serde_json::json!("other");
+            wire["lineage"] = serde_json::json!(["1111111111111111"]);
+            fs::write(&path, serde_json::to_vec(&wire).unwrap()).unwrap();
+            if let Some(html) = previous {
+                fs::write(store.html_path(ID), html).unwrap();
+            }
+
+            let material = store.save_from_feed(FeedMaterialInput {
+                existing_id: Some(ID.into()),
+                is_email: true,
+                url: "https://example.org/".into(),
+                title: "New title".into(),
+                byline: None,
+                published_at: None,
+                lang: None,
+                meta: None,
+                content: ItemContent {
+                    reader: Some(ReaderPayload::test_text("New source")),
+                    markdown: Some("New source".into()),
+                    plain: Some("New source".into()),
+                },
+                capture_html: Some(incoming.to_vec()),
+                extraction: None,
+            }).unwrap();
+            assert_eq!(material.id, ID);
+            assert!(material.reader.is_some());
+            let expected = previous.unwrap_or(incoming);
+            assert_eq!(store.capture_bytes(ID).unwrap().unwrap(), expected);
+            let saved = store.require_stored(ID).unwrap();
+            assert_eq!(saved.capture.unwrap().byte_length, expected.len() as u64);
+            assert_eq!(saved.lineage.unwrap(), ["1111111111111111"]);
+            assert_eq!(store.list().unwrap().len(), 1);
+        }
     }
 
     #[test]

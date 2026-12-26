@@ -8,6 +8,47 @@ import {
   isFootnoteBacklink, isText, language, loss, propertyString, safeDest, sameDocumentTargetAnchor,
   serializeMathMl, sourceAnchor, textContent,
 } from "./html-source";
+import { splitShowNotesTimestamps } from "./shownotes";
+
+// These syntaxes belong to their capture profiles. A code block, URL or ordinary page
+// containing the same characters always retains its literal spelling.
+function contextualText(c: Context, value: string, path: string, linked: boolean): Inline[] {
+  if (linked || (!c.input.showNotes && !c.input.artifact)) return parseText(c, value);
+  const out: Inline[] = [];
+  const clock = c.doc.meta.primaryMedia;
+  if (c.input.showNotes && clock) {
+    const durationMs = c.doc.resources[0]?.durationMs;
+    for (const part of splitShowNotesTimestamps(value)) {
+      if (typeof part === "string") { out.push(...parseText(c, part)); continue; }
+      const atMs = Math.round(part.seconds * 1000);
+      if (durationMs !== undefined && atMs >= durationMs) {
+        out.push(c.text(part.raw));
+        continue;
+      }
+      const id = c.id();
+      out.push({ id, func: "link", name: part.label, purpose: "play",
+        dest: { kind: "moment", media: clock, atMs }, body: [c.text(part.raw)] });
+      c.assess(id, "dest", "show-notes.timestamp", c.loc(path));
+    }
+    return out;
+  }
+  let pos = 0;
+  for (const run of value.matchAll(/(?:\[[a-f0-9]{16}(?:\s*[,;]\s*[a-f0-9]{16})*\])+/gu)) {
+    out.push(...parseText(c, value.slice(pos, run.index)));
+    const ids = new Set(run[0].match(/[a-f0-9]{16}/gu));
+    for (const materialId of ids) {
+      if (!c.citations.has(materialId)) c.citations.set(materialId, c.citations.size + 1);
+      const numberText = String(c.citations.get(materialId));
+      const id = c.id();
+      out.push({ id, func: "ref", kind: "material", dest: { kind: "material", materialId },
+        numberText, body: [c.text("[" + numberText + "]")] });
+      c.assess(id, "dest", "artifact.material-reference", c.loc(path));
+    }
+    pos = run.index + run[0].length;
+  }
+  out.push(...parseText(c, value.slice(pos)));
+  return out;
+}
 
 function normalizeText(value: string) {
   return value.replace(/\s+/gu, " ");
@@ -31,85 +72,88 @@ function findNextUnescaped(value: string, token: string, fromIndex: number) {
   return index;
 }
 
-function inlineMathRanges(value: string) {
-  const ranges: Array<{ end: number; source: string; start: number }> = [];
-  let cursor = 0;
-  while (cursor < value.length) {
-    if (value.startsWith("\\(", cursor) && !isEscaped(value, cursor)) {
-      const end = findNextUnescaped(value, "\\)", cursor + 2);
-      if (end >= 0) {
-        ranges.push({
-          end: end + 2,
-          source: value.slice(cursor + 2, end),
-          start: cursor,
-        });
-        cursor = end + 2;
-        continue;
-      }
-    }
+type MathRange = { end: number; source: string; start: number };
 
-    if (
-      value[cursor] === "$" &&
-      !isEscaped(value, cursor) &&
-      value[cursor + 1] !== "$" &&
-      !/\s/u.test(value[cursor + 1] ?? "")
-    ) {
-      const closing = findNextUnescaped(value, "$", cursor + 1);
-      if (closing >= 0) {
-        const source = value.slice(cursor + 1, closing);
-        const previous = value[closing - 1] ?? "";
-        const next = value[closing + 1] ?? "";
-        const isConservativeMath =
-          source.length > 0 &&
-          !source.includes("\n") &&
-          !/\s/u.test(previous) &&
-          next !== "$" &&
-          !/[A-Za-z0-9_]/u.test(next) &&
-          !/^[0-9.,]+$/u.test(source);
-        if (isConservativeMath) {
-          ranges.push({ end: closing + 1, source, start: cursor });
-          cursor = closing + 1;
-          continue;
-        }
-      }
+// Pair tokens in one pass. A new opener supersedes an unmatched one instead
+// of consuming all following prose up to an unrelated closing delimiter.
+function paired(value: string, open: string, close: string) {
+  const ranges: MathRange[] = [];
+  let start = -1;
+  for (let i = 0; i < value.length; i++) {
+    const opening = value.startsWith(open, i);
+    if ((!opening && !value.startsWith(close, i)) || isEscaped(value, i)) continue;
+    if (opening && (start < 0 || open !== close)) {
+      start = i;
+      i += open.length - 1;
+    } else if (start >= 0) {
+      ranges.push({ start, end: i + close.length, source: value.slice(start + open.length, i) });
+      i += close.length - 1;
+      start = -1;
     }
-    cursor += 1;
+  }
+  return ranges;
+}
+
+function inlineMathRanges(value: string) {
+  const ranges: MathRange[] = [];
+  const explicit = paired(value, "\\(", "\\)");
+  let index = 0;
+  for (let cursor = 0; cursor < value.length; cursor++) {
+    const pair = explicit[index];
+    if (pair && pair.start === cursor) {
+      ranges.push(pair);
+      index++;
+      cursor = pair.end - 1;
+      continue;
+    }
+    if (value[cursor] !== "$" || isEscaped(value, cursor) || value[cursor - 1] === "$" ||
+        value[cursor + 1] === "$" || /\s/u.test(value[cursor + 1] ?? "")) continue;
+    const closing = findNextUnescaped(value, "$", cursor + 1);
+    if (closing < 0 || (pair && closing >= pair.start)) continue;
+    const source = value.slice(cursor + 1, closing);
+    if (!source || source.includes("\n") || /\s/u.test(value[closing - 1] ?? "") ||
+        /[$A-Za-z0-9_]/u.test(value[closing + 1] ?? "") || /^[0-9.,]+$/u.test(source)) continue;
+    ranges.push({ end: closing + 1, source, start: cursor });
+    cursor = closing;
   }
   return ranges;
 }
 
 const DISPLAY_TEX_ENVIRONMENT =
-  /\\begin\{(equation\*?|align\*?|gather\*?|multline\*?)\}/gu;
+  /\\(begin|end)\{(equation\*?|align\*?|gather\*?|multline\*?)\}/gu;
 function displayEnvironmentRanges(value: string) {
-  const ranges: Array<{ end: number; source: string; start: number }> = [];
-  // \[ … \] inside running text is display math too (a footnote holding a formula).
-  for (const match of value.matchAll(/\\\[([\s\S]*?)\\\]/gu)) {
-    const start = match.index;
-    if (isEscaped(value, start)) continue;
-    ranges.push({ end: start + match[0].length, source: match[1] ?? "", start });
-  }
+  const ranges = paired(value, "\\[", "\\]");
+  const opened = new Map<string, number>();
   for (const match of value.matchAll(DISPLAY_TEX_ENVIRONMENT)) {
-    const start = match.index;
-    if (isEscaped(value, start)) continue;
-    if (ranges.at(-1)?.end && start < (ranges.at(-1)?.end ?? 0)) continue;
-    const terminator = `\\end{${match[1]}}`;
-    const endStart = findNextUnescaped(
-      value,
-      terminator,
-      start + match[0].length,
-    );
-    if (endStart < 0) continue;
-    const end = endStart + terminator.length;
+    if (isEscaped(value, match.index)) continue;
+    const name = match[2]!;
+    if (match[1] === "begin") {
+      opened.set(name, match.index);
+      continue;
+    }
+    const start = opened.get(name);
+    if (start === undefined) continue;
+    opened.delete(name);
+    const end = match.index + match[0].length;
     ranges.push({ ...withDelimiterWrapper(value, start, end), source: value.slice(start, end) });
   }
-  // ruder.io also writes <p>\(<br>v_t = …<br>\)</p>: inline delimiters on lines of their own around a formula display it.
-  for (const match of value.matchAll(/\\\([ \t]*\n([\s\S]*?)\n[ \t]*\\\)/gu)) {
-    const start = match.index;
-    const end = start + match[0].length;
-    if (isEscaped(value, start) || ranges.some((range) => start < range.end && range.start < end)) continue;
-    ranges.push({ end, source: match[1] ?? "", start });
+  for (const range of paired(value, "\\(", "\\)")) {
+    if (/^[ \t]*\n/u.test(range.source) && /\n[ \t]*$/u.test(range.source)) ranges.push(range);
   }
-  return ranges.sort((a, b) => a.start - b.start);
+  // Double dollars in ordinary prose are ambiguous. Accept a sequence of
+  // display formulas occupying the whole run, including mixed \[...\] and $$.
+  const dollars = paired(value, "$$", "$$");
+  const order = (a: MathRange, b: MathRange) => a.start - b.start || b.end - a.end;
+  if (dollars.length) {
+    const all = [...ranges, ...dollars].sort(order);
+    let cursor = 0;
+    for (const item of all) {
+      if (value.slice(cursor, item.start).trim()) return ranges.sort(order);
+      cursor = Math.max(cursor, item.end);
+    }
+    if (!value.slice(cursor).trim()) return all;
+  }
+  return ranges.sort(order);
 }
 
 const DISPLAY_ENVIRONMENT_WRAPPERS = [["\\(", "\\)"], ["$$", "$$"], ["$", "$"]] as const;
@@ -253,6 +297,10 @@ function linkNode(context: Context, el: Element, path: string, body: Inline[]): 
   if (anchor && (context.footnoteTargets.has(anchor) || propertyString(el, "role") === "doc-noteref" ||
       hasProperty(el, "dataFootnoteRef"))) {
     const node: Inline = { id, func: "ref", kind: "footnote", dest, body, ...language(el) };
+    // Preserve the authored label for the reader. Plain-text projections can
+    // use the declared ordinal without adding a second pair of brackets.
+    const marker = body.length === 1 && body[0]?.func === "text" && /^\[(\d+)\]$/u.exec(body[0].text);
+    if (marker) node.numberText = marker[1];
     context.pending.push({ node, anchor });
     return [node];
   }
@@ -277,8 +325,7 @@ function inlineElement(el: Element, path: string, c: Context, linked: boolean): 
   if (tag === "code") return [{ id: c.id(), func: "raw", block: false, text: bounded(c, textContent(el)), ...language(el) }];
   if (tag === "img") {
     const image = imageFromElement(el, path, c);
-    const alt = propertyString(el, "alt")?.trim();
-    return image ? [image] : alt && c.doc.diagnostics.at(-1)?.code === "UNSAFE_IMAGE_DROPPED" ? [c.text(alt)] : [];
+    return image ? [image] : [];
   }
   if (tag === "math" || hasClass(el, "math") || hasClass(el, "katex")) {
     const eq = elementFormula(c, el, false);
@@ -316,7 +363,7 @@ function inlineElement(el: Element, path: string, c: Context, linked: boolean): 
 export function inlines(nodes: readonly RootContent[], parent: string, c: Context, linked = false): Inline[] {
   const parts: Inline[] = [];
   nodes.forEach((node, i) => {
-    if (isText(node)) parts.push(...parseText(c, bounded(c, normalizeText(node.value))));
+    if (isText(node)) parts.push(...contextualText(c, bounded(c, normalizeText(node.value)), parent + "/text()[" + i + "]", linked));
     if (!isElement(node)) return;
     const out = inlineElement(node, elementPath(parent, node, i), c, linked);
     if (out[0]) c.anchor(node, out[0]);
@@ -356,11 +403,6 @@ export function paragraphs(nodes: Inline[], c: Context): Block[] {
       i++;
     }
     const ranges = displayEnvironmentRanges(value);
-    for (const match of value.matchAll(/\$\$([\s\S]+?)\$\$/gu)) {
-      if (match[1]!.trim() && !isEscaped(value, match.index)) {
-        ranges.push({ start: match.index, end: match.index + match[0].length, source: match[1]! });
-      }
-    }
     if (!ranges.length) { append(nodes.slice(start, i)); continue; }
     function rest(text: string) {
       const parts = text.split("\n");
@@ -370,7 +412,7 @@ export function paragraphs(nodes: Inline[], c: Context): Block[] {
       });
     }
     let cursor = 0;
-    for (const range of ranges.sort((a, b) => a.start - b.start || b.end - a.end)) {
+    for (const range of ranges) {
       if (range.start < cursor || !range.source.trim()) continue;
       rest(value.slice(cursor, range.start));
       flush();

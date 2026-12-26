@@ -16,6 +16,7 @@
     "render": "node render/run.mjs"
   },
   "dependencies": {
+    "@read/content": "workspace:*",
     "@read/normalize": "workspace:*"
   },
   "devDependencies": {

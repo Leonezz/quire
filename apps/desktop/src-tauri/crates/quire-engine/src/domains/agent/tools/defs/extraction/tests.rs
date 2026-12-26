@@ -38,6 +38,7 @@ struct MockExtractionNormalizer;
 impl Normalizer for MockExtractionNormalizer {
     fn normalize_html<'a>(
         &'a self,
+        source_id: &'a str,
         bytes: &'a [u8],
         media_type: &'a str,
         final_url: &'a str,
@@ -45,11 +46,12 @@ impl Normalizer for MockExtractionNormalizer {
         fetched_at: &'a str,
         item: Option<&'a MaterialMeta>,
     ) -> BoxFuture<'a, EngineResult<NormalizedHtml>> {
-        self.normalize_html_with_recipes(bytes, media_type, final_url, origin, fetched_at, item, &[])
+        self.normalize_html_with_recipes(source_id, bytes, media_type, final_url, origin, fetched_at, item, &[])
     }
 
     fn normalize_html_with_recipes<'a>(
         &'a self,
+        _source_id: &'a str,
         _bytes: &'a [u8],
         _media_type: &'a str,
         _final_url: &'a str,
@@ -80,10 +82,7 @@ impl Normalizer for MockExtractionNormalizer {
                 published_at: None,
                 lang: Some("en".into()),
                 dir: None,
-                reader: Some(ReaderPayload {
-                    schema: "reader.document.v2".into(),
-                    payload: r#"{"version":2,"children":[]}"#.into(),
-                }),
+                reader: Some(ReaderPayload::test_text(&markdown)),
                 markdown: Some(markdown.clone()),
                 plain: Some(markdown),
                 reading_minutes: 3,
@@ -121,6 +120,7 @@ impl Normalizer for MockExtractionNormalizer {
 
     fn test_extraction_spec<'a>(
         &'a self,
+        _source_id: &'a str,
         _bytes: &'a [u8],
         _url: &'a str,
         _fallback_title: Option<&'a str>,
@@ -161,6 +161,7 @@ impl Normalizer for MockExtractionNormalizer {
 
     fn apply_extraction_spec<'a>(
         &'a self,
+        _source_id: &'a str,
         _bytes: &'a [u8],
         _url: &'a str,
         _fallback_title: Option<&'a str>,
@@ -197,10 +198,7 @@ impl Normalizer for MockExtractionNormalizer {
                 published_at: Some("2026-11-20T00:00:00.000Z".into()),
                 lang: Some("en".into()),
                 dir: None,
-                reader: Some(ReaderPayload {
-                    schema: "reader.document.v2".into(),
-                    payload: r#"{"version":2,"children":[{"type":"paragraph","children":[{"type":"text","value":"Verified full essay text."}]}]}"#.into(),
-                }),
+                reader: Some(ReaderPayload::test_text("Verified full essay text.")),
                 markdown: Some("Verified full essay text.".into()),
                 plain: Some("Verified full essay text.".into()),
                 reading_minutes: 4,
@@ -223,8 +221,10 @@ impl Normalizer for MockExtractionNormalizer {
     }
     fn normalize_markdown<'a>(
         &'a self,
+        _source_id: &'a str,
         _: &'a str,
         _: &'a str,
+        _: crate::normalizer::MarkdownSource,
     ) -> BoxFuture<'a, EngineResult<NormalizedMarkdown>> {
         Box::pin(async { Err(EngineError::msg("unused")) })
     }

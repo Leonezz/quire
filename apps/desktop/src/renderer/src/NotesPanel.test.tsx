@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { highlightArticle } from "./testContent";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeTextQuoteV2Locator } from "@read/reader";
@@ -21,7 +22,7 @@ const extracted = { kind: "webpage" as const, title: "CSS Custom Highlight API" 
 const material: MaterialRecord = {
   id: ID, url: "https://example.org/a", finalUrl: "https://example.org/a", title: "CSS Custom Highlight API", fetchedAt: "2026-09-18T00:00:00.000Z", origin: "web", tags: [], kind: "webpage", problems: [],
   views: [{ id: "web", label: "Web", url: "https://example.org/a", mediaType: "text/html", status: "ready" }], primaryView: "web", readyViews: ["web"], mediaType: "text/html", readingMinutes: 3, quality, extracted, meta: extracted,
-  markdown: "## Concepts\n\nThe API provides a mechanism for styling arbitrary text ranges on a document by using JavaScript.\n\n## Usage\n\nMore words follow here.",
+  reader: highlightArticle(),
 };
 const annotation = (partial: Partial<Annotation> & Pick<Annotation, "id" | "quote">): Annotation => ({
   materialId: ID, kind: "highlight", color: "#ffd400", createdAt: "2026-09-20T00:00:00.000Z", updatedAt: "2026-09-20T00:00:00.000Z",

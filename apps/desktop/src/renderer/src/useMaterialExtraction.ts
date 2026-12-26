@@ -31,6 +31,7 @@ export function needsAgentExtraction(material: MaterialRecord): boolean {
 
 function extractionChanged(before: MaterialRecord, after: MaterialRecord): boolean {
   return (
+    before.reader?.payload !== after.reader?.payload ||
     before.extraction?.origin !== after.extraction?.origin ||
     before.extraction?.key !== after.extraction?.key ||
     before.extraction?.provisional !== after.extraction?.provisional ||
@@ -191,7 +192,11 @@ export function useMaterialExtraction({
   );
   const onRebuild = canRebuild(material) ? () => void startRebuild({ background: false }) : undefined;
   const onRevertRebuild = canResetExtraction ? () => void revertRebuild() : undefined;
-  const onReextract = !canResetExtraction && canRebuild(material) ? () => void revertRebuild() : undefined;
+  // A plain-text message has an archived MIME source even when there was no
+  // standalone HTML capture. It can use the local extractor without an agent.
+  const archivedMail = material.origin === "email" && !material.rebuiltAs;
+  const onReextract = !temporary && !canResetExtraction && (canRebuild(material) || archivedMail)
+    ? () => void revertRebuild() : undefined;
   const rebuildError = rebuildPhase.kind === "failed" ? rebuildPhase.error : undefined;
 
   return {

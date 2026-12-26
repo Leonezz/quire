@@ -8,7 +8,7 @@ import { IMAGE_ENDPOINT, prefetchImages, proxiedSource } from "./image-proxy.ts"
 import { buildReferenceImages, buildRenderedImages, linkImages } from "./images.ts";
 import { buildManifest } from "./manifest.ts";
 import { buildMetrics, buildRenderedCode, buildRenderedTables } from "./metrics.ts";
-import { collectPageFacts } from "./page-facts.ts";
+import { collectPageFacts, planLinkFacts } from "./page-facts.ts";
 import { injectBase } from "./reference.ts";
 import { referenceFactsScript } from "./reference-facts.ts";
 import { TILE_PATTERN, planTiles, tileAt, tileName } from "./tiles.ts";
@@ -24,7 +24,7 @@ const SELECTORS = { root: "[data-render-article]", column: ".reader-body" };
 /** @typedef {import("./images.ts").PayloadImage} PayloadImage */
 /**
  * @typedef {{
- *   browser: Browser; origin: string; slug: string; id: string; title: string; finalUrl: string; imageUrls: string[]; imageNodes: PayloadImage[];
+ *   browser: Browser; origin: string; slug: string; id: string; title: string; finalUrl: string; imageUrls: string[]; imageNodes: PayloadImage[]; links: import("./page-facts.ts").PlanLink[];
  *   snapshotGz: Uint8Array; charset: string | undefined; outDir: string; key: string;
  *   width: number; maxTiles: number; maxReferenceTiles: number; fetchImage: (src: string) => Promise<ImageOutcome>;
  * }} CaptureInput
@@ -143,10 +143,13 @@ async function captureRendered(input, warnings) {
     if (flags.renderError !== undefined) throw new Error(`render error: ${flags.renderError}`);
     const harnessWarnings = (flags.renderWarning ?? "").split(/\s+/).filter(Boolean);
     if (harnessWarnings.includes("image-proxy-missing")) throw new Error("the harness reports image-proxy-missing: the /__render/image route did not answer");
-    // reader-fallback is itself a rendering defect: listed first so it is the first thing anyone reads.
-    warnings.push(...harnessWarnings.filter((w) => w.startsWith("reader-fallback")), ...harnessWarnings.filter((w) => !w.startsWith("reader-fallback")));
+    warnings.push(...harnessWarnings);
     for (const message of pageErrors.slice(0, 5)) warnings.push(`page-error: ${message.slice(0, 200)}`);
     const facts = await page.evaluate(collectPageFacts, SELECTORS);
+    const observed = planLinkFacts(facts.operations, input.links);
+    facts.links.push(...observed.links);
+    facts.internalLinks.total += observed.internalLinks.total;
+    facts.internalLinks.missing.push(...observed.internalLinks.missing);
     // After the facts: a fetch the harness gave up on (images-timeout) can still fail later.
     if (failures.length) {
       warnings.push(`images-failed: ${failures.length} of ${fetches} image requests`);

@@ -87,6 +87,7 @@ const WEB_BUDGET = {
 export function normalizeWebArticle(
   capture: Omit<ArticleCaptureInput["capture"], "contentIdentity">,
   learnedRecipes?: ArticleCaptureInput["learnedRecipes"],
+  sourceId?: string,
 ): ArticleNormalizationOutcome {
   const { bytes, mediaType, baseLocator } = capture;
   if (bytes.byteLength > WEB_BUDGET.maxBytes) {
@@ -105,7 +106,7 @@ export function normalizeWebArticle(
     );
   }
   return normalizeArticleCapture({
-    budget: WEB_BUDGET,
+    budget: WEB_BUDGET, sourceId,
     capture: { ...capture, contentIdentity: sha256Identity(bytes) },
     ...(learnedRecipes?.length ? { learnedRecipes } : {}),
   });
@@ -438,7 +439,7 @@ export function normalizeArticleCapture(
       : withArticleHead({ content: pruned.content, document, source, title });
     const representationResult = createRepresentations({
       baseUri: source,
-      content: head.content,
+      content: head.content, raw: html, sourceId: input.sourceId, profile: "article", coverage: "full",
       maxDepth: input.budget.maxDepth,
       maxNodes: input.budget.maxNodes,
       maxOutputBytes: input.budget.maxOutputBytes,

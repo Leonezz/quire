@@ -7,7 +7,6 @@
   letter-spacing: -.003em;
   overflow-wrap: anywhere;
 }
-.reader-body.is-serif { font-family: var(--font-serif); font-size: 19px; }
 .reader-plan { min-inline-size: 0; container-type: inline-size; overflow-wrap: anywhere; }
 .reader-plan :is(article, section, p):is(:lang(zh), :lang(ja)) {
   line-height: var(--reading-cjk-leading, 1.78);
@@ -116,11 +115,14 @@
   text-decoration: none;
   font: 540 .875rem/1.45 var(--font);
 }
-.reader-plan [data-plan-style="time"] { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.reader-plan [data-plan-style="time"] { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .reader-plan :is(button:disabled, [aria-disabled="true"]) { color: var(--label-2); cursor: default; }
 .reader-plan :is([data-plan-style="compact-link"], [data-plan-style="command"], [data-plan-style="time"], [data-plan-style="chip"]):hover { background: var(--accent-soft); }
 .reader-plan [data-plan-label] { min-inline-size: 0; overflow-wrap: anywhere; }
 .reader-plan strong { font-weight: 600; }
+.reader-plan :is(h1, h2, h3, h4, h5, h6) :is(a, strong) { font-weight: inherit; text-decoration-color: currentColor; }
+html[data-resizing="true"] .reader-plan :is(h1, h2, h3, h4, h5, h6) { text-wrap: wrap; }
+.reader-plan [data-plan-style="heading"] { font-weight: 650; text-align: start; }
 .reader-plan ul { list-style: disc outside; padding-inline-start: 1.5em; }
 .reader-plan ol { list-style: decimal outside; padding-inline-start: 2.25em; }
 .reader-plan li { margin-block: .22em; }
@@ -204,6 +206,7 @@
 .reader-plan .reader-math[data-reader-math-status="evicted"] .reader-math-render-host { display: none; }
 .reader-plan .reader-math-inline[data-reader-math-status="evicted"] { width: var(--reader-math-evicted-w, auto); height: var(--reader-math-evicted-h, 1em); }
 .reader-plan .reader-math-display[data-reader-math-status="evicted"] { height: var(--reader-math-evicted-h, 2.2em); }
+.reader-plan :is(th, td) .reader-math-display[data-reader-math-status="evicted"] { width: var(--reader-math-evicted-w, auto); }
 .reader-plan .reader-math .katex { font-size: 1.03em; }
 .reader-plan .reader-math-display .katex-display { margin: 0; }
 

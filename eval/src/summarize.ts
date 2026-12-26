@@ -1,4 +1,5 @@
 // Structure summary of one normalized article: the shape a reviewer checks against the page.
+import { decodeDocument, DOCUMENT_SCHEMA, walkContent, type ContentDocument, type Inline } from "@read/content";
 import type { ArticleNormalizationOutcome } from "@read/normalize";
 
 export interface ElementCounts {
@@ -34,22 +35,30 @@ export interface Summary {
   last: string;
 }
 
-type Node = Record<string, unknown> & { type: string };
-const CHILD_KEYS = ["children", "caption", "credit", "media", "bodies", "head", "foot"] as const;
+type ArticleContent =
+  | { ok: true; document: ContentDocument; payload: string }
+  | { ok: false; problems: string[] };
 
-function* walk(node: Node): Generator<Node> {
-  yield node;
-  for (const key of CHILD_KEYS) {
-    const value = node[key];
-    if (Array.isArray(value)) for (const child of value) yield* walk(child as Node);
-    else if (value && typeof value === "object") yield* walk(value as Node);
+export function readArticleContent(outcome: ArticleNormalizationOutcome): ArticleContent {
+  if (!outcome.ok) return { ok: false, problems: outcome.problems.map((p) => p.code) };
+  const readers = outcome.article.materialization.representations.filter((r) => r.purpose === "reader");
+  if (readers.length !== 1 || readers[0]?.schema !== DOCUMENT_SCHEMA) {
+    return { ok: false, problems: ["CONTENT_DOCUMENT_MISSING"] };
   }
+  const payload = readers[0].content;
+  const decoded = decodeDocument(payload);
+  if (!decoded.ok) return { ok: false, problems: ["CONTENT_DOCUMENT_INVALID", ...decoded.errors] };
+  if (!decoded.value.body.length) return { ok: false, problems: ["CONTENT_DOCUMENT_EMPTY"] };
+  return { ok: true, document: decoded.value, payload };
 }
 
-function textOf(node: Node): string {
-  if (node.type === "text" || node.type === "inlineCode") return String(node.value ?? "");
-  const children = node.children;
-  return Array.isArray(children) ? children.map((child) => textOf(child as Node)).join("") : "";
+function textOf(nodes: readonly Inline[]): string {
+  const text: string[] = [];
+  walkContent(nodes, (n) => {
+    if (n.func === "text" || n.func === "raw") text.push(n.text);
+    if (n.func === "linebreak") text.push(" ");
+  });
+  return text.join("");
 }
 
 /** Words for Latin scripts, characters for CJK: both count toward "how much text is there". */
@@ -61,40 +70,53 @@ function wordCount(text: string): number {
 
 const clip = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 90);
 
-export function summarize(outcome: ArticleNormalizationOutcome): Summary {
+export function summarize(outcome: ArticleNormalizationOutcome, content = readArticleContent(outcome)): Summary {
   const empty: ElementCounts = { headings: {}, paragraphs: 0, words: 0, codeBlocks: 0, inlineCode: 0, mathBlocks: 0, mathInline: 0, tables: 0, images: 0, figures: 0, blockquotes: 0, lists: 0, footnotes: 0, links: 0 };
-  if (!outcome.ok) {
-    return { ok: false, title: "", byline: null, publishedAt: null, lang: null, extractor: "", quality: { completeness: "none", conformance: "nonconformant", safety: "rejected" }, problems: outcome.problems.map((p) => p.code), losses: 0, counts: empty, headings: [], first: clip(outcome.fallbackText ?? ""), last: "" };
+  if (!outcome.ok || !content.ok) {
+    return { ok: false, title: "", byline: null, publishedAt: null, lang: null, extractor: "", quality: { completeness: "none", conformance: "nonconformant", safety: "rejected" }, problems: content.ok ? outcome.problems.map((p) => p.code) : content.problems, losses: 0, counts: empty, headings: [], first: clip(outcome.ok ? "" : outcome.fallbackText ?? ""), last: "" };
   }
   const { article } = outcome;
-  const v2 = article.materialization.representations.find((r) => r.schema === "reader.document.v2");
-  const root = v2 ? (JSON.parse(v2.content) as Node & { losses?: unknown[] }) : ({ type: "root", children: [] } as Node);
+  const doc = content.document;
   const counts: ElementCounts = { ...empty, headings: {} };
   const headings: string[] = [];
   const paragraphs: string[] = [];
-  for (const node of walk(root)) {
-    switch (node.type) {
-      case "heading": { const key = `h${String(node.depth)}`; counts.headings[key] = (counts.headings[key] ?? 0) + 1; headings.push(clip(textOf(node))); break; }
-      case "paragraph": { counts.paragraphs += 1; const text = textOf(node); counts.words += wordCount(text); if (text.trim()) paragraphs.push(text); break; }
-      case "code": counts.codeBlocks += 1; break;
-      case "inlineCode": counts.inlineCode += 1; break;
-      case "math": if (node.display) counts.mathBlocks += 1; else counts.mathInline += 1; break;
-      case "table": counts.tables += 1; break;
-      case "image": counts.images += 1; break;
-      case "figure": counts.figures += 1; break;
-      case "blockquote": counts.blockquotes += 1; break;
-      case "list":
-      case "descriptionList":
-        counts.lists += 1;
+  walkContent(doc.body, (node) => {
+    switch (node.func) {
+      case "heading": {
+        if (node.id === doc.meta.titleNode) break;
+        const key = `h${node.level}`;
+        counts.headings[key] = (counts.headings[key] ?? 0) + 1;
+        headings.push(clip(textOf(node.body)));
         break;
-      case "descriptionTerm":
-        counts.words += wordCount(textOf(node));
+      }
+      case "par": {
+        counts.paragraphs++;
+        const text = textOf(node.body);
+        counts.words += wordCount(text);
+        if (text.trim()) paragraphs.push(text);
         break;
-      case "footnoteDefinition": counts.footnotes += 1; break;
-      case "link": counts.links += 1; break;
-      default: break;
+      }
+      case "raw": if (node.block) counts.codeBlocks++; else counts.inlineCode++; break;
+      case "math.equation":
+        if (node.block) counts.mathBlocks++; else counts.mathInline++;
+        counts.images += node.forms.filter((form) => form.format === "image").length;
+        break;
+      case "table": counts.tables++; break;
+      case "image": counts.images++; break;
+      case "figure": counts.figures++; break;
+      case "q.media": if (node.poster) counts.images++; break;
+      case "quote": counts.blockquotes++; break;
+      case "list": case "enum": counts.lists++; break;
+      case "terms":
+        counts.lists++;
+        for (const entry of node.entries) {
+          for (const term of entry.terms) counts.words += wordCount(textOf(term));
+        }
+        break;
+      case "q.footnote": counts.footnotes++; break;
+      case "link": case "ref": counts.links++; break;
     }
-  }
+  });
   const rules = article.materialization.provenance.rulesApplied;
   const extractor = rules.find((rule) => rule.startsWith("article.site-adapter")) ?? rules.find((rule) => rule.startsWith("article.extractor")) ?? article.materialization.provenance.selectedCandidate.sourcePath;
   const q = article.materialization.quality;
@@ -106,8 +128,11 @@ export function summarize(outcome: ArticleNormalizationOutcome): Summary {
     lang: article.lang ?? null,
     extractor,
     quality: { completeness: q.completeness, conformance: q.conformance, safety: q.safety },
-    problems: outcome.problems.map((p) => p.code),
-    losses: Array.isArray(root.losses) ? root.losses.length : 0,
+    problems: [...new Set([
+      ...outcome.problems.map((p) => p.code),
+      ...doc.diagnostics.filter((d) => d.severity !== "info").map((d) => d.code),
+    ])],
+    losses: doc.provenance.filter((p) => p.outcome === "blocked" || p.outcome === "deferred").length,
     counts,
     headings: headings.slice(0, 40),
     first: clip(paragraphs[0] ?? ""),
@@ -131,9 +156,9 @@ export function reviewFlags(summary: Summary, tags: readonly string[]): string[]
   if (tags.includes("code") && summary.counts.codeBlocks === 0) flags.push("expected code blocks, found none");
   if (tags.includes("math") && summary.counts.mathBlocks + summary.counts.mathInline === 0) flags.push("expected math, found none");
   if (tags.includes("tables") && summary.counts.tables === 0) flags.push("expected tables, found none");
-  if (tags.includes("images") && summary.counts.images + summary.counts.figures === 0) flags.push("expected images, found none");
+  if (tags.includes("images") && summary.counts.images === 0) flags.push("expected images, found none");
   if (tags.includes("footnotes") && summary.counts.footnotes === 0) flags.push("expected footnotes, found none");
-  if (summary.losses > 0) flags.push(`${summary.losses} lossy conversions`);
+  if (summary.losses > 0) flags.push(`${summary.losses} blocked or deferred source fragments`);
   return flags;
 }
 

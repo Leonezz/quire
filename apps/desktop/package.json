@@ -19,6 +19,7 @@
     "package:dir": "tauri build --bundles app"
   },
   "dependencies": {
+    "@read/content": "workspace:*",
     "@read/core": "workspace:*",
     "@read/protocol": "workspace:*",
     "@read/normalize": "workspace:*",

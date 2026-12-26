@@ -1,4 +1,7 @@
 import {
+  compileReaderPlan, decodeDocument, validateReaderPlan, validateReaderProjection, walkContent, type ContentNode,
+} from "@read/content";
+import {
   anchorForTimeRange,
   dedupeRollingCues,
   extractDescriptionChapters,
@@ -65,18 +68,13 @@ function percentile(sorted: readonly number[], p: number): number {
   return sorted[idx]!;
 }
 
-type DocNode = { children?: DocNode[]; depth?: number; type: string; value?: string };
-
-function walkNodes(node: DocNode, visit: (n: DocNode) => void): void {
-  visit(node);
-  if (Array.isArray(node.children)) {
-    for (const child of node.children) walkNodes(child, visit);
-  }
-}
-
-function nodePlainText(node: DocNode): string {
-  if (node.type === "text") return node.value ?? "";
-  return Array.isArray(node.children) ? node.children.map(nodePlainText).join("") : "";
+function sourceText(body: readonly ContentNode[]): string {
+  const pieces: string[] = [];
+  walkContent(body, (node) => {
+    if (node.func === "text" || node.func === "raw") pieces.push(node.text);
+    if (node.func === "linebreak") pieces.push("\n");
+  });
+  return pieces.join("");
 }
 
 export function evaluateMediaFixture(fixture: MediaFixture): MediaEvalRow {
@@ -108,30 +106,69 @@ export function evaluateMediaFixture(fixture: MediaFixture): MediaEvalRow {
 
   const normalized = normalizeTranscript(cues, {
     title: fixture.title,
+    sourceId: fixture.slug,
+    mediaKind: fixture.kind === "video" ? "video" : "audio",
     chapters,
     ...(fixture.keyframes ? { keyframes: fixture.keyframes } : {}),
   });
 
-  if (normalized.document.losses.length > 0) {
-    flags.push(`P0 lossy document (${normalized.document.losses.length})`);
+  const decoded = decodeDocument(normalized.reader.payload);
+  if (!decoded.ok) throw new Error("Invalid transcript payload: " + decoded.errors.join(", "));
+  const doc = decoded.value;
+  for (const diagnostic of doc.diagnostics) {
+    if (diagnostic.severity !== "info") flags.push("P0 transcript diagnostic " + diagnostic.code);
   }
+  const { plan, projection, bindings } = compileReaderPlan(doc);
+  const issues = [...validateReaderPlan(plan), ...validateReaderProjection(doc, plan, projection, bindings)];
+  if (issues.length) flags.push("P0 invalid reading plan: " + issues.join(", "));
+  const clock = doc.meta.primaryMedia;
+  const assets = new Map(plan.assets.map((asset) => [asset.id, bindings[asset.binding]]));
+  if (!clock || plan.cues.some((cue) => {
+    const source = assets.get(cue.clock);
+    return source?.type !== "resource" || source.resource !== clock;
+  })) flags.push("P0 transcript cues are not bound to the primary clock");
 
   const docHeadings: string[] = [];
   const docParagraphs: string[] = [];
-  let figures = 0;
-
-  walkNodes(normalized.document as unknown as DocNode, (node) => {
-    if (node.type === "heading" && node.depth === 2) {
-      docHeadings.push(nodePlainText(node).trim());
-    } else if (node.type === "paragraph") {
-      docParagraphs.push(nodePlainText(node));
-    } else if (node.type === "figure") {
-      figures += 1;
+  const frames = new Set<string>();
+  const turns: string[] = [];
+  walkContent(doc.body, (node) => {
+    if (node.func === "heading" && node.level === 2) docHeadings.push(sourceText(node.body).trim());
+    if (node.func === "q.utterance") {
+      turns.push(node.id);
+      docParagraphs.push(sourceText(node.body));
     }
+    if (node.func === "figure" && node.kind === "keyframe") frames.add(node.id);
   });
 
+  const figures = frames.size;
   if (fixture.keyframes && figures !== fixture.keyframes.length) {
     flags.push(`expected ${fixture.keyframes.length} keyframes, got ${figures}`);
+  }
+
+  // Check the actual control bindings, independently of captions and paragraph order.
+  const mapped = new Map(projection.map.flatMap((m) => m.output.kind === "node"
+    ? [[m.output.path, m.inputs[0]?.node] as const] : []));
+  const actions = new Map(plan.actions.map((a) => [a.id, bindings[a.binding]]));
+  const frameTimes: number[] = [];
+  const turnTimes = new Map<string, number>();
+  for (const op of plan.ops) {
+    if (op.op !== "control") continue;
+    const source = mapped.get(op.id);
+    const action = actions.get(op.action);
+    if (!source || action?.type !== "seek" || action.media !== clock) continue;
+    if (frames.has(source)) frameTimes.push(action.atMs);
+    else turnTimes.set(source, action.atMs);
+  }
+  const expectedTimes = (fixture.keyframes ?? []).map((k) => Math.round(k.timeSec * 1_000)).sort((a, b) => a - b);
+  if (frameTimes.length !== expectedTimes.length || frameTimes.some((ms, i) => ms !== expectedTimes[i])) {
+    flags.push("P0 playback moments differ from source keyframe times");
+  }
+  if (turns.some((id, i) => {
+    const start = normalized.anchors[i]?.startSec;
+    return start === undefined || turnTimes.get(id) !== Math.round(start * 1_000);
+  })) {
+    flags.push("P0 timed utterance controls disagree with plain text anchors");
   }
 
   // 1. Chapter recall & false-positive check
@@ -262,6 +299,9 @@ export function evaluateMediaFixture(fixture: MediaFixture): MediaEvalRow {
       const refined = normalizeTranscript(validCheck.cues, {
         title: fixture.title,
         chapters: validCheck.chapters,
+        sourceId: fixture.slug,
+        preserveParagraphs: true,
+        mediaKind: fixture.kind === "video" ? "video" : "audio",
       });
       const rawQuoteStart = normalized.plain.indexOf(highlightedRawQuote);
       const savedRange =

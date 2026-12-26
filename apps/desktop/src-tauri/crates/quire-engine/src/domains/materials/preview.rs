@@ -308,9 +308,133 @@ mod tests {
             "id": ID, "url":"https://example.org/article", "finalUrl":"https://example.org/post",
             "aliases":["https://example.org/alias"], "canonicalUrl":"https://example.org/canonical",
             "fetchedAt":"2026-12-10", "title":"A title", "origin":"web", "readingMinutes":1,
-            "mediaType":"text/html", "plain":"The paragraph I highlighted."
+            "mediaType":"text/html", "plain":"The paragraph I highlighted.",
+            "reader": crate::materials::model::ReaderPayload::test_text("The paragraph I highlighted.")
         }))
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn artifact_history_keeps_the_document_and_its_image_dependencies_offline() {
+        use crate::materials::model::{ArtifactInfo, ReaderPayload};
+        use crate::materials::stored::ArtifactRevision;
+        use serde_json::json;
+
+        let (_dir, library) = fixture();
+        let mut record = article();
+        record.origin = "agent".into();
+        record.media_type = "text/markdown".into();
+        record.artifact = Some(ArtifactInfo {
+            artifact_type: "markdown".into(),
+            language: None,
+            version: 2,
+            updated_at: record.fetched_at.clone(),
+        });
+        record.artifact_source = record.plain.clone();
+        record.markdown = record.plain.clone();
+        library.save_stored(record.clone()).unwrap();
+
+        let mut previous = primary_content_of(&record);
+        let mut doc = ReaderPayload::test_document("Original photo");
+        doc["sources"][0]["kind"] = json!("markdown");
+        doc["body"][0]["body"].as_array_mut().unwrap().push(json!({
+            "id":"image","func":"image","role":"photo","source":"photo"
+        }));
+        let url = "https://example.org/first.png";
+        doc["resources"] = json!([{"id":"photo","kind":"image","variants":[
+            {"id":"png","mime":"image/png","locator":{"kind":"remote","url":url}}
+        ]}]);
+        previous.reader = Some(ReaderPayload::test_from_doc(doc));
+        previous.plain = Some("Original photo".into());
+        previous.markdown = Some(format!("Original photo ![]({url})"));
+        let revision = ArtifactRevision {
+            version: 1,
+            updated_at: record.fetched_at.clone(),
+            title: record.title.clone(),
+            source: previous.markdown.clone().unwrap(),
+            content: Some(previous.clone()),
+        };
+        atomic_write(&library.revision_path(ID, 1), &serde_json::to_vec(&revision).unwrap()).unwrap();
+
+        let history = library.artifact_version_content(ID, 1).await.unwrap().unwrap();
+        assert_eq!(history.reader, previous.reader);
+        assert_eq!(history.markdown, previous.markdown);
+        assert_eq!(library.image_references(None).await.unwrap(), [url.to_owned()].into_iter().collect());
+
+        // A history entry is user-authored source plus an optional cache.
+        // Neither a cache miss nor an obsolete envelope may orphan that source.
+        let mut wire = serde_json::to_value(&revision).unwrap();
+        wire["content"]["reader"]["schema"] = json!("other");
+        let path = library.revision_path(ID, 1);
+        for _ in 0..2 {
+            let before = serde_json::to_vec(&wire).unwrap();
+            atomic_write(&path, &before).unwrap();
+            let (_, _, source, title) = library.artifact_at(ID, Some(1)).unwrap().unwrap();
+            assert_eq!(source, revision.source);
+            assert_eq!(title, revision.title);
+            assert!(library.artifact_version_content(ID, 1).await.unwrap().is_none());
+            assert_eq!(fs::read(&path).unwrap(), before);
+            wire.as_object_mut().unwrap().remove("content");
+        }
+
+        // A missing document may not replace a good record, even if title,
+        // artifact source and both projections still exist.
+        let current = record.reader.take();
+        assert!(library.save_stored(record).is_err());
+        assert_eq!(library.read_stored(ID).unwrap().unwrap().reader, current);
+    }
+
+    #[tokio::test]
+    async fn a_source_only_artifact_revision_can_be_explicitly_restored() {
+        let (_dir, library) = fixture();
+        let mut current = article();
+        current.origin = "agent".into();
+        current.media_type = crate::materials::artifact_media_type("html").unwrap().into();
+        current.artifact = Some(crate::materials::model::ArtifactInfo {
+            artifact_type: "html".into(),
+            language: None,
+            version: 2,
+            updated_at: current.fetched_at.clone(),
+        });
+        current.reader = None;
+        current.artifact_source = Some("<p>Newer source</p>".into());
+        library.save_stored(current).unwrap();
+        let version = serde_json::json!({
+            "version": 1, "updatedAt": "2026-11-12", "title": "Original title",
+            "source": "<p>Original source</p>"
+        });
+        atomic_write(&library.revision_path(ID, 1), &serde_json::to_vec(&version).unwrap()).unwrap();
+
+        assert!(library.artifact_version_content(ID, 1).await.unwrap().is_none());
+        let restored = library.restore_artifact(ID, 1).await.unwrap();
+        assert_eq!(restored.artifact.unwrap().version, 3);
+        assert_eq!(restored.artifact_source.as_deref(), Some("<p>Original source</p>"));
+        assert_eq!(restored.plain.as_deref(), Some("Original source"));
+        let (_, _, source, _) = library.artifact_at(ID, Some(2)).unwrap().unwrap();
+        assert_eq!(source, "<p>Newer source</p>");
+    }
+
+    #[tokio::test]
+    async fn reopening_a_url_cannot_replace_an_archived_source_with_a_stale_reader() {
+        let (_dir, library) = fixture();
+        library.save_stored(article()).unwrap();
+        let path = library.dir().join(format!("{ID}.json"));
+        let mut wire: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        wire["reader"]["schema"] = serde_json::json!("other");
+        let before = serde_json::to_vec(&wire).unwrap();
+        atomic_write(&path, &before).unwrap();
+        let bytes = b"<p>My archived copy</p>";
+        atomic_write(&library.html_path(ID), bytes).unwrap();
+
+        let result = library.open_url("https://example.org/alias", "feed", None).await;
+        let OpenUrlResult::Ok { material, existing, .. } = result else {
+            panic!("expected the stored copy");
+        };
+        assert_eq!(existing, Some(true));
+        assert_eq!(material.id, ID);
+        assert!(material.reader.is_none());
+        assert_eq!(fs::read(path).unwrap(), before);
+        assert_eq!(library.capture_bytes(ID).unwrap().unwrap(), bytes);
     }
 
     #[tokio::test]
@@ -348,6 +472,7 @@ mod tests {
         let mut record = store.save_stored(article()).unwrap();
         let mut content = primary_content_of(&record);
         content.view = "pdf".into();
+        content.reader = None;
         content.media_type = "application/pdf".into();
         content.pdf = Some(
             serde_json::from_value(serde_json::json!({

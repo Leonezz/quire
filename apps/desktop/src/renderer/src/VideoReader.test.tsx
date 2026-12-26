@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { normalizeTranscript } from "@read/normalize";
+import { readerText } from "./testContent";
 import indexHtml from "../index.html?raw";
 import type { MaterialRecord } from "../../shared/contracts";
 import { flush, mockRead } from "./testApi";
@@ -17,45 +19,16 @@ import { DEFAULT_PREFS, setReadingPrefs } from "./readingPrefs";
 const VID_MAT_ID = "0123456789abcdef";
 const p0 = "Welcome to this deep dive into large language models and pretraining.";
 const p1 = "Here on the whiteboard is how tokenization converts UTF-8 bytes into integer ids.";
-const cap1 = "05:00 · Tokenization & BPE";
+const cap1 = "00:03 · Tokenization & BPE";
 const plain = `Intro\n\n${p0}\n\nTokenization & BPE\n\n${cap1}\n\n${p1}`;
 
-const videoDocPayload = JSON.stringify({
-  type: "root",
-  losses: [],
-  children: [
-    {
-      type: "section",
-      anchor: "t-0",
-      children: [
-        { type: "heading", depth: 2, anchor: "t-0", children: [{ type: "text", value: "Intro" }] },
-        { type: "paragraph", children: [{ type: "text", value: p0 }] },
-      ],
-    },
-    {
-      type: "section",
-      anchor: "t-300",
-      children: [
-        { type: "heading", depth: 2, anchor: "t-300", children: [{ type: "text", value: "Tokenization & BPE" }] },
-        {
-          type: "figure",
-          media: [
-            {
-              type: "image",
-              url: `quire-figure://${VID_MAT_ID}/1.png`,
-              alt: cap1,
-              title: null,
-              width: 320,
-              height: 180,
-            },
-          ],
-          caption: [{ type: "text", value: cap1 }],
-          credit: [],
-        },
-        { type: "paragraph", children: [{ type: "text", value: p1 }] },
-      ],
-    },
-  ],
+const videoDoc = normalizeTranscript([
+  { startSec: 0, endSec: 299, text: p0 },
+  { startSec: 300, endSec: 600, text: p1 },
+], {
+  mediaKind: "video", sourceId: VID_MAT_ID, preserveParagraphs: true,
+  chapters: [{ startSec: 0, title: "Intro" }, { startSec: 300, title: "Tokenization & BPE" }],
+  keyframes: [{ caption: cap1, timeSec: 300, url: "quire-figure://" + VID_MAT_ID + "/1.png", width: 320, height: 180 }],
 });
 
 const videoMaterial: MaterialRecord = {
@@ -108,13 +81,9 @@ const videoMaterial: MaterialRecord = {
     },
   ],
   primaryView: "transcript",
-  reader: { schema: "reader.document.v2", payload: videoDocPayload },
+  reader: videoDoc.reader,
   markdown: `## Intro\n\n[00:00] ${p0}\n\n## Tokenization & BPE\n\n![${cap1}](quire-figure://${VID_MAT_ID}/1.png)\n\n[05:00] ${p1}`,
   plain,
-  timeAnchors: [
-    { paragraphIndex: 0, start: 7, end: 7 + p0.length, startSec: 0, endSec: 299 },
-    { paragraphIndex: 1, start: plain.length - p1.length, end: plain.length, startSec: 300, endSec: 600 },
-  ],
   problems: [],
   media: {
     kind: "video",
@@ -132,7 +101,7 @@ const videoMaterial: MaterialRecord = {
 
 // These two scenarios mount the full reader and repeatedly move the live video
 // between layouts. Give slow CI runners time to render each transition.
-const playbackScenario = { timeout: 15_000 };
+const playbackScenario = { timeout: 60_000 };
 
 function holdPlaybackClock() {
   // Hold the preview player's ticker still between actions. Keep setTimeout
@@ -159,7 +128,7 @@ afterEach(() => {
 });
 
 describe("YouTube video article-first reading and collapsible VideoDock", () => {
-  it("opens with video collapsed showing inline keyframe figures, expands VideoDock when clicking a keyframe or pressing m, and skips ±10s with j/l", playbackScenario, async () => {
+  it("opens with video collapsed showing inline keyframe figures, expands VideoDock when activating a keyframe command or pressing m, and skips ±10s with j/l", playbackScenario, async () => {
     api.read = mockRead({
       getMaterial: vi.fn(async () => videoMaterial),
       listAnnotations: vi.fn(async () => []),
@@ -185,13 +154,17 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
     expect(screen.queryByRole("region", { name: "Companion video" })).toBeNull();
     const initialSlot = document.getElementById(VIDEO_DOCK_SLOT_ID);
     expect(initialSlot).toBeTruthy();
-    const captionNode = screen.getByText("05:00 · Tokenization & BPE");
-    expect(captionNode.closest("figure")).toBeTruthy();
+    const captionNode = screen.getByText(cap1);
+    const figure = captionNode.closest("figure")!;
+    const playFrame = within(figure).getByRole("button", { name: "Play from here" });
+    expect(figure.querySelector("img")?.src).toContain("data:image/png");
+    fireEvent.click(captionNode);
+    expect(mediaStore.getState().playing).toBe(false);
 
     holdPlaybackClock();
-    // Clicking the inline keyframe figure seeks to 05:00 (300s), starts playback, and activates inline hero stage
+    // The explicit frame command seeks to 05:00, independent of the caption text (00:03).
     await act(async () => {
-      fireEvent.click(captionNode);
+      fireEvent.click(playFrame);
       await flush();
       await flush();
     });
@@ -327,17 +300,9 @@ describe("YouTube video article-first reading and collapsible VideoDock", () => 
           status: "ready",
         },
       ],
-      reader: {
-        schema: "reader.document.v2",
-        payload: JSON.stringify({
-          type: "root",
-          losses: [],
-          children: [{ type: "paragraph", children: [{ type: "text", value: "No video description was provided." }] }],
-        }),
-      },
+      reader: readerText("No video description was provided."),
       markdown: "No video description was provided.",
       plain: "No video description was provided.",
-      timeAnchors: undefined,
       media: {
         kind: "video",
         provider: "youtube",

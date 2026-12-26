@@ -31,7 +31,7 @@ html[data-render] body { overflow: visible; }
   hyphens: manual;
 }
 .reader-header [data-reader-chrome] { user-select: none; font: var(--t-subhead); color: var(--label-2); letter-spacing: normal; }
-.reader-header :is(.reader-kicker, .reader-origin, .reader-byline, .reader-paper-actions) {
+.reader-header :is(.reader-kicker, .reader-origin, .reader-byline) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -39,73 +39,48 @@ html[data-render] body { overflow: visible; }
 }
 .reader-header .reader-kicker { justify-content: space-between; margin-block-end: .9rem; }
 .reader-header .reader-origin { flex-wrap: nowrap; gap: .3rem .62rem; min-inline-size: 0; }
-.reader-header .reader-origin span, .reader-header .reader-award {
+.reader-header .reader-origin span {
   display: inline-flex;
   align-items: center;
   gap: .4rem;
   min-inline-size: 0;
 }
-.reader-header .reader-origin > :first-child, .reader-header .reader-kicker > button {
+.reader-header .reader-source, .reader-header .reader-kicker > button {
   color: var(--accent-text);
   font-weight: 600;
 }
 .reader-header .reader-kicker svg { width: 1rem; height: 1rem; flex: none; stroke-width: var(--icon-stroke); }
-.reader-header .reader-award { color: var(--orange-text); font-weight: 550; font-size: .79rem; }
-.reader-header .reader-origin span + span { border-inline-start: 1px solid var(--separator); padding-inline-start: .62rem; line-height: 1.25; white-space: nowrap; }
+.reader-header .reader-category { border-inline-start: 1px solid var(--separator); padding-inline-start: .62rem; line-height: 1.25; white-space: nowrap; }
 .reader-header .reader-authors { color: var(--label); font: 475 .948rem/1.55 var(--font); text-wrap: pretty; }
 .reader-header .reader-byline { margin-block-start: .42rem; color: var(--label-2); font-variant-numeric: tabular-nums; }
-.reader-header .reader-byline:empty { display: none; }
 .reader-header .reader-byline > :is(span, a) { min-width: 0; }
 .reader-header .reader-byline > button { margin-inline-start: auto; }
-.reader-header .reader-paper-actions { gap: .36rem .55rem; margin-block-start: 1rem; }
-.reader-header .reader-paper-actions > a { margin-inline-start: auto; }
-.reader-header :is(.reader-byline, .reader-kicker, .reader-paper-actions) a {
+.reader-header :is(.reader-byline, .reader-kicker) a {
   color: var(--label-2);
   font-weight: 460;
   text-decoration: none;
 }
-.reader-header :is(.reader-byline, .reader-kicker, .reader-paper-actions) a:hover,
+.reader-header :is(.reader-byline, .reader-kicker) a:hover,
 .reader-header .reader-kicker > button:hover { color: var(--accent-text); text-decoration: underline; text-underline-offset: .2em; }
-/* The desktop host may mount an empty banner between these two siblings. */
-.reader-header:has(~ .reader-document > :is(.reader-metadata, [data-variant="metadata"]):first-child) {
-  border: none;
-  padding-block-end: 0;
-  margin-block-end: .65em;
+.reader-header h1 {
+  margin: 0 0 .43em;
+  font: 680 clamp(1.88rem, 1.9em, 2.55rem)/1.17 var(--font-display, var(--font));
+  letter-spacing: -.032em;
+  text-wrap: pretty;
 }
+.reader-header h1:is(:lang(zh), :lang(ja)) { line-height: 1.38; letter-spacing: normal; }
 @container page (max-width: 519px) {
   .reader-header { margin-block-end: 1.22em; padding-block-end: 1em; }
   .reader-header .reader-kicker { margin-block-end: .7rem; gap: .43rem .75rem; }
   .reader-header .reader-authors { font-size: .91rem; }
   .reader-header .reader-byline { gap: .32rem .75rem; }
-  .reader-header .reader-paper-actions > a { margin-inline-start: 0; }
 }
 
-/* Transcript speaker turn header (CSS ::before keeps DOM text selection, copy and Find clean) and active spoken paragraph rule. */
-.reader-body p[data-speaker] { margin-top: 1.55em; }
-.reader-body p[data-speaker]::before {
-  content: attr(data-speaker);
-  content: attr(data-speaker) / attr(data-speaker-alt);
-  display: block;
-  margin-bottom: 0.25em;
-  font: 600 0.75rem/1.5 var(--font);
-  letter-spacing: 0.01em;
-  color: var(--label-2);
-}
-.reader-body p[data-active-turn="true"] {
+.reader-plan [data-active-turn="true"] {
   box-shadow: -10px 0 0 0 var(--content), -12px 0 0 0 var(--accent);
 }
-.reader-body[data-video-figures="true"] .reader-document figure { cursor: pointer; }
-/* Show notes: timestamped chapter outlines align flush-left with clickable tabular time chips. */
-.reader-body[data-view="shownotes"] h3:first-child { margin-top: 4px; }
-.reader-body[data-view="shownotes"] ul:has(.shownotes-timestamp) {
-  list-style: none;
-  padding-left: 0;
-}
-.reader-body[data-view="shownotes"] ul:has(.shownotes-timestamp) > li {
-  margin: 8px 0;
-}
-/* An agent artifact's lead: the paragraph before its first heading states the answer, a size up. */
-.artifact-surface .reader-document > p:first-child { margin-bottom: 1.4em; color: var(--label-2); font-size: 1.12em; line-height: 1.55; letter-spacing: -.008em; }
+.reader-plan ::highlight(read-active-cue) { background-color: var(--accent-soft); }
+.reader-unavailable { color: var(--label-2); font: var(--t-body); }
 
 /* Motion: the transitions.dev tokens and recipes from @read/ui; nothing moves for reduced motion. A reader (or a
    preview) switches with a page fade, the side panel reveals itself (`panel-slide`, in @read/ui), and the selection

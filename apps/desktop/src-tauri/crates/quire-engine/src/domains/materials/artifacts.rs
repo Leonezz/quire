@@ -11,6 +11,7 @@ use crate::error::{EngineError, EngineResult};
 use crate::infra::ids::{sha256_hex, valid_hex_16};
 use crate::infra::text::reading_minutes;
 use crate::infra::time::now_iso;
+use crate::normalizer::MarkdownSource;
 use regex::Regex;
 use std::collections::HashSet;
 use std::fs;
@@ -169,6 +170,7 @@ impl MaterialStore {
 
     async fn build_artifact_fields(
         &self,
+        id: &str,
         artifact_type: &str,
         source: &str,
         title: &str,
@@ -183,7 +185,8 @@ impl MaterialStore {
     )> {
         if artifact_type == "markdown" {
             let body = without_title_heading(source, title);
-            let parts = self.normalizer.normalize_markdown(&body, url).await?;
+            let parts = self.normalizer.normalize_markdown(id, &body, url, MarkdownSource::Artifact).await?;
+            ReaderPayload::require_body(parts.reader.as_ref())?;
             return Ok((
                 "text/markdown".into(),
                 parts.reader,
@@ -201,7 +204,8 @@ impl MaterialStore {
                 .max(2);
             let fence = "`".repeat(longest_ticks + 1);
             let md = format!("{fence}{}\n{source}\n{fence}", language.unwrap_or(""));
-            let parts = self.normalizer.normalize_markdown(&md, url).await?;
+            let parts = self.normalizer.normalize_markdown(id, &md, url, MarkdownSource::Artifact).await?;
+            ReaderPayload::require_body(parts.reader.as_ref())?;
             return Ok((
                 "text/markdown".into(),
                 parts.reader,
@@ -280,7 +284,7 @@ impl MaterialStore {
             updated_at: fetched_at.clone(),
         };
         let (media_type, reader, markdown, plain, reading_mins) = self
-            .build_artifact_fields(&artifact_type, &source, &title, language.as_deref(), &url)
+            .build_artifact_fields(&id, &artifact_type, &source, &title, language.as_deref(), &url)
             .await?;
         let mut rec = StoredRecord {
             id,
@@ -369,6 +373,7 @@ impl MaterialStore {
             updated_at: info.updated_at.clone(),
             title: record.title.clone(),
             source: current,
+            content: Some(primary_content_of(&record)),
         };
         fs::create_dir_all(self.dir())?;
         super::store::atomic_write(
@@ -379,6 +384,7 @@ impl MaterialStore {
         let updated_at = now_iso();
         let (media_type, reader, markdown, plain, reading_mins) = self
             .build_artifact_fields(
+                &record.id,
                 &info.artifact_type,
                 &source,
                 &title,
@@ -460,26 +466,19 @@ impl MaterialStore {
         id: &str,
         version: u32,
     ) -> EngineResult<Option<MaterialViewContent>> {
-        let Some((mut record, info, source, title)) = self.artifact_at(id, Some(version))? else {
+        let Some(record) = self.read_stored(id)? else {
             return Ok(None);
         };
-        let (media_type, reader, markdown, plain, reading_mins) = self
-            .build_artifact_fields(
-                &info.artifact_type,
-                &source,
-                &title,
-                info.language.as_deref(),
-                &record.url,
-            )
-            .await?;
-        record.artifact = Some(info);
-        record.media_type = media_type;
-        record.reader = reader;
-        record.markdown = markdown;
-        record.plain = plain;
-        record.reading_minutes = reading_mins;
-        record.artifact_source = Some(source);
-        Ok(Some(primary_content_of(&record)))
+        let Some(info) = artifact_info_of(&record) else {
+            return Ok(None);
+        };
+        if version == info.version {
+            return Ok(Some(primary_content_of(&record)));
+        }
+        if version > info.version {
+            return Ok(None);
+        }
+        Ok(self.artifact_revision(id, version)?.and_then(|rev| rev.content))
     }
 
     pub async fn restore_artifact(&self, id: &str, version: u32) -> EngineResult<MaterialRecord> {

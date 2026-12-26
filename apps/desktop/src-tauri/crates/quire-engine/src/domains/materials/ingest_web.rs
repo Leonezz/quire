@@ -3,12 +3,12 @@ use super::ingest_podcast::PodcastEpisodeInput;
 use super::model::{
     view_label, CaptureInfo, ContentNormalizationQuality, CorpusFailure, CorpusImportResult,
     MaterialMeta, MaterialRecord, MaterialView, MediaInfo, NormalizationProblem, OpenUrlResult,
-    PdfInfo,
+    PdfInfo, ReaderPayload,
 };
 use super::store::MaterialStore;
 use super::stored::{
-    apply_overrides, fallback_extracted_for, is_arxiv_abs_stub, is_fallback_copy, is_feed_copy,
-    is_html_media, is_legacy_collapsed_shownotes, is_pdf, is_unreadable_page, media_type_for_name,
+    apply_overrides, fallback_extracted_for, has_empty_body, is_arxiv_abs_stub, is_fallback_copy, is_feed_copy,
+    is_html_media, is_pdf, is_unreadable_page, media_type_for_name,
     merge_views, StoredRecord,
 };
 use crate::domains::feeds::model::ItemContent;
@@ -23,7 +23,7 @@ use crate::infra::ids::{id_for, sha256_hex};
 use crate::infra::net::{assert_public_http_url, fetch_page, github_raw_markdown_url, PAGE_ACCEPT};
 use crate::infra::text::reading_minutes;
 use crate::infra::time::now_iso;
-use crate::normalizer::ExtractMetaInput;
+use crate::normalizer::{ExtractMetaInput, MarkdownSource};
 use base64::Engine;
 use flate2::read::GzDecoder;
 use regex::Regex;
@@ -45,9 +45,6 @@ static HTML_AUDIO_SOURCE_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static HTML_JSON_AUDIO_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#""audio_url"\s*:\s*"(https?:[^"]+)""#).unwrap());
-static MD_HEADING_TITLE_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^#\s+(.+)$").unwrap());
-
 pub struct FeedMaterialInput {
     pub existing_id: Option<String>,
     pub is_email: bool,
@@ -86,6 +83,25 @@ fn detect_html_audio_stream(bytes: &[u8]) -> Option<String> {
 }
 
 impl MaterialStore {
+    // A missing cache is not permission to replace a local original with a
+    // network response. Only a fresh import without a recoverable local source
+    // can repopulate such a record by URL.
+    fn reuse_stored_page(&self, record: &StoredRecord) -> Result<bool, (String, String)> {
+        if !has_empty_body(record) {
+            return Ok(!is_fallback_copy(record) && !is_arxiv_abs_stub(record));
+        }
+        if matches!(record.origin.as_str(), "agent" | "email" | "file")
+            || record.artifact_source.is_some()
+            || record.media.is_some()
+            || record.rebuilt_as.is_some()
+        {
+            return Ok(true);
+        }
+        self.html_path(&record.id)
+            .try_exists()
+            .map_err(|e| ("MATERIAL_READ_FAILED".into(), e.to_string()))
+    }
+
     pub async fn open_url(
         &self,
         raw: &str,
@@ -109,8 +125,7 @@ impl MaterialStore {
             .find_by_url(&url)
             .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
         if let Some(ref k) = known {
-            if !is_fallback_copy(k) && !is_legacy_collapsed_shownotes(k) && !is_arxiv_abs_stub(k)
-            {
+            if self.reuse_stored_page(k)? {
                 return self
                     .existing_result(k.clone(), item.as_ref(), &[raw.to_string()])
                     .await
@@ -527,8 +542,7 @@ impl MaterialStore {
             .find_by_url(&url)
             .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
         if let Some(ref k) = known {
-            if !is_fallback_copy(k) && !is_legacy_collapsed_shownotes(k) && !is_arxiv_abs_stub(k)
-            {
+            if self.reuse_stored_page(k)? {
                 let mut aliases = Vec::with_capacity(1 + extra_aliases.len());
                 aliases.push(raw.to_string());
                 aliases.extend(extra_aliases.iter().cloned());
@@ -645,7 +659,7 @@ impl MaterialStore {
             .or(known);
 
         if let Some(ref prev) = previous {
-            if !is_fallback_copy(prev) && !is_arxiv_abs_stub(prev) {
+            if self.reuse_stored_page(prev)? {
                 let mut aliases = Vec::with_capacity(2 + extra_aliases.len());
                 aliases.push(raw.to_string());
                 aliases.push(page.final_url.clone());
@@ -695,6 +709,8 @@ impl MaterialStore {
                     .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()));
             }
             let mut merged = with_names_of(&prev, merge_views(&prev, record));
+            merged.lineage = prev.lineage.clone();
+            merged.rebuilt_as = prev.rebuilt_as.clone();
             if !extra_aliases.is_empty() {
                 merged = with_aliases(merged, extra_aliases);
             }
@@ -726,14 +742,17 @@ impl MaterialStore {
     pub async fn open_file(&self, name: &str, media_type: &str, bytes: &[u8]) -> OpenUrlResult {
         let hash = sha256_hex(bytes);
         let id = hash[..16].to_string();
-        match self.read_stored(&id) {
+        let previous = match self.read_stored(&id) {
+            // A user re-imported these same bytes. Rebuild an unavailable
+            // projection at the original id, preserving notes and other views.
+            Ok(Some(known)) if known.origin == "file" && has_empty_body(&known) => Some(known),
             Ok(Some(known)) => match self.decorate(&known) {
                 Ok(mat) => return OpenUrlResult::success(mat, true),
                 Err(e) => return OpenUrlResult::failure("NORMALIZE_FAILED", e.to_string()),
             },
             Err(e) => return OpenUrlResult::failure("NORMALIZE_FAILED", e.to_string()),
-            Ok(None) => {}
-        }
+            Ok(None) => None,
+        };
         let safe_name: String = name
             .chars()
             .map(|c| if c == '/' || c == '\\' { '_' } else { c })
@@ -767,10 +786,17 @@ impl MaterialStore {
             })
             .await
         {
-            Ok(rec) => match self.save_stored(rec).and_then(|s| self.decorate(&s)) {
-                Ok(mat) => OpenUrlResult::success(mat, false),
-                Err(e) => OpenUrlResult::failure("NORMALIZE_FAILED", e.to_string()),
-            },
+            Ok(mut rec) => {
+                if let Some(prev) = previous {
+                    rec.rebuilt_as = prev.rebuilt_as.clone();
+                    rec.lineage = prev.lineage.clone();
+                    rec = with_names_of(&prev, merge_views(&prev, rec));
+                }
+                match self.save_stored(rec).and_then(|s| self.decorate(&s)) {
+                    Ok(mat) => OpenUrlResult::success(mat, false),
+                    Err(e) => OpenUrlResult::failure("NORMALIZE_FAILED", e.to_string()),
+                }
+            }
             Err((code, msg)) => OpenUrlResult::failure(code, msg),
         }
     }
@@ -908,6 +934,7 @@ impl MaterialStore {
             let mut normalized = self
                 .normalizer
                 .normalize_html_with_recipes(
+                    id,
                     bytes,
                     media_type,
                     final_url,
@@ -919,6 +946,8 @@ impl MaterialStore {
                 .await
                 .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
 
+            ReaderPayload::require_body(normalized.reader.as_ref())
+                .map_err(|e| e.into_coded_pair("NORMALIZE_FAILED"))?;
             if let Some(ref mut ext) = normalized.extraction {
                 if ext.origin == "learned_recipe" {
                     if let Some(ref hit_id) = ext.key {
@@ -1019,17 +1048,14 @@ impl MaterialStore {
             // The document's leading `# H1` is its title (metadata), never a second heading in the body.
             let md_parts = self
                 .normalizer
-                .normalize_markdown_document(&content, final_url)
+                .normalize_markdown(id, &content, final_url, MarkdownSource::Document)
                 .await
                 .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
+            ReaderPayload::require_body(md_parts.reader.as_ref())
+                .map_err(|e| e.into_coded_pair("NORMALIZE_FAILED"))?;
             let title = md_parts
                 .title
                 .clone()
-                .or_else(|| {
-                    MD_HEADING_TITLE_RE
-                        .captures(&content)
-                        .and_then(|c| c.get(1).map(|m| m.as_str().trim().to_string()))
-                })
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| {
                     Url::parse(final_url)
@@ -1095,12 +1121,18 @@ impl MaterialStore {
             }
         };
         if let Some(ref k) = known {
+            // An inbox item sharing a URL cannot supersede an author's own
+            // artifact, a native PDF or a material with a media timeline.
+            if k.origin == "agent" || k.artifact_source.is_some() || k.pdf.is_some() || k.media.is_some() {
+                return self.decorate(k);
+            }
             if !is_unreadable_page(k) {
                 let named = with_aliases(k.clone(), &[input.url]);
                 let saved = self.save_stored(named)?;
                 return self.decorate(&saved);
             }
         }
+        ReaderPayload::require_body(input.content.reader.as_ref())?;
         let id = input
             .existing_id
             .clone()
@@ -1125,7 +1157,17 @@ impl MaterialStore {
             .as_deref()
             .or(input.content.markdown.as_deref())
             .unwrap_or("");
-        let capture = if let Some(ref html_bytes) = input.capture_html {
+        let original = if known.is_some() { self.capture_bytes(&id)? } else { None };
+        let capture = if let Some(ref bytes) = original {
+            // A feed fallback can replace a failed derived reader, never the
+            // archived source. Reattach an orphaned capture if one exists.
+            Some(known.as_ref().and_then(|r| r.capture.clone()).unwrap_or_else(|| CaptureInfo {
+                byte_length: bytes.len() as u64,
+                media_type: "text/html".into(),
+                sha256: Some(format!("sha256:{}", sha256_hex(bytes))),
+                fetched_at: known.as_ref().map(|r| r.fetched_at.clone()),
+            }))
+        } else if let Some(ref html_bytes) = input.capture_html {
             if self.settings.get().keep_capture && !html_bytes.is_empty() {
                 fs::create_dir_all(self.dir())?;
                 super::store::atomic_write(&self.html_path(&id), html_bytes)?;
@@ -1199,7 +1241,9 @@ impl MaterialStore {
         };
         rec.extracted = Some(fallback_extracted_for(&rec));
         if let Some(prev) = known {
-            let _ = fs::remove_file(self.html_path(&id));
+            rec.rebuilt_as = prev.rebuilt_as.clone();
+            rec.lineage = prev.lineage.clone();
+            rec.canonical_url = prev.canonical_url.clone();
             let merged = with_names_of(&prev, merge_views(&prev, rec));
             let saved = self.save_stored(merged)?;
             return self.decorate(&saved);

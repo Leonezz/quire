@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { normalizeTranscript } from "@read/normalize";
+import { readerText } from "./testContent";
 import type { MaterialRecord, Settings, SettingsPatch, TranscribeEvent } from "../../shared/contracts";
 import { flush, mockRead } from "./testApi";
 
@@ -17,18 +19,8 @@ import { transcribeStore } from "./transcribeStore";
 const ABSENT_ID = "fedcba9876543210";
 const AUTO_ID = "abcdef0123456789";
 
-const showNotesPayload = JSON.stringify({
-  type: "root",
-  losses: [],
-  children: [{ type: "paragraph", children: [{ type: "text", value: "Episode show notes and links." }] }],
-});
-
 const transcribedParagraph = "Welcome to the episode on silence-sliced speech transcription.";
-const transcriptPayload = JSON.stringify({
-  type: "root",
-  losses: [],
-  children: [{ type: "paragraph", children: [{ type: "text", value: transcribedParagraph }] }],
-});
+const transcribedCues = [{ startSec: 0, endSec: 45, text: transcribedParagraph }];
 
 const absentPodcast: MaterialRecord = {
   id: ABSENT_ID,
@@ -63,7 +55,7 @@ const absentPodcast: MaterialRecord = {
     },
   ],
   primaryView: "shownotes",
-  reader: { schema: "reader.document.v2", payload: showNotesPayload },
+  reader: readerText("Episode show notes and links."),
   markdown: "Episode show notes and links.",
   plain: "Episode show notes and links.",
   problems: [],
@@ -91,18 +83,9 @@ const transcribedPodcast: MaterialRecord = {
     },
     ...absentPodcast.views,
   ],
-  reader: { schema: "reader.document.v2", payload: transcriptPayload },
+  reader: normalizeTranscript(transcribedCues, { sourceId: ABSENT_ID, mediaKind: "audio" }).reader,
   markdown: `[00:00] ${transcribedParagraph}`,
   plain: transcribedParagraph,
-  timeAnchors: [
-    {
-      paragraphIndex: 0,
-      start: 0,
-      end: transcribedParagraph.length,
-      startSec: 0,
-      endSec: 45,
-    },
-  ],
   media: {
     ...absentPodcast.media!,
     transcriptOrigin: "cloud_asr",
@@ -112,6 +95,7 @@ const transcribedPodcast: MaterialRecord = {
 const autoCaptionVideo: MaterialRecord = {
   ...transcribedPodcast,
   id: AUTO_ID,
+  reader: normalizeTranscript(transcribedCues, { sourceId: AUTO_ID, mediaKind: "video" }).reader,
   kind: "videoRecording",
   title: "Lecture — Auto Captions",
   media: {
@@ -166,6 +150,7 @@ describe("Interactive ASR transcription & Agent transcript cleanup", () => {
           ? {
               view: "shownotes" as const,
               mediaType: "text/x-quire-shownotes",
+              reader: readerText("Original show notes body"),
               markdown: "Original show notes body",
               plain: "Original show notes body",
               readingMinutes: 1,
@@ -396,32 +381,17 @@ describe("Interactive ASR transcription & Agent transcript cleanup", () => {
     document.getSelection()?.removeAllRanges();
   });
 
-  it("avoids flashing an unanswered-turn error while Codex starts up, keeps hour-long timestamps nowrap, and updates Contents TOC in place after refine", async () => {
+  it("avoids flashing an unanswered-turn error while Codex starts up, preserves hour-long seek controls, and updates Contents TOC in place after refine", async () => {
     let resolveAsk: ((res: { ok: true; sessionId: string; turnId: string }) => void) | undefined;
     const libListeners = new Set<() => void>();
     let currentRecord: MaterialRecord = autoCaptionVideo;
 
-    const refinedPayload = JSON.stringify({
-      type: "root",
-      losses: [],
-      children: [
-        {
-          type: "section",
-          anchor: "t-0",
-          children: [
-            { type: "heading", depth: 2, anchor: "t-0", children: [{ type: "text", value: "Attending CppCon in person" }] },
-            { type: "paragraph", children: [{ type: "text", value: "Being able to attend CppCon in person lets you interact." }] },
-          ],
-        },
-        {
-          type: "section",
-          anchor: "t-1",
-          children: [
-            { type: "heading", depth: 2, anchor: "t-1", children: [{ type: "text", value: "Compiler implementations and the next steps" }] },
-            { type: "paragraph", children: [{ type: "text", value: "All six papers have been implemented in GCC and Clang." }] },
-          ],
-        },
-      ],
+    const refined = normalizeTranscript([
+      { startSec: 0, endSec: 20, speaker: "Speaker", text: "Being able to attend CppCon in person lets you interact." },
+      { startSec: 3757, endSec: 3769, text: "All six papers have been implemented in GCC and Clang." },
+    ], {
+      sourceId: AUTO_ID, mediaKind: "video", preserveParagraphs: true,
+      chapters: [{ startSec: 0, title: "Attending CppCon in person" }, { startSec: 3757, title: "Compiler implementations and the next steps" }],
     });
 
     const openUserSession = {
@@ -504,12 +474,9 @@ describe("Interactive ASR transcription & Agent transcript cleanup", () => {
     // Simulate transcript_save_refined updating the material in place with `##` sections and an hour-long `1:02:37` timestamp
     currentRecord = {
       ...autoCaptionVideo,
-      reader: { schema: "reader.document.v2", payload: refinedPayload },
-      markdown: "## Attending CppCon in person\n\n[00:00] **Speaker**: Being able to attend CppCon in person lets you interact.\n\n## Compiler implementations and the next steps\n\n[1:02:37] All six papers have been implemented in GCC and Clang.",
-      timeAnchors: [
-        { paragraphIndex: 0, start: 0, end: 56, startSec: 0, endSec: 20, speaker: "Speaker" },
-        { paragraphIndex: 1, start: 57, end: 112, startSec: 3757, endSec: 3769 },
-      ],
+      reader: refined.reader,
+      markdown: refined.markdown,
+      plain: refined.plain,
       media: {
         ...autoCaptionVideo.media!,
         transcriptOrigin: "agent_refined",
@@ -531,8 +498,9 @@ describe("Interactive ASR transcription & Agent transcript cleanup", () => {
     expect(tocNav.textContent).toContain("Attending CppCon in person");
     expect(tocNav.textContent).toContain("Compiler implementations and the next steps");
 
-    // 2) Hour-long timestamp `1:02:37` renders on a single line (`whitespace-nowrap`)
-    const hourStamp = screen.getByText("1:02:37");
-    expect(hourStamp.className).toContain("whitespace-nowrap");
+    // The same compiled timestamp style handles minutes and hours.
+    const hourStamp = screen.getByRole("button", { name: "1:02:37" });
+    expect(hourStamp.dataset.planStyle).toBe("time");
+    expect(hourStamp.textContent).toBe("1:02:37");
   });
 });

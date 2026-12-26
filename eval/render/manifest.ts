@@ -5,7 +5,7 @@ import { join, relative } from "node:path";
 import type { Embed, ReferenceImage, RenderedCode, RenderedImage, RenderedTable, RenderManifest, RenderMetrics } from "./types";
 
 /** The capture's own code: a change to how pages are measured, tiled or loaded redoes every capture. */
-export const CAPTURE_SOURCES = ["capture.mjs", "page-facts.ts", "metrics.ts", "tiles.ts", "reference.ts", "image-proxy.ts", "images.ts", "reference-facts.ts", "embeds.ts"] as const;
+export const CAPTURE_SOURCES = ["capture.mjs", "../src/export.ts", "page-facts.ts", "metrics.ts", "tiles.ts", "reference.ts", "image-proxy.ts", "images.ts", "reference-facts.ts", "embeds.ts"] as const;
 
 /** Hash of the capture's source files in dir (the render directory). */
 export function captureCodeId(dir: string, files: readonly string[] = CAPTURE_SOURCES): string {

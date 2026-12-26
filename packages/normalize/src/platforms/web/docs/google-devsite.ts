@@ -1,4 +1,4 @@
-import type { ReaderV2CalloutKind } from "../../../reader-document-v2-contract";
+import type { CalloutKind } from "../../../content-html";
 import { compileDeclarativeRecipe } from "../../recipe-compiler";
 
 export const googleDevsiteAdapter = compileDeclarativeRecipe({
@@ -29,7 +29,7 @@ export const googleDevsiteAdapter = compileDeclarativeRecipe({
   transform(root, doc) {
     for (const aside of Array.from(root.querySelectorAll("aside"))) {
       const cls = (aside.getAttribute("class") ?? "").toLowerCase();
-      let kind: ReaderV2CalloutKind = "note";
+      let kind: CalloutKind = "note";
       if (cls.includes("key-point") || cls.includes("objective")) kind = "key-point";
       else if (cls.includes("warning")) kind = "warning";
       else if (cls.includes("caution")) kind = "caution";

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fixtures from "../fixtures/docs.json";
 import {
-  contentDocumentSchema, decodeReaderPlan, projectionSchema, validateReaderProjection, validateSemantics,
+  contentDocumentSchema, decodeReaderPlan, projectionSchema, validateReaderPlan, validateReaderProjection, validateSemantics,
   walkContent, type ContentDocument, type ContentNode,
 } from "../index";
 import { PLAN_LIMITS, type Op } from "../plan";
@@ -254,6 +254,79 @@ describe("typed navigation, assets and fallbacks", () => {
     expect(mapped(labeled, "im0", "image").onError.kind).toBe("omit");
     expect(mapped(labeled, "another", "image").onError.kind).toBe("omit");
     expect(mapped(labeled, "l0", "control").nameDisplay).toBe("accessible");
+  });
+
+  it("preserves blank leaves around a linked image and shows its name when the image fails", () => {
+    const doc = sample("mail");
+    const icon = node(doc, "im0", "image");
+    const link = node(doc, "l0", "link");
+    link.body = [
+      { func: "text", id: "before", text: "\n " },
+      { func: "strong", id: "wrap", body: [
+        { func: "emph", id: "inner", body: [{ func: "text", id: "nbsp", text: "\u00a0" }, icon] },
+        { func: "raw", id: "emptyCode", block: false, text: "" },
+      ] },
+      { func: "raw", id: "spaceCode", block: false, text: "\t" },
+      { func: "text", id: "after", text: " " },
+    ];
+    for (const policy of ["focus", "full"] as const) {
+      const result = compile(doc, { policy });
+      const control = mapped(result, link.id, "control");
+      const image = mapped(result, icon.id, "image");
+      expect(control.nameDisplay).toBe("accessible");
+      expect(copy(result, control.name)).toBe(link.name);
+      expect(image.onError).toEqual({ kind: "label", copy: control.name });
+      expect(image.retry).toBeUndefined();
+      for (const [id, value] of Object.entries({ before: "\n ", nbsp: "\u00a0", emptyCode: "", spaceCode: "\t", after: " " })) {
+        expect(copy(result, mapped(result, id, "text").copy)).toBe(value);
+        expect(result.projection.map.find((m) => m.inputs[0]?.node === id)?.mode).toBe("copy");
+      }
+      image.onError = { kind: "omit" };
+      expect(validateReaderPlan(result.plan)).toContain("loss");
+    }
+  });
+
+  it("shows the declared label for a whitespace-only link, without duplicating readable code", () => {
+    const doc = sample("mail");
+    doc.body.push({ func: "par", id: "p", body: [{
+      func: "link", id: "plain", name: "Open report", purpose: "navigate",
+      dest: { kind: "url", url: "https://example.org/report" },
+      body: [{ func: "q.span", id: "span", body: [{ func: "text", id: "gap", text: "\u00a0 \n" }] }],
+    }] });
+    const blank = compile(doc);
+    const control = mapped(blank, "plain", "control");
+    expect(control.nameDisplay).toBe("after");
+    expect(copy(blank, control.name)).toBe("Open report");
+    expect(copy(blank, mapped(blank, "gap", "text").copy)).toBe("\u00a0 \n");
+    control.nameDisplay = "accessible";
+    expect(validateReaderPlan(blank.plan)).toContain("loss");
+
+    const link = node(doc, "l0", "link");
+    link.body.push({ func: "raw", block: false, id: "codeLabel", text: "  例 😀  " });
+    const labeled = compile(doc);
+    expect(mapped(labeled, "im0", "image").onError.kind).toBe("omit");
+    expect(mapped(labeled, "l0", "control").nameDisplay).toBe("accessible");
+  });
+
+  it("retains a working section jump for a blank code anchor and an empty reference", () => {
+    const doc = sample("paper");
+    doc.body.push({ func: "par", id: "linkRow", body: [
+      { func: "link", id: "sectionLink", name: "Section", purpose: "navigate", dest: { kind: "node", target: "ah" },
+        body: [{ func: "raw", id: "anchorCode", block: false, text: "" }] },
+      { func: "ref", id: "blankRef", kind: "section", dest: { kind: "node", target: "ah" },
+        numberText: "2", body: [{ func: "text", id: "anchorSpace", text: "\u00a0" }] },
+      { func: "ref", id: "emptyRef", kind: "section", dest: { kind: "node", target: "ah" },
+        numberText: "2", body: [] },
+    ] });
+    const result = compile(doc);
+    const target = mapped(result, "ah", "box").id;
+    for (const id of ["sectionLink", "blankRef", "emptyRef"]) {
+      expect(action(result, id)).toEqual({ type: "jump", target });
+      const control = mapped(result, id, "control");
+      expect(copy(result, control.name)).toBe(id === "sectionLink" ? "Section" : "2");
+      expect(control.nameDisplay).toBe(id === "emptyRef" ? "accessible" : "after");
+    }
+    expect(copy(result, mapped(result, "anchorCode", "text").copy)).toBe("");
   });
 
   it("projects declared geometry in CSS pixels, distinguishing absent and empty alt", () => {

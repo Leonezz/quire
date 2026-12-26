@@ -1,11 +1,6 @@
 import type { ContentMaterialization, ContentRepresentation } from "../model";
 import { squeeze } from "../platforms/recipe-compiler";
-import type {
-  ReaderDocumentV2,
-  ReaderV2FlowNode,
-  ReaderV2Image,
-  ReaderV2PhrasingNode,
-} from "../reader-document-v2-contract";
+import { decodeDocument, DOCUMENT_SCHEMA, walkContent, type Dest, type Resource } from "@read/content";
 import { sha256Identity } from "../representations";
 import { countWordUnits } from "./inspect";
 import type {
@@ -14,11 +9,11 @@ import type {
   AgentExtractionDiagnostic,
   AgentExtractionTestReport,
   AgentMediaOutlineEntry,
-  AgentMediaPosition,
   ExtractionOrigin,
 } from "./types";
 
 export interface ParsedAgentCaptureContext {
+  sourceId?: string;
   bytes: Uint8Array;
   rawHtml: string;
   document: Document;
@@ -206,31 +201,23 @@ export function buildMaterialization(input: {
 
 const MAX_MEDIA_OUTLINE_ENTRIES = 12;
 
-function blockContainsHeading(block: ReaderV2FlowNode): boolean {
-  if (block.type === "heading") return true;
-  if (block.type === "section") {
-    return block.children.some(blockContainsHeading);
+// Inline and MIME bytes never enter an agent report. Remote links and local
+// figure identifiers are useful for cross-sample comparisons and inspection.
+function resourceUrl(resource: Resource | undefined): string | undefined {
+  for (const { locator } of resource?.variants ?? []) {
+    if (locator.kind === "remote" || locator.kind === "figure") return locator.url;
   }
-  return false;
+  return undefined;
 }
 
-function isStandaloneParagraphImage(nodes: readonly ReaderV2PhrasingNode[]): boolean {
-  const meaningful = nodes.filter(
-    (n) => !(n.type === "text" && n.value.trim().length === 0) && n.type !== "break",
-  );
-  if (meaningful.length !== 1) return false;
-  const sole = meaningful[0]!;
-  if (sole.type === "image") return true;
-  if (sole.type === "link") {
-    const inner = sole.children.filter(
-      (n) => !(n.type === "text" && n.value.trim().length === 0) && n.type !== "break",
-    );
-    return inner.length === 1 && inner[0]?.type === "image";
-  }
-  return false;
+function destinationUrl(dest: Dest, resources: Map<string, Resource>): string | undefined {
+  if (dest.kind === "url") return dest.url;
+  if (dest.kind === "resource") return resourceUrl(resources.get(dest.target));
+  if (dest.kind === "unresolved") return dest.fallbackUrl;
+  return undefined;
 }
 
-export function summarizeReaderV2(
+export function summarizeContent(
   representations: readonly ContentRepresentation[],
   meta: {
     origin: ExtractionOrigin;
@@ -244,7 +231,14 @@ export function summarizeReaderV2(
     rawDataTableCount?: number;
   },
 ): AgentExtractionTestReport {
-  const v2Rep = representations.find((r) => r.schema === "reader.document.v2");
+  const readers = representations.filter((r) => r.purpose === "reader");
+  if (readers.length !== 1 || readers[0]?.schema !== DOCUMENT_SCHEMA) {
+    return failAgentExtraction("Expected a single content document.").report;
+  }
+  const decoded = decodeDocument(readers[0].content);
+  if (!decoded.ok) return failAgentExtraction(`Invalid content document (${decoded.stage}): ${decoded.errors[0]}`).report;
+  const doc = decoded.value;
+  if (!doc.body.length) return failAgentExtraction("The extracted document is empty.").report;
   const gfmRep = representations.find((r) => r.schema === "agent.gfm.v1");
   const plainRep = representations.find((r) => r.schema === "selection.text.v1");
   const counts: AgentExtractionCounts = {
@@ -263,144 +257,87 @@ export function summarizeReaderV2(
 
   const mediaOutline: AgentMediaOutlineEntry[] = [];
   const sourceHost = normalizedHostOf(meta.sourceUrl);
-  let totalImagesIndexed = 0;
+  const resources = new Map(doc.resources.map((r) => [r.id, r]));
+  const depicts = new Map<string, { media: string; atMs: number }>();
+  for (const rel of doc.relations) {
+    if (rel.kind === "depictsAt") depicts.set(rel.from, { media: rel.media, atMs: rel.atMs });
+  }
 
-  const pushMediaEntry = (
-    img: ReaderV2Image,
-    role: "figure" | "inline",
-    position: AgentMediaPosition,
-    linkUrl?: string,
-  ) => {
-    totalImagesIndexed += 1;
-    if (mediaOutline.length >= MAX_MEDIA_OUTLINE_ENTRIES) return;
-    const linkHost = normalizedHostOf(linkUrl);
-    const externalLink = Boolean(
-      linkHost && (!sourceHost || linkHost !== sourceHost),
-    );
-    mediaOutline.push({
-      index: totalImagesIndexed - 1,
-      role,
-      position,
-      url: img.url,
-      alt: img.alt,
-      ...(img.width !== undefined ? { width: img.width } : {}),
-      ...(img.height !== undefined ? { height: img.height } : {}),
-      ...(img.maxDisplayWidth !== undefined
-        ? { maxDisplayWidth: img.maxDisplayWidth }
-        : {}),
-      ...(linkUrl ? { linkUrl } : {}),
-      ...(linkHost ? { linkHost } : {}),
-      externalLink,
-    });
-  };
+  // Containment supplies the link and figure context. In particular, a lone
+  // image in a paragraph does not acquire a synthetic figure or change role.
+  type Context = { figureId?: string; linkUrl?: string };
+  const context = new Map<string, Context>();
+  const positions: { order: number; top: number }[] = [];
+  let order = 0;
+  let top = -1;
+  let firstHeading = -1;
+  let lastHeading = -1;
+  walkContent(doc.body, (node, parent) => {
+    order++;
+    if (parent === undefined) top++;
+    const inherited = parent === undefined ? {} : context.get(parent) ?? {};
+    let own = inherited;
+    if (node.func === "figure") own = { ...inherited, figureId: node.id };
+    if (node.func === "link" || node.func === "ref") {
+      const linkUrl = destinationUrl(node.dest, resources);
+      if (linkUrl) own = { ...inherited, linkUrl };
+    }
+    context.set(node.id, own);
 
-  if (v2Rep) {
-    const doc = JSON.parse(v2Rep.content) as ReaderDocumentV2;
-    let firstHeadingIdx = -1;
-    let lastHeadingIdx = -1;
-    doc.children.forEach((b, idx) => {
-      if (blockContainsHeading(b)) {
-        if (firstHeadingIdx < 0) firstHeadingIdx = idx;
-        lastHeadingIdx = idx;
-      }
-    });
-
-    const totalTopBlocks = doc.children.length;
-    const positionForTopIndex = (topIdx: number): AgentMediaPosition => {
-      if (firstHeadingIdx >= 0 && topIdx < firstHeadingIdx) {
-        return "before_first_heading";
-      }
-      if (
-        totalTopBlocks >= 4 &&
-        topIdx === totalTopBlocks - 1 &&
-        (lastHeadingIdx < 0 || topIdx > lastHeadingIdx)
-      ) {
-        return "after_last_heading";
-      }
-      return "in_body";
-    };
-
-    const walkPhrasing = (
-      nodes: readonly ReaderV2PhrasingNode[],
-      role: "figure" | "inline",
-      position: AgentMediaPosition,
-      activeLinkUrl?: string,
-    ) => {
-      for (const node of nodes) {
-        if (node.type === "image") {
-          counts.images += 1;
-          pushMediaEntry(node, role, position, activeLinkUrl);
-        } else if (node.type === "link") {
-          walkPhrasing(node.children, role, position, node.url);
-        } else if ("children" in node && Array.isArray(node.children)) {
-          walkPhrasing(node.children, role, position, activeLinkUrl);
+    switch (node.func) {
+      case "heading":
+        if (node.id !== doc.meta.titleNode) {
+          counts.headings++;
+          if (firstHeading < 0) firstHeading = order;
+          lastHeading = order;
         }
+        break;
+      case "par": counts.paragraphs++; break;
+      case "raw": if (node.block) counts.codeBlocks++; break;
+      case "math.equation": if (node.block) counts.mathBlocks++; break;
+      case "table": counts.tables++; break;
+      case "figure": counts.figures++; break;
+      case "enum": case "list": case "terms": counts.lists++; break;
+      case "quote": counts.blockquotes++; break;
+      case "q.callout": counts.callouts++; break;
+      case "q.footnote": counts.footnotes++; break;
+      case "image": {
+        const index = counts.images++;
+        if (mediaOutline.length >= MAX_MEDIA_OUTLINE_ENTRIES) break;
+        // Document validation guarantees at least one variant for every image.
+        const resource = resources.get(node.source)!;
+        const variant = resource.variants.find((v) =>
+          v.locator.kind === "remote" || v.locator.kind === "figure" || v.locator.kind === "inline"
+        ) ?? resource.variants[0]!;
+        const { locator } = variant;
+        const url = locator.kind === "remote" || locator.kind === "figure" ? locator.url : undefined;
+        const width = node.sourceBox?.widthPx ?? variant.widthPx;
+        const height = node.sourceBox?.heightPx ?? variant.heightPx;
+        const maxDisplayWidth = node.sourceBox?.maxWidthPx;
+        const linkHost = normalizedHostOf(own.linkUrl);
+        const depictsAt = own.figureId && depicts.get(own.figureId);
+        positions.push({ order, top });
+        mediaOutline.push({
+          index, role: node.role, resourceId: node.source, locator: locator.kind,
+          position: "in_body", alt: node.alt ?? "", ...own,
+          ...(depictsAt ? { depictsAt } : {}),
+          ...(url ? { url } : {}),
+          ...(width !== undefined ? { width } : {}),
+          ...(height !== undefined ? { height } : {}),
+          ...(maxDisplayWidth !== undefined ? { maxDisplayWidth } : {}),
+          ...(linkHost ? { linkHost } : {}),
+          externalLink: !!linkHost && linkHost !== sourceHost,
+        });
+        break;
       }
-    };
-
-    const walkBlock = (b: ReaderV2FlowNode, position: AgentMediaPosition) => {
-      switch (b.type) {
-        case "heading":
-          counts.headings += 1;
-          break;
-        case "paragraph": {
-          counts.paragraphs += 1;
-          const role = isStandaloneParagraphImage(b.children) ? "figure" : "inline";
-          walkPhrasing(b.children, role, position);
-          break;
-        }
-        case "algorithm":
-          walkPhrasing(b.caption, "inline", position);
-          for (const line of b.children) walkPhrasing(line.children, "inline", position);
-          break;
-        case "code":
-          counts.codeBlocks += 1;
-          if (b.caption) walkPhrasing(b.caption, "inline", position);
-          break;
-        case "descriptionList":
-          counts.lists += 1;
-          for (const item of b.children) {
-            if (item.type === "descriptionTerm") walkPhrasing(item.children, "inline", position);
-            else for (const child of item.children) walkBlock(child, position);
-          }
-          break;
-        case "figure":
-          counts.figures += 1;
-          counts.images += b.media.length;
-          for (const img of b.media) {
-            pushMediaEntry(img, "figure", position);
-          }
-          break;
-        case "table":
-          counts.tables += 1;
-          break;
-        case "math":
-          counts.mathBlocks += 1;
-          break;
-        case "list":
-          counts.lists += 1;
-          for (const item of b.children) {
-            for (const child of item.children) walkBlock(child, position);
-          }
-          break;
-        case "blockquote":
-          if (b.callout) counts.callouts += 1;
-          else counts.blockquotes += 1;
-          for (const child of b.children) walkBlock(child, position);
-          break;
-        case "footnoteDefinition":
-          counts.footnotes += 1;
-          for (const child of b.children) walkBlock(child, position);
-          break;
-        case "section":
-          for (const child of b.children) walkBlock(child, position);
-          break;
-      }
-    };
-
-    doc.children.forEach((block, topIdx) => {
-      walkBlock(block, positionForTopIndex(topIdx));
-    });
+    }
+  }, ({ id }, parent) => context.set(id, context.get(parent) ?? {}));
+  for (const [i, media] of mediaOutline.entries()) {
+    const pos = positions[i]!;
+    if (pos.order < firstHeading) media.position = "before_first_heading";
+    else if (doc.body.length >= 4 && pos.top === doc.body.length - 1 && pos.order > lastHeading) {
+      media.position = "after_last_heading";
+    }
   }
 
   const gfmBlocks = (gfmRep?.content ?? "")
@@ -427,8 +364,8 @@ export function summarizeReaderV2(
   }
 
   // Invariant 2: Rich-structure conservation (<pre> -> codeBlocks).
-  if (meta.rawPreCount > 0 && counts.codeBlocks === 0) {
-    const msg = `Page contains ${meta.rawPreCount} <pre> block(s), but 0 codeBlocks were extracted — verify your selector did not exclude code.`;
+  if (meta.rawPreCount > counts.codeBlocks) {
+    const msg = `Page contains ${meta.rawPreCount} <pre> block(s), but ${counts.codeBlocks} code blocks were extracted — verify your selector did not exclude code.`;
     diagnostics.push({
       code: "CODE_BLOCKS_DROPPED",
       severity: "warning",
@@ -439,8 +376,8 @@ export function summarizeReaderV2(
 
   // Invariant 3: Rich-structure conservation (data <table> -> tables).
   const rawDataTables = meta.rawDataTableCount ?? 0;
-  if (rawDataTables > 0 && counts.tables === 0) {
-    const msg = `Page contains ${rawDataTables} data <table> element(s), but 0 tables survived into ReaderDocumentV2 — verify your selector or transforms did not drop tabular data.`;
+  if (rawDataTables > counts.tables) {
+    const msg = `Page contains ${rawDataTables} data <table> element(s), but ${counts.tables} tables survived extraction — verify your selector or transforms did not drop tabular data.`;
     diagnostics.push({
       code: "DATA_TABLES_DROPPED",
       severity: "warning",
@@ -454,7 +391,7 @@ export function summarizeReaderV2(
     (m) =>
       m.position === "before_first_heading" &&
       (m.externalLink ||
-        (m.role === "figure" &&
+        (m.figureId !== undefined &&
           m.maxDisplayWidth === undefined &&
           m.width === undefined)),
   );
@@ -468,8 +405,8 @@ export function summarizeReaderV2(
             ? `maxDisplayWidth=${m.maxDisplayWidth}px`
             : m.width !== undefined
               ? `width=${m.width}px`
-              : "unconstrained width (full column)";
-        return `#${m.index} (${m.alt || m.url}, ${sizePart}${hostPart})`;
+              : "no declared width";
+        return `#${m.index} (${m.alt || m.url || m.resourceId}, ${sizePart}${hostPart})`;
       })
       .join("; ");
     const msg = `Leading media appears before the first heading: ${summary}. Verify in mediaOutline whether these are hero figures or masthead/sponsor banners to strip via removeSelectors.`;

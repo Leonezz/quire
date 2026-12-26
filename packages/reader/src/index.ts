@@ -1,8 +1,4 @@
 export * from "./plan";
-export { ReaderDocumentSurface, readerDocumentOverview, readerImageLimits } from "./ReaderDocumentSurface";
-export type { ReaderDocumentSurfaceProps, ReaderFallback } from "./ReaderDocumentSurface";
-export { resolveReaderDocument } from "./registry";
-export type { ReaderDocumentResolution } from "./registry";
 export { safeExternalUrl } from "./external-url";
 export type { SafeExternalUrl } from "./external-url";
 export { MathFormula } from "./MathFormula";
@@ -17,4 +13,3 @@ export type { TextAnnotationPlacement } from "./text-annotation-highlights";
 export { useDocumentReadingPosition, useDocumentReadingReturn, readDocumentReadingPosition, documentReadingPositionKey } from "./useDocumentReadingPosition";
 export type { StoredDocumentReadingPosition } from "./useDocumentReadingPosition";
 export type { TextAnnotation, TextAnnotationColor, TextAnnotationKind } from "./types";
-export type { ReaderDocument } from "./model";

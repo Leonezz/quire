@@ -4,7 +4,7 @@ import {
   mergeMaxDisplayWidthAttr,
   parseCssPixelLength,
 } from "./image-geometry";
-import type { ReaderV2CalloutKind } from "./reader-document-v2-contract";
+import type { CalloutKind } from "./content-html";
 
 /**
  * Rewrites made to the extractors' working copy of the page before Defuddle
@@ -87,7 +87,7 @@ function imageObjects(document: Document, source: string) {
 }
 
 // A class token, or one hyphenated part of one ("callout-warning"), that names a callout's kind.
-const CALLOUT_KIND_TOKENS: ReadonlyMap<string, ReaderV2CalloutKind> = new Map([
+const CALLOUT_KIND_TOKENS: ReadonlyMap<string, CalloutKind> = new Map([
   ["note", "note"],
   ["info", "note"],
   ["tip", "tip"],
@@ -123,7 +123,7 @@ const SCREEN_READER_LABEL = ".screen-reader-only, .screen-reader-text, .sr-only,
 
 const normalizedText = (node: Node) => (node.textContent ?? "").replace(/\s+/gu, " ").trim();
 
-function calloutKind(element: Element): ReaderV2CalloutKind | undefined {
+function calloutKind(element: Element): CalloutKind | undefined {
   for (const token of classTokens(element).map((value) => value.toLowerCase())) {
     const kind = CALLOUT_KIND_TOKENS.get(token) ?? token.split(/[-_]+/u).map((part) => CALLOUT_KIND_TOKENS.get(part)).find(Boolean);
     if (kind) return kind;

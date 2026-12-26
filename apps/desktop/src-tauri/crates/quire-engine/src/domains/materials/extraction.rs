@@ -208,6 +208,7 @@ impl MaterialStore {
 
         self.normalizer
             .test_extraction_spec(
+                id,
                 &bytes,
                 &stored.final_url,
                 fallback_title,
@@ -251,6 +252,7 @@ impl MaterialStore {
         let applied = self
             .normalizer
             .apply_extraction_spec(
+                id,
                 &bytes,
                 &stored.final_url,
                 fallback_title,
@@ -265,6 +267,7 @@ impl MaterialStore {
             )));
         }
 
+        ReaderPayload::require_body(applied.reader.as_ref())?;
         // Preserve the original pre-agent snapshot once so repeated agent refinements still revert to the baseline.
         let prev_path = self.prev_snapshot_path(id);
         if !prev_path.is_file() {
@@ -365,16 +368,13 @@ impl MaterialStore {
     }
 
     /// Re-runs the deterministic pipeline (built-in platform contracts and, when `with_learned`, the
-    /// domain's learned recipes) over the stored raw capture. `None` when there is no capture or the
-    /// normalizer produced nothing readable.
+    /// domain's learned recipes) over the stored raw capture. Only an absent source returns
+    /// `None`. A failed extraction must not silently restore an unrelated snapshot.
     async fn renormalize_capture(
         &self,
         stored: &StoredRecord,
         with_learned: bool,
     ) -> EngineResult<Option<Renormalized>> {
-        let Some(bytes) = self.capture_bytes(&stored.id)? else {
-            return Ok(None);
-        };
         let scope_kind = scope_kind_for(stored);
         let learned_rows = if with_learned {
             normalized_domain_of(&stored.final_url)
@@ -406,31 +406,31 @@ impl MaterialStore {
             } else {
                 stored.title.clone()
             };
-            let archived_text = crate::domains::mail::read_archived_email_text_for_material(
+            let archived = crate::domains::mail::read_archived_email_for_material(
                 self.meta.db(),
                 &stored.id,
-            );
-            let Ok(normalized) = self
-                .normalizer
-                .normalize_email(NormalizeEmailInput {
-                    html: Some(String::from_utf8_lossy(&bytes).into_owned()),
-                    text: archived_text,
-                    title: title.clone(),
-                    base_url: Some(stored.final_url.clone()),
-                    learned_recipes: (!learned_values.is_empty()).then_some(learned_values),
-                })
-                .await
-            else {
-                return Ok(None);
+            )?;
+            let mut input = NormalizeEmailInput {
+                title: title.clone(),
+                base_url: Some(stored.final_url.clone()),
+                learned_recipes: (!learned_values.is_empty()).then_some(learned_values),
+                ..Default::default()
             };
-            let readable = normalized.reader.is_some()
-                || normalized
-                    .markdown
-                    .as_deref()
-                    .is_some_and(|m| !m.trim().is_empty());
-            if !readable {
+            if let Some((item_id, mail)) = archived {
+                // The MIME body, alternative and CID bindings belong to one message.
+                input.source_id = Some(item_id);
+                input.html = mail.html;
+                input.text = mail.text;
+                input.inline_parts = mail.inline_parts;
+                input.inline_part_issues = mail.inline_part_issues;
+            } else if let Some(bytes) = self.capture_bytes(&stored.id)? {
+                input.source_id = Some(stored.id.clone());
+                input.html = Some(String::from_utf8_lossy(&bytes).into_owned());
+            } else {
                 return Ok(None);
             }
+            let normalized = self.normalizer.normalize_email(input).await?;
+            ReaderPayload::require_body(normalized.reader.as_ref())?;
             let normalized_title = normalized.title.filter(|t| !t.trim().is_empty()).unwrap_or(title);
             return Ok(Some(Renormalized {
                 title: Some(normalized_title),
@@ -454,14 +454,18 @@ impl MaterialStore {
             }));
         }
 
+        let Some(bytes) = self.capture_bytes(&stored.id)? else {
+            return Ok(None);
+        };
         let media_type = stored
             .capture
             .as_ref()
             .map(|c| c.media_type.clone())
             .unwrap_or_else(|| "text/html".into());
-        let Ok(normalized) = self
+        let normalized = self
             .normalizer
             .normalize_html_with_recipes(
+                &stored.id,
                 &bytes,
                 &media_type,
                 &stored.final_url,
@@ -470,10 +474,8 @@ impl MaterialStore {
                 stored.item_meta.as_ref(),
                 &learned_values,
             )
-            .await
-        else {
-            return Ok(None);
-        };
+            .await?;
+        ReaderPayload::require_body(normalized.reader.as_ref())?;
         Ok(Some(Renormalized {
             title: Some(normalized.title).filter(|t| !t.trim().is_empty()),
             force_title: false,
@@ -508,7 +510,7 @@ impl MaterialStore {
                 .extraction
                 .as_ref()
                 .is_some_and(|e| e.origin.starts_with("agent_"));
-        if agent_made {
+        if agent_made || super::stored::has_empty_body(&stored) {
             return self.decorate(&stored);
         }
         let Some(candidate) = self.renormalize_capture(&stored, true).await? else {
@@ -524,8 +526,8 @@ impl MaterialStore {
         self.decorate(&saved)
     }
 
-    /// Resets a material to the current built-in deterministic extractor by re-normalizing its stored
-    /// raw HTML capture (falling back to `<id>.prev.json` only when no raw capture is stored on disk).
+    /// Re-extract from the original MIME message or HTML capture. A previous
+    /// document is eligible only if neither kind of source is available.
     pub async fn revert_material_extraction(&self, id: &str) -> EngineResult<MaterialRecord> {
         let mut stored = self.require_stored(id)?;
         let prev_path = self.prev_snapshot_path(id);
@@ -547,11 +549,16 @@ impl MaterialStore {
         }
 
         let Some(bytes) = self.read_optional(&prev_path)? else {
-            return Err(EngineError::validation(format!(
-                "Material {id} has no previous extraction snapshot to revert to."
-            )));
+            return Err(EngineError::coded(
+                "CONTENT_DOCUMENT_MISSING",
+                "No archived source or previous extraction is available. Re-import the original.",
+            ));
         };
         let mut previous: StoredRecord = serde_json::from_slice(&bytes)?;
+        if previous.id != id {
+            return Err(EngineError::validation("Mismatched previous extraction."));
+        }
+        ReaderPayload::require_body(previous.reader.as_ref())?;
         if let Some(ref mut ext) = previous.extraction {
             ext.has_previous = false;
         }
@@ -741,7 +748,7 @@ mod tests {
                 dir: None,
                 replace_attribution: false,
                 lang: Some("en".into()),
-                reader: None,
+                reader: Some(ReaderPayload::test_text("body")),
                 markdown: Some("body".into()),
                 plain: Some("body".into()),
                 reading_minutes: 4,

@@ -7,6 +7,7 @@ import type {
   YoutubeStageSyncInput,
   YoutubeStageTelemetry,
 } from "../../shared/contracts";
+import { readerText } from "./testContent";
 import { flush, mockRead } from "./testApi";
 
 const api = vi.hoisted(() => ({ read: {} as ReturnType<typeof import("./testApi").mockRead> }));
@@ -66,7 +67,7 @@ const videoMaterial: MaterialRecord = {
     },
   ],
   primaryView: "transcript",
-  reader: { schema: "reader.document.v2", payload: JSON.stringify({ type: "root", losses: [], children: [] }) },
+  reader: readerText("Transcript body."),
   markdown: "Transcript body.",
   plain: "Transcript body.",
   problems: [],

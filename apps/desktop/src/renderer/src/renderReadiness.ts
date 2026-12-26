@@ -1,9 +1,9 @@
-import type { ImageResolver } from "./ReaderArticle";
+import type { ImageResolver } from "../../shared/reader-output";
 
 // The render harness (?render=<id>, RenderHarness.tsx) for the eval capture (eval/render): its query, its image
 // source, and the rule for "the article is fully painted". The capture script reads the result off <html>:
 //   data-render-ready="1"        the article can be measured and screenshotted
-//   data-render-warning="a b"    space-separated: images-timeout, math-timeout, image-proxy-missing, reader-fallback:<reason>
+//   data-render-warning="a b"    space-separated: images-timeout, math-timeout, code-timeout, image-proxy-missing, images-unresolved, adapter-unavailable
 //   data-render-error="<msg>"    nothing usable was rendered (the message is on the page too)
 
 export type RenderTheme = "light" | "dark";
@@ -48,20 +48,21 @@ export function proxyImageResolver(onProxyMissing: () => void): ImageResolver {
   };
 }
 
-interface Pending { surface: boolean; images: number; math: number }
+interface Pending { surface: boolean; images: number; math: number; code: number }
 
 function pendingIn(root: HTMLElement): Pending {
   const images = [...root.querySelectorAll("img")];
   // The reader lazy-loads images; a capture needs every one painted, wherever it sits on the page.
   for (const image of images) if (image.loading === "lazy") image.loading = "eager";
   return {
-    surface: root.querySelector("[data-reader-schema], [data-reader-fallback]") === null,
-    images: root.querySelectorAll('[data-reader-image="loading"]').length + images.filter((image) => !image.complete).length,
+    surface: root.querySelector('[data-reader-schema="reader.plan.v1"]') === null,
+    images: root.querySelectorAll('[data-reader-image="loading"], [data-plan-media="loading"]').length + images.filter((image) => !image.complete).length,
+    code: root.querySelectorAll('[data-reader-code-enhancement="pending"]').length,
     math: root.querySelectorAll('[data-reader-math-enhancement="pending"]').length,
   };
 }
 
-const settled = (pending: Pending) => !pending.surface && pending.images === 0 && pending.math === 0;
+const settled = (pending: Pending) => !pending.surface && pending.images === 0 && pending.math === 0 && pending.code === 0;
 const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 const nextFrame = () => new Promise<void>((resolve) => { if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => resolve()); else setTimeout(resolve, 0); });
 
@@ -69,7 +70,7 @@ export interface ReadinessOptions { timeoutMs?: number | undefined; pollMs?: num
 
 /**
  * Resolves once the article is fully painted: the document surface rendered its body, every image settled (an
- * `<img>` complete — loaded or errored — and no resolver still loading), every TeX formula settled, and
+ * `<img>` complete — loaded or errored — and no resolver still loading), all code and formulas settled, and
  * `document.fonts.ready`. After `timeoutMs` it resolves anyway with a warning for what was still pending; a
  * surface that never rendered is an error. Rejects with an AbortError when `signal` aborts.
  */
@@ -87,7 +88,7 @@ export async function waitForArticleReady(root: HTMLElement, { timeoutMs = RENDE
       if (settled(pendingIn(root))) return [];
     } else if (Date.now() >= deadline) {
       if (pending.surface) throw new Error(`The document surface did not render within ${timeoutMs} ms.`);
-      return [...(pending.images ? ["images-timeout"] : []), ...(pending.math ? ["math-timeout"] : [])];
+      return [...(pending.images ? ["images-timeout"] : []), ...(pending.math ? ["math-timeout"] : []), ...(pending.code ? ["code-timeout"] : [])];
     }
     await sleep(pollMs);
   }

@@ -163,6 +163,36 @@ describe("text annotation highlights", () => {
     expect(() => layer.dispose()).not.toThrow();
   });
 
+  it("uses an explicit cue inside this surface only when the quote no longer resolves", () => {
+    const root = document.createElement("article");
+    root.innerHTML = "<p>Exact quote.</p><p>New transcript.</p>";
+    const outside = document.createElement("article");
+    outside.textContent = "Other view";
+    const fallbackRange = vi.fn((id: string) => {
+      const range = document.createRange();
+      range.selectNodeContents(id === "foreign" ? outside : root.lastElementChild!);
+      if (id === "empty") range.collapse(true);
+      return range;
+    });
+    const layer = installTextAnnotationHighlights({
+      root,
+      annotations: [
+        textAnnotation("exact", "Exact quote.", 0),
+        ...["cue", "empty", "foreign"].map((id) => textAnnotation(id, "no longer present", 0)),
+      ],
+      fallbackRange,
+      namePrefix: "reader-cues",
+    });
+    expect(fallbackRange.mock.calls.map(([id]) => id)).toEqual(["cue", "empty", "foreign"]);
+    expect(layer).toMatchObject({ resolved: 2, unresolved: 2 });
+    const cue = layer.placements.get("cue");
+    expect(cue?.status).toBe("stale");
+    expect(cue && "range" in cue && cue.range.toString()).toBe("New transcript.");
+    expect(layer.placements.get("exact")?.status).toBe("current");
+    for (const id of ["empty", "foreign"]) expect(layer.placements.get(id)?.status).toBe("unplaced");
+    layer.dispose();
+  });
+
   it("styles stale layers with a fainter wash and a dashed underline", () => {
     const styles = textAnnotationHighlightStyles("reader-css");
     expect(styles).toContain("::highlight(reader-css-highlight-yellow) { background-color: rgb(255 212 0 / 0.28); }");

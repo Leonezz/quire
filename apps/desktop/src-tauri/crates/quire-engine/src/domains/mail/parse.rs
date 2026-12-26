@@ -163,6 +163,8 @@ pub(crate) fn domain_of(address: &str) -> &str {
 pub struct ParsedMail {
     pub html: Option<String>,
     pub text: Option<String>,
+    pub inline_parts: Vec<crate::normalizer::InlineMailPart>,
+    pub inline_part_issues: Vec<crate::normalizer::InlineMailIssue>,
     pub date: Option<String>,
     pub from_name: Option<String>,
     /// The `From:` address, whose domain keys the sender's learned extraction rules.
@@ -174,6 +176,8 @@ pub fn parse_mail(raw: &[u8]) -> ParsedMail {
         return ParsedMail {
             html: None,
             text: Some(String::from_utf8_lossy(raw).into_owned()),
+            inline_parts: Vec::new(),
+            inline_part_issues: Vec::new(),
             date: None,
             from_name: None,
             from_address: None,
@@ -200,9 +204,12 @@ pub fn parse_mail(raw: &[u8]) -> ParsedMail {
         .and_then(|a| a.address())
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| s.contains('@'));
+    let (inline_parts, inline_part_issues) = super::inline::referenced_images(&msg, html.as_deref());
     ParsedMail {
         html,
         text,
+        inline_parts,
+        inline_part_issues,
         date,
         from_name,
         from_address,

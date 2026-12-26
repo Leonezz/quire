@@ -10,94 +10,82 @@ import { QualityBanner } from "./RebuildBanner";
 import { qualityLabel } from "./qualityLabel";
 import { annotationsMarkdown, citationFor } from "./annotations";
 import { DEFAULT_PREFS } from "./readingPrefs";
-import { markdownParts } from "../../normalizer/material-content";
+import type { Block, Resource } from "@read/content";
+import { prepareReaderOutput } from "../../shared/reader-output";
+import articleSample from "./dev/sample-material.json";
+import noteSample from "./dev/sample-plaintext.json";
+import { readerFor, readerText } from "./testContent";
 
 afterEach(() => { cleanup(); });
 
 const KEY = "c".repeat(64);
-const image = (url: string) => ({ type: "image", url, alt: url, title: null });
-const payload = { type: "root", losses: [], children: [{ type: "paragraph", children: [image("https://example.org/chart.png"), image("quire-figure://0123456789abcdef/1.png"), image("https://example.org/hotlink.png")] }] };
 const material = { id: "0123456789abcdef", title: "Charts", finalUrl: "https://example.org/a", url: "https://example.org/a", origin: "web", meta: { kind: "webpage", title: "Charts" } } as unknown as MaterialRecord;
-const content = { view: "web", mediaType: "text/html", reader: { schema: "reader.document.v2", payload: JSON.stringify(payload) }, readingMinutes: 1, quality: undefined, problems: [] } as unknown as MaterialViewContent;
+const content = { view: "web", mediaType: "text/html", readingMinutes: 1, problems: [] } as unknown as MaterialViewContent;
+const base = { material, content, resolveImage: vi.fn(), onOpenLink: vi.fn(), prefs: DEFAULT_PREFS };
+const outputFor = (...args: Parameters<typeof readerFor>) => prepareReaderOutput(readerFor(...args));
 
 describe("ReaderArticle", () => {
-  it("distinguishes the publication PDF and its page links from unrelated references", () => {
-    const pdfUrl = "https://nvlpubs.nist.gov/nistpubs/example.pdf";
-    const link = (url: string, value: string) => ({ type: "link", title: null, url, children: [{ type: "text", value }] });
-    const paper = { ...material, meta: { kind: "report" as const }, extraction: { key: "nist-csrc", origin: "platform_adapter" as const } };
-    const pdfAction = {
-      view: { id: "pdf" as const, label: "PDF", mediaType: "application/pdf", status: "ready" as const, url: pdfUrl },
-      disabled: false, downloading: false, failed: false, read: vi.fn(),
-    };
-    const source: MaterialViewContent = { ...content, reader: { schema: "reader.document.v2", payload: JSON.stringify({
-      type: "root", losses: [], children: [
-        { type: "paragraph", children: [link(pdfUrl, "Download document"), link(pdfUrl + "#page=3", "Figure"), link("https://example.org/other.pdf", "Related paper")] },
-      ],
-    }) } };
-    const onOpenLink = vi.fn();
-    const props = { material: paper, content: source, resolveImage: vi.fn(), onOpenLink, pdfAction, prefs: DEFAULT_PREFS };
-    const view = render(<ReaderArticle {...props} />);
-    fireEvent.click(view.getByRole("button", { name: "Read PDF" }));
-    fireEvent.click(view.getByText("Download document"));
-    expect(pdfAction.read).toHaveBeenCalledTimes(2);
-    expect(onOpenLink).not.toHaveBeenCalled();
-    fireEvent.click(view.getByText("Related paper"));
-    expect(onOpenLink).toHaveBeenCalledExactlyOnceWith("https://example.org/other.pdf");
-    const onReadLink = vi.fn();
-    view.rerender(<ReaderArticle {...props} onReadLink={onReadLink} />);
-    fireEvent.click(view.getByText("Figure"));
-    expect(pdfAction.read).toHaveBeenLastCalledWith(3);
-    fireEvent.click(view.getByText("Related paper"));
-    expect(onReadLink).toHaveBeenCalledExactlyOnceWith("https://example.org/other.pdf");
-    expect(onOpenLink).toHaveBeenCalledTimes(1);
-    view.rerender(<ReaderArticle {...props} pdfAction={{ ...pdfAction, disabled: true, downloading: true }} />);
-    const pending = view.getByRole("button", { name: "Downloading PDF…" }) as HTMLButtonElement;
-    expect(pending.disabled).toBe(true);
+  it("opens the static web and degraded capture samples through the same planner with one title", () => {
+    for (const fixture of [articleSample, noteSample]) {
+      const output = prepareReaderOutput(fixture.reader as MaterialRecord["reader"]);
+      if (!output.ok) throw new Error(output.reason);
+      const view = render(<ReaderArticle {...base} eager output={output} material={{ ...material, title: fixture.title }} />);
+      expect(view.getAllByRole("heading", { name: fixture.title })).toHaveLength(1);
+      expect(view.container.querySelector("[data-reader-plan]")).toBeTruthy();
+      if (fixture === articleSample) {
+        expect(output.plan.outline).toHaveLength(18);
+        expect(view.container.querySelectorAll("pre")).toHaveLength(9);
+        expect(view.container.textContent).toContain("styling arbitrary text ranges on a document by using JavaScript to create the ranges");
+      } else {
+        expect(view.container.textContent).toContain("Most reading tools optimise for collecting.");
+      }
+      view.unmount();
+    }
   });
 
-  it("keeps full arXiv HTML and posts on the same reading preferences, without a second PDF prompt", () => {
-    const prefs = { ...DEFAULT_PREFS, font: "serif" as const, measure: "wide" as const, lineHeight: "loose" as const };
-    const props = { material, prefs, content, resolveImage: vi.fn(), onOpenLink: vi.fn() };
+  it("opens only a declared companion in the native PDF view", () => {
+    const url = "https://example.org/paper.pdf";
+    const doc = outputFor([{ func: "par", id: "p", body: [
+      { func: "link", id: "link", purpose: "navigate", name: "Related", dest: { kind: "url", url },
+        body: [{ func: "text", id: "t", text: "Related" }] },
+    ] }], { meta: { id: "meta", extent: "abstract", workKind: "paper",
+      companions: [{ kind: "pdf", name: "Read PDF", dest: { kind: "url", url } }] } });
+    const pdfAction = { disabled: false, downloading: false, failed: false, read: vi.fn() };
+    const onReadLink = vi.fn();
+    const onOpenLink = vi.fn();
+    const props = { ...base, output: doc, pdfAction, onReadLink, onOpenLink, bylineExtra: <a href={url}>Open original</a> };
     const view = render(<ReaderArticle {...props} />);
-    const typography = () => view.container.querySelector(".reader-viewport")?.getAttribute("style");
-    const blog = typography();
-    expect(blog).toContain("var(--font-serif)");
-    expect(blog).toContain("820px");
-    expect(view.queryByText("Cite")).toBeNull();
-    const paper = { ...material, meta: { kind: "preprint" as const, arxivId: "2401.01234" }, arxivVersion: 2 };
-    const pdfAction = {
-      view: { id: "pdf" as const, label: "PDF", mediaType: "application/pdf", status: "available" as const, url: "https://arxiv.org/pdf/2401.01234v2" },
-      disabled: false, downloading: false, failed: false, read: vi.fn(),
-    };
-    const fullText: MaterialViewContent = { ...content, reader: { schema: "reader.document.v2", payload: JSON.stringify({
-      type: "root", losses: [], children: [
-        { type: "heading", depth: 2, children: [{ type: "text", value: "Abstract" }] },
-        { type: "paragraph", children: [{ type: "text", value: "A summary." }] },
-        { type: "section", children: [{ type: "heading", depth: 2, children: [{ type: "text", value: "Methods" }] }] },
-      ],
-    }) } };
-    view.rerender(<ReaderArticle {...props} material={paper} content={fullText} pdfAction={pdfAction} />);
-    expect(typography()).toBe(blog);
-    expect(view.getByText("arXiv:2401.01234v2")).toBeTruthy();
-    expect(view.getByRole("heading", { name: "Methods" })).toBeTruthy();
+    expect(view.getByRole("link", { name: "Open original" })).toBeTruthy();
     expect(view.getByText("Cite")).toBeTruthy();
-    expect(view.queryByText("Download & read PDF")).toBeNull();
-    expect(pdfAction.read).not.toHaveBeenCalled();
+    fireEvent.click(view.getByRole("button", { name: "Read PDF" }));
+    expect(pdfAction.read).toHaveBeenCalledOnce();
+    fireEvent.click(view.getByText("Related"));
+    expect(onReadLink).toHaveBeenCalledExactlyOnceWith(url);
+    fireEvent.click(view.getByText("Related"), { metaKey: true });
+    expect(onOpenLink).toHaveBeenCalledExactlyOnceWith(url);
+    expect(pdfAction.read).toHaveBeenCalledOnce();
+    view.rerender(<ReaderArticle {...props} pdfAction={{ ...pdfAction, disabled: true, downloading: true }} />);
+    expect(view.getByText("Downloading PDF…")).toBeTruthy();
+    fireEvent.click(view.getByRole("button", { name: "Read PDF" }));
+    expect(pdfAction.read).toHaveBeenCalledOnce();
+  });
 
-    // Archived /abs/ pages can predate extraction provenance and contain a
-    // separate author/comments table after their abstract.
-    const legacy = {
-      ...paper, views: [
-        { id: "web" as const, label: "Web", mediaType: "text/html", status: "ready" as const, url: "https://arxiv.org/abs/2401.01234v2" },
-        pdfAction.view,
-      ],
-    };
-    view.rerender(<ReaderArticle {...props} material={legacy} pdfAction={pdfAction} />);
-    expect(view.getByRole("button", { name: "Download & read PDF" })).toBeTruthy();
+  it("keeps reading preferences for full HTML and never infers an abstract from a URL or adapter", () => {
+    const prefs = { ...DEFAULT_PREFS, font: "serif" as const, measure: "wide" as const, lineHeight: "loose" as const };
+    const output = prepareReaderOutput(readerText("Abstract"));
+    const paper = { ...material, finalUrl: "https://arxiv.org/abs/abc",
+      extraction: { key: "arxiv-abs", origin: "platform_adapter" as const } };
+    const pdfAction = { disabled: false, downloading: false, failed: false, read: vi.fn() };
+    const view = render(<ReaderArticle {...base} prefs={prefs} output={output} material={paper} pdfAction={pdfAction} />);
+    const typography = view.container.querySelector(".reader-viewport")?.getAttribute("style");
+    expect(typography).toContain("var(--font-serif)");
+    expect(typography).toContain("820px");
+    expect(view.queryByText(/PDF|Cite/)).toBeNull();
+    expect(view.getByText("Abstract")).toBeTruthy();
   });
 
   it("sets the document language and respects the user's line spacing", () => {
-    const props = { material: { ...material, lang: "zh-Hans" }, content, resolveImage: vi.fn(), onOpenLink: vi.fn() };
+    const props = { ...base, material: { ...material, lang: "zh-Hans" }, output: prepareReaderOutput(readerText("中文")) };
     const { container, rerender } = render(<ReaderArticle {...props} prefs={DEFAULT_PREFS} />);
     expect(container.querySelector("article")?.lang).toBe("zh-Hans");
     const leading = () => container.querySelector<HTMLElement>(".reader-viewport")?.style.getPropertyValue("--reading-cjk-leading");
@@ -110,7 +98,7 @@ describe("ReaderArticle", () => {
     const quality: MaterialRecord["quality"] = { completeness: "none", conformance: "recoverable", safety: "degraded_plaintext", identityConfidence: "derived", warnings: [] };
     const empty: MaterialRecord = { ...material, plain: "", quality, problems: [{ code: "SOURCE_ARTICLE_TOO_LARGE", severity: "fatal", scope: "capture", recoverBy: "none" }] };
     const banner = <QualityBanner material={empty} low onOpenLink={vi.fn()} onOpenMaterial={vi.fn()} onReport={vi.fn()} rebuild="idle" />;
-    const { container } = render(<ReaderArticle material={empty} content={{ ...content, reader: undefined, plain: "" }} prefs={DEFAULT_PREFS} banner={banner} resolveImage={vi.fn()} onOpenLink={vi.fn()} />);
+    const { container } = render(<ReaderArticle material={empty} content={content} output={prepareReaderOutput(undefined)} prefs={DEFAULT_PREFS} banner={banner} resolveImage={vi.fn()} onOpenLink={vi.fn()} />);
     expect(container.textContent).toContain("too large");
     expect(container.textContent).not.toMatch(/preview follows|1 min/);
     expect(container.querySelector("a")?.getAttribute("href")).toBe(material.finalUrl);
@@ -128,46 +116,67 @@ describe("ReaderArticle", () => {
     expect(citationFor({ ...file, meta: { url: "https://example.org/chart" } }, { quote: "Use the data." })).toContain("(https://example.org/chart)");
   });
 
-  it.each([true, false])("omits just the repeated file title in the sample article (structured: %s)", (structured) => {
-    const file: MaterialRecord = { ...material, origin: "file", url: "file:///Reading+in+Quire.md", title: "Reading in Quire" };
-    const markdown = "# Reading in Quire\n\nLeave a trail.\n\n## Reading in Quire\n\n# Another chapter";
-    const parts = markdownParts(markdown, "https://file.local/Reading+in+Quire.md");
-    if (structured) expect(parts.reader).toBeDefined();
-    const body: MaterialViewContent = { ...content, view: "markdown", mediaType: "text/markdown", markdown, reader: structured ? parts.reader : undefined };
-    const { container, rerender } = render(<ReaderArticle material={file} content={body} prefs={DEFAULT_PREFS} resolveImage={vi.fn()} onOpenLink={vi.fn()} />);
-    expect(container.textContent).toContain("Reading in Quire.md");
-    expect(Array.from(container.querySelectorAll("h1"), (el) => el.textContent)).toEqual(["Reading in Quire", "Another chapter"]);
-    expect(container.querySelector("h2")?.textContent).toBe("Reading in Quire");
-    rerender(<ReaderArticle material={{ ...file, title: "Edited", url: "file:///C%2B%2B%20Notes.md" }} content={body} prefs={DEFAULT_PREFS} resolveImage={vi.fn()} onOpenLink={vi.fn()} />);
-    expect(container.textContent).toContain("C++ Notes.md");
-    expect(Array.from(container.querySelectorAll("h1"), (el) => el.textContent)).toEqual(["Edited", "Reading in Quire", "Another chapter"]);
+  it("uses titleNode once, retains links and respects other identical headings", () => {
+    const body: Block[] = [
+      { id: "title", func: "heading", level: 1, body: [
+        { func: "link", id: "source", dest: { kind: "url", url: "https://example.org/a" }, purpose: "navigate",
+          name: "Title", body: [{ id: "headingText", func: "text", text: "Charts" }] },
+      ] },
+      { id: "next", func: "heading", level: 2, body: [{ func: "text", id: "sub", text: "Charts" }] },
+      { id: "return", func: "par", body: [
+        { func: "link", id: "back", name: "Back", purpose: "navigate", dest: { kind: "node", target: "title" },
+          body: [{ id: "backText", func: "text", text: "Back" }] },
+      ] },
+    ];
+    const output = outputFor(body, { meta: { id: "meta", extent: "full", titleNode: "title" } });
+    const onOpenLink = vi.fn();
+    const view = render(<ReaderArticle {...base} output={output} material={{ ...material, title: "Edited" }} onOpenLink={onOpenLink} />);
+    expect(view.container.querySelectorAll("h1")).toHaveLength(1);
+    expect(view.queryByText("Edited")).toBeNull();
+    expect(view.container.querySelector("h2")?.textContent).toBe("Charts");
+    fireEvent.click(view.getByRole("link", { name: "Title" }));
+    expect(onOpenLink).toHaveBeenCalledExactlyOnceWith("https://example.org/a");
+    fireEvent.click(view.getByText("Back"));
+    expect(document.activeElement).toBe(view.container.querySelector("h1"));
+    view.rerender(<ReaderArticle {...base} output={outputFor(body)} />);
+    expect(view.container.querySelectorAll("h1")).toHaveLength(2);
   });
 
-  it("keeps a local link to a repeated Markdown title without rendering the heading twice", () => {
-    const file: MaterialRecord = { ...material, origin: "file", url: "file:///C%2B%2B+%E7%AC%94%E8%AE%B0.md", title: "C++ 笔记.md" };
-    const heading = { type: "heading", depth: 1, anchor: "begin", children: [{ type: "text", value: file.title }] };
-    const link = { type: "link", title: null, url: "https://file.local/notes.md#begin", targetAnchor: "begin", children: [{ type: "text", value: "Back to top" }] };
-    const body: MaterialViewContent = {
-      ...content, view: "markdown", mediaType: "text/markdown",
-      reader: { schema: "reader.document.v2", payload: JSON.stringify({ type: "root", losses: [], children: [heading, { type: "paragraph", children: [link] }] }) },
-    };
-    const { container, rerender } = render(<ReaderArticle material={file} content={body} prefs={DEFAULT_PREFS} resolveImage={vi.fn()} onOpenLink={vi.fn()} />);
-    expect(container.querySelectorAll("h1")).toHaveLength(1);
-    expect(container.querySelector("h1")?.textContent).toBe(file.title);
-    const anchorId = container.querySelector('[data-reader-anchor="begin"]')?.id;
-    expect(anchorId).toBeTruthy();
-    expect(container.querySelector("a")?.getAttribute("href")).toBe(`#${anchorId}`);
-    rerender(<ReaderArticle material={{ ...file, title: "Edited" }} content={body} prefs={DEFAULT_PREFS} resolveImage={vi.fn()} onOpenLink={vi.fn()} />);
-    expect(container.querySelectorAll('[data-reader-anchor="begin"]')).toHaveLength(1);
-    expect(container.querySelector("h1[data-reader-anchor]")?.id).toBe(anchorId);
+  it("shows an explicit diagnostic for missing or invalid content, with no secondary text path", () => {
+    const raw = { ...content, markdown: "# Do not show this", plain: "Do not show this" };
+    const view = render(<ReaderArticle {...base} content={raw} output={prepareReaderOutput(undefined)} />);
+    expect(view.getByRole("alert").getAttribute("data-reader-error")).toBe("missing");
+    view.rerender(<ReaderArticle {...base} content={raw} output={prepareReaderOutput({ ...readerText("ok"), payload: "{}" })} />);
+    expect(view.getByRole("alert").getAttribute("data-reader-error")).toBe("invalid");
+    expect(view.container.textContent).not.toMatch(/Do not show this|1 min/);
   });
 
-  it("preserves a leading Markdown heading that links to the original article", () => {
-    const file: MaterialRecord = { ...material, origin: "file", url: "file:///Charts.md" };
-    const markdown = "# [Charts](https://example.org/charts)";
-    const body: MaterialViewContent = { ...content, view: "markdown", mediaType: "text/markdown", markdown, reader: markdownParts(markdown, file.url).reader };
-    const { container } = render(<ReaderArticle material={file} content={body} prefs={DEFAULT_PREFS} resolveImage={vi.fn()} onOpenLink={vi.fn()} />);
-    expect(container.querySelector("h1 a")?.getAttribute("href")).toBe("https://example.org/charts");
+  it("uses the primary media clock and refuses to derive playback from visible text", () => {
+    const resources: Resource[] = ["main", "other"].map((id) => ({
+      id, kind: "audio", variants: [{ id: id + "Track", mime: "audio/mpeg", locator: { kind: "missing", reason: "Host" } }],
+    }));
+    const output = outputFor([{
+      id: "turn", func: "q.utterance", speaker: "Speaker", body: [{ id: "p", func: "par", body: [
+        { id: "t", func: "text", text: "00:31 is not actionable" },
+        { id: "otherMoment", func: "link", purpose: "play", name: "Other", dest: { kind: "moment", media: "other", atMs: 50 },
+          body: [{ func: "text", id: "otherText", text: "Other" }] },
+      ] }],
+    }], {
+      profiles: ["transcript"], resources, meta: { id: "meta", extent: "full", primaryMedia: "main" },
+      relations: [
+        { kind: "timed", from: "turn", media: "main", startMs: 11100, endMs: 12100 },
+        { kind: "timed", from: "t", media: "other", startMs: 0, endMs: 500 },
+      ],
+    });
+    const seek = vi.fn();
+    const view = render(<ReaderArticle {...base} output={output} onSeekTime={seek} />);
+    expect(output.ok && output.cues).toHaveLength(1);
+    expect(view.container.querySelector('[data-plan-style="speaker"]')?.textContent).toBe("Speaker");
+    fireEvent.click(view.getByText("00:31 is not actionable"));
+    fireEvent.click(view.getByRole("button", { name: "Other" }));
+    expect(seek).not.toHaveBeenCalled();
+    fireEvent.click(view.getByRole("button", { name: "00:11" }));
+    expect(seek).toHaveBeenCalledExactlyOnceWith(11.1);
   });
 
   it("shows the images main serves on quire-image, and never a remote URL a resolver hands back", async () => {
@@ -177,7 +186,14 @@ describe("ReaderArticle", () => {
       "https://example.org/hotlink.png": "https://example.org/hotlink.png",
     };
     const resolveImage = vi.fn(async (url: string) => answers[url]);
-    const { container } = render(<ReaderArticle material={material} content={content} prefs={DEFAULT_PREFS} resolveImage={resolveImage} onOpenLink={() => undefined} />);
+    const resources: Resource[] = Object.keys(answers).map((url, index) => ({
+      id: "source" + index, kind: "image", variants: [{ id: "v" + index, mime: "image/png",
+        locator: index === 1 ? { kind: "figure", url } : { kind: "remote", url } }],
+    }));
+    const output = outputFor([{ func: "par", id: "p", body: resources.map(({ id }) => ({
+      id: "use" + id, func: "image" as const, source: id, role: "photo" as const, alt: id,
+    })) }], { resources });
+    const { container } = render(<ReaderArticle {...base} output={output} resolveImage={resolveImage} />);
     await waitFor(() => expect(container.querySelectorAll('img[data-reader-image="resolved"]')).toHaveLength(2));
     expect(Array.from(container.querySelectorAll('img[data-reader-image="resolved"]'), (img) => img.getAttribute("src"))).toEqual([`quire-image://cache/${KEY}`, "quire-image://figure/0123456789abcdef/1.png"]);
     expect(container.querySelectorAll('[data-reader-image="unresolved"]')).toHaveLength(1);
