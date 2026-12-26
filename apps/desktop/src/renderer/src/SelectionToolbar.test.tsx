@@ -44,7 +44,7 @@ describe("SelectionToolbar", () => {
     document.body.append(frame);
     // jsdom's Range has no layout: the selection rectangle is stubbed per test.
     Object.defineProperty(Range.prototype, "getBoundingClientRect", { configurable: true, value: () => ({ ...rect(selectionTop), right: 620, x: 500, y: selectionTop, toJSON: () => undefined }) as DOMRect });
-    const capture = vi.fn(() => ({ locator: "text-quote:v2:x", quote: "words to select" }));
+    const capture = vi.fn(() => ({ locator: "opaque-test-selection", quote: "words to select" }));
     render(<SelectionToolbar root={frame} viewport={frame} capture={capture} onHighlight={vi.fn()} onNote={vi.fn()} onCopy={vi.fn()} onAsk={vi.fn()} onReport={onReport} />);
     const range = document.createRange();
     range.setStart(paragraph.firstChild!, 5);
@@ -73,7 +73,7 @@ describe("SelectionToolbar", () => {
     act(() => { fireEvent.click(report); });
     expect(onReport).toHaveBeenCalledTimes(1);
     const [capture, box] = onReport.mock.calls[0]! as [unknown, DOMRect];
-    expect(capture).toEqual({ locator: "text-quote:v2:x", quote: "words to select" });
+    expect(capture).toEqual({ locator: "opaque-test-selection", quote: "words to select" });
     expect({ top: box.top, left: box.left, width: box.width, height: box.height }).toEqual({ top: 400, left: 500, width: 120, height: 20 });
     expect(document.getSelection()?.rangeCount).toBe(0);
     expect(screen.queryByRole("toolbar", { name: "Selection" })).toBeNull();

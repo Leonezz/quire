@@ -59,15 +59,20 @@ export function rangeForMediaTime(root: HTMLElement, cues: readonly ReaderCue[],
   const [start, end] = [time[0] * 1000, time[1] * 1000];
   let best: ReaderCue | undefined;
   let overlap = 0;
+  let ambiguous = false;
   for (const cue of cues) {
     if (cue.startMs >= end) break;
     const duration = Math.min(cue.endMs, end) - Math.max(cue.startMs, start);
     if (duration > overlap || (duration > 0 && duration === overlap && cue.utf16 && !best?.utf16)) {
       best = cue;
       overlap = duration;
+      ambiguous = false;
+    } else if (best && duration > 0 && duration === overlap && Boolean(cue.utf16) === Boolean(best.utf16) &&
+        (cue.target !== best.target || cue.utf16?.start !== best.utf16?.start || cue.utf16?.end !== best.utf16?.end)) {
+      ambiguous = true;
     }
   }
-  if (!best) return;
+  if (!best || ambiguous) return;
   const target = findPlanTarget(root, best.target);
   if (!target) return;
   if (best.utf16) return cueRange(target, best.utf16);

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
-import { encodeTextQuoteV2Locator, resolveTextQuoteRange } from "@read/reader";
+import type { ReaderSelections } from "../../shared/reader-output";
+import { passageRange } from "./mirroredAnnotations";
 
 // A citation pill in an agent answer can carry the passage it quotes. Opening the material then
 // jumps to that passage: the shell records the request here, the reader that shows the material
@@ -55,15 +56,10 @@ export function useQuoteJumpReport(): QuoteJumpReport | undefined {
   return useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => lastReport, () => lastReport);
 }
 
-/** A locator for the first occurrence of a bare quote (no prefix or suffix known), as the text-quote resolver wants one. */
-export function quoteLocator(): string {
-  return encodeTextQuoteV2Locator({ occurrence: 0, prefix: "", suffix: "" });
-}
-
-/** The first rendered occurrence of the quote in the body, whitespace aside; undefined when it is not there. */
-export function resolveQuoteRange(root: HTMLElement, quote: string): Range | undefined {
-  const trimmed = quote.trim();
-  return trimmed ? resolveTextQuoteRange(root, quoteLocator(), trimmed) : undefined;
+/** An explicit bare citation can reveal one unique passage. The same query
+ * never serves as a fallback for a stored annotation. */
+export function resolveQuoteRange(root: HTMLElement, quote: string, host?: ReaderSelections): Range | undefined {
+  return passageRange(root, host?.search(quote));
 }
 
 export function prefersReducedMotion(): boolean {

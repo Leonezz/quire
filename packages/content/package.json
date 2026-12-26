@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./document": "./src/document.ts",
     "./identity": "./src/identity.ts",
+    "./locator": "./src/locator.ts",
     "./plan": "./src/plan.ts"
   },
   "scripts": {

@@ -1,3 +1,4 @@
+import { parseLocator } from "@read/content/locator";
 import type { Annotation, MaterialRecord, MaterialView, MaterialViewContent, MaterialViewId } from "../../shared/contracts";
 
 // One material, several ways to read it: the pure helpers the reader, the Notes panel, the Info
@@ -15,9 +16,12 @@ export function viewLabel(id: MaterialViewId): string {
   return VIEW_LABELS[id];
 }
 
-/** The view an annotation belongs to: its own, or the material's primary when it predates views. */
-export function annotationView(annotation: Pick<Annotation, "view">, primaryView: MaterialViewId): MaterialViewId {
-  return annotation.view ?? primaryView;
+/** The stored view and content locator name the same surface. PDF regions
+ * can also belong to the primary view without a separate view identifier. */
+export function annotationView(annotation: Pick<Annotation, "view"> & Partial<Pick<Annotation, "locator">>, primaryView: MaterialViewId): MaterialViewId {
+  if (annotation.view) return annotation.view;
+  const owner = annotation.locator && parseLocator(annotation.locator)?.context.owner;
+  return owner && owner.kind === "material" ? owner.view : primaryView;
 }
 
 /** The record's own content as a view: the primary view's content travels on the record itself. */

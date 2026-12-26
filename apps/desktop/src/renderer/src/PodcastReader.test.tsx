@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMarkdownRepresentations, formatShowNotesMarkdown, normalizeTranscript } from "@read/normalize";
 import { readerText } from "./testContent";
+import { parseLocator } from "@read/content/locator";
 import type { MaterialRecord } from "../../shared/contracts";
 import { flush, mockRead } from "./testApi";
 
@@ -112,6 +113,33 @@ afterEach(() => {
 });
 
 describe("Podcast reading and companion player", () => {
+  it("saves the source locator and the declared time window on an opaque recording clock", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 50, 800, 840));
+    api.read = mockRead({
+      getMaterial: vi.fn(async () => podcastMaterial),
+      listAnnotations: vi.fn(async () => []),
+      saveAnnotation: vi.fn(async (note) => note),
+      getMediaState: vi.fn(async () => undefined),
+    });
+    render(<MaterialReader id={ID} onOpenLink={vi.fn()} onOpenMaterial={vi.fn()} />);
+    await act(flush);
+    const range = document.createRange();
+    range.getBoundingClientRect = () => new DOMRect(210, 300, 120, 18);
+    range.selectNodeContents(screen.getByText(p1));
+    act(() => {
+      document.getSelection()!.removeAllRanges();
+      document.getSelection()!.addRange(range);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Highlight yellow" })); await flush(); });
+    const note = vi.mocked(api.read.saveAnnotation).mock.calls[0]![0];
+    expect(note).toMatchObject({ timeRange: [278, 600], mediaClock: expect.stringMatching(/^m\.[a-f0-9]{64}$/) });
+    expect(parseLocator(note.locator)).toMatchObject({
+      schema: "content.locator.v1", quote: { exact: p1 }, context: { owner: { kind: "material", materialId: ID, view: "transcript" } },
+    });
+    expect(JSON.stringify(note)).not.toContain(podcastMaterial.media!.streamUrl);
+  });
+
   it("renders accessible playback controls, syncs speaker turns and active cues, binds k/j/l without touching Space, and keeps NowPlayingBar in sidebar when navigating away", async () => {
     api.read = mockRead({
       getMaterial: vi.fn(async () => podcastMaterial),
