@@ -23,7 +23,7 @@ function compile(doc: ContentDocument, options?: ReaderOptions) {
   const { plan, projection, bindings } = result;
   expect(decodeReaderPlan(plan)).toEqual({ ok: true, value: plan });
   expect(projectionSchema.parse(projection)).toEqual(projection);
-  expect(validateReaderProjection(doc, plan, projection, bindings)).toEqual([]);
+  expect(validateReaderProjection(doc, plan, projection, bindings, options)).toEqual([]);
   return result;
 }
 
@@ -69,10 +69,10 @@ describe("reader compiler contracts", () => {
     const first = compile(doc, { protectedNodes: ["im1", "l0", "im1"] });
     const second = compile(doc, { protectedNodes: ["l0", "im1"] });
     expect(first.plan.key).toEqual(second.plan.key);
-    expect(first.plan.ops.some((o) => o.op === "fold")).toBe(false);
+    expect(first.plan.ops.filter((o) => o.op === "fold")).toEqual([mapped(first, "sponsor", "fold")]);
     node(doc, "l5", "link").dest = { kind: "node", target: "im0" };
     const linked = compile(doc);
-    expect(linked.plan.ops.some((o) => o.op === "fold")).toBe(false);
+    expect(linked.plan.ops.filter((o) => o.op === "fold")).toEqual([mapped(linked, "sponsor", "fold")]);
     expect(action(linked, "l5")).toEqual({ type: "jump", target: mapped(linked, "im0", "image").id });
   });
 });
@@ -83,6 +83,8 @@ describe("selection and presentation depend on semantics", () => {
     const focus = compile(doc);
     const full = compile(doc, { policy: "full" });
     expect(mapped(focus, "share", "fold")).toMatchObject({ initial: "closed" });
+    expect(mapped(focus, "sponsor", "fold")).toMatchObject({ initial: "closed" });
+    expect(mapped(full, "sponsor", "box")).toMatchObject({ element: "aside" });
     expect(mapped(full, "share", "box")).toMatchObject({ style: "row" });
     expect(mapped(focus, "download", "box")).toMatchObject({ style: "row" });
     expect(focus.projection.decisions).toContainEqual(expect.objectContaining({ node: "share", disposition: "collapsed" }));
@@ -132,9 +134,18 @@ describe("selection and presentation depend on semantics", () => {
   it.each(invalidShare)("does not hide a group with %s", (_reason, mutate) => {
     const doc = sample("mail");
     mutate(doc);
-    const { plan } = compile(doc);
-    expect(plan.ops.filter((o) => o.op === "fold")).toEqual([]);
-    expect(plan.actions).toHaveLength(7);
+    const result = compile(doc);
+    expect(mapped(result, "share", "box").style).toBe("row");
+    expect(result.plan.ops.filter((o) => o.op === "fold")).toEqual([mapped(result, "sponsor", "fold")]);
+    expect(result.plan.actions).toHaveLength(7);
+  });
+
+  it("requires role evidence to fold a sponsor and protects its annotated descendants", () => {
+    const doc = sample("mail");
+    const result = compile(doc, { protectedNodes: ["adt"] });
+    expect(result.plan.ops.filter((o) => o.op === "fold")).toEqual([mapped(result, "share", "fold")]);
+    doc.assessments.find((a) => a.node === "sponsor")!.field = "purpose";
+    expect(mapped(compile(doc), "sponsor", "box").element).toBe("aside");
   });
 
   it("keeps explicit title and outline identity even for duplicate or misleading headings", () => {
