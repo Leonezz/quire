@@ -554,9 +554,15 @@ mod tests {
              Hello reader, this is the issue.\r\n",
         );
         assert!(ingest.ingest(&message).await.unwrap());
+        // A second receipt for the same Message-ID is still one source item.
+        message.id = "redelivered".into();
+        message.seq = 2;
+        assert!(!ingest.ingest(&message).await.unwrap());
+        assert_eq!(items.inbox().unwrap().len(), 1);
         let item = items.inbox().unwrap().remove(0);
         let raw_path = MailMessageStore::latest_raw_path_for_item_on(&db, &item.id)
             .unwrap().unwrap();
+        assert!(raw_path.ends_with("redelivered.eml.gz"));
         let original = fs::read(&raw_path).unwrap();
         let settings = SettingsStore::open(
             tmp.path().join("settings.json"),
@@ -584,10 +590,10 @@ mod tests {
         if html.exists() {
             fs::remove_file(html).unwrap();
         }
-        let mut wire: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        wire["reader"]["schema"] = serde_json::json!("other");
-        wire["capture"] = serde_json::Value::Null;
-        let before = serde_json::to_vec(&wire).unwrap();
+        let mut cached: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        cached["reader"]["schema"] = serde_json::json!("other");
+        cached["capture"] = serde_json::Value::Null;
+        let before = serde_json::to_vec(&cached).unwrap();
         fs::write(&path, &before).unwrap();
         let OpenUrlResult::Ok { material, .. } = open().await else {
             panic!("reopening a saved issue should retain its identity");
@@ -605,6 +611,16 @@ mod tests {
         let valid = fs::read(&path).unwrap();
         fs::write(&raw_path, b"not a gzip file").unwrap();
         assert!(matches!(store.revert_material_extraction(&id).await, Err(EngineError::Io(_))));
+        assert_eq!(fs::read(&path).unwrap(), valid);
+        fs::write(&raw_path, &original).unwrap();
+
+        // A genuinely different item sharing the URL has no authority to
+        // replace this material, regardless of the order of the receipts.
+        assert!(ingest.ingest(&wire("m3", 3, "<b@x>")).await.unwrap());
+        let different = items.inbox().unwrap().into_iter().find(|r| r.id != item.id).unwrap();
+        items.mark_opened(&different.id, &id, false).unwrap();
+        let error = store.revert_material_extraction(&id).await.unwrap_err();
+        assert_eq!(error.code_or(""), "MAIL_SOURCE_AMBIGUOUS");
         assert_eq!(fs::read(path).unwrap(), valid);
     }
 

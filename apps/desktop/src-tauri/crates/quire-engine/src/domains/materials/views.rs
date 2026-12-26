@@ -9,7 +9,7 @@ use super::stored::{
     view_id_for_media_type, views_of, with_primary_view, StoredRecord,
 };
 use crate::error::{EngineError, EngineResult};
-use crate::infra::net::{assert_public_http_url, fetch_page, PAGE_ACCEPT};
+use crate::infra::net::{assert_public_http_url, fetch_page, FetchedPage, PAGE_ACCEPT};
 use crate::infra::time::now_iso;
 use crate::normalizer::ExtractMetaInput;
 use base64::Engine;
@@ -120,6 +120,29 @@ impl MaterialStore {
         Ok(Some(primary_content_of(&record)))
     }
 
+    pub(super) fn can_retry_view(
+        &self,
+        record: &StoredRecord,
+        view: &MaterialView,
+    ) -> EngineResult<bool> {
+        if view.status != "ready"
+            || !matches!(view.id.as_str(), "web" | "markdown")
+            || view.id == primary_view_of(record)
+            || !matches!(record.origin.as_str(), "web" | "feed")
+            || super::stored::has_empty_body(record)
+            || assert_public_http_url(&view.url).is_err()
+        {
+            return Ok(false);
+        }
+        match self.read_view_content(&record.id, &view.id) {
+            Ok(Some(content)) => Ok(content.reader.is_none()
+                && content.pdf.is_none()
+                && content.artifact_body.is_none()),
+            Ok(None) | Err(EngineError::Json(_)) => Ok(true),
+            Err(error) => Err(error),
+        }
+    }
+
     pub async fn fetch_view(&self, id: &str, view_id: &str) -> OpenUrlResult {
         let record = match self.read_stored(id) {
             Ok(Some(r)) => r,
@@ -138,7 +161,11 @@ impl MaterialStore {
                 format!("This material has no {view_id} view."),
             );
         };
-        if view.status == "ready" {
+        let retry = match self.can_retry_view(&record, &view) {
+            Ok(retry) => retry,
+            Err(error) => return OpenUrlResult::failure("MATERIAL_READ_FAILED", error.to_string()),
+        };
+        if view.status == "ready" && !retry {
             return OpenUrlResult::failure(
                 "VIEW_ALREADY_STORED",
                 format!("The {} view is stored already.", view.label),
@@ -166,6 +193,7 @@ impl MaterialStore {
                     Err(e) => OpenUrlResult::failure("NORMALIZE_FAILED", e.to_string()),
                 }
             }
+            Err((code, msg)) if retry => OpenUrlResult::failure(code, msg),
             Err((code, msg)) => {
                 let failed = MaterialView {
                     status: "failed".into(),
@@ -189,9 +217,25 @@ impl MaterialStore {
         view: &MaterialView,
     ) -> Result<(MaterialViewContent, u64), (String, String)> {
         let url = assert_public_http_url(&view.url).map_err(|e| (e.code, e.message))?;
-        let page = fetch_page(&self.http, &url, PAGE_ACCEPT)
-            .await
-            .map_err(|e| (e.code, e.message))?;
+        // A previously stored HTML companion may have the only copy of the
+        // original article. Rebuild from it without replacing its bytes.
+        let capture = if view.status == "ready" && view.id == "web" {
+            self.capture_bytes(&record.id)
+                .map_err(|e| ("MATERIAL_READ_FAILED".into(), e.to_string()))?
+        } else {
+            None
+        };
+        let from_capture = capture.is_some();
+        let page = match capture {
+            Some(bytes) => FetchedPage {
+                bytes,
+                media_type: view.media_type.clone(),
+                final_url: view.url.clone(),
+            },
+            None => fetch_page(&self.http, &url, PAGE_ACCEPT)
+                .await
+                .map_err(|e| (e.code, e.message))?,
+        };
         let pdf = is_pdf(&page.bytes, &page.media_type);
         let eff_media = if pdf {
             "application/pdf"
@@ -244,15 +288,18 @@ impl MaterialStore {
         }
 
         let temp = self
-            .materialize_bytes(MaterializeInput {
-                bytes: &page.bytes,
-                media_type: &page.media_type,
-                final_url: &page.final_url,
-                requested_url: &page.final_url,
-                origin: &record.origin,
-                id: &record.id,
-                item_meta: None,
-            })
+            .materialize_bytes(
+                MaterializeInput {
+                    bytes: &page.bytes,
+                    media_type: &page.media_type,
+                    final_url: &page.final_url,
+                    requested_url: &page.final_url,
+                    origin: &record.origin,
+                    id: &record.id,
+                    item_meta: None,
+                },
+                !from_capture,
+            )
             .await?;
         let mut content = primary_content_of(&temp);
         content.view = view.id.clone();

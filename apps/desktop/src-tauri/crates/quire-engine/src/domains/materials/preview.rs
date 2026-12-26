@@ -376,6 +376,10 @@ mod tests {
             assert_eq!(fs::read(&path).unwrap(), before);
             wire.as_object_mut().unwrap().remove("content");
         }
+        // The fixture's normalizer is deliberately unavailable. An unsuccessful
+        // restore must not create a new history entry.
+        assert!(library.restore_artifact(ID, 1).await.is_err());
+        assert!(!library.revision_path(ID, 2).exists());
 
         // A missing document may not replace a good record, even if title,
         // artifact source and both projections still exist.
@@ -412,6 +416,83 @@ mod tests {
         assert_eq!(restored.plain.as_deref(), Some("Original source"));
         let (_, _, source, _) = library.artifact_at(ID, Some(2)).unwrap().unwrap();
         assert_eq!(source, "<p>Newer source</p>");
+    }
+
+    #[tokio::test]
+    async fn stale_web_companion_rebuilds_from_its_capture_only_on_request() {
+        use crate::materials::model::{ContentNormalizationQuality, ReaderPayload};
+        use crate::normalizer::{BridgeReply, BridgeRequest, NormalizerTransport};
+        use base64::Engine;
+        use serde_json::json;
+
+        const HTML: &[u8] = b"<p>Archived article</p>";
+        struct CaptureWorker(std::sync::Weak<RpcNormalizerBridge>);
+        impl NormalizerTransport for CaptureWorker {
+            fn dispatch(&self, request: BridgeRequest) -> EngineResult<()> {
+                assert_eq!(request.op, "normalizeHtml");
+                assert_eq!(request.payload["sourceId"], ID);
+                assert_eq!(
+                    request.payload["bytesBase64"],
+                    base64::engine::general_purpose::STANDARD.encode(HTML)
+                );
+                self.0.upgrade().unwrap().complete(BridgeReply {
+                    request_id: request.request_id,
+                    ok: true,
+                    result: Some(json!({
+                        "title":"Archived article", "plain":"Archived article",
+                        "reader":ReaderPayload::test_text("Archived article"),
+                        "quality":ContentNormalizationQuality::default(),
+                        "problems":[], "extracted":{}, "readingMinutes":1
+                    })),
+                    error: None,
+                });
+                Ok(())
+            }
+        }
+
+        let (_dir, mut library) = fixture();
+        let mut record = article();
+        let web = views_of(&record).remove(0);
+        let old = primary_content_of(&record);
+        record.media_type = "text/markdown".into();
+        record.markdown = record.plain.clone();
+        let mut views = views_of(&record);
+        views.push(web.clone());
+        record.views = Some(views);
+        let saved = library.save_stored(record).unwrap();
+        let file = library.dir().join(format!("{ID}.json"));
+        let before = fs::read(&file).unwrap();
+        let path = library.view_content_path(ID, "web");
+        let mut cache = serde_json::to_value(old).unwrap();
+        cache["reader"]["schema"] = json!("other");
+        let stale = serde_json::to_vec(&cache).unwrap();
+        atomic_write(&path, &stale).unwrap();
+        atomic_write(&library.html_path(ID), HTML).unwrap();
+        let mut unavailable = web;
+        unavailable.url = "file:///missing".into();
+        assert!(!library.can_retry_view(&saved, &unavailable).unwrap());
+        let opened = library.get(ID).unwrap().unwrap();
+        assert_eq!(opened.ready_views, ["markdown"]);
+        assert_eq!(opened.views.iter().find(|v| v.id == "web").unwrap().status, "available");
+        assert!(library.get_view(ID, "web").unwrap().unwrap().reader.is_none());
+        assert!(library.set_primary_view(ID, "web").is_err());
+        // Simulate an unavailable worker and make sure neither view changed.
+        let failure = library.fetch_view(ID, "web").await;
+        assert!(matches!(failure, OpenUrlResult::Err { code, .. } if code == "NORMALIZE_FAILED"));
+        assert_eq!(fs::read(&file).unwrap(), before);
+        assert_eq!(fs::read(&path).unwrap(), stale);
+
+        let worker = Arc::new(RpcNormalizerBridge::new());
+        worker.bind_transport(Arc::new(CaptureWorker(Arc::downgrade(&worker))));
+        library.normalizer = worker;
+        let OpenUrlResult::Ok { material, .. } = library.fetch_view(ID, "web").await else {
+            panic!("the archived companion should be readable again");
+        };
+        assert_eq!(material.ready_views, ["markdown", "web"]);
+        assert_eq!(material.reader, opened.reader);
+        let rebuilt = library.get_view(ID, "web").unwrap().unwrap();
+        assert_eq!(rebuilt.reader, Some(ReaderPayload::test_text("Archived article")));
+        assert_eq!(library.capture_bytes(ID).unwrap().unwrap(), HTML);
     }
 
     #[tokio::test]

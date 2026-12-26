@@ -806,7 +806,7 @@ impl MaterialStore {
         input: MaterializeInput<'_>,
     ) -> Result<StoredRecord, (String, String)> {
         let bytes = input.bytes;
-        let mut record = self.materialize_bytes(input).await?;
+        let mut record = self.materialize_bytes(input, true).await?;
         if let Some(arxiv_id) = record.extracted.as_ref().and_then(|e| e.arxiv_id.clone()) {
             if let Ok(u) = Url::parse(&record.final_url) {
                 if arxiv_id_of_url(&u).as_deref() == Some(arxiv_id.as_str()) {
@@ -829,6 +829,7 @@ impl MaterialStore {
     pub(super) async fn materialize_bytes(
         &self,
         input: MaterializeInput<'_>,
+        write_capture: bool,
     ) -> Result<StoredRecord, (String, String)> {
         let MaterializeInput {
             bytes,
@@ -965,8 +966,7 @@ impl MaterialStore {
                     let _ = recipe_store.record_miss_all("host", &host_key);
                 }
             }
-            let keep = self.settings.get().keep_capture;
-            let capture = if keep {
+            let capture = if write_capture && self.settings.get().keep_capture {
                 fs::create_dir_all(self.dir())
                     .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
                 super::store::atomic_write(&self.html_path(id), bytes)
@@ -978,7 +978,6 @@ impl MaterialStore {
                     fetched_at: Some(fetched_at.clone()),
                 })
             } else {
-                let _ = fs::remove_file(self.html_path(id));
                 None
             };
             let html_media = detect_html_audio_stream(bytes).map(|stream_url| {

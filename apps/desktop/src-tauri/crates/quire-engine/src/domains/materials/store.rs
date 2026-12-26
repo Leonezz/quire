@@ -173,6 +173,22 @@ impl MaterialStore {
     pub(super) fn decorate(&self, record: &StoredRecord) -> EngineResult<MaterialRecord> {
         let overrides = self.meta.get(&record.id)?;
         let mut mat = effective_of(record, overrides);
+        for view in &mut mat.views {
+            match self.can_retry_view(record, view) {
+                Ok(true) => {
+                    // Keep this an in-memory hint until an explicit fetch
+                    // succeeds. Opening the record must never rewrite its files.
+                    view.status = "available".into();
+                    mat.ready_views.retain(|id| id != &view.id);
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    // A failed secondary read must not prevent the primary
+                    // view from opening. get_view still returns the I/O error.
+                    tracing::warn!(%error, view = %view.id, "Could not check companion view");
+                }
+            }
+        }
         if let Some(ref mut media) = mat.media {
             media.cached_bytes = cached_media_info(&self.root, &record.id).map(|(_, _, len)| len);
         }

@@ -368,20 +368,6 @@ impl MaterialStore {
             record.lineage.clone()
         };
 
-        let revision = ArtifactRevision {
-            version: info.version,
-            updated_at: info.updated_at.clone(),
-            title: record.title.clone(),
-            source: current,
-            content: Some(primary_content_of(&record)),
-        };
-        fs::create_dir_all(self.dir())?;
-        super::store::atomic_write(
-            &self.revision_path(id, info.version),
-            &serde_json::to_vec(&revision)?,
-        )?;
-
-        let updated_at = now_iso();
         let (media_type, reader, markdown, plain, reading_mins) = self
             .build_artifact_fields(
                 &record.id,
@@ -393,11 +379,26 @@ impl MaterialStore {
             )
             .await?;
 
+        // A failed normalization must leave both the current source and the
+        // version history untouched.
+        let revision = ArtifactRevision {
+            version: info.version,
+            updated_at: info.updated_at.clone(),
+            title: record.title.clone(),
+            source: current,
+            content: (!super::stored::has_empty_body(&record)).then(|| primary_content_of(&record)),
+        };
+        fs::create_dir_all(self.dir())?;
+        super::store::atomic_write(
+            &self.revision_path(id, info.version),
+            &serde_json::to_vec(&revision)?,
+        )?;
+
         record.title = title;
         record.lineage = lineage;
         record.artifact = Some(ArtifactInfo {
             version: info.version + 1,
-            updated_at,
+            updated_at: now_iso(),
             ..info
         });
         record.media_type = media_type;
@@ -473,7 +474,7 @@ impl MaterialStore {
             return Ok(None);
         };
         if version == info.version {
-            return Ok(Some(primary_content_of(&record)));
+            return Ok((!super::stored::has_empty_body(&record)).then(|| primary_content_of(&record)));
         }
         if version > info.version {
             return Ok(None);
