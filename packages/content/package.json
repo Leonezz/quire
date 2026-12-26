@@ -1,0 +1,24 @@
+{
+  "name": "@read/content",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Quire semantic documents, typed projections and reader plan contracts.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./document": "./src/document.ts",
+    "./identity": "./src/identity.ts",
+    "./plan": "./src/plan.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vitest": "4.1.11"
+  }
+}

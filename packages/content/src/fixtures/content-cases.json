@@ -1,0 +1,149 @@
+[
+  {"id":1,"sample":"mail","expect":"structure","reason":"schema","node":"$","field":"schema","set":"unknown.schema"},
+  {"id":2,"sample":"mail","expect":"structure","reason":"schema","node":"$","field":"onload","set":"bad"},
+  {"id":3,"sample":"mail","expect":"structure","reason":"schema","node":"share","field":"purpose","set":null},
+  {"id":4,"sample":"mail","expect":"structure","reason":"schema","node":"im0","field":"sourceBox","set":{"maxWidthPx":0}},
+  {
+    "id": 5,
+    "sample": "mail",
+    "expect": "structure",
+    "reason": "schema",
+    "node": "l0",
+    "field": "dest",
+    "set": {"kind":"url","url":"file:///not-an-asset"}
+  },
+  {"id":6,"sample":"mail","expect":"structure","reason":"schema","node":"lead","field":"body","set":[]},
+  {
+    "id": 7,
+    "sample": "mail",
+    "expect": "structure",
+    "reason": "schema",
+    "node": "share",
+    "field": "items",
+    "set": [{"func":"unknown","id":"xx"}]
+  },
+  {
+    "id": 8,
+    "sample": "mail",
+    "expect": "structure",
+    "reason": "schema",
+    "node": "$",
+    "field": "body",
+    "set": [{"func":"text","text":"loose","id":"tx"}]
+  },
+  {
+    "id": 9,
+    "sample": "mail",
+    "expect": "structure",
+    "reason": "schema",
+    "node": "l0",
+    "field": "body",
+    "set": [{"func":"par","id":"nested","body":[{"id":"tx1","func":"text","text":"xx"}]}]
+  },
+  {"id":10,"sample":"tech","expect":"structure","reason":"schema","node":"wave","field":"fallback","set":[]},
+  {"id":11,"sample":"tab","expect":"structure","reason":"schema","node":"a","field":"rowspan","set":0},
+  {"id":12,"sample":"tab","expect":"structure","reason":"schema","node":"w2","field":"x","set":-1},
+  {"id":13,"sample":"math","expect":"structure","reason":"schema","node":"eq7","field":"forms","set":[]},
+  {
+    "id": 14,
+    "sample": "pdf",
+    "expect": "structure",
+    "reason": "schema",
+    "node": "e1",
+    "field": "loc",
+    "set": {"kind":"pdf","page":0,"rects":[]}
+  },
+  {
+    "id": 15,
+    "sample": "vid",
+    "expect": "structure",
+    "reason": "schema",
+    "node": "$",
+    "field": "relations",
+    "set": [{"kind":"depictsAt","from":"frame","media":"video","atMs":-1}]
+  },
+  {"id":16,"sample":"mail","expect":"semantic","reason":"duplicate-id","node":"im0","field":"id","set":"share"},
+  {"id":17,"sample":"mail","expect":"semantic","reason":"resource","node":"im1","field":"source","set":"foo"},
+  {
+    "id": 18,
+    "sample": "mail",
+    "expect": "semantic",
+    "reason": "link-in-link",
+    "node": "l0",
+    "field": "body",
+    "set": [
+      {
+        "func": "link",
+        "id": "link2",
+        "dest": {"kind":"url","url":"https://example.org"},
+        "body": [{"func":"text","id":"sub","text":"Link"}],
+        "name": "Link",
+        "purpose": "navigate"
+      }
+    ]
+  },
+  {
+    "id": 19,
+    "sample": "fig",
+    "expect": "semantic",
+    "reason": "dangling-ref",
+    "node": "ref7",
+    "field": "dest",
+    "set": {"kind":"node","target":"z9"}
+  },
+  {
+    "id": 20,
+    "sample": "fig",
+    "expect": "semantic",
+    "reason": "wrong-target-kind",
+    "node": "ref7",
+    "field": "dest",
+    "set": {"kind":"node","target":"pointer"}
+  },
+  {
+    "id": 21,
+    "sample": "fig",
+    "expect": "semantic",
+    "reason": "resource",
+    "node": "palink",
+    "field": "dest",
+    "set": {"kind":"resource","target":"z99"}
+  },
+  {"id":22,"sample":"tab","expect":"semantic","reason":"overlap","node":"w2","field":"x","set":0},
+  {"id":23,"sample":"tab","expect":"semantic","reason":"headers","node":"w2","field":"headers","set":["w1"]},
+  {"id":24,"sample":"tab","expect":"semantic","reason":"header-cycle","node":"hv","field":"headers","set":["v2"]},
+  {"id":25,"sample":"tab","expect":"semantic","reason":"missing-cell","node":"a","field":"rowspan","set":1},
+  {"id":26,"sample":"tab","expect":"semantic","reason":"cell-bound","node":"w2","field":"colspan","set":2},
+  {"id":27,"sample":"tab","expect":"semantic","reason":"cross-rowgroup","node":"hv","field":"rowspan","set":2},
+  {"id":28,"sample":"math","expect":"semantic","reason":"formula-cardinality","node":"eq7","field":"agreement","set":"single"},
+  {"id":29,"sample":"math","expect":"semantic","reason":"invisible-conflict","node":"$","field":"diagnostics","set":[]},
+  {"id":30,"sample":"vid","expect":"semantic","reason":"frame-time","node":"video","field":"durationMs","set":5000},
+  {"id":31,"sample":"vid","expect":"semantic","reason":"local-range","node":"phrase","field":"text","set":"A😀"},
+  {"id":32,"sample":"vid","expect":"semantic","reason":"resource","node":"frameImg","field":"source","set":"video"},
+  {"id":33,"sample":"mail","expect":"semantic","reason":"provenance","node":"trkEv","field":"targets","set":["title"]},
+  {
+    "id": 34,
+    "sample": "mail",
+    "expect": "semantic",
+    "reason": "assessment",
+    "node": "$",
+    "field": "assessments",
+    "set": [{"node":"download","field":"purpose","method":"rule","confidence":"high","evidence":[],"by":"demo.1"}]
+  },
+  {
+    "id": 35,
+    "sample": "pdf",
+    "expect": "semantic",
+    "reason": "pdf-bounds",
+    "node": "e1",
+    "field": "loc",
+    "set": {"kind":"pdf","page":2,"rects":[{"x":0.9,"y":0.4,"w":0.3,"h":0.1}]}
+  },
+  {"id":36,"sample":"mail","expect":"structure","reason":"schema","node":"im0","field":"role","set":"guess"},
+  {"id":37,"sample":"mail","expect":"structure","reason":"schema","node":"share","field":"purpose","set":"infer-from-links"},
+  {"id":38,"sample":"mail","expect":"structure","reason":"schema","node":"l4","field":"name","set":""},
+  {"id":39,"sample":"mail","expect":"structure","reason":"schema","node":"src","field":"kind","set":"legacy"},
+  {"id":40,"sample":"mail","expect":"structure","reason":"schema","node":"meta","field":"extent","set":"auto"},
+  {"id":41,"sample":"paper","expect":"structure","reason":"schema","node":"stat","field":"state","set":"guess-from-text"},
+  {"id":42,"sample":"vid","expect":"structure","reason":"schema","node":"frameImg","field":"hint","set":{"maxWidthPx":14}}
+]

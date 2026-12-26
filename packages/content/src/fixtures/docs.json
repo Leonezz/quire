@@ -1,0 +1,863 @@
+{
+  "mail": {
+    "schema": "content.document.v1",
+    "documentId": "doc.mail",
+    "revision": "rev1",
+    "profiles": ["newsletter"],
+    "meta": {"titleNode":"title","extent":"excerpt","workKind":"newsletter","id":"meta"},
+    "sources": [{"id":"src","kind":"mime","coverage":"excerpt","retention":"stored","snapshot":"demo.mail"}],
+    "body": [
+      {"id":"title","func":"heading","level":1,"body":[{"id":"titlet","func":"text","text":"开发者周报 · 第 87 期"}]},
+      {
+        "id": "share",
+        "func": "q.actions",
+        "purpose": "share",
+        "name": "分享本期",
+        "sourceFlow": "row",
+        "items": [
+          {
+            "func": "link",
+            "id": "l0",
+            "dest": {"kind":"url","url":"https://example.org/share/0"},
+            "body": [{"func":"image","id":"im0","source":"asset0","alt":"Facebook","role":"icon","sourceBox":{"maxWidthPx":18}}],
+            "name": "Facebook",
+            "purpose": "share"
+          },
+          {
+            "func": "link",
+            "id": "l1",
+            "dest": {"kind":"url","url":"https://example.org/share/1"},
+            "body": [{"func":"image","id":"im1","source":"asset1","alt":"X","role":"icon","sourceBox":{"maxWidthPx":18}}],
+            "name": "X",
+            "purpose": "share"
+          },
+          {
+            "func": "link",
+            "id": "l2",
+            "dest": {"kind":"url","url":"https://example.org/share/2"},
+            "body": [{"func":"image","id":"im2","source":"asset2","alt":"Threads","role":"icon","sourceBox":{"maxWidthPx":18}}],
+            "name": "Threads",
+            "purpose": "share"
+          },
+          {
+            "func": "link",
+            "id": "l3",
+            "dest": {"kind":"url","url":"https://example.org/share/3"},
+            "body": [{"func":"image","id":"im3","source":"asset3","alt":"LinkedIn","role":"icon","sourceBox":{"maxWidthPx":18}}],
+            "name": "LinkedIn",
+            "purpose": "share"
+          }
+        ]
+      },
+      {"id":"lead","func":"par","body":[{"id":"leadt","func":"text","text":"请选择与你的系统对应的安装包。"}]},
+      {
+        "id": "download",
+        "func": "q.actions",
+        "purpose": "download",
+        "name": "下载安装包",
+        "sourceFlow": "row",
+        "items": [
+          {
+            "func": "link",
+            "id": "l4",
+            "dest": {"kind":"url","url":"https://example.org/download/4"},
+            "body": [{"func":"image","id":"im4","source":"asset4","alt":"Linux","role":"icon","sourceBox":{"maxWidthPx":18}}],
+            "name": "Linux",
+            "purpose": "download"
+          },
+          {
+            "func": "link",
+            "id": "l5",
+            "dest": {"kind":"url","url":"https://example.org/download/5"},
+            "body": [{"func":"image","id":"im5","source":"asset5","alt":"macOS","role":"icon","sourceBox":{"maxWidthPx":18}}],
+            "name": "macOS",
+            "purpose": "download"
+          },
+          {
+            "func": "link",
+            "id": "l6",
+            "dest": {"kind":"url","url":"https://example.org/download/6"},
+            "body": [{"func":"image","id":"im6","source":"asset6","alt":"Windows","role":"icon","sourceBox":{"maxWidthPx":18}}],
+            "name": "Windows",
+            "purpose": "download"
+          }
+        ]
+      },
+      {
+        "id": "sponsor",
+        "func": "q.aside",
+        "role": "sponsor",
+        "body": [{"id":"ad","func":"par","body":[{"id":"adt","func":"text","text":"由示例厂商提供赞助。"}]}]
+      }
+    ],
+    "resources": [
+      {
+        "id": "asset0",
+        "kind": "image",
+        "variants": [{"id":"asset0.v1","mime":"image/svg+xml","locator":{"kind":"remote","url":"https://example.org/assets/icon0.svg"}}]
+      },
+      {
+        "id": "asset1",
+        "kind": "image",
+        "variants": [{"id":"asset1.v1","mime":"image/svg+xml","locator":{"kind":"remote","url":"https://example.org/assets/icon1.svg"}}]
+      },
+      {
+        "id": "asset2",
+        "kind": "image",
+        "variants": [{"id":"asset2.v1","mime":"image/svg+xml","locator":{"kind":"remote","url":"https://example.org/assets/icon2.svg"}}]
+      },
+      {
+        "id": "asset3",
+        "kind": "image",
+        "variants": [{"id":"asset3.v1","mime":"image/svg+xml","locator":{"kind":"remote","url":"https://example.org/assets/icon3.svg"}}]
+      },
+      {
+        "id": "asset4",
+        "kind": "image",
+        "variants": [{"id":"asset4.v1","mime":"image/svg+xml","locator":{"kind":"remote","url":"https://example.org/assets/icon4.svg"}}]
+      },
+      {
+        "id": "asset5",
+        "kind": "image",
+        "variants": [{"id":"asset5.v1","mime":"image/svg+xml","locator":{"kind":"remote","url":"https://example.org/assets/icon5.svg"}}]
+      },
+      {
+        "id": "asset6",
+        "kind": "image",
+        "variants": [{"id":"asset6.v1","mime":"image/svg+xml","locator":{"kind":"remote","url":"https://example.org/assets/icon6.svg"}}]
+      }
+    ],
+    "relations": [],
+    "provenance": [
+      {"id":"titleEv","source":"src","loc":{"kind":"dom","part":"1.2","path":"#header h1"},"outcome":"mapped","targets":["title"]},
+      {"id":"sEv","source":"src","loc":{"kind":"dom","part":"1.2","path":"#header tr.share"},"outcome":"mapped","targets":["share"]},
+      {
+        "id": "dEv",
+        "source": "src",
+        "loc": {"kind":"dom","part":"1.2","path":"#downloads"},
+        "outcome": "mapped",
+        "targets": ["download","lead"]
+      },
+      {"id":"aEv","source":"src","loc":{"kind":"dom","part":"1.2","path":"aside.partner"},"outcome":"mapped","targets":["sponsor"]},
+      {
+        "id": "dupEv",
+        "source": "src",
+        "loc": {"kind":"dom","path":"#article > h1"},
+        "outcome": "merged",
+        "targets": ["title"],
+        "reason": "同一刊期与标题重复，保留两个来源"
+      },
+      {
+        "id": "trkEv",
+        "source": "src",
+        "loc": {"kind":"dom","path":"#open-pixel"},
+        "outcome": "blocked",
+        "targets": [],
+        "reason": "标记为跟踪像素，禁止请求"
+      }
+    ],
+    "assessments": [
+      {"node":"share","field":"purpose","method":"rule","confidence":"high","evidence":["sEv"],"by":"example.v1"},
+      {"node":"download","field":"purpose","method":"rule","confidence":"high","evidence":["dEv"],"by":"example.v1"},
+      {"node":"sponsor","field":"role","method":"rule","confidence":"high","evidence":["aEv"],"by":"example.v1"}
+    ],
+    "diagnostics": [],
+    "lang": "zh-Hans"
+  },
+  "fig": {
+    "schema": "content.document.v1",
+    "documentId": "doc.fig",
+    "revision": "rev1",
+    "profiles": ["scholarly"],
+    "meta": {"extent":"excerpt","id":"meta"},
+    "sources": [{"id":"src","kind":"html","coverage":"excerpt","retention":"stored","snapshot":"demo.fig"}],
+    "body": [
+      {
+        "id": "pointer",
+        "func": "par",
+        "body": [
+          {"id":"s","func":"text","text":"实验数据见"},
+          {
+            "func": "ref",
+            "id": "ref7",
+            "kind": "figure",
+            "dest": {"kind":"node","target":"result"},
+            "body": [{"id":"ref7t","func":"text","text":"图 7"}]
+          },
+          {"id":"se","func":"text","text":"。"}
+        ]
+      },
+      {
+        "func": "figure",
+        "kind": "compound",
+        "id": "result",
+        "label": "fig:result",
+        "numberText": "图 7",
+        "body": [
+          {
+            "func": "figure",
+            "kind": "panel",
+            "id": "pa",
+            "numberText": "(a)",
+            "body": [
+              {
+                "id": "pap",
+                "func": "par",
+                "body": [
+                  {
+                    "func": "link",
+                    "id": "palink",
+                    "dest": {"kind":"resource","target":"pacsv"},
+                    "body": [{"func":"image","id":"paimg","source":"paplot","alt":"实验组曲线","role":"diagram"}],
+                    "purpose": "download",
+                    "name": "下载实验组数据"
+                  }
+                ]
+              }
+            ],
+            "caption": [{"id":"pacaption","func":"par","body":[{"id":"pacaptiont","func":"text","text":"实验组"}]}]
+          },
+          {
+            "func": "figure",
+            "kind": "panel",
+            "id": "pb",
+            "numberText": "(b)",
+            "body": [
+              {
+                "id": "pbp",
+                "func": "par",
+                "body": [
+                  {
+                    "func": "link",
+                    "id": "pblink",
+                    "dest": {"kind":"resource","target":"pbcsv"},
+                    "body": [{"func":"image","id":"pbimg","source":"pbplot","alt":"对照组曲线","role":"diagram"}],
+                    "purpose": "download",
+                    "name": "下载对照组数据"
+                  }
+                ]
+              }
+            ],
+            "caption": [{"id":"pbcaption","func":"par","body":[{"id":"pbcaptiont","func":"text","text":"对照组"}]}]
+          }
+        ],
+        "caption": [{"id":"f7cap","func":"par","body":[{"id":"f7capt","func":"text","text":"两组在相同温度下的响应"}]}],
+        "credit": [{"id":"credit","func":"text","text":"作者提供"}]
+      }
+    ],
+    "resources": [
+      {
+        "id": "paplot",
+        "kind": "image",
+        "variants": [{"id":"paplot.v1","mime":"image/png","locator":{"kind":"remote","url":"https://example.org/assets/pa.png"}}]
+      },
+      {
+        "id": "pacsv",
+        "kind": "dataset",
+        "variants": [{"id":"pacsv.v1","mime":"text/csv","locator":{"kind":"remote","url":"https://example.org/assets/pa.csv"}}]
+      },
+      {
+        "id": "pbplot",
+        "kind": "image",
+        "variants": [{"id":"pbplot.v1","mime":"image/png","locator":{"kind":"remote","url":"https://example.org/assets/pb.png"}}]
+      },
+      {
+        "id": "pbcsv",
+        "kind": "dataset",
+        "variants": [{"id":"pbcsv.v1","mime":"text/csv","locator":{"kind":"remote","url":"https://example.org/assets/pb.csv"}}]
+      }
+    ],
+    "relations": [],
+    "provenance": [
+      {"id":"re","source":"src","loc":{"kind":"dom","path":"article > p"},"outcome":"mapped","targets":["pointer"]},
+      {"id":"re2","source":"src","loc":{"kind":"dom","path":"#fig-7"},"outcome":"mapped","targets":["result"]},
+      {"id":"re3","source":"src","loc":{"kind":"dom","path":"#fig-7 .panel-a"},"outcome":"mapped","targets":["pa","palink"]},
+      {"id":"re4","source":"src","loc":{"kind":"dom","path":"#fig-7 .panel-b"},"outcome":"mapped","targets":["pb","pblink"]}
+    ],
+    "assessments": [],
+    "diagnostics": []
+  },
+  "tab": {
+    "schema": "content.document.v1",
+    "documentId": "doc.grid",
+    "revision": "rev1",
+    "profiles": ["technical"],
+    "meta": {"extent":"excerpt","id":"meta"},
+    "sources": [{"id":"src","kind":"html","coverage":"excerpt","retention":"stored","snapshot":"demo.grid"}],
+    "body": [
+      {
+        "id": "power",
+        "func": "table",
+        "rows": 3,
+        "columns": 3,
+        "headRows": 1,
+        "footRows": 0,
+        "rowGroups": [{"id":"groupA","y":1,"rows":2}],
+        "cells": [
+          {
+            "id": "hc",
+            "func": "table.cell",
+            "x": 0,
+            "y": 0,
+            "rowspan": 1,
+            "colspan": 1,
+            "header": true,
+            "scope": "col",
+            "body": [{"id":"hcp","func":"par","body":[{"id":"hcpt","func":"text","text":"芯片"}]}]
+          },
+          {
+            "id": "hv",
+            "func": "table.cell",
+            "x": 1,
+            "y": 0,
+            "rowspan": 1,
+            "colspan": 1,
+            "header": true,
+            "scope": "col",
+            "body": [{"id":"hvp","func":"par","body":[{"id":"hvpt","func":"text","text":"版本"}]}]
+          },
+          {
+            "id": "hp",
+            "func": "table.cell",
+            "x": 2,
+            "y": 0,
+            "rowspan": 1,
+            "colspan": 1,
+            "header": true,
+            "scope": "col",
+            "body": [{"id":"hpp","func":"par","body":[{"id":"hppt","func":"text","text":"功耗"}]}]
+          },
+          {
+            "id": "a",
+            "func": "table.cell",
+            "x": 0,
+            "y": 1,
+            "rowspan": 2,
+            "colspan": 1,
+            "header": true,
+            "scope": "rowgroup",
+            "headers": ["hc"],
+            "body": [{"id":"ap","func":"par","body":[{"id":"apt","func":"text","text":"A"}]}]
+          },
+          {
+            "id": "v1",
+            "func": "table.cell",
+            "x": 1,
+            "y": 1,
+            "rowspan": 1,
+            "colspan": 1,
+            "header": true,
+            "scope": "row",
+            "headers": ["hv","a"],
+            "body": [{"id":"v1p","func":"par","body":[{"id":"v1pt","func":"text","text":"V1"}]}]
+          },
+          {
+            "id": "w1",
+            "func": "table.cell",
+            "x": 2,
+            "y": 1,
+            "rowspan": 1,
+            "colspan": 1,
+            "header": false,
+            "headers": ["a","v1","hp"],
+            "body": [{"id":"w1p","func":"par","body":[{"id":"w1pt","func":"text","text":"3W"}]}]
+          },
+          {
+            "id": "v2",
+            "func": "table.cell",
+            "x": 1,
+            "y": 2,
+            "rowspan": 1,
+            "colspan": 1,
+            "header": true,
+            "scope": "row",
+            "headers": ["hv","a"],
+            "body": [{"id":"v2p","func":"par","body":[{"id":"v2pt","func":"text","text":"V2"}]}]
+          },
+          {
+            "id": "w2",
+            "func": "table.cell",
+            "x": 2,
+            "y": 2,
+            "rowspan": 1,
+            "colspan": 1,
+            "header": false,
+            "headers": ["a","v2","hp"],
+            "body": [{"id":"w2p","func":"par","body":[{"id":"w2pt","func":"text","text":"2W"}]}]
+          }
+        ]
+      }
+    ],
+    "resources": [],
+    "relations": [],
+    "provenance": [
+      {"id":"evT","source":"src","loc":{"kind":"dom","path":"table#power"},"outcome":"mapped","targets":["power"]},
+      {
+        "id": "ev2",
+        "source": "src",
+        "loc": {"kind":"dom","path":"table#power tbody tr:nth-child(2) td:last-child"},
+        "outcome": "mapped",
+        "targets": ["w2"]
+      }
+    ],
+    "assessments": [],
+    "diagnostics": []
+  },
+  "math": {
+    "schema": "content.document.v1",
+    "documentId": "doc.eq",
+    "revision": "rev1",
+    "profiles": ["scholarly"],
+    "meta": {"extent":"excerpt","id":"meta"},
+    "sources": [{"id":"src","kind":"html","coverage":"excerpt","retention":"stored","snapshot":"demo.eq"}],
+    "body": [
+      {
+        "id": "proof",
+        "func": "par",
+        "body": [
+          {"id":"start","func":"text","text":"原文中的"},
+          {
+            "func": "ref",
+            "id": "refeq",
+            "kind": "equation",
+            "dest": {"kind":"node","target":"eq7"},
+            "body": [{"id":"refeqt","func":"text","text":"式 (7)"}]
+          },
+          {"id":"stop","func":"text","text":"需要核对。"}
+        ]
+      },
+      {
+        "id": "eq7",
+        "label": "eq:energy",
+        "func": "math.equation",
+        "block": true,
+        "numberText": "(7)",
+        "agreement": "conflict",
+        "forms": [
+          {
+            "id": "mml",
+            "format": "mathml",
+            "value": "<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><msup><mi>y</mi><mn>2</mn></msup></math>"
+          },
+          {"id":"tex","format":"tex","value":"x^2"}
+        ]
+      }
+    ],
+    "resources": [],
+    "relations": [],
+    "provenance": [
+      {"id":"e0","source":"src","loc":{"kind":"dom","path":"p"},"outcome":"mapped","targets":["proof"]},
+      {"id":"e1","source":"src","loc":{"kind":"dom","path":"math > semantics > msup"},"outcome":"mapped","targets":["eq7","mml"]},
+      {"id":"e2","source":"src","loc":{"kind":"dom","path":"math annotation"},"outcome":"mapped","targets":["tex"]}
+    ],
+    "assessments": [],
+    "diagnostics": [{"stage":"normalize","code":"FORM_CONFLICT","severity":"warning","node":"eq7","detail":"原始可见标记为 y²，TeX 注释为 x²。两种表达均保留。"}]
+  },
+  "vid": {
+    "schema": "content.document.v1",
+    "documentId": "doc.clip",
+    "revision": "rev1",
+    "profiles": ["transcript","technical"],
+    "meta": {"extent":"excerpt","id":"meta"},
+    "sources": [{"id":"src","kind":"transcript","coverage":"excerpt","retention":"stored","snapshot":"demo.clip"}],
+    "body": [
+      {
+        "func": "figure",
+        "kind": "keyframe",
+        "id": "frame",
+        "body": [{"id":"frameP","func":"par","body":[{"func":"image","id":"frameImg","source":"still","alt":"总线接线","role":"keyframe"}]}],
+        "caption": [{"id":"frameCap","func":"par","body":[{"id":"frameCapt","func":"text","text":"总线接线"}]}]
+      },
+      {
+        "func": "q.utterance",
+        "id": "turn",
+        "speaker": "讲者甲",
+        "body": [{"id":"line","func":"par","body":[{"id":"phrase","func":"text","text":"A😀B"}]}]
+      }
+    ],
+    "resources": [
+      {
+        "id": "video",
+        "kind": "video",
+        "variants": [{"id":"video.v1","mime":"video/mp4","locator":{"kind":"remote","url":"https://example.org/assets/lecture.mp4"}}],
+        "durationMs": 60000
+      },
+      {
+        "id": "still",
+        "kind": "image",
+        "variants": [{"id":"still.v1","mime":"image/jpeg","locator":{"kind":"remote","url":"https://example.org/assets/frame.jpg"}}]
+      }
+    ],
+    "relations": [
+      {"kind":"depictsAt","from":"frame","media":"video","atMs":15000},
+      {"kind":"timed","from":"turn","media":"video","startMs":14000,"endMs":20000},
+      {"kind":"timed","from":"phrase","media":"video","startMs":17000,"endMs":19000,"range":{"start":2,"end":3,"unit":"scalar"}},
+      {"kind":"sameMeaning","from":"frameImg","field":"alt","to":"frameCapt"}
+    ],
+    "provenance": [
+      {"id":"shot","source":"src","loc":{"kind":"path","path":"/keyframes/0"},"outcome":"mapped","targets":["frame"]},
+      {"id":"cue","source":"src","loc":{"kind":"time","startMs":14000,"endMs":20000},"outcome":"mapped","targets":["turn"]}
+    ],
+    "assessments": [],
+    "diagnostics": []
+  },
+  "tech": {
+    "schema": "content.document.v1",
+    "documentId": "doc.tutorial",
+    "revision": "rev1",
+    "profiles": ["technical"],
+    "meta": {"titleNode":"title","extent":"excerpt","id":"meta"},
+    "sources": [{"id":"src","kind":"markdown","coverage":"excerpt","retention":"stored","snapshot":"demo.tutorial"}],
+    "body": [
+      {"id":"title","func":"heading","level":1,"body":[{"id":"titlet","func":"text","text":"设备接线与检查"}]},
+      {
+        "id": "warn",
+        "func": "q.callout",
+        "kind": "warning",
+        "body": [{"id":"wp","func":"par","body":[{"id":"wpt","func":"text","text":"先断开电源。"}]}]
+      },
+      {
+        "func": "enum",
+        "id": "steps",
+        "start": 3,
+        "items": [
+          {
+            "id": "s3",
+            "func": "enum.item",
+            "checked": true,
+            "body": [{"id":"s3p","func":"par","body":[{"id":"s3pt","func":"text","text":"准备。"}]}]
+          },
+          {
+            "id": "s9",
+            "func": "enum.item",
+            "value": 9,
+            "checked": false,
+            "body": [{"id":"s9p","func":"par","body":[{"id":"s9pt","func":"text","text":"测试。"}]}]
+          }
+        ]
+      },
+      {"id":"code","func":"raw","block":true,"syntax":"js","text":"  print(\"Loading…\");\n\n"},
+      {
+        "id": "wave",
+        "func": "q.ext",
+        "name": "technical.oscilloscope",
+        "version": 1,
+        "data": {"channels":2},
+        "fallback": [
+          {
+            "id": "em",
+            "func": "par",
+            "body": [
+              {
+                "func": "link",
+                "id": "ex",
+                "dest": {"kind":"url","url":"https://example.org/scope"},
+                "body": [{"id":"exT","func":"text","text":"查看双通道示波器原图"}],
+                "name": "查看双通道示波器原图",
+                "purpose": "navigate"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "resources": [],
+    "relations": [],
+    "provenance": [
+      {
+        "id": "sourceMd",
+        "source": "src",
+        "loc": {"kind":"path","path":"/markdown"},
+        "outcome": "mapped",
+        "targets": ["title","warn","steps","code","wave"]
+      }
+    ],
+    "assessments": [],
+    "diagnostics": []
+  },
+  "pdf": {
+    "schema": "content.document.v1",
+    "documentId": "doc.print",
+    "revision": "rev1",
+    "profiles": ["book"],
+    "meta": {"extent":"excerpt","id":"meta"},
+    "sources": [{"id":"src","kind":"pdf","coverage":"excerpt","retention":"stored","snapshot":"demo.print"}],
+    "body": [
+      {
+        "id": "sec",
+        "func": "q.section",
+        "role": "abstract",
+        "body": [
+          {"id":"summary","func":"heading","level":2,"body":[{"id":"summaryt","func":"text","text":"内容提要"}]},
+          {"id":"p","func":"par","body":[{"id":"line1","func":"text","text":"本实验观察了温度变化"},{"id":"line2","func":"text","text":"对功耗的影响。"}]}
+        ]
+      }
+    ],
+    "resources": [],
+    "relations": [],
+    "provenance": [
+      {
+        "id": "e1",
+        "source": "src",
+        "loc": {"kind":"pdf","page":2,"rects":[{"x":0.1,"y":0.81,"w":0.77,"h":0.04}]},
+        "outcome": "mapped",
+        "targets": ["line1"]
+      },
+      {
+        "id": "e2",
+        "source": "src",
+        "loc": {"kind":"pdf","page":3,"rects":[{"x":0.1,"y":0.07,"w":0.36,"h":0.04}]},
+        "outcome": "mapped",
+        "targets": ["line2"]
+      },
+      {
+        "id": "e3",
+        "source": "src",
+        "loc": {"kind":"pdf","page":2,"rects":[{"x":0.1,"y":0.73,"w":0.48,"h":0.06}]},
+        "outcome": "mapped",
+        "targets": ["sec","summary"]
+      }
+    ],
+    "assessments": [{"node":"sec","field":"role","method":"model","confidence":"medium","evidence":["e3"],"by":"example.v1"}],
+    "diagnostics": []
+  },
+  "mix": {
+    "schema": "content.document.v1",
+    "documentId": "doc.mix",
+    "revision": "rev1",
+    "profiles": ["article","scholarly"],
+    "meta": {"extent":"excerpt","id":"meta"},
+    "sources": [{"id":"src","kind":"html","coverage":"excerpt","retention":"stored","snapshot":"demo.mix"}],
+    "body": [
+      {
+        "func": "q.section",
+        "id": "sec1",
+        "body": [
+          {"id":"mixHeading","func":"heading","level":2,"body":[{"id":"mixHeadingt","func":"text","text":"示例"}]},
+          {
+            "id": "mixed",
+            "func": "par",
+            "body": [
+              {"id":"b","func":"strong","body":[{"id":"btxt","func":"text","text":"水"}]},
+              {"id":"c","func":"emph","body":[{"id":"ctxt","func":"text","text":"分子"}]},
+              {"id":"hydrogen","func":"text","text":"H"},
+              {"id":"sub","func":"sub","body":[{"id":"subtxt","func":"text","text":"2"}]},
+              {"id":"ox","func":"text","text":"O"},
+              {"id":"sup","func":"super","body":[{"id":"suptxt","func":"text","text":"*"}]},
+              {"id":"d","func":"strike","body":[{"id":"dtxt","func":"text","text":"旧"}]},
+              {"id":"e","func":"highlight","body":[{"id":"etxt","func":"text","text":"新"}]},
+              {"id":"br","func":"linebreak"},
+              {
+                "id": "tm",
+                "func": "q.span",
+                "body": [{"id":"tmtxt","func":"text","text":"周日"}],
+                "meaning": "time",
+                "value": "2026-12-27T08:00:00+08:00"
+              },
+              {
+                "id": "ruby",
+                "func": "q.ruby",
+                "body": [{"id":"rubytxt","func":"text","text":"重"}],
+                "reading": [{"id":"pron","func":"text","text":"chóng"}]
+              },
+              {"func":"raw","id":"inline","block":false,"text":"x()"},
+              {"func":"math.equation","id":"ix","block":false,"forms":[{"id":"iform","format":"tex","value":"x_i"}],"agreement":"single"},
+              {"func":"ref","id":"fn","kind":"footnote","dest":{"kind":"node","target":"fn1"},"body":[{"id":"fnt","func":"text","text":"1"}]},
+              {
+                "func": "ref",
+                "id": "cite",
+                "kind": "bibliography",
+                "dest": {"kind":"node","target":"bib1"},
+                "body": [{"id":"citet","func":"text","text":"[1]"}]
+              },
+              {
+                "func": "q.inline-ext",
+                "id": "inext",
+                "name": "scientific.unit",
+                "version": 1,
+                "data": {"symbol":"ms"},
+                "fallback": [{"id":"ft","func":"text","text":"毫秒"}]
+              }
+            ]
+          },
+          {"id":"q","func":"quote","block":true,"body":[{"id":"cq","func":"par","body":[{"id":"cqt","func":"text","text":"这是引语。"}]}]},
+          {
+            "func": "list",
+            "id": "li",
+            "items": [{"func":"list.item","id":"li1","body":[{"id":"l1","func":"par","body":[{"id":"l1t","func":"text","text":"第一项"}]}]}]
+          },
+          {
+            "func": "terms",
+            "id": "ts",
+            "entries": [
+              {
+                "id": "dt",
+                "terms": [[{"id":"ds","func":"text","text":"CPU"}]],
+                "definitions": [[{"id":"dd","func":"par","body":[{"id":"ddt","func":"text","text":"中央处理器"}]}]]
+              }
+            ]
+          },
+          {"func":"q.divider","id":"split"},
+          {
+            "func": "q.disclosure",
+            "id": "det",
+            "summary": [{"id":"qs","func":"text","text":"详细说明"}],
+            "body": [{"id":"detp","func":"par","body":[{"id":"detpt","func":"text","text":"附加内容。"}]}]
+          },
+          {"func":"q.media","id":"sample","source":"audio","name":"发音示例"},
+          {
+            "func": "q.alternatives",
+            "id": "alt",
+            "agreement": "unverified",
+            "variants": [
+              {"id":"en","lang":"en","body":[{"id":"english","func":"par","body":[{"id":"englisht","func":"text","text":"Example"}]}]},
+              {"id":"zh","lang":"zh","body":[{"id":"chinese","func":"par","body":[{"id":"chineset","func":"text","text":"示例"}]}]}
+            ]
+          },
+          {"func":"q.unresolved","id":"live","summary":"实时图表仅保留原文入口。","dest":{"kind":"url","url":"https://example.org/live"}}
+        ],
+        "role": "body"
+      },
+      {
+        "func": "q.footnote",
+        "id": "fn1",
+        "numberText": "1",
+        "body": [{"id":"n1","func":"par","body":[{"id":"n1t","func":"text","text":"注释正文。"}]}]
+      },
+      {
+        "func": "q.bib-entry",
+        "id": "bib1",
+        "numberText": "[1]",
+        "body": [{"id":"reftext","func":"par","body":[{"id":"reftextt","func":"text","text":"示例文献。"}]}]
+      }
+    ],
+    "resources": [
+      {
+        "id": "audio",
+        "kind": "audio",
+        "variants": [{"id":"audio.v1","mime":"audio/mpeg","locator":{"kind":"remote","url":"https://example.org/assets/demo.mp3"}}]
+      }
+    ],
+    "relations": [],
+    "provenance": [
+      {"id":"m1","source":"src","loc":{"kind":"dom","path":"article"},"outcome":"mapped","targets":["sec1"]},
+      {"id":"m2","source":"src","loc":{"kind":"dom","path":"footer"},"outcome":"mapped","targets":["fn1","bib1"]}
+    ],
+    "assessments": [],
+    "diagnostics": [{"stage":"normalize","code":"STATIC_FALLBACK","severity":"warning","node":"live","detail":"动态内容只保留说明和原始链接。"}]
+  },
+  "paper": {
+    "schema": "content.document.v1",
+    "documentId": "doc.paper",
+    "revision": "rev1",
+    "profiles": ["scholarly"],
+    "lang": "zh-Hans",
+    "meta": {
+      "extent": "abstract",
+      "workKind": "paper",
+      "titleNode": "title",
+      "companions": [{"kind":"pdf","name":"论文全文","dest":{"kind":"resource","target":"full"}}],
+      "id": "meta"
+    },
+    "sources": [{"id":"src","kind":"html","coverage":"full","retention":"stored","snapshot":"demo.paper"}],
+    "body": [
+      {"id":"title","func":"heading","level":1,"body":[{"func":"text","id":"tt","text":"器件功耗的测量"}]},
+      {
+        "id": "md",
+        "func": "q.metadata",
+        "fields": [
+          {
+            "id": "stat",
+            "key": "status",
+            "state": "pending",
+            "label": [{"func":"text","id":"lt","text":"审稿状态"}],
+            "value": [{"id":"v","func":"par","body":[{"func":"text","id":"vt","text":"待复核"}]}]
+          }
+        ]
+      },
+      {
+        "id": "ab",
+        "func": "q.section",
+        "role": "abstract",
+        "body": [
+          {"func":"heading","id":"ah","level":2,"body":[{"func":"text","id":"aht","text":"研究概述"}]},
+          {"id":"p","func":"par","body":[{"func":"text","id":"pt","text":"本文记录了不同条件下的测量方法。"}]}
+        ]
+      }
+    ],
+    "resources": [
+      {
+        "kind": "document",
+        "id": "full",
+        "variants": [{"id":"fullpdf","mime":"application/pdf","locator":{"kind":"remote","url":"https://example.org/resource/73"}}]
+      }
+    ],
+    "relations": [],
+    "provenance": [
+      {"id":"ev","source":"src","loc":{"kind":"dom","path":"article"},"outcome":"mapped","targets":["title","md","ab","full","meta"]}
+    ],
+    "assessments": [
+      {"node":"ab","field":"role","method":"declared","confidence":"high","evidence":["ev"],"by":"demo.1"},
+      {"node":"stat","field":"state","method":"rule","confidence":"high","evidence":["ev"],"by":"demo.1"},
+      {"node":"meta","field":"extent","method":"declared","confidence":"high","evidence":["ev"],"by":"demo.1"}
+    ],
+    "diagnostics": []
+  },
+  "vid2": {
+    "schema": "content.document.v1",
+    "documentId": "doc.clip",
+    "revision": "rev2",
+    "profiles": ["transcript","technical"],
+    "meta": {"extent":"excerpt","id":"meta"},
+    "sources": [{"id":"src","kind":"transcript","coverage":"excerpt","retention":"stored","snapshot":"demo.clip"}],
+    "body": [
+      {
+        "func": "figure",
+        "kind": "keyframe",
+        "id": "frame",
+        "body": [{"id":"frameP","func":"par","body":[{"func":"image","id":"frameImg","source":"still","alt":"接线示意","role":"keyframe"}]}],
+        "caption": [{"id":"frameCap","func":"par","body":[{"id":"frameCapt","func":"text","text":"接线示意"}]}]
+      },
+      {
+        "func": "q.utterance",
+        "id": "turn",
+        "speaker": "讲者甲",
+        "body": [
+          {"id":"line","func":"par","body":[{"id":"phraseLead","func":"text","text":"A😀"}]},
+          {"id":"newLine","func":"par","body":[{"id":"phraseNew","func":"text","lang":"en","text":"B"}]}
+        ]
+      }
+    ],
+    "resources": [
+      {
+        "id": "video",
+        "kind": "video",
+        "variants": [{"id":"video.v1","mime":"video/mp4","locator":{"kind":"remote","url":"https://example.org/assets/lecture.mp4"}}],
+        "durationMs": 60000
+      },
+      {
+        "id": "still",
+        "kind": "image",
+        "variants": [{"id":"still.v1","mime":"image/jpeg","locator":{"kind":"remote","url":"https://example.org/assets/frame.jpg"}}]
+      }
+    ],
+    "relations": [
+      {"kind":"depictsAt","from":"frame","media":"video","atMs":15000},
+      {"kind":"timed","from":"turn","media":"video","startMs":14000,"endMs":20000},
+      {"kind":"timed","from":"phraseNew","media":"video","startMs":17000,"endMs":19000,"range":{"unit":"scalar","start":0,"end":1}},
+      {"kind":"sameMeaning","from":"frameImg","field":"alt","to":"frameCapt"}
+    ],
+    "provenance": [
+      {"id":"shot","source":"src","loc":{"kind":"path","path":"/keyframes/0"},"outcome":"mapped","targets":["frame"]},
+      {
+        "id": "cue",
+        "source": "src",
+        "loc": {"kind":"time","startMs":14000,"endMs":20000},
+        "outcome": "mapped",
+        "targets": ["turn","phraseLead","phraseNew"]
+      }
+    ],
+    "assessments": [],
+    "diagnostics": []
+  }
+}
