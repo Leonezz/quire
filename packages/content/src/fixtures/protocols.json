@@ -1,0 +1,56 @@
+{
+  "locator": {
+    "schema": "content.locator.v1",
+    "context": {"owner":{"kind":"material","materialId":"0011223344556677","view":"transcript"},"documentId":"doc.clip","revision":"rev1"},
+    "targets": [{"node":"phrase","range":{"unit":"scalar","start":2,"end":3}}],
+    "quote": {"prefix":"A😀","exact":"B","suffix":""},
+    "fallback": [{"source":"src","loc":{"kind":"time","startMs":17000,"endMs":19000}}]
+  },
+  "projection": {
+    "schema": "content.projection.v1",
+    "documentId": "doc.clip",
+    "revision": "rev1",
+    "projectionId": "p1",
+    "target": "plain",
+    "policy": "focus",
+    "policyVersion": "1",
+    "writerVersion": "demo.1",
+    "dependencies": "sample-v1",
+    "outputIdentity": "sample-text-1",
+    "state": "complete",
+    "decisions": [
+      {"node":"frame","disposition":"shown"},
+      {"node":"frameP","disposition":"suppressed","reason":"依据已确认的 sameMeaning 关系，纯文本只读一次图注"},
+      {"node":"turn","disposition":"shown"}
+    ],
+    "map": [
+      {"inputs":[{"node":"frameCapt"}],"output":{"kind":"text","range":{"unit":"utf16","start":0,"end":4}},"mode":"copy"},
+      {"inputs":[],"output":{"kind":"text","range":{"unit":"utf16","start":4,"end":6}},"mode":"generated"},
+      {
+        "inputs": [{"node":"phrase","range":{"unit":"scalar","start":0,"end":2}}],
+        "output": {"kind":"text","range":{"unit":"utf16","start":6,"end":9}},
+        "mode": "copy"
+      },
+      {
+        "inputs": [{"node":"phrase","range":{"unit":"scalar","start":2,"end":3}}],
+        "output": {"kind":"text","range":{"unit":"utf16","start":9,"end":10}},
+        "mode": "copy"
+      }
+    ],
+    "diagnostics": []
+  },
+  "alignment": {
+    "schema": "content.alignment.v1",
+    "from": {"owner":{"kind":"material","materialId":"0011223344556677","view":"transcript"},"documentId":"doc.clip","revision":"rev1"},
+    "to": {"owner":{"kind":"material","materialId":"0011223344556677","view":"transcript"},"documentId":"doc.clip","revision":"rev2"},
+    "links": [
+      {
+        "source": [{"node":"phrase","range":{"unit":"scalar","start":2,"end":3}}],
+        "targets": [{"node":"phraseNew","range":{"unit":"scalar","start":0,"end":1}}],
+        "status": "exact",
+        "method": "source",
+        "confidence": "high"
+      }
+    ]
+  }
+}
