@@ -1,8 +1,5 @@
 import type { Element, Root, RootContent } from "hast";
-import {
-  walkContent, type Actions, type Block, type Callout, type Heading, type Inline, type Link, type MetadataField,
-  type Terms, type ContentDocument,
-} from "@read/content";
+import type { Actions, Block, Callout, ContentDocument, Heading, Inline, Link, MetadataField, Terms } from "@read/content";
 import { ContentDraft, type SourceInput } from "./content-draft";
 import {
   Context, type HtmlInput, FLOW_ELEMENT_TAGS, INLINE_CONTAINER_TAGS, bounded, codeText, containsFlowElement,
@@ -12,6 +9,7 @@ import {
 import { compact, elementFormula, inlines, inlineText, paragraphs, singleImage } from "./html-inline";
 import { tableBlocks } from "./html-table";
 import { Utf8Budget } from "./output-budget";
+import { scholarlyPage, scholarlyPdf } from "./platforms/web/docs/scholarly-venues";
 
 export const CALLOUT_KINDS = ["note", "tip", "important", "key-point", "warning", "caution"] as const;
 export type CalloutKind = typeof CALLOUT_KINDS[number];
@@ -86,13 +84,6 @@ function definitions(el: Element, path: string, c: Context): Block[] {
         const state = key === "status" ? stateOf(content) : undefined;
         fields.push({ id, label, value, key, ...(state ? { state } : {}) });
         if (state) c.assess(id, "state", "html.metadata-status", c.loc(path), state === "unknown" ? "unknown" : "medium");
-        if (name === "pdf" && c.doc.meta.extent === "abstract") {
-          walkContent(value, (node) => {
-            if (node.func !== "link" || node.dest.kind !== "url" || c.doc.meta.companions?.length) return;
-            c.doc.meta.companions = [{ kind: "pdf", dest: node.dest, name: "Read PDF" }];
-            c.assess(c.doc.meta.id, "companions", "html.publication-pdf", c.loc(path));
-          });
-        }
       } else entries.push({ id: c.id(), terms, definitions: values });
     } else {
       for (const term of terms) pending.push({ id: c.id(), func: "par", body: term });
@@ -199,7 +190,49 @@ function figure(el: Element, path: string, c: Context): Block[] {
     ...(credit.length ? { credit } : {}), ...language(el) }];
 }
 
-const scholarly = new Set(["nist-csrc", "iacr-eprint", "acl-anthology"]);
+/** Only the publisher adapter's abstract and its own declared download carry
+ * work-level semantics. Leave ordinary links and metadata rows in the body. */
+function publicationDownloads(el: Element, path: string, c: Context) {
+  const format = propertyString(el, "dataSourceFormat");
+  const { meta } = c.doc;
+  if (!format || !meta.canonical || c.doc.sources[0]?.kind !== "html") return;
+  const source = new URL(meta.canonical);
+  const page = scholarlyPage(format, source);
+  if (!page) return;
+  const abstract = el.children.find((node) => isElement(node) && node.tagName === "section" &&
+    propertyString(node, "role") === "doc-abstract" && textContent(node).trim());
+  if (!abstract) return;
+  meta.extent = "abstract";
+  meta.workKind = page.workKind;
+  c.doc.profiles = ["scholarly"];
+  c.assess(meta.id, "extent", "html." + format, c.loc(path));
+  c.assess(meta.id, "work-kind", "html." + format, c.loc(path));
+  const consumed = new Set<Element>();
+  for (const [i, node] of el.children.entries()) {
+    if (!isElement(node) || node.tagName !== "div") continue;
+    const group = propertyString(node, "dataGroup");
+    if (group !== "citation-pdf" && group !== "download-pdf") continue;
+    const link = node.children[0];
+    if (node.children.length !== 1 || !link || !isElement(link) || link.tagName !== "a" || !hasProperty(link, "download")) continue;
+    // A title, accessible name or fragment target makes this more than the
+    // adapter's bare download marker, even when its visible text says PDF.
+    if (Object.keys(node.properties).some((key) => key !== "dataGroup" && key !== "role") ||
+        Object.keys(link.properties).some((key) => key !== "href" && key !== "download")) continue;
+    const label = link.children[0];
+    if (link.children.length !== 1 || !label || !isText(label) || label.value !== "PDF") continue;
+    const url = scholarlyPdf(page, source, propertyString(link, "href") ?? "");
+    if (!url) continue;
+    const existing = meta.companions?.[0]?.dest;
+    if (existing && (existing.kind !== "url" || existing.url !== url)) continue;
+    if (!existing) {
+      meta.companions = [{ kind: "pdf", dest: { kind: "url", url }, name: "Read PDF" }];
+      const by = group === "citation-pdf" ? "html.citation-pdf-url" : "html.publication-pdf";
+      c.assess(meta.id, "companions", by, c.loc(elementPath(elementPath(path, node, i), link, 0)));
+    }
+    consumed.add(node);
+  }
+  return consumed;
+}
 
 function fromElement(el: Element, path: string, c: Context): Block[] {
   const tag = el.tagName;
@@ -249,14 +282,8 @@ function fromElement(el: Element, path: string, c: Context): Block[] {
     if (summary.length && body.length) return [{ id: c.id(), func: "q.disclosure", summary, body, ...language(el) }];
     return summary.length ? [{ id: c.id(), func: "par", body: summary }] : body;
   }
-  const format = propertyString(el, "dataSourceFormat");
-  if (tag === "article" && format && scholarly.has(format)) {
-    c.doc.meta.extent = "abstract";
-    c.doc.meta.workKind = format === "nist-csrc" ? "report" : "paper";
-    c.doc.profiles = ["scholarly"];
-    c.assess(c.doc.meta.id, "extent", "html." + format, c.loc(path));
-  }
-  const body = flow(el.children, path, c, tag === "p");
+  const consumed = tag === "article" ? publicationDownloads(el, path, c) : undefined;
+  const body = flow(el.children, path, c, tag === "p", consumed);
   if (!body.length) return [];
   const group = actionGroup(el, body, path, c);
   if (group) return [group];
@@ -290,27 +317,32 @@ function fromElement(el: Element, path: string, c: Context): Block[] {
   return body;
 }
 
-function flow(nodes: readonly RootContent[], parent: string, c: Context, paragraph = false): Block[] {
+function flow(nodes: readonly RootContent[], parent: string, c: Context, paragraph = false, consumed?: ReadonlySet<Element>): Block[] {
   const result: Block[] = [];
-  let run: RootContent[] = [];
-  function flush() {
-    if (run.length) result.push(...paragraphs(inlines(run, parent, c), c));
-    run = [];
+  // Preserve child indices across both consumed blocks and inline runs.
+  let start = 0;
+  function flush(end: number) {
+    if (start < end) {
+      const run = start === 0 && end === nodes.length ? nodes : nodes.slice(start, end);
+      result.push(...paragraphs(inlines(run, parent, c, false, start), c));
+    }
+    start = end + 1;
   }
   for (const [i, el] of nodes.entries()) {
-    if (!isElement(el)) { if (isText(el)) run.push(el); continue; }
+    if (!isElement(el)) continue;
     if (FLOW_ELEMENT_TAGS.has(el.tagName) || isDisplayMathElement(el) ||
         (el.tagName === "math" && propertyString(el, "display") === "block") ||
         (!paragraph && el.tagName === "code" && isStandaloneBlockCode(el)) ||
         (INLINE_CONTAINER_TAGS.has(el.tagName) && containsFlowElement(el))) {
-      flush();
+      flush(i);
+      if (consumed?.has(el)) continue;
       const path = elementPath(parent, el, i);
       const blocks = fromElement(el, path, c);
       if (blocks[0]) c.anchor(el, blocks[0]);
       result.push(...blocks);
-    } else run.push(el);
+    }
   }
-  flush();
+  flush(nodes.length);
   return result;
 }
 

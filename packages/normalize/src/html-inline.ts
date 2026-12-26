@@ -361,9 +361,10 @@ function inlineElement(el: Element, path: string, c: Context, linked: boolean): 
   return body;
 }
 
-export function inlines(nodes: readonly RootContent[], parent: string, c: Context, linked = false): Inline[] {
+export function inlines(nodes: readonly RootContent[], parent: string, c: Context, linked = false, startIndex = 0): Inline[] {
   const parts: Inline[] = [];
-  nodes.forEach((node, i) => {
+  nodes.forEach((node, offset) => {
+    const i = startIndex + offset;
     if (isText(node)) parts.push(...contextualText(c, bounded(c, normalizeText(node.value)), parent + "/text()[" + i + "]", linked));
     if (!isElement(node)) return;
     const out = inlineElement(node, elementPath(parent, node, i), c, linked);

@@ -956,6 +956,9 @@ describe("Platform-first Email Newsletter extractors", () => {
       expect(htmlOut.article.materialization.provenance.rulesApplied).toContain(
         "article.site-adapter.arxiv-latexml@1",
       );
+      const full = readDocument(htmlOut.article.materialization.representations);
+      expect(full.meta.extent).not.toBe("abstract");
+      expect(full.meta.companions).toBeUndefined();
     }
 
     const absHtml = `<!doctype html><html><head>
@@ -982,6 +985,11 @@ describe("Platform-first Email Newsletter extractors", () => {
       expect(absOut.article.materialization.provenance.rulesApplied).toContain(
         "article.site-adapter.arxiv-abs@1",
       );
+      const abstract = readDocument(absOut.article.materialization.representations);
+      expect(abstract.meta).toMatchObject({ workKind: "preprint", extent: "abstract",
+        companions: [{ kind: "pdf", dest: { kind: "url", url: "https://arxiv.org/pdf/2612.25141" } }] });
+      expect(abstract.body).toContainEqual(expect.objectContaining({ func: "q.section", role: "abstract" }));
+      expect(abstract.assessments).toContainEqual(expect.objectContaining({ field: "companions", by: "html.publication-pdf" }));
       const gfm = absOut.article.materialization.representations.find((r) => r.schema === "agent.gfm.v1")!.content;
       expect(gfm).not.toContain("Abstract:");
       expect(gfm).not.toContain("Title:");
