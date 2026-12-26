@@ -816,8 +816,27 @@ function representationProblem(error: unknown) {
   return problem(code, "warning", "plain-text-fallback", "representation");
 }
 
+// A GUID is local to a subscription. Hash the feed key once, independently of
+// its changing entries and any xml:base used to resolve article links.
+function feedDocumentScope(feed: XmlNode, dialect: "atom" | "rss", baseLocator?: string): string {
+  if (baseLocator?.trim()) return sha256Hex(`locator\0${baseLocator.trim()}`);
+  const id = dialect === "atom" ? child(feed, "id", ATOM_NAMESPACE) : undefined;
+  if (atomIdConstructIsValid(id)) return sha256Hex(`atom:id\0${rawText(id)}`);
+  for (const link of children(feed, "link", ATOM_NAMESPACE)) {
+    if (attribute(link, "rel") !== "self") continue;
+    const href = attribute(link, "href");
+    const url = href && safeHttpUrl(href, link.baseUri);
+    if (url) return sha256Hex(`locator\0${url}`);
+  }
+  // Offline exports sometimes expose only a site link, base or channel name.
+  const home = dialect === "atom" ? atomLink(feed) : safeHttpUrl(text(child(feed, "link", "")), feed.baseUri);
+  if (home || feed.baseUri) return sha256Hex(`site\0${home || feed.baseUri}`);
+  return sha256Hex(`title\0${dialect}\0${text(child(feed, "title", feed.namespaceUri))}`);
+}
+
 function normalizeEntry(input: {
   captureIdentity: `sha256:${string}`;
+  documentScope: string;
   dialect: "atom" | "rss";
   entry: XmlNode;
   feed: XmlNode;
@@ -855,16 +874,22 @@ function normalizeEntry(input: {
     dialect, entry, feed, link, safeHttpUrl,
   });
 
+  const identityKind = declaredIdentity ? (dialect === "atom" ? "atom:id" : "rss:guid") : link ? "link" : "derived";
+  const identityOf = (candidate: Candidate) => {
+    const rawIdentity = declaredIdentity || link || externalId(`${title}\n${publishedAt ?? ""}\n${candidate.content}`);
+    const sourceIdentity = sha256Identity(`${identityKind}\0${rawIdentity}`);
+    // Keep the provider's item IDs unchanged. Only the document needs a
+    // globally scoped key across RSS, Atom and other content producers.
+    const sourceId = `feed\0${input.documentScope}\0${sourceIdentity}`;
+    return { rawIdentity, sourceIdentity, sourceId };
+  };
   const buildEntry = (
     selectedCandidate: Candidate,
+    { rawIdentity, sourceIdentity }: ReturnType<typeof identityOf>,
     representationResult: ReturnType<typeof createRepresentations>,
     degradedProblem: NormalizationProblem | undefined,
     media: ReturnType<typeof mediaOf>,
   ): NormalizedFeedEntry => {
-    const identityKind = declaredIdentity ? (dialect === "atom" ? "atom:id" : "rss:guid") : link ? "link" : "derived";
-    const fallbackIdentity = `${title}\n${publishedAt ?? ""}\n${selectedCandidate.content}`;
-    const rawIdentity = declaredIdentity || link || externalId(fallbackIdentity);
-    const sourceIdentity = sha256Identity(`${identityKind}\0${rawIdentity}`);
     const sourceFingerprint = sha256Identity(JSON.stringify({
       candidate: {
         baseUri: selectedCandidate.baseUri ?? null,
@@ -880,10 +905,6 @@ function normalizeEntry(input: {
     }));
     const canonicalExternalId = externalId(rawIdentity);
     const legacyExternalIds = [rawIdentity];
-    if (!declaredIdentity && !link) {
-      const oldDerived = externalId(fallbackIdentity);
-      if (!legacyExternalIds.includes(oldDerived)) legacyExternalIds.push(oldDerived);
-    }
     const conforms = entryConformance({ candidateResult, dialect, entry, feedConformant, feedHasAuthor });
     const warnings: NormalizationProblem[] = [...candidateResult.warnings, ...candidateWarnings, ...representationResult.problems];
     if (selectedCandidate.role === "ambiguous") warnings.push(problem("SOURCE_CONTENT_COMPLETENESS_AMBIGUOUS", "warning", "acquire-linked-source", "candidate"));
@@ -943,7 +964,8 @@ function normalizeEntry(input: {
   for (const selectedCandidate of candidates) {
     try {
       const media = mediaOf(selectedCandidate);
-      const sourceId = declaredIdentity || link || undefined;
+      const identity = identityOf(selectedCandidate);
+      const { sourceId } = identity;
       const extent = selectedCandidate.role === "full" ? "full" : selectedCandidate.role === "summary" ? "summary" : "unknown";
       const plainNotes = media && selectedCandidate.mediaType === "text/plain" && selectedCandidate !== fallbackCandidate;
       const representationResult = plainNotes ? createMarkdownRepresentations({
@@ -972,7 +994,7 @@ function normalizeEntry(input: {
         candidateWarnings.push(problem("SOURCE_CONTENT_CANDIDATE_EMPTY", "warning", "generic-fallback", "candidate"));
         continue;
       }
-      const normalized = buildEntry(selectedCandidate, representationResult, undefined, media);
+      const normalized = buildEntry(selectedCandidate, identity, representationResult, undefined, media);
       if (serializedBytes(normalized) <= maxEntryOutputBytes) return normalized;
       lastError = new Error("SOURCE_ENTRY_OUTPUT_BUDGET_EXCEEDED");
       candidateWarnings.push(problem("SOURCE_CONTENT_CANDIDATE_REJECTED", "warning", "generic-fallback", "representation"));
@@ -985,9 +1007,10 @@ function normalizeEntry(input: {
   }
 
   const selectedCandidate = candidates[0] ?? fallbackCandidate;
+  const identity = identityOf(selectedCandidate);
   const degradedProblem = representationProblem(lastError);
   const representationResult = createRepresentations({
-    kind: dialect, sourceId: declaredIdentity || link || undefined, extent: "partial", coverage: "partial",
+    kind: dialect, sourceId: identity.sourceId, extent: "partial", coverage: "partial",
     content: "This item exceeded safe rendering limits. Open the source to read it.",
     maxDepth,
     maxNodes,
@@ -998,7 +1021,7 @@ function normalizeEntry(input: {
     title,
   });
   representationResult.rulesApplied.push("generic.plain-text-fallback");
-  const normalized = buildEntry(selectedCandidate, representationResult, degradedProblem, mediaOf(selectedCandidate));
+  const normalized = buildEntry(selectedCandidate, identity, representationResult, degradedProblem, mediaOf(selectedCandidate));
   if (serializedBytes(normalized) <= maxEntryOutputBytes) return normalized;
   throw new Error("SOURCE_ENTRY_OUTPUT_BUDGET_EXCEEDED");
 }
@@ -1060,6 +1083,7 @@ export function normalizeFeedCapture(input: FeedCaptureInput): FeedNormalization
         : { ok: false, problems: [problem("SOURCE_FEED_OUTPUT_BUDGET_EXCEEDED", "fatal", "none", "capture")] };
     }
     const entries: NormalizedFeedEntry[] = [];
+    const documentScope = feedDocumentScope(feed, dialect, input.capture.baseLocator);
     const entryProblems: NormalizationProblem[] = [];
     const appendProblemOnce = (value: NormalizationProblem) => {
       if (!entryProblems.some((existing) => existing.code === value.code)) entryProblems.push(value);
@@ -1068,6 +1092,7 @@ export function normalizeFeedCapture(input: FeedCaptureInput): FeedNormalization
       try {
         const normalized = normalizeEntry({
           captureIdentity: input.capture.contentIdentity,
+          documentScope,
           dialect,
           entry,
           feed,
