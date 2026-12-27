@@ -1,10 +1,82 @@
 use super::stored::{extracted_of, StoredRecord};
-use crate::domains::feeds::{arxiv_id_of_url, parse_rfc_url, parse_scholarly_url};
-pub use crate::infra::net::{
-    canonical_link_of, canonical_url_of, material_id_of, stored_ids_of,
+use crate::domains::feeds::{
+    arxiv_rendering_version, parse_arxiv_paper_url, parse_rfc_url, parse_scholarly_url,
+    ArxivPaperTarget,
 };
+pub use crate::infra::net::{canonical_link_of, canonical_url_of, material_id_of, stored_ids_of};
 use std::collections::{HashMap, HashSet};
 use url::Url;
+
+fn arxiv_url(raw: &str) -> Option<ArxivPaperTarget> {
+    parse_arxiv_paper_url(&Url::parse(raw).ok()?)
+}
+
+fn floating_request(record: &StoredRecord, id: &str) -> Option<ArxivPaperTarget> {
+    arxiv_url(&record.url)
+        .or_else(|| arxiv_url(&record.final_url))
+        .filter(|requested| requested.version.is_none() && requested.id == id)
+}
+
+// Aliases and the canonical URL can belong to several revisions. Only the
+// original request and its captured response establish what we actually saved.
+pub(super) fn stored_arxiv(record: &StoredRecord) -> Option<ArxivPaperTarget> {
+    let mut paper = arxiv_url(&record.final_url).or_else(|| arxiv_url(&record.url))?;
+    paper.version = record.arxiv_version.or(paper.version).or_else(|| {
+        arxiv_url(&record.url)
+            .filter(|requested| requested.id == paper.id)?
+            .version
+    });
+    Some(paper)
+}
+
+pub(super) fn remove_wrong_arxiv_aliases(record: &mut StoredRecord) {
+    if record.aliases.is_none() {
+        return;
+    }
+    let Some(paper) = stored_arxiv(record) else {
+        return;
+    };
+    let floating = floating_request(record, &paper.id).is_some();
+    if let Some(aliases) = record.aliases.as_mut() {
+        aliases.retain(|raw| {
+            arxiv_url(raw).is_none_or(|alias| {
+                alias.id == paper.id
+                    && (alias.version == paper.version || (floating && alias.version.is_none()))
+            })
+        });
+        if aliases.is_empty() {
+            record.aliases = None;
+        }
+    }
+}
+
+pub(super) fn fetched_arxiv(
+    requested: &Url,
+    final_url: &Url,
+    text: &[u8],
+) -> Result<Option<ArxivPaperTarget>, (String, String)> {
+    let mut actual = parse_arxiv_paper_url(final_url);
+    if let Some(paper) = &mut actual {
+        if paper.version.is_none() {
+            paper.version = arxiv_rendering_version(&paper.id, &[], &String::from_utf8_lossy(text));
+        }
+    }
+    if let Some(expected) = parse_arxiv_paper_url(requested) {
+        if !actual.as_ref().is_some_and(|paper| {
+            paper.id == expected.id
+                && (expected.version.is_none() || expected.version == paper.version)
+        }) {
+            return Err((
+                "ARXIV_VERSION_MISMATCH".into(),
+                format!(
+                    "The response did not identify arXiv:{}.",
+                    expected.versioned_id()
+                ),
+            ));
+        }
+    }
+    Ok(actual)
+}
 
 fn url_names_of(record: &StoredRecord) -> Vec<String> {
     let mut seen = HashSet::new();
@@ -44,18 +116,26 @@ pub fn identity_keys_of(record: &StoredRecord) -> Vec<String> {
     if let Some(doi) = &ext.doi {
         keys.push(format!("doi:{doi}"));
     }
-    if let Some(arxiv) = &ext.arxiv_id {
+    if let Some(paper) = stored_arxiv(record) {
+        keys.push(paper.identity_key());
+        // A saved pinned revision is not evidence that it is the latest one.
+        if paper.version.is_some() {
+            if let Some(requested) = floating_request(record, &paper.id) {
+                keys.push(requested.identity_key());
+            }
+        }
+    } else if let Some(arxiv) = &ext.arxiv_id {
         keys.push(format!("arxiv:{arxiv}"));
     }
     keys
 }
 
 pub fn request_keys_of(url: &Url) -> Vec<String> {
+    if let Some(paper) = parse_arxiv_paper_url(url) {
+        return vec![paper.identity_key()];
+    }
     let named = canonical_url_of(url);
     let mut keys = vec![format!("url:{named}"), format!("canonical:{named}")];
-    if let Some(arxiv) = arxiv_id_of_url(url) {
-        keys.push(format!("arxiv:{arxiv}"));
-    }
     if let Some(rfc) = parse_rfc_url(url) {
         keys.push(format!("doi:{}", rfc.doi()));
     }
@@ -86,6 +166,7 @@ pub fn with_aliases(mut record: StoredRecord, urls: &[String]) -> StoredRecord {
         list.extend(added);
         record.aliases = Some(list);
     }
+    remove_wrong_arxiv_aliases(&mut record);
     record
 }
 
@@ -122,5 +203,44 @@ impl IdentityIndex {
 
     pub(super) fn candidates(&self, key: &str) -> Vec<String> {
         self.ids.get(key).cloned().unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arxiv_redirects_must_still_identify_the_requested_revision() {
+        let first = Url::parse("https://arxiv.org/html/1706.03762v1").unwrap();
+        let floating = Url::parse("https://arxiv.org/html/1706.03762").unwrap();
+        let latest = Url::parse("https://arxiv.org/html/1706.03762v7").unwrap();
+        let other = Url::parse("https://arxiv.org/html/1706.00001v1").unwrap();
+        let text = b"arXiv:1706.03762v7 [cs.CL]";
+        assert_eq!(
+            fetched_arxiv(&floating, &floating, text)
+                .unwrap()
+                .unwrap()
+                .identity_key(),
+            request_keys_of(&latest)[0]
+        );
+        for (final_url, body) in [
+            (&latest, &[][..]),
+            (&other, &[]),
+            (&floating, text.as_slice()),
+            (&floating, &[]),
+        ] {
+            assert_eq!(
+                fetched_arxiv(&first, final_url, body).unwrap_err().0,
+                "ARXIV_VERSION_MISMATCH"
+            );
+        }
+        assert_eq!(
+            fetched_arxiv(&first, &floating, b"arXiv:1706.03762v1")
+                .unwrap()
+                .unwrap()
+                .version,
+            Some(1)
+        );
     }
 }

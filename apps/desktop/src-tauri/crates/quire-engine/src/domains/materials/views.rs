@@ -1,3 +1,4 @@
+use super::identity::fetched_arxiv;
 use super::ingest_web::MaterializeInput;
 use super::model::{
     ContentNormalizationQuality, MaterialRecord, MaterialView, MaterialViewContent, OpenUrlResult,
@@ -5,7 +6,7 @@ use super::model::{
 };
 use super::store::MaterialStore;
 use super::stored::{
-    is_html_media, is_pdf, primary_content_of, primary_view_of, upsert_view,
+    is_html_media, is_pdf, pin_arxiv_view, primary_content_of, primary_view_of, upsert_view,
     view_id_for_media_type, views_of, with_primary_view, StoredRecord,
 };
 use crate::error::{EngineError, EngineResult};
@@ -14,6 +15,7 @@ use crate::infra::time::now_iso;
 use crate::normalizer::ExtractMetaInput;
 use base64::Engine;
 use std::fs;
+use url::Url;
 
 impl MaterialStore {
     pub async fn refresh_metadata(&self, id: &str) -> EngineResult<MaterialRecord> {
@@ -157,7 +159,7 @@ impl MaterialStore {
             Err(e) => return OpenUrlResult::failure("NORMALIZE_FAILED", e.to_string()),
         };
         let views = views_of(&record);
-        let Some(view) = views.iter().find(|v| v.id == view_id).cloned() else {
+        let Some(mut view) = views.iter().find(|v| v.id == view_id).cloned() else {
             return OpenUrlResult::failure(
                 "VIEW_UNKNOWN",
                 format!("This material has no {view_id} view."),
@@ -175,7 +177,7 @@ impl MaterialStore {
         }
 
         let outcome: Result<(MaterialViewContent, u64), (String, String)> =
-            self.fetch_remote_view(&record, &view).await;
+            self.fetch_remote_view(&record, &mut view).await;
 
         match outcome {
             Ok((content, byte_len)) => {
@@ -216,9 +218,8 @@ impl MaterialStore {
     async fn fetch_remote_view(
         &self,
         record: &StoredRecord,
-        view: &MaterialView,
+        view: &mut MaterialView,
     ) -> Result<(MaterialViewContent, u64), (String, String)> {
-        let url = assert_public_http_url(&view.url).map_err(|e| (e.code, e.message))?;
         // A previously stored HTML companion may have the only copy of the
         // original article. Rebuild from it without replacing its bytes.
         let capture = if view.status == "ready" && view.id == "web" {
@@ -228,6 +229,11 @@ impl MaterialStore {
             None
         };
         let from_capture = capture.is_some();
+        if !from_capture && view.status == "ready" {
+            // The cache was stale and no local capture was recoverable.
+            pin_arxiv_view(record, view);
+        }
+        let url = assert_public_http_url(&view.url).map_err(|e| (e.code, e.message))?;
         let page = match capture {
             Some(bytes) => FetchedPage {
                 bytes,
@@ -251,12 +257,23 @@ impl MaterialStore {
             ));
         }
         let byte_len = page.bytes.len() as u64;
+        let final_url = Url::parse(&page.final_url)
+            .map_err(|_| ("URL_INVALID".into(), "Invalid final URL.".into()))?;
         if pdf {
             let inspection = self
                 .normalizer
                 .inspect_pdf(&page.bytes)
                 .await
                 .map_err(|e| ("PDF_INVALID".into(), e.to_string()))?;
+            fetched_arxiv(
+                &url,
+                &final_url,
+                inspection
+                    .sample_text
+                    .as_deref()
+                    .unwrap_or_default()
+                    .as_bytes(),
+            )?;
             let content = MaterialViewContent {
                 view: view.id.clone(),
                 media_type: "application/pdf".into(),
@@ -289,6 +306,9 @@ impl MaterialStore {
             return Ok((content, byte_len));
         }
 
+        if !from_capture {
+            fetched_arxiv(&url, &final_url, &page.bytes)?;
+        }
         let temp = self
             .materialize_bytes(
                 MaterializeInput {
@@ -301,6 +321,7 @@ impl MaterialStore {
                     item_meta: None,
                 },
                 !from_capture,
+                None,
             )
             .await?;
         let mut content = primary_content_of(&temp);

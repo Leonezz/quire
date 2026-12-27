@@ -1,3 +1,4 @@
+use super::identity::stored_arxiv;
 use super::model::{
     view_label, ArtifactBody, ArtifactInfo, CaptureInfo, ContentNormalizationQuality, Creator,
     ExtractionInfo, MaterialMeta, MaterialRecord, MaterialSummary, MaterialView,
@@ -415,7 +416,7 @@ fn companion_pdf_url(record: &StoredRecord) -> Option<String> {
     })
 }
 
-pub fn views_of(record: &StoredRecord) -> Vec<MaterialView> {
+fn views_with_companion(record: &StoredRecord) -> Vec<MaterialView> {
     let mut views = stored_views(record);
     if !matches!(record.origin.as_str(), "web" | "feed")
         || !is_html_media(&record.media_type)
@@ -436,6 +437,36 @@ pub fn views_of(record: &StoredRecord) -> Vec<MaterialView> {
             pdf: None,
             error: None,
         });
+    }
+    views
+}
+
+pub(super) fn pin_arxiv_view(record: &StoredRecord, view: &mut MaterialView) {
+    let Some(target) = Url::parse(&view.url)
+        .ok()
+        .and_then(|url| parse_arxiv_paper_url(&url))
+    else {
+        return;
+    };
+    let Some(paper) = stored_arxiv(record).filter(|paper| paper.version.is_some()) else {
+        return;
+    };
+    if target.id == paper.id && target.version != paper.version {
+        view.url = match target.kind {
+            ArxivUrlKind::Pdf => paper.pdf_url(),
+            ArxivUrlKind::Html if target.prefer_ar5iv => paper.ar5iv_html_url(),
+            ArxivUrlKind::Html => paper.html_url(),
+            ArxivUrlKind::Abs => paper.abs_url(),
+        };
+    }
+}
+
+pub fn views_of(record: &StoredRecord) -> Vec<MaterialView> {
+    let mut views = views_with_companion(record);
+    // An unversioned companion can point at a newer revision by the time the
+    // user opens it. Pin pending requests, including those saved by old clients.
+    for view in views.iter_mut().filter(|view| view.status != "ready") {
+        pin_arxiv_view(record, view);
     }
     views
 }
@@ -557,7 +588,12 @@ pub fn effective_of(record: &StoredRecord, overrides: Option<MaterialMeta>) -> M
         pdf: record.pdf.clone(),
         media: record.media.clone(),
         capture: record.capture.clone(),
-        arxiv_version: record.arxiv_version,
+        arxiv_version: record.arxiv_version.or_else(|| {
+            let id = meta.arxiv_id.as_ref()?;
+            stored_arxiv(record)
+                .filter(|paper| paper.id == *id)?
+                .version
+        }),
         extracted,
         overrides: if has_overrides { overrides } else { None },
         meta,
@@ -680,6 +716,40 @@ mod tests {
             "fetchedAt": "2026-12-12T00:00:00Z"
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn pending_arxiv_views_follow_the_captured_revision_in_both_directions() {
+        for (source, companion, pinned) in [
+            (
+                "https://arxiv.org/html/1706.03762",
+                "https://arxiv.org/pdf/1706.03762",
+                "https://arxiv.org/pdf/1706.03762v7",
+            ),
+            (
+                "https://arxiv.org/pdf/1706.03762",
+                "https://ar5iv.labs.arxiv.org/html/1706.03762",
+                "https://ar5iv.labs.arxiv.org/html/1706.03762v7",
+            ),
+        ] {
+            let mut record = paper_record(source);
+            record.arxiv_version = Some(7);
+            if source.contains("/pdf/") {
+                record.media_type = "application/pdf".into();
+            }
+            let mut views = stored_views(&record);
+            let mut other = stored_views(&paper_record(companion)).remove(0);
+            if companion.contains("/pdf/") {
+                other.id = "pdf".into();
+                other.media_type = "application/pdf".into();
+            }
+            other.status = "available".into();
+            views.push(other);
+            record.views = Some(views);
+            assert_eq!(views_of(&record)[1].url, pinned);
+            record.views.as_mut().unwrap()[1].status = "ready".into();
+            assert_eq!(views_of(&record)[1].url, companion);
+        }
     }
 
     #[test]

@@ -32,6 +32,13 @@ pub struct ArxivPaperTarget {
 }
 
 impl ArxivPaperTarget {
+    pub fn identity_key(&self) -> String {
+        match self.version {
+            Some(version) => format!("arxiv:{}:v{version}", self.id),
+            None => format!("arxiv:{}:latest", self.id),
+        }
+    }
+
     pub fn versioned_id(&self) -> String {
         match self.version {
             Some(v) => format!("{}v{v}", self.id),

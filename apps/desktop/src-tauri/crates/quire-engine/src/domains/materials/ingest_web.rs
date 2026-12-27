@@ -1,4 +1,6 @@
-use super::identity::{material_id_of, request_keys_of, with_aliases, with_names_of};
+use super::identity::{
+    fetched_arxiv, material_id_of, request_keys_of, with_aliases, with_names_of,
+};
 use super::ingest_podcast::PodcastEpisodeInput;
 use super::model::{
     view_label, CaptureInfo, ContentNormalizationQuality, CorpusFailure, CorpusImportResult,
@@ -23,7 +25,7 @@ use crate::infra::ids::{id_for, sha256_hex};
 use crate::infra::net::{assert_public_http_url, fetch_page, github_raw_markdown_url, PAGE_ACCEPT};
 use crate::infra::text::reading_minutes;
 use crate::infra::time::now_iso;
-use crate::normalizer::{ExtractMetaInput, MarkdownSource};
+use crate::normalizer::{ExtractMetaInput, MarkdownSource, PdfInspection};
 use base64::Engine;
 use flate2::read::GzDecoder;
 use regex::Regex;
@@ -616,8 +618,33 @@ impl MaterialStore {
         let final_url = Url::parse(&page.final_url)
             .map_err(|_| ("URL_INVALID".into(), "Invalid final URL.".into()))?;
 
-        let mut page_keys = request_keys_of(&final_url);
-        if raw_markdown_url.is_none()
+        // Resolve a floating paper URL before deduplication. A DOI or canonical
+        // link can be shared by every revision, so it must not override a pin.
+        let inspection = if is_pdf(&page.bytes, &page.media_type)
+            && parse_arxiv_paper_url(&final_url).is_some()
+        {
+            Some(
+                self.normalizer
+                    .inspect_pdf(&page.bytes)
+                    .await
+                    .map_err(|e| ("PDF_INVALID".into(), e.to_string()))?,
+            )
+        } else {
+            None
+        };
+        let paper = fetched_arxiv(
+            &url,
+            &final_url,
+            inspection.as_ref().map_or(page.bytes.as_slice(), |pdf| {
+                pdf.sample_text.as_deref().unwrap_or_default().as_bytes()
+            }),
+        )?;
+        let mut page_keys = match &paper {
+            Some(paper) => vec![paper.identity_key()],
+            None => request_keys_of(&final_url),
+        };
+        if paper.is_none()
+            && raw_markdown_url.is_none()
             && !is_pdf(&page.bytes, &page.media_type)
             && is_html_media(&page.media_type)
         {
@@ -650,13 +677,17 @@ impl MaterialStore {
             }
         }
 
-        let previous = self
-            .read_by_url(&final_url)
-            .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?
-            .or(self
-                .lookup_keys(&page_keys)
-                .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?)
-            .or(known);
+        let previous = if paper.is_some() {
+            self.lookup_keys(&page_keys)
+                .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?
+        } else {
+            self.read_by_url(&final_url)
+                .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?
+                .or(self
+                    .lookup_keys(&page_keys)
+                    .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?)
+                .or(known)
+        };
 
         if let Some(ref prev) = previous {
             if self.reuse_stored_page(prev)? {
@@ -672,7 +703,9 @@ impl MaterialStore {
         }
 
         let id = previous.as_ref().map(|p| p.id.clone()).unwrap_or_else(|| {
-            if raw_markdown_url.is_some() {
+            if let Some(paper) = &paper {
+                id_for(&paper.identity_key())
+            } else if raw_markdown_url.is_some() {
                 material_id_of(&url)
             } else {
                 material_id_of(&final_url)
@@ -688,17 +721,22 @@ impl MaterialStore {
             (None, None) => None,
         };
 
-        let record = self
-            .materialize_any(MaterializeInput {
-                bytes: &page.bytes,
-                media_type: &page.media_type,
-                final_url: &page.final_url,
-                requested_url: raw,
-                origin,
-                id: &id,
-                item_meta,
-            })
+        let mut record = self
+            .materialize_bytes(
+                MaterializeInput {
+                    bytes: &page.bytes,
+                    media_type: &page.media_type,
+                    final_url: &page.final_url,
+                    requested_url: raw,
+                    origin,
+                    id: &id,
+                    item_meta,
+                },
+                true,
+                inspection,
+            )
             .await?;
+        record.arxiv_version = paper.and_then(|paper| paper.version);
 
         if let Some(prev) = previous {
             if is_feed_copy(&prev) && is_unreadable_page(&record) {
@@ -806,7 +844,7 @@ impl MaterialStore {
         input: MaterializeInput<'_>,
     ) -> Result<StoredRecord, (String, String)> {
         let bytes = input.bytes;
-        let mut record = self.materialize_bytes(input, true).await?;
+        let mut record = self.materialize_bytes(input, true, None).await?;
         if let Some(arxiv_id) = record.extracted.as_ref().and_then(|e| e.arxiv_id.clone()) {
             if let Ok(u) = Url::parse(&record.final_url) {
                 if arxiv_id_of_url(&u).as_deref() == Some(arxiv_id.as_str()) {
@@ -830,6 +868,7 @@ impl MaterialStore {
         &self,
         input: MaterializeInput<'_>,
         write_capture: bool,
+        pdf_inspection: Option<PdfInspection>,
     ) -> Result<StoredRecord, (String, String)> {
         let MaterializeInput {
             bytes,
@@ -842,11 +881,14 @@ impl MaterialStore {
         } = input;
         let fetched_at = now_iso();
         if is_pdf(bytes, media_type) {
-            let inspection = self
-                .normalizer
-                .inspect_pdf(bytes)
-                .await
-                .map_err(|e| ("PDF_INVALID".into(), e.to_string()))?;
+            let inspection = match pdf_inspection {
+                Some(inspection) => inspection,
+                None => self
+                    .normalizer
+                    .inspect_pdf(bytes)
+                    .await
+                    .map_err(|e| ("PDF_INVALID".into(), e.to_string()))?,
+            };
             fs::create_dir_all(self.dir())
                 .map_err(|e| ("NORMALIZE_FAILED".into(), e.to_string()))?;
             super::store::atomic_write(&self.pdf_path(id), bytes)
