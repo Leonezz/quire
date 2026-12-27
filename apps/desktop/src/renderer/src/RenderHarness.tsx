@@ -36,7 +36,7 @@ async function loadArticle(id: string): Promise<Article> {
   if (!material) throw new Error(`No material with id "${id}" (the preview corpus is public/dev/corpus/<id>.json; run the eval export).`);
   const content = contentOfRecord(material);
   if (isPdfContent(content)) throw new Error(`Material "${id}" is a PDF; the render harness renders document views only.`);
-  const output = prepareReaderOutput(content.reader);
+  const output = prepareReaderOutput(content.reader, { locales: navigator.languages });
   if (!output.ok) throw new Error(readerErrors[output.reason]);
   return { material, content, output };
 }

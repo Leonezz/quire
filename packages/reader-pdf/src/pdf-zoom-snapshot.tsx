@@ -26,11 +26,14 @@ export const NO_ZOOM_SNAPSHOTS: PdfZoomSnapshots = new Map();
  * Copies a rendered page canvas. The copy keeps the source's device pixels
  * when zooming in and is downsampled when zooming out (`ratio` is
  * next / previous zoom), so it never holds more pixels than the new page shows.
+ * A thumbnail can undo the reader's quarter turns to keep the document's
+ * own orientation. Zoom snapshots always keep the current orientation.
  * Returns undefined when the canvas has no finished bitmap or no 2D context.
  */
 export function capturePageBitmap(
   source: HTMLCanvasElement,
   ratio: number,
+  undoRotation = 0,
 ): HTMLCanvasElement | undefined {
   // react-pdf keeps the canvas hidden while pdf.js is still drawing into it.
   if (!source.width || !source.height || source.style.visibility === "hidden")
@@ -44,13 +47,19 @@ export function capturePageBitmap(
     Math.round((width * source.height) / source.width),
   );
   const bitmap = source.ownerDocument.createElement("canvas");
-  bitmap.width = width;
-  bitmap.height = height;
+  const sideways = undoRotation % 180 !== 0;
+  bitmap.width = sideways ? height : width;
+  bitmap.height = sideways ? width : height;
   const context = bitmap.getContext("2d", { alpha: false });
   // No 2D context (jsdom, or the browser refused one more context): there is
   // nothing to copy the page into, so this page re-renders without a bridge.
   // That is the explicit "no snapshot possible" outcome, not a hidden error.
   if (!context) return undefined;
+  if (undoRotation) {
+    context.translate(bitmap.width / 2, bitmap.height / 2);
+    context.rotate(-undoRotation * Math.PI / 180);
+    context.translate(-width / 2, -height / 2);
+  }
   context.drawImage(source, 0, 0, width, height);
   return bitmap;
 }

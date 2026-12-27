@@ -28,6 +28,7 @@ describe("Web & language specification adapters", () => {
       </div>
       <div class="p-summary"><p>The URL Standard defines URLs, domains, IP addresses, and parsers for interoperable web agents.</p></div>
       <nav id="toc"><a href="#goals">Goals</a></nav>
+      <p id="langSwitch">Choose a translation<button lang="en">English</button></p>
       <main>
         <h2 id="goals">Goals<a class="self-link" href="#goals"></a></h2>
         <p>Define a <dfn>URL parser</dfn> taking an <var>input</var> string across standard implementations.</p>
@@ -57,6 +58,7 @@ describe("Web & language specification adapters", () => {
     expect(plain).toContain("The URL Standard defines URLs");
     expect(plain).toContain("[RFC3986]");
     expect(plain).not.toContain("Ignore annotation noise");
+    expect(plain).not.toContain("Choose a translation");
 
     const nodes = contentNodes(doc.body);
     expect(nodes).toContainEqual(expect.objectContaining({
@@ -72,6 +74,57 @@ describe("Web & language specification adapters", () => {
     )).toHaveLength(0);
     const references = nodes.find((n) => n.func === "terms");
     expect(references?.entries[0]?.terms).toMatchObject([[{ func: "text", text: "[RFC3986]" }]]);
+  });
+
+  it("keeps CSS productions and highlighted definition anchors through syntax cleanup", () => {
+    const outcome = normalizeWebArticle(htmlCapture("https://www.w3.org/TR/example/", `
+      <html><head><meta name="generator" content="Bikeshed"><title>Grammar</title></head><body>
+      <main><p>The <a href="#token">token</a> production is also used by
+        <a href="#size">size</a> in this <a href="#sample">syntax example</a>.</p>
+      <pre class="prod"><dfn id="token">&lt;token&gt;</dfn> = a | b</pre>
+      <pre id="sample" class="css"><dfn id="size">size</dfn> = <code>auto</code> | none<br>next</pre></main>
+      </body></html>`));
+    if (!outcome.ok) throw new Error("Expected a document");
+    const nodes = contentNodes(readDocument(outcome.article.materialization.representations).body);
+    const raw = nodes.filter((n) => n.func === "raw");
+    expect(raw.map((n) => n.text)).toEqual(["<token> = a | b", "size = auto | none\nnext"]);
+    expect(raw[0]?.syntax).toBeUndefined();
+    expect(nodes.filter((n) => n.func === "link").map((n) => n.dest)).toEqual(
+      [raw[0], raw[1], raw[1]].map((n) => ({ kind: "node", target: n!.id })),
+    );
+  });
+
+  it("keeps inline grammar in its sentence and binds each block production and right-hand side", () => {
+    const outcome = normalizeWebArticle(htmlCapture("https://tc39.es/ecma262/multipage/lexical.html", `
+      <html><head><title>ECMAScript</title></head><body><div id="spec-container">
+      <emu-clause id="sec-lex"><h1>12 Lexical grammar</h1>
+      <p>See <a href="#prod-A">A</a>, <a href="#prod-B">B</a> and its <a href="#choice">alternative</a>.</p>
+      <emu-grammar type="definition">
+        <emu-production id="prod-A"><emu-nt>A</emu-nt> <emu-geq>::</emu-geq>
+          <emu-rhs><emu-t>0</emu-t></emu-rhs>
+        </emu-production>
+        <emu-production id="prod-B"><emu-nt>B</emu-nt> <emu-geq>::</emu-geq>
+          <emu-rhs><emu-nt>A<emu-mods><emu-opt>opt</emu-opt></emu-mods></emu-nt> <emu-t>1</emu-t></emu-rhs>
+          <emu-rhs id="choice"><emu-gann>[empty]</emu-gann></emu-rhs>
+        </emu-production>
+      </emu-grammar>
+      <p>The value of <emu-grammar><emu-production class="inline"><emu-nt><a href="#prod-A">A</a></emu-nt>
+        <emu-geq>::</emu-geq> <emu-rhs><emu-t>0</emu-t></emu-rhs></emu-production></emu-grammar> is zero.</p>
+      <emu-grammar>Uncompiled : a<br>  b</emu-grammar></emu-clause></div></body></html>`));
+    if (!outcome.ok) throw new Error("Expected a document");
+    const doc = readDocument(outcome.article.materialization.representations);
+    const nodes = contentNodes(doc.body);
+    const raw = nodes.filter((n) => n.func === "raw" && n.block);
+    expect(raw).toMatchObject([
+      { label: "prod-A", text: "A :: 0" }, { label: "prod-B", text: "B ::\n  A[opt] 1\n  [empty]" },
+      { text: "Uncompiled : a\n  b" },
+    ]);
+    expect(nodes.filter((n) => n.func === "link").map((n) => n.dest)).toEqual(
+      [raw[0], raw[1], raw[1], raw[0]].map((n) => ({ kind: "node", target: n!.id })),
+    );
+    const line = nodes.find((n) => n.func === "par" && n.body.some((part) => part.func === "raw"));
+    expect(line).toMatchObject({ body: expect.arrayContaining([expect.objectContaining({ text: " is zero." })]) });
+    expect(doc.diagnostics.filter((d) => d.code === "UNSUPPORTED_ELEMENT")).toEqual([]);
   });
 
   it("matches static ReSpec documents", () => {

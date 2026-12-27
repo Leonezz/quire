@@ -78,6 +78,28 @@ describe("reader compiler contracts", () => {
 });
 
 describe("selection and presentation depend on semantics", () => {
+  it("selects declared locale variants by script and keeps any protected sibling addressable", () => {
+    const doc = sample("paper");
+    const variants = ["en", "zh-Hans", "zh-Hant"].map((lang, i) => ({
+      id: "variant" + i, func: "q.group" as const, purpose: "sequence" as const, localeGroup: "translation", lang,
+      body: [{ id: "para" + i, func: "par" as const, body: [{ id: "phrase" + i, func: "text" as const, text: lang }] }],
+    }));
+    doc.body.push(...variants);
+    const localized = compile(doc, { locales: ["fr-FR", "zh-TW"] });
+    const visible = (result: CompiledReader) =>
+      variants.filter((v) => !mapped(result, v.id, "box").hidden).map((v) => v.lang);
+    expect(visible(localized)).toEqual(["zh-Hant"]);
+    expect(visible(compile(doc, { locales: ["zh-CN"] }))).toEqual(["zh-Hans"]);
+    expect(visible(compile(doc, { locales: ["invalid_locale"] }))).toEqual(["en"]);
+    expect(visible(compile(doc, { locales: ["zh-HK"], protectedNodes: ["phrase0"] }))).toEqual(["en", "zh-Hant"]);
+    expect(visible(compile(doc, { policy: "full", locales: ["zh-CN"] }))).toEqual(["en", "zh-Hans", "zh-Hant"]);
+    expect(localized.plan.key.projectionId).not.toBe(compile(doc).plan.key.projectionId);
+    const { plan, projection, bindings } = localized;
+    expect(validateReaderProjection(doc, plan, projection, bindings, { locales: ["zh-CN"] })).toContain("visibility");
+    mapped(localized, "variant2", "box").hidden = true;
+    expect(validateReaderProjection(doc, plan, projection, bindings, { locales: ["zh-TW"] })).toContain("visibility");
+  });
+
   it("preserves all seven actions and accessible failures in both reading modes", () => {
     const doc = sample("mail");
     const focus = compile(doc);
@@ -390,7 +412,7 @@ describe("typed navigation, assets and fallbacks", () => {
     expect(JSON.stringify(result)).not.toContain("private");
   });
 
-  it("exposes conflicting formulas and suppresses only declared equivalent, unprotected forms", () => {
+  it("exposes conflicting formulas and preserves protected equivalent forms", () => {
     const doc = sample("math");
     const result = compile(doc);
     expect(result.projection.diagnostics.map((d) => d.code)).toContain("FORM_CONFLICT");
@@ -400,6 +422,41 @@ describe("typed navigation, assets and fallbacks", () => {
     const single = compile(doc);
     expect(single.projection.decisions).toContainEqual(expect.objectContaining({ node: "tex", disposition: "suppressed" }));
     expect(mapped(compile(doc, { protectedNodes: ["tex"] }), "tex", "surface").adapter).toBe("tex");
+  });
+
+  it("selects a single presentation without asserting equivalence or dropping an annotation target", () => {
+    const doc = sample("mix");
+    const eq = node(doc, "ix", "math.equation");
+    eq.forms.push({ id: "tree", format: "mathml", value: "<math><msub><mi>x</mi><mi>i</mi></msub></math>" });
+    eq.agreement = "unverified";
+    for (const policy of ["full", "focus"] as const) {
+      const result = compile(doc, { policy });
+      const surface = mapped(result, "tree", "surface");
+      expect(surface.adapter).toBe("mathml");
+      expect(copy(result, surface.failure)).toBe("x_i");
+      expect(mapped(result, "ix", "box").children).toEqual([surface.id]);
+      expect(result.projection.decisions).toContainEqual({
+        node: "iform", disposition: "suppressed", reason: "alternative-encoding",
+      });
+      expect(result.projection.diagnostics).toContainEqual(expect.objectContaining({ node: "ix", code: "FORM_UNVERIFIED" }));
+      expect(validateReaderProjection(doc, result.plan, result.projection, result.bindings,
+        { protectedNodes: ["iform"] })).toContain("visibility");
+      surface.failure = surface.label;
+      expect(validateReaderProjection(doc, result.plan, result.projection, result.bindings)).toContain("copy");
+      eq.forms.reverse();
+    }
+    const protectedResult = compile(doc, { protectedNodes: ["iform"] });
+    expect(mapped(protectedResult, "iform", "surface").adapter).toBe("tex");
+    expect(mapped(protectedResult, "tree", "surface").adapter).toBe("mathml");
+    expect(protectedResult.plan.copy.some((entry) => entry.value === " / ")).toBe(true);
+    expect(eq.agreement).toBe("unverified");
+    expect(eq.forms).toHaveLength(2);
+
+    eq.forms.push({ id: "other", format: "tex", value: "y_i" });
+    const ambiguous = compile(doc);
+    expect(mapped(ambiguous, "iform", "surface").adapter).toBe("tex");
+    expect(mapped(ambiguous, "other", "surface").adapter).toBe("tex");
+    expect(ambiguous.plan.copy.some((entry) => entry.value === "Unverified formula representations")).toBe(true);
   });
 
   it("preserves a selectable text target for dense raw-code timing", () => {

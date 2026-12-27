@@ -278,6 +278,151 @@ Table of Contents
     expect(blockquoteCount).toBe(1);
   });
 
+  it("keeps adjacent ABNF rules, continuations and semicolon comments together in legacy HTML", () => {
+    const html = `<pre>Network Working Group                                      A. Author
+Request for Comments: 5234                              January 2008
+
+        <span class="h1">Augmented BNF for Syntax Specifications</span>
+
+<span class="h2"><a class="selflink" id="section-4" href="#section-4">4</a>.  ABNF Definition</span>
+
+   Rules may have continuations, as in this example:
+
+         rule      =  rulename elements
+                        ; continues if next line starts
+                        ;  with white space
+
+         element   =  group / option /
+                      char-val / num-val
+
+         element   =/ prose-val
+
+                        ; last alternative
+
+      An indented passage about rule = element remains prose and
+      wraps naturally, even with an explanatory semicolon; here.
+
+      n = 42
+
+<span class="h3"><a class="selflink" id="appendix-B.1" href="#appendix-B.1">B.1</a>.  Core Rules</span>
+
+         CRLF      =  CR LF
+                        ; Internet standard newline
+         DIGIT     =  %x30-39
+</pre>`;
+    const outcome = normalizeWebArticle(htmlCapture("https://www.rfc-editor.org/rfc/rfc5234.html", html));
+    if (!outcome.ok) throw new Error("RFC normalization failed");
+    const nodes = contentNodes(readDocument(outcome.article.materialization.representations).body);
+    const rules = nodes.filter((n) => n.func === "raw" && n.block && n.syntax === "abnf");
+    expect(rules.map(textOf)).toEqual([
+      [
+        "rule      =  rulename elements",
+        "               ; continues if next line starts",
+        "               ;  with white space",
+        "",
+        "element   =  group / option /",
+        "             char-val / num-val",
+        "",
+        "element   =/ prose-val",
+        "",
+        "               ; last alternative",
+      ].join("\n"),
+      "CRLF      =  CR LF\n               ; Internet standard newline\nDIGIT     =  %x30-39",
+    ]);
+    expect(nodes.some((n) => n.func === "quote" && textOf(n).includes("prose and wraps naturally"))).toBe(true);
+  });
+
+  it("retains linked page starts and single-space bibliography labels, excluding printed TOC leaders", () => {
+    const html = `<pre>Network Working Group                                      A. Author
+Request for Comments: 8259                             December 2017
+
+        <span class="h1">Sample Rules</span>
+
+Table of Contents
+
+   <a href="#section-1">1</a>. Introduction . . . . . . . . . . . . . <a href="#page-2">2</a>
+   Contributors . . . . . . . . . . . . . . . <a href="#page-3">3</a>
+
+<span class="h2"><a class="selflink" id="section-1" href="#section-1">1</a>. Introduction</span>
+
+   See <a href="#page-3">page three</a> or [<a href="#ref-ECMA404">ECMA-404</a>] for the original
+   grammar and a description of how rules are referenced.
+</pre><pre class="newpage"><span id="page-3"></span>
+<span class="grey">RFC 8259                      JSON                        December 2017</span>
+
+<span class="h2"><a class="selflink" id="section-14" href="#section-14">14</a>. References</span>
+
+   [<a id="ref-ECMA404">ECMA-404</a>] Ecma International, "The JSON Data Interchange Format",
+              Standard ECMA-404.
+</pre>`;
+    const outcome = normalizeWebArticle(htmlCapture("https://www.rfc-editor.org/rfc/rfc8259.html", html));
+    if (!outcome.ok) throw new Error("RFC normalization failed");
+    const doc = readDocument(outcome.article.materialization.representations);
+    const nodes = contentNodes(doc.body);
+    const heading = nodes.find((n) => n.func === "heading" && n.label === "section-14");
+    const reference = nodes.find((n) => n.label === "ref-ECMA404");
+    if (!heading || !reference) throw new Error("Missing section or reference target");
+    expect(textOf(reference)).toContain("ECMA-404");
+    expect(nodes.filter((n) => n.func === "link").map((n) => [textOf(n), n.dest])).toEqual([
+      ["page three", { kind: "node", target: heading.id }],
+      ["ECMA-404", { kind: "node", target: reference.id }],
+    ]);
+    expect(nodes.some((n) => n.func === "terms" && textOf(n).includes("Ecma International"))).toBe(true);
+    expect(writeMarkdown(doc).text).not.toContain("Contributors");
+  });
+
+  it("preserves physical records, quoted line breaks and grammar in plain-text RFCs", () => {
+    const txt = `Network Working Group                                      A. Author
+Request for Comments: 4180                           October 2005
+Category: Informational
+
+        Sample Data Format
+
+2.  Definition
+
+   1.  The last record may have a trailing line break.  For example:
+
+       aaa,bbb,ccc CRLF
+       zzz,yyy,xxx
+
+   2.  Line breaks can also occur in quoted fields.  For example:
+
+       "aaa","b CRLF
+       with spaces CRLF
+       bb","ccc" CRLF
+       zzz,yyy,xxx
+
+   3.  Double quotes can be escaped.  For example:
+
+       "aaa","b""bb","ccc"
+
+   This media type uses CRLF
+   to denote line breaks.
+
+   The ABNF grammar appears as follows:
+
+   file = [header CRLF] record *(CRLF record) [CRLF]
+
+   header = name *(COMMA name)
+`;
+    const result = createMarkdownRepresentations({
+      baseUri: "https://www.rfc-editor.org/rfc/rfc4180.txt",
+      content: txt.replaceAll("\n", "\r\n"),
+      ...BUDGET,
+      outputBudgetErrorCode: "SOURCE_REPRESENTATION_BUDGET_EXCEEDED",
+    });
+    const doc = readDocument(result.representations);
+    const nodes = contentNodes(doc.body);
+    expect(nodes.filter((n) => n.func === "raw" && n.block).map(textOf)).toEqual([
+      "aaa,bbb,ccc CRLF\nzzz,yyy,xxx",
+      '"aaa","b CRLF\nwith spaces CRLF\nbb","ccc" CRLF\nzzz,yyy,xxx',
+      '"aaa","b""bb","ccc"',
+      "file = [header CRLF] record *(CRLF record) [CRLF]\n\nheader = name *(COMMA name)",
+    ]);
+    expect(nodes.some((n) => n.func === "par" && textOf(n).includes("uses CRLF to denote"))).toBe(true);
+    expect(writeMarkdown(doc).text).toContain("aaa,bbb,ccc CRLF\nzzz,yyy,xxx");
+  });
+
   it("reflows plain-text .txt RFCs via createMarkdownRepresentations instead of markdown parsing", () => {
     const txt = `Internet Engineering Task Force (IETF)                       E. Rescorla
 Request for Comments: 8446                                       Mozilla

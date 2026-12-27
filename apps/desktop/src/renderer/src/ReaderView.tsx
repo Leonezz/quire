@@ -183,7 +183,7 @@ export function ReaderView({ material, content, views, pendingJump, onJumpDone, 
   );
   const shownAnnotation = useCallback((annotation: Annotation) => viewAnnotations.find((entry) => entry.id === annotation.id), [viewAnnotations]);
   const base = useMemo(() => prepareReaderOutput(reader, {
-    policy: prefs.contentPolicy, owner: { kind: "material", materialId: material.id, view }, media: material.media,
+    policy: prefs.contentPolicy, locales: navigator.languages, owner: { kind: "material", materialId: material.id, view }, media: material.media,
   }), [reader, prefs.contentPolicy, material.id, view, material.media]);
   const output = useMemo(() => {
     if (!base.ok || !base.protect) return base;

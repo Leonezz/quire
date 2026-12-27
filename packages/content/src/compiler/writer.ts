@@ -162,6 +162,10 @@ export class PlanWriter {
   }
 
   box(node: string | undefined, element: Box["element"], style: Style, children: string[], props: BoxProps = {}) {
+    if (node && this.policy.inactive.has(node)) {
+      this.decide(node, "collapsed", "focus.locale-alternative");
+      return this.emit(node, { op: "box", element, style, children, ...props, hidden: true });
+    }
     return this.emit(node, { op: "box", element, style, children, ...props });
   }
 
@@ -200,9 +204,11 @@ export class PlanWriter {
   finish(root: string): CompiledReader {
     const { revision, documentId } = this.doc;
     const policy = this.policy.mode;
-    const policyVersion = "1";
+    const policyVersion = "3";
     const writerVersion = "1";
-    const dependencies = sha256Hex(JSON.stringify([...new Set(this.options.protectedNodes)].sort()));
+    const dependencies = sha256Hex(JSON.stringify([
+      [...new Set(this.options.protectedNodes)].sort(), [...this.policy.inactive],
+    ]));
     const projectionId = "p." + sha256Hex(JSON.stringify([documentId, revision, policy, policyVersion, writerVersion, dependencies]));
     const cues = this.cues();
     for (const id of this.targets.values()) {

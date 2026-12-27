@@ -34,7 +34,8 @@ export function revealPlanTarget(root: HTMLElement, target: string): HTMLElement
   }
   if (el.tabIndex < 0) el.tabIndex = -1;
   el.focus({ preventScroll: true });
-  el.scrollIntoView?.({ block: "center", inline: "nearest" });
+  // A destination can span many screens. Its start is the reading position.
+  el.scrollIntoView?.({ block: "start", inline: "nearest" });
   return el;
 }
 

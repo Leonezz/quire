@@ -19,16 +19,17 @@ const spans: Record<NonNullable<Span["meaning"]>, Tag> = {
 };
 
 /** Plain labels for the outline and accessibility tree only. Never used as a selector. */
-export function inlineLabel(nodes: readonly Inline[]): string {
+export function inlineLabel(nodes: readonly Inline[], inactive?: ReadonlySet<string>): string {
   return nodes.map((n): string => {
+    if (inactive?.has(n.id)) return "";
     switch (n.func) {
       case "text": case "raw": return n.text;
       case "image": return n.alt ?? n.title ?? "Image";
       case "math.equation": return n.alt ?? n.numberText ?? "Formula";
       case "linebreak": return " ";
       case "link": return n.name;
-      case "q.inline-ext": return inlineLabel(n.fallback);
-      default: return inlineLabel(n.body);
+      case "q.inline-ext": return inlineLabel(n.fallback, inactive);
+      default: return inlineLabel(n.body, inactive);
     }
   }).join("");
 }

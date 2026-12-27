@@ -1,7 +1,8 @@
 use super::bibtex::bibtex_of;
 use super::figures::FigureStore;
 use super::identity::{
-    identity_keys_of, request_keys_of, stored_ids_of, with_aliases, IdentityIndex,
+    identity_keys_of, remove_wrong_arxiv_aliases, request_keys_of, stored_ids_of, with_aliases,
+    IdentityIndex,
 };
 use super::meta_store::MetaStore;
 use super::model::{
@@ -139,12 +140,15 @@ impl MaterialStore {
         let Some(bytes) = self.read_optional(&self.dir().join(format!("{id}.json")))? else {
             return Ok(None);
         };
-        let record: StoredRecord = serde_json::from_slice(&bytes)?;
+        let mut record: StoredRecord = serde_json::from_slice(&bytes)?;
         if record.id != id {
             return Err(EngineError::validation(format!(
                 "Mismatched material id in {id}.json"
             )));
         }
+        // Previous versions could attach a different revision as an alias.
+        // Ignore it in memory without rewriting the user's original on read.
+        remove_wrong_arxiv_aliases(&mut record);
         Ok(Some(record))
     }
 
@@ -265,6 +269,11 @@ impl MaterialStore {
     pub(super) fn read_by_url(&self, url: &Url) -> EngineResult<Option<StoredRecord>> {
         for id in stored_ids_of(url) {
             if let Some(rec) = self.read_stored(&id)? {
+                if let Some(paper) = crate::domains::feeds::parse_arxiv_paper_url(url) {
+                    if !identity_keys_of(&rec).contains(&paper.identity_key()) {
+                        continue;
+                    }
+                }
                 return Ok(Some(rec));
             }
         }

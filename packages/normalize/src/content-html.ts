@@ -102,10 +102,18 @@ function definitions(el: Element, path: string, c: Context): Block[] {
     if (item.tagName === "dt") {
       if (values.length) flush();
       const body = compact(inlines(item.children, childPath, c));
-      if (body.length) terms.push(body);
+      // A terms entry can contain several independently addressable dt/dd
+      // elements. Keep each target on its own first emitted content node.
+      if (body[0]) {
+        c.anchor(item, body[0]);
+        terms.push(body);
+      }
     } else if (item.tagName === "dd") {
       const body = flow(item.children, childPath, c);
-      if (body.length) values.push(body);
+      if (body[0]) {
+        c.anchor(item, body[0]);
+        values.push(body);
+      }
     } else {
       flush();
       emitEntries();
@@ -289,9 +297,15 @@ function fromElement(el: Element, path: string, c: Context): Block[] {
     const code = el.children.find((n): n is Element => isElement(n) && n.tagName === "code");
     const syntax = (code && languageFromCode(code)) ?? languageFromCode(el);
     const info = propertyString(el, "dataMeta")?.trim();
-    const text = bounded(c, codeText(code ?? el));
-    return [{ id: c.id(), func: "raw", block: true, text, ...language(el),
-      ...(syntax ? { syntax } : {}), ...(info ? { info } : {}) }];
+    const text = bounded(c, codeText(el));
+    const block: Block = { id: c.id(), func: "raw", block: true, text, ...language(el),
+      ...(syntax ? { syntax } : {}), ...(info ? { info } : {}) };
+    // Preformatted markup is represented by one literal. Its named productions
+    // still belong to this block, even though the inline markup is gone.
+    for (const child of descendants(el, (n) => hasProperty(n, "id") || hasProperty(n, "name"))) {
+      c.anchor(child, { id: block.id });
+    }
+    return [block];
   }
   if (isFootnoteSection(el)) {
     const notes = descendants(el, (n) => n.tagName === "li" && !!propertyString(n, "id"));
@@ -376,7 +390,11 @@ function flow(nodes: readonly RootContent[], parent: string, c: Context, paragra
       flush(i);
       if (consumed?.has(el)) continue;
       const path = elementPath(parent, el, i);
-      const blocks = fromElement(el, path, c);
+      let blocks = fromElement(el, path, c);
+      const localeGroup = c.localeGroups.get(el);
+      if (localeGroup && blocks.length) {
+        blocks = [{ id: c.id(), func: "q.group", purpose: "sequence", body: blocks, ...language(el), localeGroup }];
+      }
       if (blocks[0]) c.anchor(el, blocks[0]);
       result.push(...blocks);
     }

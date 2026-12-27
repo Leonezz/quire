@@ -156,6 +156,7 @@ function protectedFolds(plan: ReaderPlan, targets: Map<string, string>, selectio
   const folds = new Set<string>();
   for (const op of plan.ops) {
     if ("children" in op) for (const child of op.children) parents.set(child, op.id);
+    if (op.op === "box" && op.hidden) folds.add(op.id);
     if (op.op === "fold") {
       for (const child of op.summaryChildren ?? []) parents.set(child, op.id);
       if (op.initial === "closed") folds.add(op.id);
@@ -192,7 +193,7 @@ export function prepareReaderOutput(reader: MaterialRecord["reader"], options: R
 function project(document: ContentDocument, context: ReaderContext): ReaderOutput {
   const { owner, media, alignment, ...options } = context;
   const { plan, projection, bindings } = compileReaderPlan(document, options);
-  if (validateReaderPlan(plan).length || validateReaderProjection(document, plan, projection, bindings).length) {
+  if (validateReaderPlan(plan).length || validateReaderProjection(document, plan, projection, bindings, options).length) {
     return { ok: false, reason: "projection" };
   }
   const { meta } = document;
@@ -288,7 +289,7 @@ function project(document: ContentDocument, context: ReaderContext): ReaderOutpu
     const index = createReaderLocatorIndex(document, plan, projection, owner);
     const selections = selectionHost(index, owner, clockOf(document, owner, media), alignment);
     result.selections = selections;
-    if (plan.ops.some((op) => op.op === "fold" && op.initial === "closed")) {
+    if (plan.ops.some((op) => (op.op === "fold" && op.initial === "closed") || (op.op === "box" && op.hidden))) {
       let prior: { key: string; output: ReaderOutput } | undefined;
       result.protect = (anchors) => {
         if (!anchors.length) return result;

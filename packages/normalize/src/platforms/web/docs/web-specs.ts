@@ -145,6 +145,7 @@ export const webSpecAdapter: ArticlePlatformExtractor = {
           "#back-to-top",
           "#sidebar",
           "#respec-ui",
+          "p#langSwitch:has(button[lang])",
           "#dfn-panel",
           ".dfn-panel",
           "aside.dfn-panel",
@@ -236,17 +237,51 @@ function unwrapElement(document: Document, el: Element) {
   el.replaceWith(frag);
 }
 
-function textWithBreaks(node: Node): string {
-  if (node.nodeType === 3) return node.nodeValue ?? "";
-  if (node.nodeType !== 1) return "";
-  const el = node as Element;
-  const tag = el.tagName.toLowerCase();
-  if (tag === "br") return "\n";
-  const body = Array.from(el.childNodes, textWithBreaks).join("");
-  if (tag === "emu-production" || tag === "emu-rhs" || tag === "div" || tag === "p") {
-    return `${body}\n`;
+function normalizeGrammar(document: Document, grammar: Element) {
+  const productions = Array.from(grammar.children);
+  const structured = productions.length > 0 && productions.every((p) => p.localName === "emu-production") &&
+    Array.from(grammar.childNodes).every((n) => n.nodeType !== 3 || !n.textContent?.trim());
+  // Ecmarkup uses CSS for the "opt" subscript. Keep the modifier distinct
+  // from the nonterminal name after converting to a literal.
+  for (const opt of grammar.querySelectorAll("emu-opt")) opt.textContent = `[${squeeze(opt.textContent)}]`;
+  if (structured && productions.every((p) => p.classList.contains("inline"))) {
+    // These are part of running prose, including links to the definitions.
+    for (const t of grammar.querySelectorAll("emu-t")) {
+      const code = document.createElement("code");
+      code.textContent = t.textContent;
+      t.replaceWith(code);
+    }
+    unwrapElement(document, grammar);
+    return;
   }
-  return body;
+  const container = document.createElement("div");
+  if (grammar.id) container.id = grammar.id;
+  for (const production of structured ? productions : [grammar]) {
+    const pre = document.createElement("pre");
+    if (production !== grammar && production.id) pre.id = production.id;
+    const code = document.createElement("code");
+    code.className = "language-ebnf";
+    const parts = Array.from(production.children);
+    const firstRhs = parts.findIndex((part) => part.localName === "emu-rhs");
+    if (structured && firstRhs > 0 && parts.slice(firstRhs).every((part) => part.localName === "emu-rhs") &&
+        Array.from(production.childNodes).every((n) => n.nodeType !== 3 || !n.textContent?.trim())) {
+      const rhs = parts.slice(firstRhs);
+      code.append(parts.slice(0, firstRhs).map((part) => squeeze(part.textContent)).join(" "));
+      for (const part of rhs) {
+        const row = document.createElement("span");
+        if (part.id) row.id = part.id;
+        row.textContent = squeeze(part.textContent);
+        code.append(rhs.length === 1 && !production.hasAttribute("oneof") ? " " : "\n  ", row);
+      }
+    } else {
+      // Preserve authored line breaks for uncompiled grammar sources.
+      for (const br of production.querySelectorAll("br")) br.replaceWith("\n");
+      code.textContent = production.textContent?.trim() ?? "";
+    }
+    pre.appendChild(code);
+    container.appendChild(pre);
+  }
+  grammar.replaceWith(container);
 }
 
 export const ecmarkupAdapter: ArticlePlatformExtractor = {
@@ -342,16 +377,7 @@ export const ecmarkupAdapter: ArticlePlatformExtractor = {
       note.replaceWith(bq);
     }
 
-    for (const grammar of Array.from(cloned.querySelectorAll("emu-grammar")).reverse()) {
-      const pre = document.createElement("pre");
-      const code = document.createElement("code");
-      code.className = "language-ebnf";
-      code.textContent = textWithBreaks(grammar).replace(/\n{3,}/gu, "\n\n").trim();
-      pre.appendChild(code);
-      const id = grammar.getAttribute("id");
-      if (id) pre.setAttribute("id", id);
-      grammar.replaceWith(pre);
-    }
+    for (const grammar of Array.from(cloned.querySelectorAll("emu-grammar")).reverse()) normalizeGrammar(document, grammar);
 
     for (const eqn of Array.from(cloned.querySelectorAll("emu-eqn")).reverse()) {
       if (eqn.classList.contains("inline")) {
@@ -389,7 +415,7 @@ export const ecmarkupAdapter: ArticlePlatformExtractor = {
     }
 
     const unwrapSelector =
-      "emu-alg, emu-xref, emu-not-ref, emu-mods, emu-internal-method-dfns, emu-rhs, emu-prodref, emu-production, emu-t, emu-gann, emu-gmod, emu-gprose, emu-meta";
+      "emu-alg, emu-xref, emu-not-ref, emu-mods, emu-internal-method-dfns, emu-rhs, emu-prodref, emu-production, emu-t, emu-gann, emu-gmod, emu-gprose, emu-meta, emu-opt, emu-params, emu-geq, emu-oneof, emu-constraints";
     for (const el of Array.from(cloned.querySelectorAll(unwrapSelector)).reverse()) {
       unwrapElement(document, el);
     }

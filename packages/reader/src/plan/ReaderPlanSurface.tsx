@@ -30,6 +30,7 @@ function flow(runtime: Runtime, box: Box, through: number) {
 }
 
 function boxView(runtime: Runtime, op: Box, through: number) {
+  if (op.hidden) return null;
   if (!elements.has(op.element)) throw new Error("Unsupported reader element");
   const name = op.name ? runtime.text(op.name) : undefined;
   const description = op.description ? runtime.text(op.description) : undefined;

@@ -74,7 +74,7 @@ function emitDisclosure(w: PlanWriter, node: Disclosure) {
   if (closed) w.decide(node.id, "collapsed", "authored-disclosure");
   const fold = w.emit(node.id, {
     op: "fold", style: "normal", initial: closed ? "closed" : "open",
-    summary: w.copy(inlineLabel(node.summary)), summaryChildren: summary, children: body,
+    summary: w.copy(inlineLabel(node.summary, w.policy.inactive)), summaryChildren: summary, children: body,
   });
   return node.lang || node.dir ? w.box(undefined, "div", "normal", [fold], language(node)) : fold;
 }
@@ -123,13 +123,18 @@ function emitBlock(w: PlanWriter, node: Block): string {
       const title = id === w.doc.meta.titleNode;
       const target = w.box(id, headings[node.level - 1] ?? "div", title ? "title" : "heading",
         numbered(w, node, inlines(w, node.body)), { ...lang, ...(node.level > 6 ? { headingLevel: node.level } : {}) });
-      if (!title) w.outline.push({ target, level: node.level, label: w.copy(inlineLabel(node.body)) });
+      if (!title) w.outline.push({ target, level: node.level, label: w.copy(inlineLabel(node.body, w.policy.inactive).trim()) });
       return target;
     }
-    case "par":
-      return w.box(id, "p", paragraphs[node.role ?? "body"], numbered(w, node, inlines(w, node.body)), {
+    case "par": {
+      const body = inlines(w, node.body);
+      // The line marker and the entire statement are the two layout items.
+      // Treating each word, reference or formula as a column splits words.
+      const children = node.role === "algorithm-line" ? [w.box(undefined, "span", "normal", body)] : body;
+      return w.box(id, "p", paragraphs[node.role ?? "body"], numbered(w, node, children), {
         ...lang, ...(node.role === "algorithm-line" && node.indent !== undefined ? { indent: node.indent } : {}),
       });
+    }
     case "raw": {
       // Time ranges need a real text leaf. Syntax highlighting can split that
       // leaf across an arbitrary number of tokens, invalidating the offsets.

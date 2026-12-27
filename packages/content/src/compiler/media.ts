@@ -1,5 +1,6 @@
 import type { DisplayEquation, Image, InlineEquation, Media } from "../document";
 import type { Image as ImageOp } from "../plan";
+import { projectFormula } from "./policy";
 import { language, PlanWriter, ReaderCompileError } from "./writer";
 
 export interface EnclosingControl {
@@ -58,17 +59,10 @@ export function emitImage(w: PlanWriter, image: Image, control?: EnclosingContro
 export function emitEquation(w: PlanWriter, eq: DisplayEquation | InlineEquation, control?: EnclosingControl) {
   const style = eq.block ? "math-block" : "math-inline";
   const children: string[] = [];
-  const conflict = eq.agreement === "conflict";
-  if (conflict || eq.agreement === "unverified") {
-    const message = conflict ? "Conflicting formula representations" : "Unverified formula representations";
-    w.warn(eq.id, conflict ? "FORM_CONFLICT" : "FORM_UNVERIFIED", message);
-    children.push(w.box(undefined, "span", "warning", [w.text(message)]));
-  }
-  for (const [index, form] of eq.forms.entries()) {
-    if (eq.agreement === "equivalent" && index > 0 && !w.policy.protected.has(form.id)) {
-      w.decide(form.id, "suppressed", "equivalent-form");
-      continue;
-    }
+  const { forms, warning, fallback } = projectFormula(eq, "reader", w, w.policy.protected);
+  if (warning) children.push(w.box(undefined, "span", "warning", [w.text(warning)]));
+  for (const [index, form] of forms.entries()) {
+    if (index > 0 && !eq.block) children.push(w.text(" / "));
     if (form.format === "image") {
       children.push(emitImage(w, {
         id: form.id, func: "image", source: form.source, role: "formula", alt: eq.alt ?? "Formula",
@@ -78,12 +72,16 @@ export function emitEquation(w: PlanWriter, eq: DisplayEquation | InlineEquation
     } else {
       children.push(w.emit(form.id, {
         op: "surface", adapter: form.format, style, label: w.copy(eq.alt ?? "Formula"),
-        asset: w.asset({ type: "literal", value: form.value }), failure: w.copy(form.value),
+        asset: w.asset({ type: "literal", value: form.value }), failure: w.copy(fallback ?? form.value),
       }));
     }
   }
   if (eq.numberText !== undefined) {
-    children.push(w.box(undefined, "span", "marker", [w.field(eq.id, eq.numberText)]));
+    const marker = w.box(undefined, "span", "marker", [w.field(eq.id, eq.numberText)]);
+    if (eq.block) {
+      return w.box(eq.id, "div", "numbered-equation", [w.box(undefined, "div", "normal", children), marker], language(eq));
+    }
+    children.push(marker);
   }
   return w.box(eq.id, eq.block ? "div" : "span", "normal", children, language(eq));
 }

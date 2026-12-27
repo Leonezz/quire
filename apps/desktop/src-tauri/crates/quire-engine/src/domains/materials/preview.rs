@@ -1,4 +1,4 @@
-use super::identity::identity_keys_of;
+use super::identity::{identity_keys_of, stored_arxiv};
 use super::model::{MaterialRecord, MaterialViewContent, OpenUrlResult};
 use super::store::{atomic_write, MaterialStore};
 use super::stored::{is_unreadable_page, primary_view_of, upsert_view, views_of, StoredRecord};
@@ -48,6 +48,9 @@ struct Preview {
 }
 
 fn existing(library: &MaterialStore, record: &StoredRecord) -> EngineResult<Option<StoredRecord>> {
+    if let Some(paper) = stored_arxiv(record) {
+        return library.lookup_keys(&[paper.identity_key()]);
+    }
     if let Some(found) = library.read_stored(&record.id)? {
         return Ok(Some(found));
     }
@@ -312,6 +315,206 @@ mod tests {
             "reader": crate::materials::model::ReaderPayload::test_text("The paragraph I highlighted.")
         }))
         .unwrap()
+    }
+
+    fn arxiv_article(path: &str, version: Option<u32>) -> StoredRecord {
+        let mut paper = article();
+        paper.url = format!("https://arxiv.org/{path}");
+        paper.final_url = paper.url.clone();
+        paper.id = crate::materials::material_id_of(&url::Url::parse(&paper.url).unwrap());
+        paper.arxiv_version = version;
+        paper.aliases = None;
+        paper.canonical_url = Some("https://arxiv.org/abs/1706.03762".into());
+        paper.extracted = Some(crate::materials::model::MaterialMeta {
+            arxiv_id: Some("1706.03762".into()),
+            doi: Some("10.48550/arXiv.1706.03762".into()),
+            ..Default::default()
+        });
+        paper
+    }
+
+    #[tokio::test]
+    async fn arxiv_downloads_with_the_same_doi_and_canonical_survive_reopening_offline() {
+        use crate::materials::model::{ContentNormalizationQuality, ReaderPayload};
+        use crate::normalizer::{BridgeReply, BridgeRequest, NormalizerTransport};
+        use base64::Engine;
+        use serde_json::json;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        // Supply only the worker boundary. Both revisions go through HTTP,
+        // redirect handling, deduplication, capture storage and a cold restart.
+        struct PaperWorker(std::sync::Weak<RpcNormalizerBridge>);
+        impl NormalizerTransport for PaperWorker {
+            fn dispatch(&self, request: BridgeRequest) -> EngineResult<()> {
+                assert_eq!(request.op, "normalizeHtml");
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(request.payload["bytesBase64"].as_str().unwrap())
+                    .unwrap();
+                let body = String::from_utf8(bytes).unwrap();
+                self.0.upgrade().unwrap().complete(BridgeReply {
+                    request_id: request.request_id,
+                    ok: true,
+                    result: Some(json!({
+                        "title":"Attention", "plain":body, "reader":ReaderPayload::test_text(&body),
+                        "quality":ContentNormalizationQuality::default(), "problems":[], "readingMinutes":1,
+                        "canonicalUrl":"https://arxiv.org/abs/1706.03762",
+                        "extracted":{"arxivId":"1706.03762", "doi":"10.48550/arXiv.1706.03762"},
+                    })),
+                    error: None,
+                });
+                Ok(())
+            }
+        }
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://arxiv.org:{}", addr.port());
+        let server = tokio::spawn(async move {
+            for (suffix, version) in [("", 7), ("v1", 1)] {
+                let html = format!("<p>arXiv:1706.03762v{version}</p>");
+                for response in [
+                    format!("302 Found\r\nLocation: /html/1706.03762{suffix}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"),
+                    format!("200 OK\r\nContent-Type: text/html\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{html}", html.len()),
+                ] {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    let mut headers = BufReader::new(&mut stream).lines();
+                    while let Some(line) = headers.next_line().await.unwrap() {
+                        if line.is_empty() { break; }
+                    }
+                    stream.write_all(format!("HTTP/1.1 {response}").as_bytes()).await.unwrap();
+                }
+            }
+        });
+        let (_dir, mut library) = fixture();
+        library.http = reqwest::Client::builder()
+            .no_proxy()
+            .resolve("arxiv.org", addr)
+            .timeout(std::time::Duration::from_secs(3))
+            .build()
+            .unwrap();
+        let bridge = Arc::new(RpcNormalizerBridge::new());
+        bridge.bind_transport(Arc::new(PaperWorker(Arc::downgrade(&bridge))));
+        library.normalizer = bridge;
+        for version in [7, 1] {
+            let entry = format!("{base}/redirect/{version}");
+            let result = library.open_url(&entry, "web", None).await;
+            let OpenUrlResult::Ok {
+                material,
+                existing: None,
+                ..
+            } = result
+            else {
+                panic!("expected a separate download for v{version}: {result:?}");
+            };
+            assert_eq!(material.arxiv_version, Some(version));
+        }
+        server.await.unwrap();
+        let cold = MaterialStore::new(
+            library.root,
+            library.http,
+            library.meta,
+            Arc::new(RpcNormalizerBridge::new()),
+            library.settings,
+        );
+        for (suffix, version) in [("", 7), ("v1", 1), ("v7", 7)] {
+            let url = format!("https://arxiv.org/abs/1706.03762{suffix}");
+            let OpenUrlResult::Ok {
+                material,
+                existing: Some(true),
+                ..
+            } = cold.open_url(&url, "web", None).await
+            else {
+                panic!("expected an offline hit for {url}");
+            };
+            let html = format!("<p>arXiv:1706.03762v{version}</p>");
+            assert_eq!(material.plain.as_deref(), Some(html.as_str()));
+            assert_eq!(
+                cold.capture_bytes(&material.id).unwrap().unwrap(),
+                html.as_bytes()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn arxiv_revisions_stay_distinct_through_cached_opens_and_preview_promotion() {
+        let (_dir, library) = fixture();
+        let mut latest = arxiv_article("html/1706.03762", Some(7));
+        // Old clients recorded mismatched requests as aliases of the first saved revision.
+        latest.aliases = Some(vec![
+            "https://arxiv.org/html/1706.03762v1".into(),
+            "https://arxiv.org/abs/1706.03762v1".into(),
+        ]);
+        let latest = library.save_stored(latest).unwrap();
+        let first = arxiv_article("html/1706.03762v1", Some(1));
+        let first_url = url::Url::parse(&first.url).unwrap();
+        assert!(library.find_by_url(&first_url).unwrap().is_none());
+        assert!(existing(&library, &first).unwrap().is_none());
+
+        let (dir, store) = fixture();
+        let first = store.save_stored(first).unwrap();
+        let previews = ReaderPreviews::default();
+        let preview = previews
+            .keep(&library, dir, store, library.decorate(&first).unwrap())
+            .unwrap();
+        let saved = previews
+            .save(&library, &preview.preview_id.unwrap(), &first.id)
+            .await
+            .unwrap();
+        assert_eq!(saved.id, first.id);
+        assert_ne!(saved.id, latest.id);
+
+        // The same lookup must survive a cold rebuild of the on-disk index.
+        *library.identities.lock().unwrap() = Default::default();
+        for (url, expected) in [
+            ("https://arxiv.org/abs/1706.03762v1", &first),
+            ("https://ar5iv.labs.arxiv.org/html/1706.03762v1#S1", &first),
+            ("https://export.arxiv.org/pdf/1706.03762v1.pdf", &first),
+            ("https://arxiv.org/abs/1706.03762", &latest),
+            ("https://arxiv.org/pdf/1706.03762v7", &latest),
+        ] {
+            let link = previews.open(&library, url).await.unwrap();
+            assert!(link.preview_id.is_none());
+            assert_eq!(link.material.id, expected.id);
+            let OpenUrlResult::Ok {
+                material, existing, ..
+            } = library.open_url(url, "web", None).await
+            else {
+                panic!("expected an offline cache hit for {url}");
+            };
+            assert_eq!(existing, Some(true));
+            assert_eq!(material.id, expected.id);
+            assert_eq!(material.arxiv_version, expected.arxiv_version);
+        }
+        let saved = library.get(&latest.id).unwrap().unwrap();
+        assert!(!saved
+            .aliases
+            .unwrap_or_default()
+            .iter()
+            .any(|url| url.ends_with("v1")));
+    }
+
+    #[test]
+    fn pinned_arxiv_source_cannot_claim_latest_or_another_revision_via_metadata() {
+        let (_dir, library) = fixture();
+        // An older record can have its only reliable version in the source URL.
+        let mut first = arxiv_article("pdf/1706.03762v1.pdf", None);
+        first.aliases = Some(vec!["https://arxiv.org/abs/1706.03762".into()]);
+        library.save_stored(first.clone()).unwrap();
+        let material = library.get(&first.id).unwrap().unwrap();
+        assert_eq!(material.arxiv_version, Some(1));
+        assert!(material.aliases.is_none());
+        for paper in [
+            arxiv_article("html/1706.03762", None),
+            arxiv_article("html/1706.03762v7", Some(7)),
+        ] {
+            assert!(library
+                .find_by_url(&url::Url::parse(&paper.url).unwrap())
+                .unwrap()
+                .is_none());
+            assert!(existing(&library, &paper).unwrap().is_none());
+        }
+        let same = arxiv_article("html/1706.03762v1", Some(1));
+        assert_eq!(existing(&library, &same).unwrap().unwrap().id, first.id);
     }
 
     #[tokio::test]

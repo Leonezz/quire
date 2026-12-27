@@ -328,16 +328,17 @@ function cleanHeadings(document: Document, page: string | undefined, rules: stri
       const href = link.getAttribute("href") ?? "";
       const isPermalink = PERMALINK_TEXT.test(text) || PERMALINK_CLASS.test(link.getAttribute("class") ?? "") || link.getAttribute("aria-hidden") === "true" || linksToOwnHeading(link, heading, text);
       const id = link.getAttribute("id") ?? link.getAttribute("name");
+      const selfLink = id && fragmentOf(href) === id && (href.startsWith("#") || (page && pageOf(href) === page));
+      // Numbered headings often wrap just their title in a named self-link.
+      // Binding both the heading and the nested link would duplicate the ID.
+      const remove = isPermalink && text !== headingText;
+      const unwrap = ((selfLink && (!heading.id || heading.id === id)) || text === headingText || text.length >= headingText.length * 0.9) &&
+        !isExternalOutboundHeadingLink(href, page);
+      if (!remove && !unwrap) continue;
       if (id && !heading.id) heading.setAttribute("id", id);
-      if (isPermalink && text !== headingText) { link.remove(); changed = true; continue; }
-      if (
-        (text === headingText || text.length >= headingText.length * 0.9) &&
-        !isExternalOutboundHeadingLink(href, page)
-      ) {
-        // The heading is a same-site/self link: keep the words, drop the link.
-        link.replaceWith(...Array.from(link.childNodes));
-        changed = true;
-      }
+      if (remove) link.remove();
+      else link.replaceWith(...Array.from(link.childNodes));
+      changed = true;
     }
     for (const icon of Array.from(heading.querySelectorAll("img, svg"))) {
       if ((heading.textContent ?? "").trim().length > 0) { icon.remove(); changed = true; }

@@ -18,6 +18,7 @@ const DECORATION_CLASSES = new Set([
   "notranslate",
   "plain",
   "plaintext",
+  "prod",
   "rouge-code",
   "rouge-gutter",
   "rouge-table",
@@ -80,8 +81,9 @@ function stripInlineCodeChrome(pre: Element): boolean {
 
 function codeText(pre: Element) {
   stripInlineCodeChrome(pre);
-  const codeRoot =
-    Array.from(pre.children).find((child) => child.tagName.toLowerCase() === "code") ?? pre;
+  // Inline code fragments in a grammar or example do not own the whole pre.
+  const code = Array.from(pre.children).find((child) => child.tagName.toLowerCase() === "code");
+  const codeRoot = code && Array.from(pre.childNodes).every((n) => n === code || !n.textContent?.trim()) ? code : pre;
   const lines = Array.from(codeRoot.children).filter((child) =>
     child.classList.contains("line"),
   );
@@ -105,11 +107,21 @@ function isPureLineNumberPre(pre: Element): boolean {
   return text.length > 0 && /^\d+(?:[\s\r\n]+\d+)*$/u.test(text);
 }
 
-function buildCleanPre(document: Document, source: string, language?: string) {
+function buildCleanPre(document: Document, original: Element, source: string, language?: string) {
   const pre = document.createElement("pre");
+  if (original.id) pre.id = original.id;
   const code = document.createElement("code");
   if (language) code.classList.add(`language-${language}`);
   code.textContent = source;
+  // Keep the identifiers of definitions flattened into this literal. They
+  // resolve against the raw block during document construction.
+  for (const target of original.querySelectorAll("[id], a[name]")) {
+    const id = target.id || target.getAttribute("name");
+    if (!id) continue;
+    const marker = document.createElement("span");
+    marker.id = id;
+    code.append(marker);
+  }
   pre.append(code);
   return pre;
 }
@@ -196,7 +208,7 @@ export function normalizeSyntaxHighlightingHtml(html: string) {
     const source = codeText(rawPre);
     if (!source.trim()) continue;
 
-    const cleanPre = buildCleanPre(document, source, language);
+    const cleanPre = buildCleanPre(document, rawPre, source, language);
     if (captions.length > 0) {
       table.replaceWith(cleanPre);
     } else {
@@ -222,7 +234,7 @@ export function normalizeSyntaxHighlightingHtml(html: string) {
 
     if (hadBr || strippedChrome || (language && !codeAlreadyHasLang)) {
       const source = codeText(pre);
-      const cleanPre = buildCleanPre(document, source, language);
+      const cleanPre = buildCleanPre(document, pre, source, language);
       pre.replaceWith(cleanPre);
       replacements += 1;
     }

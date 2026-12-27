@@ -79,6 +79,18 @@ describe("pruneArticleChrome", () => {
     expect(result.content).toContain('<h3 id="installation-optional"><a href="#installation-optional">Installation</a> (optional)</h3>');
   });
 
+  it("binds a numbered heading's named permalink once without duplicating its target", () => {
+    const result = pruneArticleChrome(`<h2>1 <a name="Introduction" href="#Introduction">Introduction</a></h2>
+      <h3>1.1 <a name="Notation" href="https://x.test/doc#Notation">Notation</a></h3>
+      <h3>2 <a id="elsewhere" href="https://other.test/#elsewhere">Elsewhere</a></h3>
+      <h3><a id="outbound" href="https://other.test/">Another article</a></h3>${body(4)}`,
+      { source: "https://x.test/doc" });
+    expect(result.content).toContain('<h2 id="Introduction">1 Introduction</h2>');
+    expect(result.content).toContain('<h3 id="Notation">1.1 Notation</h3>');
+    expect(result.content).toContain('<h3>2 <a id="elsewhere" href="https://other.test/#elsewhere">Elsewhere</a></h3>');
+    expect(result.content).toContain('<h3><a id="outbound" href="https://other.test/">Another article</a></h3>');
+  });
+
   it("unwraps a single-column layout table around an essay but leaves a small data table alone", () => {
     const essay = `<table><tr><td><font size="2">July 2023<br><br>${"Great work needs curiosity. ".repeat(20)}<br><br>${"Second paragraph. ".repeat(20)}</font></td></tr></table>`;
     const data = `<table><tr><td>A</td></tr></table>`;
