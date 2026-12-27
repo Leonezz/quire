@@ -432,10 +432,11 @@ export const PdfCanvasViewer = forwardRef<
       }>
     | undefined
   >(undefined);
-  const readerPositionRef = useRef<PdfNavigationHistoryEntry>({
+  const readerPositionRef = useRef<PendingNavigation>({
     page: startingState.page,
     pageOffset: startingState.pageOffset,
   });
+  const laidOutRatiosRef = useRef(pageAspectRatios);
   const zoomRef = useRef(startingState.zoom);
   const fitWidthRef = useRef(startingState.fitWidth);
   const containerWidthRef = useRef(0);
@@ -502,10 +503,10 @@ export const PdfCanvasViewer = forwardRef<
   );
 
   const reportPosition = useCallback(
-    (page: number, offset: number) => {
+    (page: number, offset: number, regionY?: number) => {
       const next = clampPage(page, loadedPageCount || pageCountHint);
       const nextOffset = clampUnit(offset);
-      readerPositionRef.current = { page: next, pageOffset: nextOffset };
+      readerPositionRef.current = { page: next, pageOffset: nextOffset, regionY };
       setCurrentPage((previous) => (previous === next ? previous : next));
       setPageOffset((previous) =>
         Math.abs(previous - nextOffset) < 0.001 ? previous : nextOffset,
@@ -561,7 +562,7 @@ export const PdfCanvasViewer = forwardRef<
     const regionY = displayedRegion?.y ?? pending.regionY;
     scrollPageToOffset(root, pageElement, targetOffset, "auto", regionY);
     pendingNavigationRef.current = undefined;
-    reportPosition(pending.page, regionY ?? targetOffset);
+    reportPosition(pending.page, regionY ?? targetOffset, regionY);
     return true;
   }, [displayedBoundsForLocator, pageNativeRotations, reportPosition]);
 
@@ -897,10 +898,24 @@ export const PdfCanvasViewer = forwardRef<
     // The page shells initially use a fallback width. Wait for the measured width
     // to reach the DOM so the first scroll lands on the saved page.
     if (!renderedPageCount || !containerWidth || containerWidth !== containerWidthRef.current) return;
+    // A jump can land before PDF.js has measured the pages above it. Keep
+    // the latest reading position when those placeholders change height.
+    const previous = laidOutRatiosRef.current;
+    laidOutRatiosRef.current = pageAspectRatios;
+    if (previous !== pageAspectRatios && !pendingNavigationRef.current &&
+        !pendingScrollRef.current && !pinchGestureRef.current) {
+      const position = readerPositionRef.current;
+      const moved = Object.keys(pageAspectRatios).some((key) => {
+        const page = Number(key);
+        return page <= position.page && previous[page] !== pageAspectRatios[page];
+      });
+      if (moved) pendingNavigationRef.current = position;
+    }
     performPendingNavigation();
   }, [
     currentPage,
     containerWidth,
+    pageAspectRatios,
     performPendingNavigation,
     renderedPageCount,
     rotation,

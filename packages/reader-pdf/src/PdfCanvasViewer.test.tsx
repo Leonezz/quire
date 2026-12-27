@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const pdfMockState = vi.hoisted(() => ({
-  deferredPageLoads: new Map<number, () => void>(),
+  deferredPageLoads: new Map<number, (height?: number) => void>(),
   deferPageLoads: false,
   // Like react-pdf, the mocked page reports a render per width/rotation; a
   // deferred report stands in for pdf.js still drawing the page.
@@ -153,11 +153,11 @@ vi.mock("react-pdf", () => ({
       // Like pdf.js, one proxy per page of the document, whichever <Page> loads it.
       const proxy = pdfMockState.pageProxies.get(pageNumber) ?? { cleanup: vi.fn(() => true) };
       pdfMockState.pageProxies.set(pageNumber, proxy);
-      const reportLoaded = () => onLoadSuccess?.({
+      const reportLoaded = (height = 800) => onLoadSuccess?.({
         cleanup: proxy.cleanup,
         getViewport: () => nativeRotation === 90 || nativeRotation === 270
           ? { height: 600, width: 800 }
-          : { height: 800, width: 600 },
+          : { height, width: 600 },
         rotate: nativeRotation,
       });
       if (pdfMockState.deferPageLoads) {
@@ -334,6 +334,28 @@ function keydown(target: EventTarget, key: string, init: KeyboardEventInit = {})
   target.dispatchEvent(
     new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key, ...init }),
   );
+}
+
+// jsdom does not lay out the virtual page stack. Use the viewer's actual
+// shell dimensions so late page measurements can move later pages.
+function mockPageStack(width: () => number) {
+  vi.stubGlobal("ResizeObserver", undefined);
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function (this: Element) {
+    return this.classList.contains("pdf-canvas-viewer__page-scroll") ? width() + 64 : width();
+  });
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (!this.dataset.pdfPageNumber) return new DOMRect(0, 0, width(), 700);
+    const root = this.closest<HTMLElement>(".pdf-canvas-viewer__page-scroll")!;
+    let top = 28 - root.scrollTop;
+    for (let prev = this.previousElementSibling; prev instanceof HTMLElement; prev = prev.previousElementSibling) {
+      top += parseFloat(prev.style.height) + 22;
+    }
+    return new DOMRect(0, top, parseFloat(this.style.width), parseFloat(this.style.height));
+  });
+  Object.defineProperty(HTMLElement.prototype, "scrollTo", {
+    configurable: true,
+    value(this: HTMLElement, options: ScrollToOptions) { this.scrollTop = options.top ?? 0; },
+  });
 }
 
 // jsdom has no canvas 2D context; the snapshot copy only needs drawImage.
@@ -951,24 +973,8 @@ describe("PdfCanvasViewer", () => {
   });
 
   it("keeps the saved page and offset when the PDF first measures its width and then resizes", async () => {
-    vi.stubGlobal("ResizeObserver", undefined);
     let width = 1440;
-    vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function (this: Element) {
-      return this.classList.contains("pdf-canvas-viewer__page-scroll") ? width + 64 : width;
-    });
-    // Model the vertical stack as the page shells grow or shrink with the measured width.
-    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      const page = Number(this.dataset.pdfPageNumber);
-      if (!page) return new DOMRect(0, 0, width, 700);
-      const root = this.closest<HTMLElement>(".pdf-canvas-viewer__page-scroll")!;
-      const pageWidth = parseFloat(this.style.width);
-      const height = pageWidth * 1.4;
-      return new DOMRect(0, 24 + (page - 1) * (height + 22) - root.scrollTop, pageWidth, height);
-    });
-    Object.defineProperty(HTMLElement.prototype, "scrollTo", {
-      configurable: true,
-      value(this: HTMLElement, options: ScrollToOptions) { this.scrollTop = options.top ?? 0; },
-    });
+    mockPageStack(() => width);
     const onReaderStateChange = vi.fn();
     const view = renderViewer({
       initialState: { page: 12, pageOffset: 0.25, sidebarOpen: false },
@@ -995,6 +1001,56 @@ describe("PdfCanvasViewer", () => {
       window.dispatchEvent(new Event("resize"));
     });
     assertPosition();
+    await act(async () => view.root.unmount());
+  });
+
+  it("keeps the latest page-number jump aligned when neighboring pages finish loading", async () => {
+    mockPageStack(() => 720);
+    const view = renderViewer({
+      pageCount: 12,
+      url: "research-resource://late-page-load-large.pdf",
+    });
+    await act(async () => view.render());
+    await flushViewer();
+    const input = view.container.querySelector<HTMLInputElement>('[aria-label="Current page"]')!;
+    const scroller = view.container.querySelector<HTMLElement>(".pdf-canvas-viewer__page-scroll")!;
+    const target = view.container.querySelector<HTMLElement>('[data-pdf-page-number="9"]')!;
+    for (const page of ["8", "9"]) {
+      await act(async () => setInputValue(input, page));
+      await act(async () => keydown(input, "Enter"));
+    }
+    expect(target.getBoundingClientRect().top).toBe(24);
+    // First a tall preceding page, then a shorter one, after the reader
+    // has already started scrolling into the requested page.
+    await act(async () => pdfMockState.deferredPageLoads.get(8)!(960));
+    expect(target.getBoundingClientRect().top).toBe(24);
+    await act(async () => {
+      scroller.scrollTop += 40;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    expect(input.value).toBe("9");
+    expect(target.classList.contains("is-current")).toBe(true);
+    await act(async () => pdfMockState.deferredPageLoads.get(7)!(800));
+    expect(target.getBoundingClientRect().top).toBeCloseTo(24 - 40);
+    expect(view.container.querySelector('[aria-label="Back to page 8"]')).not.toBeNull();
+    await act(async () => view.root.unmount());
+  });
+
+  it("retains the region-specific viewport lead while the preceding shell is measured", async () => {
+    mockPageStack(() => 720);
+    const ref: React.RefObject<PdfCanvasViewerHandle | null> = { current: null };
+    const view = renderViewer({ ref, url: "research-resource://late-page-load-large.pdf" });
+    await act(async () => view.render());
+    await flushViewer();
+    const scroller = view.container.querySelector<HTMLElement>(".pdf-canvas-viewer__page-scroll")!;
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 700 });
+    const target = view.container.querySelector<HTMLElement>('[data-pdf-page-number="9"]')!;
+    await act(async () => ref.current!.goToLocator("pdf-region:v1:9:0.1,0.5,0.1,0.1"));
+    for (const page of [9, 8]) {
+      await act(async () => pdfMockState.deferredPageLoads.get(page)!(800));
+      const rect = target.getBoundingClientRect();
+      expect(rect.top + rect.height * 0.5).toBeCloseTo(700 * 0.28);
+    }
     await act(async () => view.root.unmount());
   });
 
