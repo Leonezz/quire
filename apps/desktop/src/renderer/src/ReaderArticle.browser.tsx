@@ -73,6 +73,40 @@ function mountDocument(reader: ReturnType<typeof readerFor>) {
   </div>);
 }
 
+it("keeps inline accents and subscripts visible after resizing and scrolls long MathML locally", async () => {
+  await page.viewport(390, 850);
+  const { container } = mountDocument(readerFor([
+    { func: "par", id: "prose", body: [
+      { func: "math.equation", id: "accent", block: false, agreement: "single", forms: [
+        { id: "short", format: "mathml", value: "<math><msub><mover><mi>y</mi><mo>¯</mo></mover><mi>K</mi></msub></math>" },
+      ] },
+      { func: "text", id: "between", text: " followed by " },
+      { func: "math.equation", id: "sum", block: false, agreement: "single", forms: [
+        { id: "long", format: "mathml", value: "<math><mrow>" + "<mi>x</mi><mo>+</mo>".repeat(35) + "<mn>1</mn></mrow></math>" },
+      ] },
+    ] },
+  ]));
+  const [short, long] = container.querySelectorAll<HTMLElement>(".reader-math-inline");
+  const checkSubscript = () => {
+    const end = short.querySelector("msub > mi")!.getBoundingClientRect().right;
+    expect(end).toBeLessThanOrEqual(short.getBoundingClientRect().right + 1);
+    expect(short.scrollWidth).toBeLessThanOrEqual(short.clientWidth + 1);
+  };
+  await waitFor(() => {
+    checkSubscript();
+    expect(long.scrollWidth).toBeGreaterThan(long.clientWidth);
+  });
+  const before = short.clientWidth;
+  short.style.fontSize = "32px";
+  await waitFor(() => {
+    expect(short.clientWidth).toBeGreaterThan(before);
+    checkSubscript();
+  });
+  long.scrollLeft = long.scrollWidth;
+  expect(long.scrollLeft).toBeGreaterThan(0);
+  checkBounds(container);
+}, 60_000);
+
 it("wraps a numbered algorithm as prose and keeps a wide equation separate from its number", async () => {
   await page.viewport(390, 850);
   const { container, getByText } = mountDocument(readerFor([

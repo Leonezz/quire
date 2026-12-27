@@ -426,6 +426,27 @@ function observeMathVisibility(element: Element, onVisible: () => void): () => v
   };
 }
 
+// WebKit can underestimate the intrinsic width of a MathML accent and clip
+// its subscript. Size the scrollport from the unshrunk math box, leaving the
+// column's max-width in charge of genuinely wide formulas.
+let inlineMathResizeObserver: ResizeObserver | undefined;
+function observeInlineMathWidth(formula: HTMLElement) {
+  const math = formula.firstElementChild;
+  if (!math || typeof ResizeObserver === "undefined") return;
+  inlineMathResizeObserver ??= new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const host = entry.target.parentElement;
+      const width = entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
+      if (host && width > 0) host.style.width = `${width}px`;
+    }
+  });
+  inlineMathResizeObserver.observe(math);
+  return () => {
+    inlineMathResizeObserver?.unobserve(math);
+    formula.style.removeProperty("width");
+  };
+}
+
 type FormulaOverflowTarget = {
   element: HTMLElement;
   setOverflow: (overflowing: boolean) => void;
@@ -866,9 +887,13 @@ export const MathFormula = memo(function MathFormula({
 
   useEffect(() => {
     setHasOverflow(false);
-    if (!display || !contentIsRendered) return;
+    if (!contentIsRendered) return;
     const formula = formulaRef.current;
     if (!formula) return;
+    if (!display) {
+      if (format === "mathml") return observeInlineMathWidth(formula);
+      return;
+    }
     let active = true;
 
     const setOverflow = (overflowing: boolean) => {
@@ -883,7 +908,7 @@ export const MathFormula = memo(function MathFormula({
       active = false;
       unobserve();
     };
-  }, [contentIsRendered, display, renderKey]);
+  }, [contentIsRendered, display, format, renderKey]);
 
   return (
     <Element
