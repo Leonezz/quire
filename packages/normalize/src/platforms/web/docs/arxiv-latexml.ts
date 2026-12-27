@@ -151,6 +151,33 @@ function unwrapEquationTables(root: Element, doc: Document): void {
   }
 }
 
+// LaTeXML draws a frame around some text boxes as an SVG. Recover the
+// minipage's paragraphs as text before the SVG is dropped. Never transplant
+// foreignObject markup, and leave multi-label graphics to the normal filter.
+function extractFramedText(root: Element, doc: Document): void {
+  for (const picture of Array.from(root.querySelectorAll("svg.ltx_picture"))) {
+    const objects = picture.querySelectorAll("foreignObject, foreignobject");
+    if (objects.length !== 1) continue;
+    const boxes = objects[0]!.querySelectorAll(".ltx_foreignobject_content .ltx_minipage");
+    if (boxes.length !== 1) continue;
+    const box = boxes[0]!.cloneNode(true) as Element;
+    box.querySelectorAll("script, style, template, noscript, iframe, object, embed, svg, [hidden], [aria-hidden=true]")
+      .forEach((el) => el.remove());
+    const block = doc.createElement("div");
+    if (picture.id) block.id = picture.id;
+    for (const line of Array.from(box.querySelectorAll(":scope > .ltx_p"))) {
+      line.querySelectorAll("br").forEach((br) => br.replaceWith(doc.createTextNode(" ")));
+      const text = squeeze(line.textContent);
+      if (!text) continue;
+      const p = doc.createElement("p");
+      if (line.id) p.id = line.id;
+      p.textContent = text;
+      block.appendChild(p);
+    }
+    if (block.childElementCount) picture.replaceWith(block);
+  }
+}
+
 function extractInlineFootnotes(root: Element, doc: Document): void {
   const notes = Array.from(root.querySelectorAll(".ltx_note"));
   if (notes.length === 0) return;
@@ -1045,6 +1072,7 @@ export const arxivLatexmlAdapter: ArticlePlatformExtractor = {
           }
         }
 
+        extractFramedText(root, doc);
         unwrapEquationTables(root, doc);
         extractInlineFootnotes(root, doc);
         cleanListsAndBibliography(root, doc);

@@ -1005,6 +1005,30 @@ describe("Platform-first Email Newsletter extractors", () => {
     }
   });
 
+  it("recovers LaTeXML framed paragraphs without importing active content or diagram labels", () => {
+    const box = `<foreignObject><span class="ltx_foreignobject_content"><span class="ltx_minipage">
+      <span class="ltx_p" id="para"><span class="ltx_font_typewriter">First line<br>of the example.</span>
+      <script>unwanted()</script><a href="https://outside.invalid">Caption.</a></span>
+      <span class="ltx_p">Second paragraph.<span hidden>Hidden message</span></span>
+      </span></span></foreignObject>`;
+    const out = normalizeArticleCapture(captureHtml(`<html><head><title>Article</title></head><body>
+      <article class="ltx_document"><h1 class="ltx_title_document">Article</h1>
+      <p>The following <a href="#box">example</a> illustrates how to interpret the result.
+      Its <a href="#para">first paragraph</a> contains the assumptions used throughout this section.</p>
+      <div class="ltx_para"><span class="ltx_inline-block"><svg id="box" class="ltx_picture"><g>${box}</g></svg></span></div>
+      <svg class="ltx_picture">${box}${box}</svg>
+      <svg><foreignObject><p>Unrelated embedded content</p></foreignObject></svg>
+      <p>Discussion following the example.</p></article></body></html>`, "https://arxiv.org/html/2409.12345v1"));
+    if (!out.ok) throw new Error("Expected a document");
+    const doc = readDocument(out.article.materialization.representations);
+    const nodes = contentNodes(doc.body);
+    const text = writePlainText(doc).text;
+    expect(text).toContain("First line of the example. Caption.");
+    expect(text.match(/Second paragraph\./gu)).toHaveLength(1);
+    expect(text).not.toMatch(/unwanted|Hidden message|Unrelated embedded content/u);
+    expect(nodes.filter((n) => n.func === "link").map((n) => n.dest.kind)).toEqual(["node", "node"]);
+  });
+
   it("preserves the address of LaTeXML notes cited more than once", () => {
     const out = normalizeArticleCapture(captureHtml(`<html><head><title>Article</title></head><body>
       <article class="ltx_document"><h1 class="ltx_title_document">Article</h1>
