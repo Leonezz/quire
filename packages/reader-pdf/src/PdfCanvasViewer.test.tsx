@@ -9,6 +9,8 @@ const pdfMockState = vi.hoisted(() => ({
   // deferred report stands in for pdf.js still drawing the page.
   deferredPageRenders: new Map<number, () => void>(),
   deferPageRenders: false,
+  deferredTextLayers: new Map<number, (fail?: boolean) => void>(),
+  deferTextLayers: false,
   // Every document the mock loaded and every page proxy it handed out, to see what the viewer releases.
   documents: [] as { destroy: () => Promise<void>; file?: string; wasmUrl?: string }[],
   pageProxies: new Map<number, { cleanup: () => boolean }>(),
@@ -134,7 +136,10 @@ vi.mock("react-pdf", () => ({
   Page: ({
     onLoadSuccess,
     onRenderSuccess,
+    onRenderTextLayerError,
+    onRenderTextLayerSuccess,
     pageNumber,
+    renderTextLayer,
     rotate,
     width,
   }: {
@@ -144,7 +149,10 @@ vi.mock("react-pdf", () => ({
       getViewport: () => { height: number; width: number };
     }) => void;
     onRenderSuccess?: () => void;
+    onRenderTextLayerError?: (error: Error) => void;
+    onRenderTextLayerSuccess?: () => void;
     pageNumber: number;
+    renderTextLayer?: boolean;
     rotate?: number;
     width?: number;
   }) => {
@@ -182,6 +190,18 @@ vi.mock("react-pdf", () => ({
       }
       reportRendered();
     }, [pageNumber, rotate, width]);
+    useEffect(() => {
+      if (!renderTextLayer) return;
+      const finish = (fail = false) => {
+        if (fail) onRenderTextLayerError?.(new Error("No text"));
+        else onRenderTextLayerSuccess?.();
+      };
+      if (!pdfMockState.deferTextLayers) return finish();
+      pdfMockState.deferredTextLayers.set(pageNumber, finish);
+      return () => {
+        pdfMockState.deferredTextLayers.delete(pageNumber);
+      };
+    }, [onRenderTextLayerError, onRenderTextLayerSuccess, pageNumber, renderTextLayer, rotate, width]);
     return (
       <div className="react-pdf__Page" data-render-rotation={rotate} data-render-width={width}>
         <canvas className="react-pdf__Page__canvas" height={3} width={2} />
@@ -196,21 +216,26 @@ vi.mock("react-pdf", () => ({
     );
   },
   Thumbnail: ({
+    children,
     onItemClick,
     pageNumber,
+    renderMode,
   }: {
+    children?: React.ReactNode;
     onItemClick?: (input: { pageIndex: number; pageNumber: number }) => void;
     pageNumber: number;
+    renderMode?: string;
   }) => (
     <a
       className="react-pdf__Thumbnail"
+      data-render-mode={renderMode}
       href="#"
       onClick={(event) => {
         event.preventDefault();
         onItemClick?.({ pageIndex: pageNumber - 1, pageNumber });
       }}
     >
-      Thumbnail {pageNumber}
+      {renderMode === "none" ? children : `Thumbnail ${pageNumber}`}
     </a>
   ),
   pdfjs: { GlobalWorkerOptions: {} },
@@ -330,6 +355,17 @@ function isThumbnailGroup(element: Element | null) {
   );
 }
 
+function mockIntersections() {
+  type Intersections = (entries: Pick<IntersectionObserverEntry, "target" | "isIntersecting">[]) => void;
+  const observers: Intersections[] = [];
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(callback: Intersections) { observers.push(callback); }
+    observe() {}
+    disconnect() {}
+  });
+  return observers;
+}
+
 function keydown(target: EventTarget, key: string, init: KeyboardEventInit = {}) {
   target.dispatchEvent(
     new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key, ...init }),
@@ -358,10 +394,10 @@ function mockPageStack(width: () => number) {
   });
 }
 
-// jsdom has no canvas 2D context; the snapshot copy only needs drawImage.
+// jsdom has no canvas 2D context. Model the operations used for bitmap copies.
 beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
-    () => ({ drawImage() {} }) as unknown as CanvasRenderingContext2D,
+    () => ({ drawImage() {}, rotate() {}, translate() {} }) as unknown as CanvasRenderingContext2D,
   );
 });
 
@@ -371,6 +407,8 @@ afterEach(() => {
   pdfMockState.deferPageLoads = false;
   pdfMockState.deferredPageRenders.clear();
   pdfMockState.deferPageRenders = false;
+  pdfMockState.deferredTextLayers.clear();
+  pdfMockState.deferTextLayers = false;
   pdfMockState.documents = [];
   pdfMockState.pageProxies.clear();
   pdfMockState.nativeRotations = {};
@@ -932,6 +970,40 @@ describe("PdfCanvasViewer", () => {
     await act(async () => view.root.unmount());
   });
 
+  it("keeps the distant target and reading offset through a rotation", async () => {
+    mockPageStack(() => 900);
+    const ref: React.RefObject<PdfCanvasViewerHandle | null> = { current: null };
+    const view = renderViewer({ ref, url: "research-resource://large.pdf" });
+    await act(async () => view.render());
+    await flushViewer();
+    await act(async () => ref.current!.goToPage(8));
+    const target = view.container.querySelector<HTMLElement>('[data-pdf-page-number="8"]')!;
+    const scroller = view.container.querySelector<HTMLElement>(".pdf-canvas-viewer__page-scroll")!;
+    await act(async () => {
+      scroller.scrollTop += target.getBoundingClientRect().height * 0.25;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    await act(async () => view.container
+      .querySelector<HTMLButtonElement>('[aria-label="Rotate clockwise"]')!.click());
+    const bounds = target.getBoundingClientRect();
+    expect(bounds.top + bounds.height * 0.25).toBeCloseTo(24);
+    expect(target.classList.contains("is-current")).toBe(true);
+    await act(async () => view.root.unmount());
+  });
+
+  it("reuses a rotated page without turning the sidebar preview sideways", async () => {
+    const rotate = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      () => ({ drawImage() {}, translate() {}, rotate }) as unknown as CanvasRenderingContext2D,
+    );
+    const view = renderViewer({ initialState: { rotation: 90 } });
+    await act(async () => view.render());
+    const thumbnail = view.container.querySelector<HTMLCanvasElement>('[data-pdf-thumbnail-page="1"] canvas')!;
+    expect([thumbnail.width, thumbnail.height]).toEqual([3, 2]);
+    expect(rotate).toHaveBeenCalledWith(-Math.PI / 2);
+    await act(async () => view.root.unmount());
+  });
+
   it("measures the page viewport after the PDF document mounts its children", async () => {
     const observedNodes: Element[] = [];
     class ResizeObserverMock {
@@ -1231,14 +1303,8 @@ describe("PdfCanvasViewer", () => {
     await act(async () => view.root.unmount());
   });
 
-  it("paints the latest distant jump before neighbors and keeps the sidebar window independent", async () => {
-    type Intersections = (entries: Pick<IntersectionObserverEntry, "target" | "isIntersecting">[]) => void;
-    const observers: Intersections[] = [];
-    vi.stubGlobal("IntersectionObserver", class {
-      constructor(callback: Intersections) { observers.push(callback); }
-      observe() {}
-      disconnect() {}
-    });
+  it("waits for both layers of the latest jump and reuses the first page bitmap in the sidebar", async () => {
+    const observers = mockIntersections();
     const ref: React.RefObject<PdfCanvasViewerHandle | null> = { current: null };
     const view = renderViewer({ ref, url: "research-resource://large.pdf" });
     await act(async () => view.render());
@@ -1246,19 +1312,35 @@ describe("PdfCanvasViewer", () => {
     const thumb = (n: number) =>
       view.container.querySelector<HTMLElement>(`[data-pdf-thumbnail-page="${n}"]`)!;
     const intersect = (n: number, isIntersecting: boolean) =>
-      observers.at(-1)!([{ target: thumb(n), isIntersecting }]);
+      observers[0]!([{ target: thumb(n), isIntersecting }]);
     await act(async () => intersect(1, true));
-    expect(thumb(1).querySelector(".react-pdf__Thumbnail")).not.toBeNull();
+    const firstBitmap = thumb(1).querySelector("canvas");
+    expect(firstBitmap).not.toBeNull();
+    expect(thumb(1).querySelector(".react-pdf__Thumbnail")?.getAttribute("data-render-mode")).toBe("none");
 
     pdfMockState.deferPageRenders = true;
+    pdfMockState.deferTextLayers = true;
     await act(async () => ref.current!.goToPage(6));
     const stale = pdfMockState.deferredPageRenders.get(6)!;
+    const staleText = pdfMockState.deferredTextLayers.get(6)!;
     await act(async () => ref.current!.goToPage(10));
     await act(async () => stale());
+    await act(async () => staleText());
+    const text = pdfMockState.deferredTextLayers.get(10)!;
     expect([...pdfMockState.deferredPageRenders.keys()]).toEqual([10]);
     expect(thumb(10).querySelector("button")?.getAttribute("aria-current")).toBe("page");
-    expect(thumb(1).querySelector(".react-pdf__Thumbnail")).not.toBeNull();
+    expect(thumb(1).querySelector("canvas")).toBe(firstBitmap);
     await act(async () => pdfMockState.deferredPageRenders.get(10)!());
+    expect(observers).toHaveLength(1);
+    expect(pdfMockState.deferredTextLayers.get(10)).toBe(text);
+    expect([...pdfMockState.deferredPageRenders.keys()]).toEqual([10]);
+    await act(async () => text());
+    expect([...pdfMockState.deferredPageRenders.keys()]).toEqual([10]);
+    expect(observers).toHaveLength(2);
+    const neighbor = view.container.querySelector('[data-pdf-page-number="11"]')!;
+    await act(async () => observers[1]!([{ target: neighbor, isIntersecting: false }]));
+    expect([...pdfMockState.deferredPageRenders.keys()]).toEqual([10]);
+    await act(async () => observers[1]!([{ target: neighbor, isIntersecting: true }]));
     expect([...pdfMockState.deferredPageRenders.keys()].sort((a, b) => a - b)).toEqual([8, 9, 10, 11, 12]);
     await act(async () => {
       intersect(1, false);
@@ -1266,6 +1348,82 @@ describe("PdfCanvasViewer", () => {
     });
     expect(thumb(1).querySelector(".react-pdf__Thumbnail")).toBeNull();
     expect(thumb(10).querySelector(".react-pdf__Thumbnail")?.getAttribute("aria-current")).toBe("page");
+    expect(thumb(10).querySelector("canvas")).not.toBeNull();
+    await act(async () => view.root.unmount());
+  });
+
+  it("defers cover decoding while restoring a later page, then loads the sidebar after navigation settles", async () => {
+    const observers = mockIntersections();
+    vi.useFakeTimers();
+    pdfMockState.deferTextLayers = true;
+    const ref: React.RefObject<PdfCanvasViewerHandle | null> = { current: null };
+    const view = renderViewer({ ref, initialPage: 6, url: "research-resource://large.pdf" });
+    await act(async () => view.render());
+    const cover = view.container.querySelector('[data-pdf-thumbnail-page="1"]')!;
+    const mode = () => cover.querySelector(".react-pdf__Thumbnail")?.getAttribute("data-render-mode");
+    await act(async () => observers[0]!([{ target: cover, isIntersecting: true }]));
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(mode()).toBe("none");
+    expect([...pdfMockState.pageProxies.keys()]).toEqual([6]);
+    await act(async () => pdfMockState.deferredTextLayers.get(6)!());
+    await act(async () => ref.current!.goToPage(10));
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(mode()).toBe("none");
+    await act(async () => pdfMockState.deferredTextLayers.get(10)!());
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(mode()).toBe("canvas");
+    await act(async () => view.root.unmount());
+  });
+
+  it("ignores a previous jump's visibility callback and resumes prefetch on scroll intent", async () => {
+    const callbacks = mockIntersections();
+    const ref: React.RefObject<PdfCanvasViewerHandle | null> = { current: null };
+    const view = renderViewer({ ref, url: "research-resource://large.pdf" });
+    await act(async () => view.render());
+    await flushViewer();
+    await act(async () => ref.current!.goToPage(6));
+    const previous = callbacks.at(-1)!;
+    await act(async () => ref.current!.goToPage(10));
+    const oldNeighbor = view.container.querySelector('[data-pdf-page-number="5"]')!;
+    await act(async () => previous([{ target: oldNeighbor, isIntersecting: true }]));
+    expect(pdfMockState.pageProxies.has(5)).toBe(false);
+    expect(pdfMockState.pageProxies.has(9)).toBe(false);
+    const scroll = view.container.querySelector(".pdf-canvas-viewer__page-scroll")!;
+    await act(async () => {
+      scroll.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 10 }));
+    });
+    expect(pdfMockState.pageProxies.has(9)).toBe(true);
+    await act(async () => view.root.unmount());
+  });
+
+  it("restores the render window if text fails without a visibility observer", async () => {
+    const ref: React.RefObject<PdfCanvasViewerHandle | null> = { current: null };
+    const view = renderViewer({ ref, url: "research-resource://large.pdf" });
+    await act(async () => view.render());
+    await flushViewer();
+    pdfMockState.deferTextLayers = true;
+    await act(async () => ref.current!.goToPage(10));
+    expect(pdfMockState.pageProxies.has(9)).toBe(false);
+    await act(async () => pdfMockState.deferredTextLayers.get(10)!(true));
+    expect(pdfMockState.pageProxies.has(9)).toBe(true);
+    expect(view.container.textContent).toContain("could not render a selectable text layer");
+    await act(async () => view.root.unmount());
+  });
+
+  it("resumes after canvas paint alone on scanned documents and falls back if a bitmap cannot be copied", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const ref: React.RefObject<PdfCanvasViewerHandle | null> = { current: null };
+    const view = renderViewer({ ref, textLayer: "absent", url: "research-resource://large.pdf" });
+    await act(async () => view.render());
+    await flushViewer();
+    pdfMockState.deferPageRenders = true;
+    await act(async () => ref.current!.goToPage(10));
+    const mode = () => view.container.querySelector('[data-pdf-thumbnail-page="10"] .react-pdf__Thumbnail')?.getAttribute("data-render-mode");
+    expect(mode()).toBe("none");
+    expect(pdfMockState.pageProxies.has(9)).toBe(false);
+    await act(async () => pdfMockState.deferredPageRenders.get(10)!());
+    expect(mode()).toBe("canvas");
+    expect(pdfMockState.pageProxies.has(9)).toBe(true);
     await act(async () => view.root.unmount());
   });
 

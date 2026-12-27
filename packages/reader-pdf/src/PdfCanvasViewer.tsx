@@ -30,7 +30,7 @@ import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 import "./pdf-canvas-viewer.css";
 import { readPdfOutline, type PdfOutlineEntry } from "./pdf-outline";
-import { PdfNavigationThumbnail } from "./PdfNavigationThumbnail";
+import { PdfNavigationThumbnail, type ThumbnailSource } from "./PdfNavigationThumbnail";
 import type { PdfRegion } from "./pdf-region-locator";
 import {
   clampPdfSidebarWidth,
@@ -69,6 +69,7 @@ import {
 } from "./pdf-zoom-gesture";
 import {
   NO_ZOOM_SNAPSHOTS,
+  PDF_PAGE_CANVAS_SELECTOR,
   PdfZoomSnapshotOverlay,
   releaseSnapshotBitmap,
   snapshotsForZoomCommit,
@@ -105,6 +106,7 @@ const DEFAULT_PAGE_WIDTH = 720;
 const DEFAULT_PAGE_ASPECT_RATIO = 1.4142;
 const PAGE_RENDER_RADIUS = 2;
 const THUMBNAIL_RENDER_RADIUS = 4;
+const RESTORED_SIDEBAR_DELAY_MS = 450;
 const SEARCH_DEBOUNCE_MS = 140;
 const NAVIGATION_HISTORY_LIMIT = 20;
 const COMPACT_VIEWPORT_QUERY = "(max-width: 760px)";
@@ -195,6 +197,35 @@ type PdfDocumentLike = Parameters<
 >[0];
 
 type PdfPageLike = Parameters<NonNullable<PageProps["onLoadSuccess"]>>[0];
+
+type PriorityPage = Readonly<{ page: number; painted: boolean; textReady: boolean }>;
+
+function prioritize(page: number): PriorityPage {
+  return { page, painted: false, textReady: false };
+}
+
+// react-pdf restarts its text stream when these callbacks change. Keep them
+// stable when a sibling loads, the sidebar updates or the reader scrolls.
+function ReadingPage({
+  pageNumber,
+  onTextSettled,
+  ...props
+}: PageProps & {
+  pageNumber: number;
+  onTextSettled: (page: number, failed: boolean) => void;
+}) {
+  const ready = useCallback(() => onTextSettled(pageNumber, false), [onTextSettled, pageNumber]);
+  const failed = useCallback(() => onTextSettled(pageNumber, true), [onTextSettled, pageNumber]);
+  return (
+    <Page
+      {...props}
+      pageNumber={pageNumber}
+      onGetTextError={failed}
+      onRenderTextLayerError={failed}
+      onRenderTextLayerSuccess={ready}
+    />
+  );
+}
 
 /**
  * Viewers holding each loaded document, on react-pdf's own terms for its
@@ -351,7 +382,7 @@ export const PdfCanvasViewer = forwardRef<
   const [pdf, setPdf] = useState<PdfDocumentLike>();
   const [loadedPageCount, setLoadedPageCount] = useState(0);
   const [currentPage, setCurrentPage] = useState(startingState.page);
-  const [priorityPage, setPriorityPage] = useState<number>();
+  const [priorityPage, setPriorityPage] = useState<PriorityPage>();
   const [pageNumberDraft, setPageNumberDraft] = useState<string>();
   const [pageOffset, setPageOffset] = useState(startingState.pageOffset);
   const [sidebarOpen, setSidebarOpen] = useState(startingState.sidebarOpen);
@@ -385,6 +416,12 @@ export const PdfCanvasViewer = forwardRef<
   const [visibleThumbnailPages, setVisibleThumbnailPages] = useState<
     ReadonlySet<number>
   >(() => new Set());
+  const [deferInitialThumbnails, setDeferInitialThumbnails] = useState(false);
+  // Only the main render window owns page canvases. Null means the sidebar
+  // should use the native thumbnail renderer for this page.
+  const [thumbnailSources, setThumbnailSources] = useState<
+    ReadonlyMap<number, ThumbnailSource | null>
+  >(() => new Map());
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<
@@ -465,10 +502,56 @@ export const PdfCanvasViewer = forwardRef<
   const notice = textLayerNotice(textLayer);
   const activeSearchResult = searchResults[searchResultIndex];
   const activeSearchPage = activeSearchResult?.page;
+  const priorityReady = priorityPage?.painted && (!textLayerEnabled || priorityPage.textReady);
 
-  // On a distant jump, let the requested canvas paint before starting four
-  // neighboring pages on the same PDF.js worker. Scrolling keeps its window.
-  const renderRadius = priorityPage === currentPage ? 0 : PAGE_RENDER_RADIUS;
+  // Once a jump lands, decoding an offscreen image can block the next jump
+  // on the same worker. Resume the normal window on scroll intent, or when
+  // another page is actually in view (short pages, zoom, region links).
+  useEffect(() => {
+    if (!priorityPage || !priorityReady) return;
+    const resume = () => {
+      setPriorityPage((current) => current === priorityPage ? undefined : current);
+    };
+    const root = scrollRef.current;
+    if (!root || typeof IntersectionObserver === "undefined") {
+      resume();
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) resume();
+      },
+      // Ignore the sliver of the preceding page above the 24px reading lead.
+      { root, rootMargin: "-24px 0px 0px" },
+    );
+    for (const adjacent of [priorityPage.page - 1, priorityPage.page + 1]) {
+      const element = pageRefs.current.get(adjacent);
+      if (element) observer.observe(element);
+    }
+    return () => observer.disconnect();
+  }, [priorityPage, priorityReady]);
+
+  // A restored position can be far from the sidebar's first thumbnail.
+  // Give the reader time to follow another link before decoding the cover.
+  useEffect(() => {
+    if (!deferInitialThumbnails) return;
+    if (!priorityPage) {
+      setDeferInitialThumbnails(false);
+      return;
+    }
+    if (!priorityReady) return;
+    const timer = window.setTimeout(
+      () => setDeferInitialThumbnails(false),
+      RESTORED_SIDEBAR_DELAY_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [deferInitialThumbnails, priorityPage, priorityReady]);
+
+  const resumeScrolling = () => {
+    setPriorityPage(undefined);
+    onReadingIntent?.();
+  };
+  const renderRadius = priorityPage?.page === currentPage ? 0 : PAGE_RENDER_RADIUS;
   const pageIsRendered = useCallback(
     (page: number) =>
       Math.abs(page - currentPage) <= renderRadius ||
@@ -505,7 +588,7 @@ export const PdfCanvasViewer = forwardRef<
         setPriorityPage(
           pendingNavigationRef.current?.page === next &&
           distance > PAGE_RENDER_RADIUS && !loadedPagesRef.current.has(next)
-            ? next
+            ? prioritize(next)
             : undefined,
         );
       }
@@ -737,6 +820,8 @@ export const PdfCanvasViewer = forwardRef<
     setLoadedPageCount(0);
     setCurrentPage(nextState.page);
     setPriorityPage(undefined);
+    setThumbnailSources(new Map());
+    setVisibleThumbnailPages(new Set());
     setPageNumberDraft(undefined);
     setPageOffset(nextState.pageOffset);
     setSidebarOpen(nextState.sidebarOpen);
@@ -1090,20 +1175,42 @@ export const PdfCanvasViewer = forwardRef<
     [],
   );
 
+  const finishTextLayer = useCallback((page: number, failed: boolean) => {
+    if (failed) setTextLayerError(true);
+    setPriorityPage((current) => current?.page === page && !current.textReady
+      ? { ...current, textReady: true }
+      : current);
+  }, []);
+
   const finishPageRender = useCallback(
-    (page: number, renderedWidth: number) => {
-      setPriorityPage((current) => current === page ? undefined : current);
+    (page: number, renderedWidth: number, painted: boolean) => {
+      setPriorityPage((current) => {
+        if (current?.page !== page) return current;
+        if (!painted) return undefined;
+        return current.painted ? current : { ...current, painted: true };
+      });
+      // Thumbnails follow the document's intrinsic orientation.
+      const canvas = painted
+        ? pageRefs.current.get(page)?.querySelector<HTMLCanvasElement>(PDF_PAGE_CANVAS_SELECTOR)
+        : null;
+      setThumbnailSources((previous) =>
+        new Map(previous).set(page, canvas ? { canvas, rotation } : null),
+      );
       setZoomSnapshots((current) =>
         withoutRenderedSnapshot(current, page, renderedWidth),
       );
     },
-    [],
+    [rotation],
   );
 
   // A page scrolled out of the render window unmounts its <Page> and can no
   // longer report a render, so its snapshot is dropped with it.
   useEffect(() => {
     setZoomSnapshots((current) => snapshotsWithinWindow(current, pageIsRendered));
+    setThumbnailSources((current) => {
+      if (Array.from(current.keys()).every(pageIsRendered)) return current;
+      return new Map(Array.from(current).filter(([page]) => pageIsRendered(page)));
+    });
   }, [pageIsRendered]);
 
   // Its PDF.js page also keeps the parsed drawing and decoded images until it
@@ -1419,6 +1526,8 @@ export const PdfCanvasViewer = forwardRef<
       setLoadError(undefined);
       setProgress(100);
       setCurrentPage(targetPage);
+      setPriorityPage(targetPage > 1 ? prioritize(targetPage) : undefined);
+      setDeferInitialThumbnails(targetPage > 1);
       setPageOffset(restored.pageOffset);
       readerPositionRef.current = {
         page: targetPage,
@@ -1607,7 +1716,12 @@ export const PdfCanvasViewer = forwardRef<
           <button
             aria-label="Rotate clockwise"
             className="pdf-canvas-viewer__icon-button"
-            onClick={() => setRotation((value) => (value + 90) % 360)}
+            onClick={() => {
+              // Every preceding shell changes height on rotation. Re-anchor
+              // before the scroll handler can start loading a different page.
+              pendingNavigationRef.current ??= readerPositionRef.current;
+              setRotation((value) => (value + 90) % 360);
+            }}
             title="Rotate clockwise"
             type="button"
           >
@@ -1758,6 +1872,8 @@ export const PdfCanvasViewer = forwardRef<
             <div
               aria-labelledby={SIDEBAR_HEADING_ID}
               className="pdf-canvas-viewer__sidebar-scroll"
+              onFocus={() => setDeferInitialThumbnails(false)}
+              onWheel={() => setDeferInitialThumbnails(false)}
               ref={thumbnailScrollRef}
               role="group"
               tabIndex={0}
@@ -1765,6 +1881,7 @@ export const PdfCanvasViewer = forwardRef<
               {renderedPageCount ? (
                 Array.from({ length: renderedPageCount }, (_, index) => {
                   const page = index + 1;
+                  const source = thumbnailSources.get(page);
                   return (
                     <PdfNavigationThumbnail
                       current={currentPage === page}
@@ -1772,6 +1889,8 @@ export const PdfCanvasViewer = forwardRef<
                       onActivate={selectPage}
                       onElement={(element) => assignThumbnailRef(page, element)}
                       page={page}
+                      pending={deferInitialThumbnails || (source === undefined && pageIsRendered(page))}
+                      source={source ?? undefined}
                       visible={visibleSidebarOpen && (
                         typeof IntersectionObserver === "undefined"
                           ? Math.abs(page - currentPage) <= THUMBNAIL_RENDER_RADIUS
@@ -1818,18 +1937,18 @@ export const PdfCanvasViewer = forwardRef<
             inert={sidebarUsesOverlay && visibleSidebarOpen ? true : undefined}
             onKeyDown={(event) => {
               if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key))
-                onReadingIntent?.();
+                resumeScrolling();
             }}
             onPointerDown={(event) => {
               // Native scrollbar drags target the scroll box itself.
               if (event.target === event.currentTarget && event.pointerType !== "touch")
-                onReadingIntent?.();
+                resumeScrolling();
             }}
             onTouchMove={(event) => {
-              if (event.touches.length === 1) onReadingIntent?.();
+              if (event.touches.length === 1) resumeScrolling();
             }}
             onWheel={(event) => {
-              if (!event.ctrlKey && !event.metaKey) onReadingIntent?.();
+              if (!event.ctrlKey && !event.metaKey) resumeScrolling();
             }}
             ref={scrollRef}
             role="region"
@@ -1882,7 +2001,7 @@ export const PdfCanvasViewer = forwardRef<
                       }}
                     >
                       {shouldRenderPage ? (
-                        <Page
+                        <ReadingPage
                           onLoadSuccess={(loadedPage) => {
                             loadedPagesRef.current.set(page, loadedPage);
                             const nativeRotation = normalizedRotation(
@@ -1910,15 +2029,15 @@ export const PdfCanvasViewer = forwardRef<
                           // react-pdf calls these from the render that mounted
                           // the canvas, so this `pageWidth` identifies which
                           // commit the render belongs to.
-                          onLoadError={() => finishPageRender(page, pageWidth)}
-                          onRenderError={() => finishPageRender(page, pageWidth)}
-                          onRenderSuccess={() => finishPageRender(page, pageWidth)}
+                          onLoadError={() => finishPageRender(page, pageWidth, false)}
+                          onRenderError={() => finishPageRender(page, pageWidth, false)}
+                          onRenderSuccess={() => finishPageRender(page, pageWidth, true)}
+                          onTextSettled={finishTextLayer}
                           pageNumber={page}
                           renderAnnotationLayer
                           renderTextLayer={textLayerEnabled}
                           rotate={displayRotation}
                           width={pageWidth}
-                          onRenderTextLayerError={() => setTextLayerError(true)}
                         />
                       ) : (
                         <span className="pdf-canvas-viewer__page-placeholder">
