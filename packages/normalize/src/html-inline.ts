@@ -205,20 +205,28 @@ export function elementFormula(context: Context, el: Element, block: boolean): D
         : child.tagName === "annotation" ? [] : [visible(child)]),
     });
     const presentation = visible(math);
+    // Keep the accessible name on the equation, outside the presentation source.
+    presentation.properties = { ...presentation.properties };
+    delete presentation.properties.alttext;
     if (textContent(presentation).trim() || !forms.length) {
       forms.push({ id: context.id(), format: "mathml", value: serializeMathMl(presentation, context) });
     }
   }
   if (!forms.length) return undefined;
   const id = context.id();
-  const alt = propertyString(el, "title");
+  const alt = propertyString(el, "ariaLabel") || propertyString(el, "title") ||
+    (math && (propertyString(math, "ariaLabel") || propertyString(math, "alttext")));
   const label = sourceAnchor(el, context, true);
+  const numberText = block && propertyString(el, "dataEquationNumber")?.trim();
+  if (math && el !== math) context.anchor(math, { id });
   const agreement = sources.size > 1 ? "conflict" : forms.length > 1 ? "unverified" : "single";
   if (agreement === "conflict") context.doc.diagnostics.push({
     node: id, code: "FORM_CONFLICT", severity: "warning", stage: "normalize",
     detail: "The source provides different TeX annotations.",
   });
-  return { id, func: "math.equation", forms, block, agreement, ...(alt ? { alt } : {}), ...(label ? { label } : {}) };
+  return { id, func: "math.equation", forms, block, agreement,
+    ...(numberText ? { numberText: bounded(context, numberText) } : {}),
+    ...(alt ? { alt: bounded(context, alt) } : {}), ...(label ? { label } : {}) };
 }
 
 export function inlineText(nodes: readonly Inline[]): string {
@@ -367,7 +375,12 @@ export function inlines(nodes: readonly RootContent[], parent: string, c: Contex
     const i = startIndex + offset;
     if (isText(node)) parts.push(...contextualText(c, bounded(c, normalizeText(node.value)), parent + "/text()[" + i + "]", linked));
     if (!isElement(node)) return;
-    const out = inlineElement(node, elementPath(parent, node, i), c, linked);
+    let out = inlineElement(node, elementPath(parent, node, i), c, linked);
+    const localeGroup = c.localeGroups.get(node);
+    if (localeGroup && out.length) {
+      if (out.length === 1 && out[0]?.func === "q.span") out[0].localeGroup = localeGroup;
+      else out = [{ id: c.id(), func: "q.span", body: out, ...language(node), localeGroup }];
+    }
     if (out[0]) c.anchor(node, out[0]);
     parts.push(...out);
   });

@@ -23,7 +23,7 @@ const style = z.enum([
   "code", "code-block", "math-inline", "math-block", "table", "row-head", "col-head", "data-cell",
   "video", "audio", "divider", "speaker", "time", "marker", "supplement", "unresolved", "plain",
   "bold", "italic", "strike", "highlight", "key", "bidi", "ruby", "pronunciation", "status", "badge",
-  "algorithm", "algorithm-line",
+  "algorithm", "algorithm-line", "numbered-equation",
 ]);
 const element = z.enum([
   "article", "header", "footer", "main", "section", "aside", "nav", "figure", "figcaption", "blockquote",
@@ -35,7 +35,7 @@ const element = z.enum([
 export const PLAN_ELEMENTS = Object.freeze(element.options);
 const children = z.array(id);
 const box = z.strictObject({
-  op: z.literal("box"), id, element, style, children,
+  op: z.literal("box"), id, element, style, children, hidden: z.literal(true).optional(),
   lang: nonEmpty.optional(), dir: direction.optional(), name: id.optional(),
   ariaLevel: positive.optional(), headingLevel: positive.optional(),
   start: z.int().optional(), reversed: z.boolean().optional(), ordinal: z.int().optional(),

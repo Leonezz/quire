@@ -72,6 +72,9 @@ export function tableBlocks(el: Element, path: string, c: Context, flow: Flow): 
         };
         const name = sourceAnchor(td, c, true);
         c.anchor(td, cell);
+        // Rows have no separate content node. Their first authored cell is
+        // also the start of the row, including when earlier cells span it.
+        if (table.cells.at(-1)?.y !== y) c.anchor(row, cell);
         if (name && header) names.set(name, names.has(name) ? null : cell.id);
         const headers = headersOf(td);
         if (headers.length) pending.set(cell, headers);

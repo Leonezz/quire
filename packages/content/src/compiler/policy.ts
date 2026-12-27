@@ -1,14 +1,100 @@
-import type { Actions, ContentDocument, Relation, Resource } from "../document";
+import type { Actions, ContentDocument, DisplayEquation, InlineEquation, Relation, Resource } from "../document";
 import { walkContent, type ContentNode } from "../semantic";
 
 export interface ReaderOptions {
   policy?: "focus" | "full";
+  /** Ordered host preferences for explicitly localized sibling variants. */
+  locales?: readonly string[];
   /** Targets of annotations, a pending jump, or other host-owned references. */
   protectedNodes?: readonly string[];
 }
 
+type Localized = Extract<ContentNode, { func: "q.group" | "q.span" }>;
+
+/** Only publisher-declared groups participate. Lang alone is never enough to
+ * hide a translation, a bilingual glossary cell, or a quoted foreign phrase. */
+export function inactiveLocales(
+  nodes: Iterable<ContentNode>, parents: ReadonlyMap<string, string | undefined>,
+  protectedIds: ReadonlySet<string>, locales: readonly string[] = [],
+) {
+  const groups = new Map<string, Localized[]>();
+  for (const node of nodes) {
+    if ((node.func === "q.group" || node.func === "q.span") && node.localeGroup) {
+      append(groups, node.localeGroup, node);
+    }
+  }
+  const inactive = new Set<string>();
+  if (!groups.size) return inactive;
+  const cache = new Map<string, string | undefined>();
+  function languageScript(tag: string) {
+    if (!cache.has(tag)) {
+      try {
+        const locale = new Intl.Locale(tag).maximize();
+        cache.set(tag, locale.language + "-" + locale.script);
+      } catch { cache.set(tag, undefined); }
+    }
+    return cache.get(tag);
+  }
+  for (const variants of groups.values()) {
+    const first = variants[0]!;
+    const langs = variants.map((node) => node.lang?.toLowerCase() ?? "");
+    if (variants.length < 2 || new Set(langs).size !== langs.length ||
+        variants.some((node, i) => node.func !== first.func || parents.get(node.id) !== parents.get(first.id) ||
+          !languageScript(langs[i]!))) continue;
+    let choice = 0;
+    for (const locale of locales) {
+      const exact = langs.indexOf(locale.toLowerCase());
+      const match = exact >= 0 ? exact : langs.findIndex((tag) => languageScript(tag) === languageScript(locale));
+      if (match >= 0) { choice = match; break; }
+    }
+    for (const [index, variant] of variants.entries()) {
+      if (index !== choice && !protectedIds.has(variant.id)) inactive.add(variant.id);
+    }
+  }
+  return inactive;
+}
+
 type Timed = Extract<Relation, { kind: "timed" }>;
 type Frame = Extract<Relation, { kind: "depictsAt" }>;
+
+type Equation = InlineEquation | DisplayEquation;
+type FormulaTarget = "reader" | "text";
+
+/** A MathML presentation tree and its TeX annotation are two encodings of
+ * one occurrence. Selecting an encoding is not evidence of equivalence.
+ * Keep ambiguous sets (including multiple annotations) and conflicts visible. */
+export function formulaChoice(eq: Equation, target: FormulaTarget) {
+  if (eq.agreement === "equivalent") return { form: eq.forms[0]!, reason: "equivalent-form" };
+  if (eq.agreement !== "unverified" || eq.forms.length !== 2) return;
+  const mathml = eq.forms.find((form) => form.format === "mathml");
+  const tex = eq.forms.find((form) => form.format === "tex");
+  if (!mathml || tex?.format !== "tex") return;
+  return { form: target === "reader" ? mathml : tex, reason: "alternative-encoding", fallback: tex.value };
+}
+
+export function projectFormula(
+  eq: Equation, target: FormulaTarget,
+  writer: {
+    warn(node: string, code: string, message: string): void;
+    decide(node: string, disposition: "suppressed", reason: string): void;
+  },
+  protectedIds?: ReadonlySet<string>,
+) {
+  const choice = formulaChoice(eq, target);
+  const forms = choice ? eq.forms.filter((form) => {
+    if (form === choice.form || protectedIds?.has(form.id)) return true;
+    writer.decide(form.id, "suppressed", choice.reason);
+    return false;
+  }) : eq.forms;
+  let warning: string | undefined;
+  if (eq.agreement === "conflict" || eq.agreement === "unverified") {
+    const conflict = eq.agreement === "conflict";
+    const message = conflict ? "Conflicting formula representations" : "Unverified formula representations";
+    writer.warn(eq.id, conflict ? "FORM_CONFLICT" : "FORM_UNVERIFIED", message);
+    if (!choice) warning = message;
+  }
+  return { forms, warning, fallback: choice?.fallback };
+}
 
 function append<T>(map: Map<string, T[]>, id: string, value: T) {
   const list = map.get(id);
@@ -27,6 +113,7 @@ export class ReaderPolicy {
   readonly times = new Map<string, Timed[]>();
   readonly playback = new Map<string, Timed>();
   readonly protected = new Set<string>();
+  readonly inactive: ReadonlySet<string>;
   private readonly verified = new Set<string>();
 
   constructor(doc: ContentDocument, options: ReaderOptions) {
@@ -94,6 +181,8 @@ export class ReaderPolicy {
         id = parents.get(id);
       }
     }
+    this.inactive = this.mode === "full" ? new Set() :
+      inactiveLocales(this.nodes.values(), parents, this.protected, options.locales);
   }
 
   collapse(group: Actions): boolean {

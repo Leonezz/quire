@@ -1005,6 +1005,23 @@ describe("Platform-first Email Newsletter extractors", () => {
     }
   });
 
+  it("preserves the address of LaTeXML notes cited more than once", () => {
+    const out = normalizeArticleCapture(captureHtml(`<html><head><title>Article</title></head><body>
+      <article class="ltx_document"><h1 class="ltx_title_document">Article</h1>
+      <p>First occurrence<span id="footnote1" class="ltx_note ltx_role_footnote"><sup class="ltx_note_mark">1</sup>
+      <span class="ltx_note_content">The note with its own published identifier.</span></span>.</p>
+      <p>Another reference to the same result<sup><a href="#footnote1">1</a></sup> and a final
+      reference<sup><a href="https://arxiv.org/html/2409.12345v1#footnote1">1</a></sup>.</p>
+      </article></body></html>`, "https://arxiv.org/html/2409.12345v1"));
+    if (!out.ok) throw new Error("Expected a document");
+    const nodes = contentNodes(readDocument(out.article.materialization.representations).body);
+    const notes = nodes.filter((n) => n.func === "q.footnote");
+    expect(notes).toMatchObject([{ label: "footnote1" }]);
+    expect(nodes.filter((n) => n.func === "ref").map((n) => n.dest)).toEqual(
+      Array(3).fill({ kind: "node", target: notes[0]!.id }),
+    );
+  });
+
   it("cleans arXiv LaTeXML TeX spacing, equation tables, footnotes, lists, and figure caps", () => {
     const html = `<!doctype html><html><head><title>LaTeXML Cleanup</title></head><body>
       <article class="ltx_document">
@@ -1026,15 +1043,15 @@ describe("Platform-first Email Newsletter extractors", () => {
           <table id="S2.E1" class="ltx_equation ltx_eqn_table">
             <tbody><tr class="ltx_equation ltx_eqn_row ltx_align_baseline">
               <td class="ltx_eqn_cell ltx_eqn_center_padleft"></td>
-              <td class="ltx_eqn_cell ltx_align_center"><math id="S2.E1.m1" display="block"><semantics><annotation encoding="application/x-tex">J=\\frac{V_{\\infty}}{nD},</annotation></semantics></math></td>
+              <td class="ltx_eqn_cell ltx_align_center"><math id="S2.E1.m1" display="block"><semantics><mrow><mi>J</mi><mo>=</mo><mfrac><msub><mi>V</mi><mi>∞</mi></msub><mrow><mi>n</mi><mi>D</mi></mrow></mfrac><mo>,</mo></mrow><annotation encoding="application/x-tex">J=\\frac{V_{\\infty}}{nD},</annotation></semantics></math></td>
               <td class="ltx_eqn_cell ltx_eqn_center_padright"></td>
               <td class="ltx_eqn_cell ltx_eqn_eqno"><span class="ltx_tag ltx_tag_equation">(1)</span></td>
             </tr></tbody>
           </table>
           <table id="S2.E2" class="ltx_equationgroup ltx_eqn_table">
             <tbody>
-              <tr class="ltx_eqn_row"><td class="ltx_eqn_cell"><math display="block"><semantics><annotation encoding="application/x-tex">a = b + c</annotation></semantics></math></td></tr>
-              <tr class="ltx_eqn_row"><td class="ltx_eqn_cell"><math display="block"><semantics><annotation encoding="application/x-tex">d = e + f</annotation></semantics></math></td><td class="ltx_eqn_cell ltx_eqn_eqno"><span class="ltx_tag ltx_tag_equation">(2)</span></td></tr>
+              <tr class="ltx_eqn_row"><td class="ltx_eqn_cell"><math display="block"><semantics><annotation encoding="application/x-tex">a = b + c</annotation></semantics></math></td><td rowspan="2" class="ltx_eqn_cell ltx_eqn_eqno"><span class="ltx_tag ltx_tag_equationgroup">(2)</span></td></tr>
+              <tr class="ltx_eqn_row"><td class="ltx_eqn_cell"><math display="block"><semantics><annotation encoding="application/x-tex">d = e + f</annotation></semantics></math></td></tr>
             </tbody>
           </table>
           <figure id="S2.F1" class="ltx_figure">
@@ -1073,9 +1090,17 @@ describe("Platform-first Email Newsletter extractors", () => {
     const displayMaths = nodes.filter((n) => n.func === "math.equation" && n.block);
     expect(displayMaths).toHaveLength(2);
     const tex = texForms(displayMaths);
-    expect(tex[0]).toContain("\\tag*{(1)}");
+    expect(displayMaths).toMatchObject([
+      { numberText: "(1)", agreement: "unverified", forms: [
+        { format: "tex" }, { format: "mathml", value: expect.stringContaining("<mfrac>") },
+      ] },
+      { numberText: "(2)", agreement: "single" },
+    ]);
+    expect(tex[0]).toContain("J=\\frac");
     expect(tex[1]).toContain("\\begin{aligned}");
-    expect(tex[1]).toContain("\\tag*{(2)}");
+    expect(tex.join(" ")).not.toContain("\\tag");
+    expect(gfm).toContain("(1)");
+    expect(gfm).toContain("(2)");
 
     const note = nodes.find((n) => n.func === "q.footnote");
     expect(note).toBeDefined();

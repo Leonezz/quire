@@ -263,7 +263,7 @@ export class Output {
     const target = this.target;
     const dependencies = sha256Hex(JSON.stringify([this.title, this.markdown && !!this.options.includeFigures]));
     const writerVersion = "1";
-    const policyVersion = "1";
+    const policyVersion = "2";
     const projectionId = "p." + sha256Hex(JSON.stringify(
       [documentId, revision, target, "full", policyVersion, writerVersion, dependencies],
     ));

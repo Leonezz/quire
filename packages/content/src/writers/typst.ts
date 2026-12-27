@@ -1,3 +1,4 @@
+import { projectFormula } from "../compiler/policy";
 import type {
   Block, ContentDocument, Dest, DisplayEquation, Inline, InlineEquation, Link, Table, XRef,
 } from "../document";
@@ -85,13 +86,9 @@ class StaticTypst extends Output {
 
   private equation(eq: InlineEquation | DisplayEquation) {
     this.fallback(eq.id, "FORM_LITERAL", "Formula source is printed literally. No formula code is evaluated.");
-    if (eq.agreement === "conflict" || eq.agreement === "unverified") {
-      const conflict = eq.agreement === "conflict";
-      const message = conflict ? "Conflicting formula representations" : "Unverified formula representations";
-      this.warn(eq.id, conflict ? "FORM_CONFLICT" : "FORM_UNVERIFIED", message);
-      this.text(message + " ");
-    }
-    this.join(eq.forms, eq.block ? "\n\n" : " ", (form) => {
+    const { forms, warning } = projectFormula(eq, "text", this);
+    if (warning) this.text(warning + " ");
+    this.join(forms, eq.block ? "\n\n" : " / ", (form) => {
       if (form.format === "image") return this.image(form.id, eq.alt);
       this.write('#raw("');
       this.write(escapeString(form.value), form.id);

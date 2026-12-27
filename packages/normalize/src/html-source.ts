@@ -141,11 +141,17 @@ function appendAttributes(tagName: string, names: string[]) {
   return [...(defaultSchema.attributes?.[tagName] ?? []), ...names];
 }
 
+// These MathML attributes carry meaning (e.g. a bold vector versus a scalar,
+// or a zero-width fraction bar). Keep the list scoped to presentation elements.
+const mathStyle = ["displaystyle", "mathvariant", "scriptlevel"];
+const mathAlignment = [...mathStyle, "columnalign", "rowalign"];
+
 const sanitizerSchema: SanitizeOptions = {
   ...defaultSchema,
   attributes: {
     ...defaultSchema.attributes,
-    "*": appendAttributes("*", ["className", "dir", "id", "lang", "role", "ariaLabel", "dataFlow"]),
+    "*": appendAttributes("*", ["className", "dir", "id", "lang", "role", "ariaLabel", "dataFlow",
+      "its-locale-filter-list", "its-locale-filter-type"]),
     a: appendAttributes("a", [
       "download",
       "dataFootnoteBackref",
@@ -161,7 +167,7 @@ const sanitizerSchema: SanitizeOptions = {
     annotation: ["encoding"],
     blockquote: appendAttributes("blockquote", ["dataCallout"]),
     code: appendAttributes("code", ["className"]),
-    div: appendAttributes("div", ["className", "dataGroup", "dataAlgorithmLine", "dataIndent", "dataLine", "role"]),
+    div: appendAttributes("div", ["className", "dataGroup", "dataAlgorithmLine", "dataIndent", "dataLine", "dataEquationNumber", "role"]),
     dl: appendAttributes("dl", ["dataVariant"]),
     figure: appendAttributes("figure", ["dataReaderAlgorithm"]),
     img: appendAttributes("img", [
@@ -173,7 +179,11 @@ const sanitizerSchema: SanitizeOptions = {
       "title",
       "width",
     ]),
-    math: ["display", "id", "mathVariant", "title"],
+    math: [...mathStyle, "display", "alttext", "id", "title"],
+    mi: mathStyle, mn: mathStyle, mo: mathStyle, ms: mathStyle, mtext: mathStyle,
+    mrow: mathStyle, mstyle: mathStyle,
+    mfrac: [...mathStyle, "linethickness"],
+    mtable: mathAlignment, mtr: mathAlignment, mtd: [...mathAlignment, "columnspan", "rowSpan"],
     // The default list policy keeps only the GFM task-list class.
     ol: ["className", "reversed", ...(defaultSchema.attributes?.ol ?? [])],
     pre: appendAttributes("pre", ["className", "dataLang", "dataLanguage", "dataMeta"]),
@@ -214,6 +224,7 @@ export interface HtmlInput extends Partial<SourceInput> {
 }
 
 export class Context extends ContentDraft {
+  readonly localeGroups = new WeakMap<Element, string>();
   readonly pictureSources = new WeakMap<Element, Omit<ResourceVariant, "id">[]>();
   readonly citations = new Map<string, number>();
   readonly referencedAnchors = new Set<string>();
@@ -469,7 +480,7 @@ export function serializeMathMl(root: Nodes, context: Context): string {
     append(`<${node.tagName}`);
     for (const [name, value] of Object.entries(node.properties)) {
       if (typeof value !== "string" && typeof value !== "number") continue;
-      append(` ${name}="`);
+      append(` ${name === "rowSpan" ? "rowspan" : name}="`);
       chunks.push(escapedXml(String(value), context, true));
       append('"');
     }
@@ -808,6 +819,47 @@ function auditTree(
   return hasImages;
 }
 
+// A plain lang attribute describes content, not a choice. Only group adjacent
+// alternatives explicitly filtered by the publisher for one matching locale.
+// An incomplete or repeated sequence must never hide a standalone passage.
+function indexLocaleGroups(parent: Root | Element, context: Context) {
+  const runs = new Map<string, Element[]>();
+  let previous: string | undefined;
+  let tagName: string | undefined;
+  function flush() {
+    // Some publishers put several consecutive paragraphs in each language.
+    // Only pair corresponding positions in complete, equally sized runs.
+    const variants = [...runs.values()];
+    if (variants.length > 1 && variants.every((run) => run.length === variants[0]!.length)) {
+      for (let i = 0; i < variants[0]!.length; i++) {
+        const key = context.id("locale");
+        for (const run of variants) context.localeGroups.set(run[i]!, key);
+      }
+    }
+    runs.clear();
+    previous = undefined;
+    tagName = undefined;
+  }
+  for (const child of parent.children) {
+    if (isText(child) && !child.value.trim()) continue;
+    if (!isElement(child)) { flush(); continue; }
+    const tag = child.tagName;
+    const lang = propertyString(child, "lang")?.trim().toLowerCase();
+    const filter = propertyString(child, "its-locale-filter-list")?.trim().toLowerCase();
+    const type = propertyString(child, "its-locale-filter-type")?.trim().toLowerCase();
+    if (lang && lang === filter && (!type || type === "include") && /^(?:p|span|img|table|ol|ul)$/u.test(tag)) {
+      if ((runs.has(lang) && lang !== previous) || (tagName && tag !== tagName)) flush();
+      const run = runs.get(lang);
+      if (run) run.push(child);
+      else runs.set(lang, [child]);
+      previous = lang;
+      tagName = tag;
+    } else if (runs.size) flush();
+    if (child.children.length) indexLocaleGroups(child, context);
+  }
+  flush();
+}
+
 export function parseSource(context: Context, tree?: Root): Root {
   const { html, maxDepth, maxNodes, outputBudgetErrorCode } = context.input;
   if (!htmlStructureWithinBudget(html, maxDepth, maxNodes)) throw new Error(outputBudgetErrorCode);
@@ -815,7 +867,9 @@ export function parseSource(context: Context, tree?: Root): Root {
   const parsed = tree ?? processor.parse(html) as Root;
   const hasImages = auditTree(parsed, maxDepth, maxNodes, context);
   preserveAuthoredImageDisplayWidths(parsed, hasImages);
-  return processor.runSync(parsed) as Root;
+  const sanitized = processor.runSync(parsed) as Root;
+  if (/its-locale-filter-list/iu.test(html)) indexLocaleGroups(sanitized, context);
+  return sanitized;
 }
 
 function imageVariants(raw: string, context: Context): Omit<ResourceVariant, "id">[] {

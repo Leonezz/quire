@@ -185,6 +185,9 @@ html[data-resizing="true"] .reader-plan :is(h1, h2, h3, h4, h5, h6) { text-wrap:
 .reader-plan [data-plan-style="col-head"] { vertical-align: bottom; background: var(--fill); }
 .reader-plan [data-plan-style="algorithm"] { margin-block: 1.5em; border: 1px solid var(--separator); padding: .75em; border-radius: .6em; font-size: .9em; }
 .reader-plan [data-plan-style="algorithm-line"] { display: flex; align-items: baseline; gap: .7em; }
+.reader-plan [data-plan-style="algorithm-line"] > [data-plan-style="normal"] { flex: 1; min-inline-size: 0; }
+.reader-plan [data-plan-style="algorithm-line"] > [data-plan-style="marker"] { flex: none; white-space: nowrap; }
+.reader-plan [data-plan-style="numbered-equation"] { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(25%); align-items: center; gap: .75em; }
 .reader-plan [data-plan-style="marker"] { font: 400 .86em/1.4 var(--mono); color: var(--label-2); font-variant-numeric: tabular-nums; }
 
 /* Explicitly selected code and formula backends control their own lifecycle. */
@@ -197,10 +200,18 @@ html[data-resizing="true"] .reader-plan :is(h1, h2, h3, h4, h5, h6) { text-wrap:
 .reader-plan .reader-code-tools button:hover { background: var(--fill); }
 .reader-plan .reader-code-line { display: block; min-height: 1.65em; }
 .reader-plan .reader-math { max-width: 100%; }
-.reader-plan .reader-math-inline { display: inline-flex; vertical-align: baseline; align-items: baseline; margin-inline: .08em; }
-.reader-plan .reader-math-display { display: block; margin-block: 1.2em; padding: .35em 0; overflow-x: clip; overscroll-behavior-inline: contain; text-align: center; }
-.reader-plan .reader-math-display[data-reader-math-overflow="true"] { overflow-x: auto; }
-.reader-plan .reader-math-display .reader-math-render-host { display: block; min-width: 0; max-width: 100%; }
+/* MathML Core only implements the normal variant on mi. Honor explicit
+   weight and slant without applying the browser's automatic italic twice. */
+.reader-plan [data-reader-math-format="mathml"] [mathvariant="normal"] { font-weight: 400; font-style: normal; text-transform: none; }
+.reader-plan [data-reader-math-format="mathml"] [mathvariant="bold"] { font-weight: 700; font-style: normal; text-transform: none; }
+.reader-plan [data-reader-math-format="mathml"] [mathvariant="italic"] { font-weight: 400; font-style: italic; text-transform: none; }
+.reader-plan [data-reader-math-format="mathml"] [mathvariant="bold-italic"] { font-weight: 700; font-style: italic; text-transform: none; }
+.reader-plan .reader-math-inline { display: inline-flex; vertical-align: baseline; align-items: baseline; margin-inline: .08em; max-width: calc(100% - .16em); overflow-x: auto; overscroll-behavior-inline: contain; }
+.reader-plan .reader-math-inline > math { flex: none; }
+/* The formula can grow as fonts load even if the reading column never resizes. */
+.reader-plan .reader-math-display { display: block; margin-block: 1.2em; padding: .35em 0; overflow-x: auto; overscroll-behavior-inline: contain; text-align: center; }
+.reader-plan .reader-math-display .reader-math-render-host { display: block; }
+.reader-plan .reader-math-display > :is(math, .reader-math-render-host) { width: max-content; min-width: 100%; }
 .reader-plan .reader-math-source { white-space: pre-wrap; overflow-wrap: anywhere; }
 .reader-plan .reader-math[data-reader-math-status="evicted"] { box-sizing: border-box; contain: layout style paint; }
 .reader-plan .reader-math[data-reader-math-status="evicted"] .reader-math-render-host { display: none; }

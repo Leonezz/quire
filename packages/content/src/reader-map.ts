@@ -1,4 +1,4 @@
-import type { ReaderOptions } from "./compiler/policy";
+import { formulaChoice, inactiveLocales, type ReaderOptions } from "./compiler/policy";
 import type { ContentDocument, FormulaForm, MetadataField, Table } from "./document";
 import { PLAN_LIMITS, type Op, type ReaderPlan } from "./plan";
 import type { ContentProjection, ReaderBinding } from "./projection";
@@ -101,6 +101,7 @@ function checkOrderAndVisibility(
           : start < grid.table.headRows || end > bodyEnd) errors.add("span");
       }
     }
+    if (op.op === "box" && op.hidden) hidden = source;
     if (op.op === "fold") {
       // Summary content stays visible when this fold is closed. An enclosing
       // closed fold still limits visibility for both summary and body.
@@ -226,6 +227,8 @@ export function validateReaderProjection(
   if (mapped.size !== ops.size) errors.add("map");
 
   const hiddenBy = new Map<string, string | undefined>();
+  const inactive = projection.policy === "focus"
+    ? inactiveLocales(nodes.values(), parents, protectedIds, options.locales) : new Set<string>();
   for (const [id, parent] of parents) {
     const hidden = parent && decisions.get(parent) === "collapsed" && !summaries.has(id)
       ? parent : parent && hiddenBy.get(parent);
@@ -235,7 +238,8 @@ export function validateReaderProjection(
     const target = primary.get(id);
     if (decision === "suppressed") {
       const eq = parent ? nodes.get(parent) : undefined;
-      if (eq?.func !== "math.equation" || eq.agreement !== "equivalent" || eq.forms[0]?.id === id ||
+      const choice = eq?.func === "math.equation" && formulaChoice(eq, "reader");
+      if (!choice || choice.form.id === id ||
           protectedIds.has(id) || target) errors.add("visibility");
       continue;
     }
@@ -247,7 +251,9 @@ export function validateReaderProjection(
     }
     if (decision === "shown" && hidden) errors.add("visibility");
     const op = target ? ops.get(target) : undefined;
-    const closed = op?.op === "fold" && op.initial === "closed";
+    const localized = op?.op === "box" && !!op.hidden;
+    if (localized !== inactive.has(id)) errors.add("visibility");
+    const closed = localized || (op?.op === "fold" && op.initial === "closed");
     if (closed !== (decision === "collapsed")) errors.add("visibility");
     if (!closed && (decision ?? "shown") !== expectedDecision(n)) errors.add("decision");
   }
@@ -255,6 +261,7 @@ export function validateReaderProjection(
   for (const op of plan.ops) {
     const source = mapped.get(op.id);
     const n = source ? nodes.get(source) : undefined;
+    if (op.op === "box" && op.hidden && (!source || primary.get(source) !== op.id)) errors.add("visibility");
     if (op.op === "cell") {
       if (n?.func !== "table.cell" || n.rowspan !== op.rowSpan || n.colspan !== op.colSpan ||
           n.header !== (op.as === "th") || n.scope !== op.scope || n.align !== op.align) errors.add("span");

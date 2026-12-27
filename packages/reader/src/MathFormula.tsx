@@ -3,6 +3,7 @@ import {
   createElement,
   memo,
   type ReactNode,
+  type RefCallback,
   useEffect,
   useRef,
   useState,
@@ -622,17 +623,22 @@ function mathMlReactNode(node: Node, key: string, depth = 0): ReactNode | undefi
   const tagName = element.localName.toLowerCase();
   if (!MATHML_ELEMENTS.has(tagName)) return undefined;
 
-  const attributes: Record<string, string> = { key };
+  const attributes: Record<string, string | RefCallback<Element>> = { key };
   for (const attribute of Array.from(element.attributes)) {
     const name = attribute.localName.toLowerCase();
     if (!MATHML_ATTRIBUTES.has(name)) continue;
-    attributes[
-      name === "columnspan"
-        ? "columnSpan"
-        : name === "rowspan"
-          ? "rowSpan"
-          : name
-    ] = attribute.value;
+    // MathML is case-sensitive. React validates rowspan as an HTML prop but
+    // writes rowSpan literally in the MathML namespace, breaking the span.
+    if (name === "rowspan") {
+      const value = attribute.value;
+      attributes.ref = (cell) => {
+        if (!cell) return;
+        cell.setAttribute("rowspan", value);
+        return () => cell.removeAttribute("rowspan");
+      };
+      continue;
+    }
+    attributes[name] = attribute.value;
   }
   const children: ReactNode[] = [];
   for (const [index, child] of Array.from(element.childNodes).entries()) {

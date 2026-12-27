@@ -311,6 +311,21 @@ describe("ReaderPlanSurface", () => {
     expect(target("code").textContent).toBe("播放此处");
   });
 
+  it("preserves MathML spans and vector variants without forwarding executable attributes", async () => {
+    const plan = fragment([
+      { op: "surface", id: "eq", adapter: "mathml", style: "math-inline", asset: "r0", label: "c0", failure: "c1" },
+    ], ["eq"]);
+    await mount({ plan, getSource: () => '<math><mtable><mtr><mtd columnspan="2" rowspan="3" onclick="bad()">' +
+      '<mi mathvariant="bold" href="https://example.org">A</mi><mi mathvariant="normal">A</mi></mtd></mtr></mtable></math>' });
+    const cell = target("eq").querySelector("math mtd")!;
+    expect(cell.getAttribute("columnspan")).toBe("2");
+    expect(cell.getAttribute("rowspan")).toBe("3");
+    expect([...cell.querySelectorAll("mi")].map((el) => el.getAttribute("mathvariant"))).toEqual(["bold", "normal"]);
+    expect(css).toContain('[mathvariant="bold"] { font-weight: 700;');
+    expect(css).toContain('[mathvariant="normal"] { font-weight: 400;');
+    expect(target("eq").querySelector("[onclick],[href]")).toBeNull();
+  });
+
   it("uses the declared copy on malformed, oversized, or deeply nested MathML", async () => {
     const plan = fragment([
       { op: "surface", id: "eq", adapter: "mathml", style: "math-inline", asset: "r0", label: "c0", failure: "c1" },
@@ -387,6 +402,11 @@ describe("ReaderPlanSurface", () => {
     const complete = vi.fn();
     await mount({ plan, onContentComplete: complete });
     expect(document.querySelectorAll("p")).toHaveLength(24);
+    const section = target("s");
+    section.scrollIntoView = vi.fn();
+    revealPlanTarget(document.body, "s");
+    expect(document.activeElement).toBe(section);
+    expect(section.scrollIntoView).toHaveBeenCalledWith({ block: "start", inline: "nearest" });
     expect(target("p23").textContent).toBe("总线接线");
     expect(complete).not.toHaveBeenCalled();
     expect(revealPlanTarget(document.body, "p119")).toBeUndefined();

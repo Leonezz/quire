@@ -12,10 +12,6 @@ function stripRawTexSpacing(value: string): string {
   return squeeze(value.replace(RAW_TEX_SPACING_RE, ""));
 }
 
-function escapeTexText(value: string): string {
-  return value.replace(/[\\{}$%#_&]/gu, (ch) => `\\${ch}`);
-}
-
 function cleanAuthorName(el: Element): string {
   const clone = el.cloneNode(true) as Element;
   clone
@@ -36,30 +32,36 @@ function extractLatexmlAuthors(document: Document): string | undefined {
   return names.length > 0 ? names.slice(0, 8).join(", ") : undefined;
 }
 
-function createDisplayTexMathDiv(doc: Document, tex: string, anchor?: string): Element {
+function displayEquation(doc: Document, tex: string, tag: string, anchor?: string, original?: Element): Element {
   const div = doc.createElement("div");
   div.setAttribute("class", "math display");
   if (anchor) div.setAttribute("id", anchor);
-  const math = doc.createElement("math");
+  // A table's equation number belongs to the occurrence, not the TeX
+  // encoding. Keeping it separate also leaves room for it in narrow columns.
+  if (tag && !/\\tag\*?\s*\{/u.test(tex)) div.setAttribute("data-equation-number", tag);
+  const math = original ? original.cloneNode(true) as Element : doc.createElement("math");
   math.setAttribute("display", "block");
-  const semantics = doc.createElement("semantics");
-  const ann = doc.createElement("annotation");
-  ann.setAttribute("encoding", "application/x-tex");
-  ann.textContent = tex;
-  semantics.appendChild(ann);
-  math.appendChild(semantics);
+  if (!original) {
+    const semantics = doc.createElement("semantics");
+    const ann = doc.createElement("annotation");
+    ann.setAttribute("encoding", "application/x-tex");
+    ann.textContent = tex;
+    semantics.appendChild(ann);
+    math.appendChild(semantics);
+  }
   div.appendChild(math);
   return div;
 }
 
 function extractRowEquation(row: Element, fallbackAnchor?: string) {
-  const tagEl =
-    row.querySelector(".ltx_eqn_eqno .ltx_tag_equation") ?? row.querySelector(".ltx_tag_equation");
+  const tagEl = row.querySelector(".ltx_eqn_eqno .ltx_tag_equation, .ltx_eqn_eqno .ltx_tag_equationgroup") ??
+    row.querySelector(".ltx_tag_equation, .ltx_tag_equationgroup");
   const tag = squeeze(tagEl?.textContent);
   const anchor = row.getAttribute("id") || fallbackAnchor || undefined;
 
   const texParts: string[] = [];
   const mathEls: Element[] = [];
+  let completeTex = true;
   for (const cell of Array.from(row.children)) {
     const tag = cell.tagName.toLowerCase();
     if (tag !== "td" && tag !== "th") continue;
@@ -72,17 +74,30 @@ function extractRowEquation(row: Element, fallbackAnchor?: string) {
       const ann = m.querySelector("annotation[encoding*='tex'], annotation[encoding*='TeX']");
       const raw = (ann?.textContent ?? "").trim().replace(/^\\displaystyle\s*/u, "");
       if (raw) cellTexParts.push(raw);
+      else completeTex = false;
     }
     if (cellTexParts.length > 0) {
       texParts.push(cellTexParts.join(" "));
     }
   }
-  return { anchor, tag, texParts, mathEls };
+  return { anchor, tag, texParts, mathEls, completeTex: completeTex && texParts.length > 0 };
 }
 
-function appendTagToTex(tex: string, tag: string): string {
-  if (!tag || /\\tag\*?\s*\{/u.test(tex)) return tex;
-  return `${tex} \\tag*{${escapeTexText(tag)}}`;
+function displayRow(doc: Document, row: ReturnType<typeof extractRowEquation>, aligned: boolean) {
+  const { mathEls, texParts, anchor, tag } = row;
+  // A single MathML tree already contains the original presentation and
+  // all of its annotations. Rebuilding it from TeX discards that information.
+  if (mathEls.length === 1) return displayEquation(doc, texParts[0] ?? "", tag, anchor, mathEls[0]);
+  if (row.completeTex) {
+    const tex = aligned ? "\\begin{aligned}" + texParts.join(" & ") + "\\end{aligned}" : texParts.join(" \\quad ");
+    return displayEquation(doc, tex, tag, anchor);
+  }
+  const wrap = doc.createElement("div");
+  if (anchor) wrap.id = anchor;
+  mathEls.forEach((math, index) => {
+    wrap.appendChild(displayEquation(doc, "", index === mathEls.length - 1 ? tag : "", undefined, math));
+  });
+  return wrap;
 }
 
 function unwrapEquationTables(root: Element, doc: Document): void {
@@ -104,24 +119,11 @@ function unwrapEquationTables(root: Element, doc: Document): void {
       extractRowEquation(row, idx === 0 ? tableAnchor : undefined),
     );
     const taggedRows = extracted.filter((r) => r.tag.length > 0);
-    const allHaveTex = extracted.every((r) => r.texParts.length > 0);
+    const allHaveTex = extracted.every((r) => r.completeTex);
 
     if (rows.length === 1) {
       const only = extracted[0]!;
-      const anchor = tableAnchor || only.anchor;
-      if (allHaveTex) {
-        const joined = appendTagToTex(only.texParts.join(" \\quad "), only.tag);
-        table.replaceWith(createDisplayTexMathDiv(doc, joined, anchor));
-      } else if (only.mathEls.length > 0) {
-        const wrap = doc.createElement("div");
-        if (anchor) wrap.setAttribute("id", anchor);
-        for (const m of only.mathEls) {
-          const cloned = m.cloneNode(true) as Element;
-          cloned.setAttribute("display", "block");
-          wrap.appendChild(cloned);
-        }
-        table.replaceWith(wrap);
-      }
+      if (only.mathEls.length) table.replaceWith(displayRow(doc, { ...only, anchor: tableAnchor || only.anchor }, false));
       continue;
     }
 
@@ -132,7 +134,7 @@ function unwrapEquationTables(root: Element, doc: Document): void {
       );
       const sharedTag = taggedRows[0]?.tag ?? "";
       const body = `\\begin{aligned}${alignRows.join(" \\\\ ")}\\end{aligned}`;
-      table.replaceWith(createDisplayTexMathDiv(doc, appendTagToTex(body, sharedTag), tableAnchor));
+      table.replaceWith(displayEquation(doc, body, sharedTag, tableAnchor));
       continue;
     }
 
@@ -143,24 +145,7 @@ function unwrapEquationTables(root: Element, doc: Document): void {
       fragment.appendChild(sec);
     }
     for (const row of extracted) {
-      if (row.texParts.length > 0) {
-        const rowTex =
-          row.texParts.length > 1
-            ? `\\begin{aligned}${row.texParts.join(" & ")}\\end{aligned}`
-            : row.texParts[0]!;
-        fragment.appendChild(
-          createDisplayTexMathDiv(doc, appendTagToTex(rowTex, row.tag), row.anchor),
-        );
-      } else if (row.mathEls.length > 0) {
-        const wrap = doc.createElement("div");
-        if (row.anchor) wrap.setAttribute("id", row.anchor);
-        for (const m of row.mathEls) {
-          const cloned = m.cloneNode(true) as Element;
-          cloned.setAttribute("display", "block");
-          wrap.appendChild(cloned);
-        }
-        fragment.appendChild(wrap);
-      }
+      if (row.mathEls.length) fragment.appendChild(displayRow(doc, row, true));
     }
     table.replaceWith(fragment);
   }
@@ -195,12 +180,14 @@ function extractInlineFootnotes(root: Element, doc: Document): void {
     seq += 1;
     const rawMark = squeeze(note.querySelector(".ltx_note_mark")?.textContent);
     const label = rawMark && rawMark.length <= 8 ? rawMark : String(seq);
-    const id = `fn-ltx-${seq}`;
+    // Other references can point at the original inline note. Moving its body
+    // to the end must not orphan those links or change its source identifier.
+    const id = note.id || contentEl.id || `fn-ltx-${seq}`;
 
     const sup = doc.createElement("sup");
     const link = doc.createElement("a");
     link.setAttribute("role", "doc-noteref");
-    link.setAttribute("href", `#${id}`);
+    link.setAttribute("href", `#${encodeURIComponent(id)}`);
     link.textContent = label;
     sup.appendChild(link);
     note.replaceWith(sup);

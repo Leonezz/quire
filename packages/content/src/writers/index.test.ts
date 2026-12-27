@@ -3,7 +3,7 @@ import { contentDocumentSchema, type Block, type ContentDocument, type Table } f
 import fixtures from "../fixtures/docs.json";
 import { projectionSchema } from "../projection";
 import { validateSemantics, walkContent } from "../semantic";
-import { TextWriterError, writeMarkdown, writePlainText, type TextOutput } from "./index";
+import { TextWriterError, writeMarkdown, writePlainText, writeTypst, type TextOutput } from "./index";
 
 function sample(key: keyof typeof fixtures) {
   return contentDocumentSchema.parse(fixtures[key]);
@@ -72,6 +72,29 @@ describe("mapped Markdown and plain text", () => {
     delete doc.meta.titleNode;
     expect(writeMarkdown(doc, { title: "设备接线与检查" }).text).toMatch(/^# 设备接线与检查\n\n# 设备接线与检查/u);
     expect(writePlainText(document([]), { title: "Title\none" }).text).toBe("Title one");
+  });
+
+  it("exports one TeX encoding for a paired formula and records the omitted representation", () => {
+    const doc = document([{ id: "p", func: "par", body: [
+      { id: "text", func: "text", text: "Width " },
+      { id: "eq", func: "math.equation", block: false, agreement: "unverified", forms: [
+        { id: "tree", format: "mathml", value: "<math><mn>4096</mn></math>" },
+        { id: "tex", format: "tex", value: "4096" },
+      ] },
+    ] }]);
+    for (const write of [writePlainText, writeMarkdown, writeTypst]) {
+      const result = write(doc);
+      verify(doc, result);
+      expect(result.text.match(/4096/gu)).toHaveLength(1);
+      expect(result.text).not.toMatch(/Unverified|<math/u);
+      expect(result.projection.diagnostics).toContainEqual(expect.objectContaining({ code: "FORM_UNVERIFIED", node: "eq" }));
+      expect(result.projection.decisions).toContainEqual({
+        node: "tree", disposition: "suppressed", reason: "alternative-encoding",
+      });
+      expect(result.projection.map.some((m) => m.inputs[0]?.node === "tex")).toBe(true);
+    }
+    expect(writePlainText(doc).text).toBe("Width 4096");
+    expect(writeMarkdown(doc).text).toBe("Width $4096$");
   });
 
   it("deduplicates only declared alternatives and maps scalar timing to UTF-16 without scanning captions", () => {

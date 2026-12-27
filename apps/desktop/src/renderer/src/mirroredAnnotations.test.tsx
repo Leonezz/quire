@@ -131,6 +131,25 @@ describe("Reader selection identity", () => {
     }
   });
 
+  it("keeps a note made in another translation reachable in focused reading", () => {
+    const reader = readerFor(["English", "简体", "繁體"].map((text, i) => ({
+      id: "group" + i, func: "q.group", purpose: "sequence", lang: ["en", "zh-Hans", "zh-Hant"][i]!,
+      localeGroup: "translations", body: [
+        { id: "par" + i, func: "par", body: [{ id: "t" + i, func: "text", text }] },
+      ],
+    })));
+    const all = prepare(reader, { owner, policy: "full" });
+    const note = all.host.capture(all.host.search("繁體")!.ranges)!;
+    const { output } = prepare(reader, { owner, locales: ["zh-SG"] });
+    const view = render(<ReaderPlanSurface plan={output.plan} eager />);
+    expect(view.container.textContent).toBe("简体");
+    const protectedOutput = output.protect?.([note]);
+    if (!protectedOutput?.ok) throw new Error("Missing localized plan");
+    view.rerender(<ReaderPlanSurface plan={protectedOutput.plan} eager />);
+    expect(view.container.textContent).toBe("简体繁體");
+    expect(anchorPlacement(view.container, protectedOutput.selections, note, []).status).toBe("current");
+  });
+
   it("protects exactly the closed ancestors of a verified note", () => {
     const reader = readerFor(["Alpha", "Beta"].map((title, i) => ({
       id: "fold" + i, func: "q.disclosure", summary: [{ id: "summary" + i, func: "text", text: title }],

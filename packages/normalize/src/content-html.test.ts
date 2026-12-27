@@ -121,6 +121,74 @@ describe("source to semantic document to reader", () => {
     ] });
   });
 
+  it("keeps individual definition, table row and grammar targets when flattening their containers", () => {
+    const names = ["alpha", "beta", "entry", "row", "cell", "production", "grammar"];
+    const doc = read(`<p>${names.map((name) => `<a href="#${name}">${name}</a>`).join(" ")}</p>
+      <dl><dt id="alpha">A</dt><dt id="beta"><em>B</em></dt><dd id="entry">Definition</dd></dl>
+      <table><tr><td rowspan="2">Left</td><td>Header</td></tr>
+        <tr id="row"><td id="cell">Right</td></tr></table>
+      <pre id="grammar"><dfn id="production">token</dfn> = <code>a</code> | b</pre>`);
+    const nodes = all(doc);
+    const links = nodes.filter((node) => node.func === "link");
+    const targets = links.map(({ dest }) => dest.kind === "node" && nodes.find((node) => node.id === dest.target));
+    expect(targets).toMatchObject([
+      { func: "text", text: "A" }, { func: "emph", body: [{ text: "B" }] },
+      { func: "par", body: [{ text: "Definition" }] },
+      { func: "table.cell", y: 1, x: 1 }, { func: "table.cell", label: "cell" },
+      { func: "raw", text: "token = a | b" }, { func: "raw", label: "grammar" },
+    ]);
+    expect(targets[3]).toBe(targets[4]);
+    expect(targets[5]).toBe(targets[6]);
+    expect(doc.diagnostics).not.toContainEqual(expect.objectContaining({ code: "UNRESOLVED_FRAGMENT" }));
+  });
+
+  it("does not guess between duplicate definition targets", () => {
+    const doc = read('<p><a href="#x">Reference</a></p><dl><dt id="x">X</dt><dd id="x">Y</dd></dl>');
+    expect(doc.body[0]).toMatchObject({ body: [{ dest: { kind: "unresolved", original: "#x" } }] });
+    expect(doc.diagnostics).toContainEqual(expect.objectContaining({ detail: "Multiple local targets" }));
+  });
+
+  it("keeps explicitly filtered translations together without treating ordinary lang as a switch", () => {
+    const doc = read(`
+      <h2>1 <span lang="en" its-locale-filter-list="en">Title</span>
+        <span lang="zh-Hans" its-locale-filter-list="zh-hans">标题</span></h2>
+      <p lang="en" its-locale-filter-list="en">First</p><p lang="zh-Hans" its-locale-filter-list="zh-Hans">第一</p>
+      <p lang="en" its-locale-filter-list="en">Second</p><p lang="zh-Hans" its-locale-filter-list="zh-Hans">第二</p>
+      <p lang="en">Gloss</p><p lang="zh">注释</p>
+      <p lang="en" its-locale-filter-list="en">Standalone</p>
+      <p lang="fr" its-locale-filter-list="fr" its-locale-filter-type="exclude">Exception</p>
+      <p><img lang="en" its-locale-filter-list="en" src="/en.png" alt="Map">
+        <img lang="zh-Hans" its-locale-filter-list="zh-hans" src="/zh.png" alt="地图"></p>`);
+    const groups = all(doc).flatMap((node) =>
+      (node.func === "q.group" || node.func === "q.span") && node.localeGroup ? [node.localeGroup] : []);
+    expect(groups).toHaveLength(8);
+    expect(new Set(groups).size).toBe(4);
+    expect(groups.every((group, i) => group === groups[i ^ 1])).toBe(true);
+    const { plan, projection, bindings } = compileReaderPlan(doc, { locales: ["zh-SG"] });
+    expect(validateReaderProjection(doc, plan, projection, bindings, { locales: ["zh-SG"] })).toEqual([]);
+    expect(plan.ops.filter((op) => op.op === "box" && op.hidden).map((op) => op.op === "box" && op.lang))
+      .toEqual(["en", "en", "en", "en"]);
+    expect(plan.copy.find((slot) => slot.id === plan.outline[0]!.label)?.value).toMatch(/^1\s+标题$/u);
+    expect(writePlainText(doc).text).toContain("First");
+    expect(writePlainText(doc).text).toContain("第一");
+  });
+
+  it("matches complete runs of localized paragraphs and keeps uneven runs intact", () => {
+    const pair = (lang: string, text: string) => `<p lang="${lang}" its-locale-filter-list="${lang}">${text}</p>`;
+    const doc = read(
+      pair("zh-Hans", "第一段") + pair("zh-Hans", "第二段") +
+      pair("zh-Hant", "第一段") + pair("zh-Hant", "第二段") +
+      "<p>Break</p>" + pair("en", "One") + pair("en", "Two") + pair("fr", "Un"),
+    );
+    const groups = doc.body.flatMap((n) => n.func === "q.group" ? [n.localeGroup] : []);
+    expect(groups).toHaveLength(4);
+    expect(new Set(groups).size).toBe(2);
+    expect(groups.slice(0, 2)).toEqual(groups.slice(2));
+    const { plan } = compileReaderPlan(doc, { locales: ["zh-TW"] });
+    expect(plan.ops.filter((op) => op.op === "box" && op.hidden).map((op) => op.op === "box" && op.lang))
+      .toEqual(["zh-Hans", "zh-Hans"]);
+  });
+
   it("separates consistent authorship from proof that two representations agree, retaining exact code", () => {
     const doc = read('<pre><code class="language-js">  x();\n\n</code></pre><math display="block"><semantics><mi>z</mi><annotation encoding="application/x-tex">a</annotation><annotation encoding="application/x-tex">b</annotation></semantics></math>');
     expect(doc.body).toMatchObject([
@@ -128,6 +196,32 @@ describe("source to semantic document to reader", () => {
       { func: "math.equation", agreement: "conflict", forms: [{ value: "a" }, { value: "b" }, { format: "mathml" }] },
     ]);
     expect(doc.diagnostics.map((d) => d.code)).toContain("FORM_CONFLICT");
+  });
+
+  it("keeps one visible MathML tree per arXiv value, including arrays with non-portable TeX annotations", () => {
+    const doc = read(`<table><tr><td><math alttext="4096" display="inline"><semantics><mn>4096</mn>
+      <annotation encoding="application/x-tex">4096</annotation></semantics></math></td>
+      <td><math display="inline"><semantics><mrow><mo>[</mo><mtable columnalign="center"><mtr>
+      <mtd columnspan="2" rowspan="1"><mi mathvariant="bold" onclick="bad()" href="https://example.org/">x</mi></mtd>
+      </mtr><mtr><mtd><mfrac linethickness="0"><mn>2</mn><mn>3</mn></mfrac></mtd></mtr></mtable><mo>]</mo></mrow>
+      <annotation encoding="application/x-tex">\\left[\\begin{array}[]{c}x\\\\[-1pt]2\\end{array}\\right]</annotation>
+      </semantics></math></td></tr></table>`);
+    const equations = all(doc).filter((n) => n.func === "math.equation");
+    expect(equations).toMatchObject([
+      { agreement: "unverified", alt: "4096", forms: [{ format: "tex" }, { format: "mathml" }] },
+      { agreement: "unverified", forms: [{ format: "tex" }, { format: "mathml" }] },
+    ]);
+    const { plan, bindings } = compileReaderPlan(doc);
+    expect(plan.ops.filter((op) => op.op === "surface")).toMatchObject([{ adapter: "mathml" }, { adapter: "mathml" }]);
+    expect(plan.copy.map((entry) => entry.value)).not.toContain("Unverified formula representations");
+    const literals = Object.values(bindings).flatMap((b) => b.type === "literal" ? [b.value] : []);
+    expect(literals[1]).toContain('mathvariant="bold"');
+    expect(literals[1]).toContain('columnalign="center"');
+    expect(literals[1]).toContain('columnspan="2"');
+    expect(literals[1]).toContain('rowspan="1"');
+    expect(literals[1]).toContain('linethickness="0"');
+    expect(literals.join("")).not.toMatch(/onclick|href|annotation|begin\{array/u);
+    expect(writePlainText(doc).text.match(/4096/gu)).toHaveLength(1);
   });
 
   it("distinguishes verified sharing from plain image links even with identical icon sizes", () => {

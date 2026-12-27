@@ -1,3 +1,4 @@
+import { formulaChoice } from "./compiler/policy";
 import type { ContentDocument, Dest, FormulaForm } from "./document";
 import type { ReaderPlan } from "./plan";
 import type { ReaderBinding } from "./projection";
@@ -185,7 +186,10 @@ export function checkReaderBindings(
       const literal = raw ? n.text : form && "value" in form ? form.value : undefined;
       if (literal === undefined || b?.type !== "literal" || b.value !== literal ||
           op.adapter !== (raw ? "code-highlighter" : form?.format) || op.poster) errors.add("asset");
-      if (copy.get(op.failure) !== literal) errors.add("copy");
+      const parent = source && index.parents.get(source);
+      const eq = parent ? nodes.get(parent) : undefined;
+      const fallback = form && eq?.func === "math.equation" ? formulaChoice(eq, "reader")?.fallback : undefined;
+      if (copy.get(op.failure) !== (fallback ?? literal)) errors.add("copy");
     }
   }
 }

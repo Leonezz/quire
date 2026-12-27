@@ -1,3 +1,4 @@
+import { projectFormula } from "../compiler/policy";
 import type { Dest, DisplayEquation, Image, Inline, InlineEquation, Link, XRef } from "../document";
 import { isWebUrl } from "../semantic";
 import type { Output } from "./output";
@@ -152,17 +153,9 @@ export function code(w: Output, id: string, value: string, block: boolean, synta
 }
 
 export function equation(w: Output, eq: InlineEquation | DisplayEquation) {
-  if (eq.agreement === "unverified" || eq.agreement === "conflict") {
-    const conflict = eq.agreement === "conflict";
-    const warning = conflict ? "Conflicting formula representations" : "Unverified formula representations";
-    w.warn(eq.id, conflict ? "FORM_CONFLICT" : "FORM_UNVERIFIED", warning);
-    w.write(warning + (eq.block ? "\n\n" : " "));
-  }
-  w.join(eq.forms, eq.block ? "\n\n" : " / ", (form, i) => {
-    if (eq.agreement === "equivalent" && i !== 0) {
-      w.decide(form.id, "suppressed", "equivalent-form");
-      return;
-    }
+  const { forms, warning } = projectFormula(eq, "text", w);
+  if (warning) w.write(warning + (eq.block ? "\n\n" : " "));
+  w.join(forms, eq.block ? "\n\n" : " / ", (form) => {
     if (form.format === "image") return image(w, { ...form, alt: eq.alt ?? "Formula" });
     if (!w.markdown || form.format === "text") return field(w, form.id, form.value);
     if (form.format !== "tex" || form.value.includes("$$")) {

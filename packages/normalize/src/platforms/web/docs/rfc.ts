@@ -497,8 +497,9 @@ const TOKEN_START = "\uE000L";
 const TOKEN_END = "\uE001";
 const HEADING_MARKER_RE = /^\s*\uE000H([1-6])\uE001(.*)$/u;
 
+type RfcLink = { href?: string; anchor?: string; label: string };
 type LinkStore = {
-  byToken: Map<string, { href: string; label: string }>;
+  byToken: Map<string, RfcLink>;
   nextId: number;
 };
 
@@ -567,8 +568,11 @@ function renderTextWithLinks(
     const start = match.index ?? 0;
     appendPlain(text.slice(cursor, start));
     const entry = links.byToken.get(match[0]);
-    if (entry) {
-      parts.push(`<a href="${escapeHtml(entry.href)}">${escapeHtml(entry.label)}</a>`);
+    const id = entry?.anchor ? ` id="${escapeHtml(entry.anchor)}"` : "";
+    if (entry?.href) {
+      parts.push(`<a${id} href="${escapeHtml(entry.href)}">${escapeHtml(entry.label)}</a>`);
+    } else if (entry?.anchor) {
+      parts.push(`<span${id}>${escapeHtml(entry.label)}</span>`);
     }
     cursor = start + match[0].length;
   }
@@ -684,6 +688,28 @@ function extractMastheadMeta(
   };
 }
 
+// Legacy RFCs print ABNF in the same <pre> as prose. A production can be
+// followed by aligned continuations and comments, even across blank lines.
+function isAbnfBlock(lines: readonly string[], mentionsAbnf: boolean): boolean {
+  // A rule name, = or =/, then the start of an element or repetition.
+  // Exclude e.g. arithmetic assignments even in documents mentioning ABNF.
+  const rule = /^(\s*)[a-z][a-z0-9-]*\s*=\/?\s*\d*(?=[a-z"%*\[(<;])/iu;
+  const first = rule.exec(lines[0]!);
+  if (!first) return false;
+  if (!mentionsAbnf && !lines.some((line) => /%[xbd][0-9a-f]|=\/|\b(?:CRLF|DQUOTE|WSP)\b/iu.test(line))) return false;
+  const indent = first[1]!.length;
+  return lines.every((line) => rule.test(line) || /^\s*;/u.test(line) || line.search(/\S/u) > indent);
+}
+
+// CRLF is literal notation in a record example, but can also be the last
+// word on a wrapped line of prose. Require record structure as well.
+function isRecordExample(lines: readonly string[], afterExample: boolean): boolean {
+  if (!lines.every((line) => /^\s/u.test(line))) return false;
+  const marked = lines.length > 1 && lines.slice(0, -1).every((line) => /\sCRLF$/u.test(line));
+  if (marked) return lines.some((line) => /\S,\S/u.test(line));
+  return afterExample && lines.every((line) => /^\s+[^,\s]+,\S+(?:\s+CRLF)?$/u.test(line));
+}
+
 function isArtworkBlock(lines: readonly string[]): boolean {
   const nonEmpty = lines.filter((line) => line.trim().length > 0);
   if (!nonEmpty.length) return false;
@@ -697,7 +723,7 @@ function isArtworkBlock(lines: readonly string[]): boolean {
   ) {
     return true;
   }
-  const minIndent = Math.min(...nonEmpty.map((line) => /^\s*/u.exec(line)![0].length));
+  const minIndent = nonEmpty.reduce((min, line) => Math.min(min, line.search(/\S/u)), Infinity);
   const stripped = nonEmpty.map((line) => line.slice(minIndent));
 
   let columnGapLines = 0;
@@ -725,7 +751,7 @@ function isArtworkBlock(lines: readonly string[]): boolean {
 function dedentLines(lines: readonly string[]): string[] {
   const nonEmpty = lines.filter((line) => line.trim().length > 0);
   if (!nonEmpty.length) return [];
-  const minIndent = Math.min(...nonEmpty.map((line) => /^\s*/u.exec(line)![0].length));
+  const minIndent = nonEmpty.reduce((min, line) => Math.min(min, line.search(/\S/u)), Infinity);
   return lines.map((line) => (line.length >= minIndent ? line.slice(minIndent) : "")).map((line) => line.trimEnd());
 }
 
@@ -784,10 +810,12 @@ function convertRfcLinesToHtml(
 } {
   // Strip page headers/footers and collapse runs of blank lines left at page seams.
   const cleanedLines: string[] = [];
+  let mentionsAbnf = false;
   for (const raw of rawLines) {
     const line = raw.replace(/\f/gu, "").trimEnd();
     const plain = stripLinkTokensToLabel(line, links);
     if (PAGE_FOOTER_RE.test(plain) || PAGE_HEADER_RE.test(plain)) continue;
+    mentionsAbnf ||= /\bABNF\b/iu.test(plain);
     cleanedLines.push(line);
   }
 
@@ -797,12 +825,13 @@ function convertRfcLinesToHtml(
   type Block =
     | { anchor?: string; depth: number; kind: "heading"; raw: string; title: string }
     | { kind: "paragraph"; lines: string[]; indent: number }
-    | { kind: "artwork"; lines: string[] }
+    | { kind: "pre"; format: "abnf" | "example" | "artwork"; lines: string[] }
     | { kind: "list"; ordered: boolean; items: string[] }
     | { kind: "references"; entries: { id: string; label: string; lines: string[] }[] }
     | { kind: "address"; lines: string[] };
 
   const blocks: Block[] = [];
+  const pageStarts = new Map<number, string>();
   const anchors = new Set<string>();
   let inToc = false;
   let inReferences = false;
@@ -810,13 +839,15 @@ function convertRfcLinesToHtml(
   let index = 0;
 
   const isTocLine = (plain: string) =>
-    /\.{4,}\s*\d*\s*$/u.test(plain) ||
+    /(?:\.\s*){4}\d*$/u.test(plain.trimEnd()) ||
     /^\s*(?:Appendix\s+[A-Z]|[A-Z](?:\.\d+)*|\d+(?:\.\d+)*)\.?\s+.+\s+\d+\s*$/u.test(plain);
 
   while (index < bodyLines.length) {
     const rawLine = bodyLines[index]!;
     const plainLine = stripLinkTokensToLabel(rawLine, links);
     if (!plainLine.trim()) {
+      const page = links.byToken.get(rawLine.trim())?.anchor;
+      if (page) pageStarts.set(blocks.length, page);
       index += 1;
       continue;
     }
@@ -890,18 +921,21 @@ function convertRfcLinesToHtml(
       continue;
     }
 
+    // Preserve real page destinations on the next retained block, without
+    // manufacturing text or allowing a merge to swallow the destination.
+    const prev = pageStarts.has(blocks.length) ? undefined : blocks.at(-1);
     if (inReferences) {
       const plainFirst = stripLinkTokensToLabel(group[0]!, links);
-      const refMatch = /^\s{0,6}\[([^\]]+)\]\s{2,}(.+)$/u.exec(plainFirst);
-      if (refMatch) {
+      const refMatch = /^\s{0,6}\[([^\]]+)\](?:\s+(.+))?$/u.exec(plainFirst);
+      if (refMatch && (refMatch[2] || group.length > 1)) {
         const rawFirst = group[0]!;
         const afterBracket = rawFirst.indexOf("]") + 1;
         const firstBody = rawFirst.slice(afterBracket).trimStart();
         const label = refMatch[1]!.trim();
-        const id = `ref-${label.replace(/[^A-Za-z0-9._-]+/gu, "-")}`;
+        const token = rawFirst.slice(rawFirst.indexOf("[") + 1, afterBracket - 1);
+        const id = links.byToken.get(token)?.anchor ?? `ref-${label.replace(/[^A-Za-z0-9._-]+/gu, "-")}`;
         anchors.add(id);
         const entries = [{ id, label, lines: [firstBody, ...group.slice(1)] }];
-        const prev = blocks.at(-1);
         if (prev?.kind === "references") {
           prev.entries.push(...entries);
         } else {
@@ -912,8 +946,21 @@ function convertRfcLinesToHtml(
     }
 
     const plainGroup = group.map((line) => stripLinkTokensToLabel(line, links));
-    if (isArtworkBlock(plainGroup)) {
-      blocks.push({ kind: "artwork", lines: dedentLines(group) });
+    const previousAbnf = prev?.kind === "pre" && prev.format === "abnf";
+    if (isAbnfBlock(plainGroup, mentionsAbnf || previousAbnf) ||
+        (previousAbnf && plainGroup.every((line) => /^\s*;/u.test(line)))) {
+      if (previousAbnf) {
+        prev.lines.push("");
+        for (const line of group) prev.lines.push(line);
+      } else {
+        blocks.push({ kind: "pre", format: "abnf", lines: group });
+      }
+      continue;
+    }
+    const afterExample = prev?.kind === "paragraph" && /\bexample:\s*$/iu.test(prev.lines.at(-1)!);
+    const record = isRecordExample(plainGroup, afterExample);
+    if (record || isArtworkBlock(plainGroup)) {
+      blocks.push({ kind: "pre", format: record ? "example" : "artwork", lines: group });
       continue;
     }
 
@@ -942,18 +989,22 @@ function convertRfcLinesToHtml(
   }
 
   const parts: string[] = [];
-  for (const block of blocks) {
+  for (const [i, block] of blocks.entries()) {
+    const page = pageStarts.get(i);
+    if (page) parts.push(`<div id="${escapeHtml(page)}">`);
     switch (block.kind) {
       case "heading": {
         const idAttr = block.anchor ? ` id="${escapeHtml(block.anchor)}"` : "";
         parts.push(`<h${block.depth}${idAttr}>${escapeHtml(block.title)}</h${block.depth}>`);
         break;
       }
-      case "artwork": {
-        const rendered = block.lines
+      case "pre": {
+        const rendered = dedentLines(block.lines)
           .map((line) => renderTextWithLinks(line, links, anchors, false))
           .join("\n");
-        parts.push(`<pre data-meta="artwork">${rendered}</pre>`);
+        const attr = block.format === "abnf" ? ' data-language="abnf"'
+          : block.format === "artwork" ? ' data-meta="artwork"' : "";
+        parts.push(`<pre${attr}>${rendered}</pre>`);
         break;
       }
       case "references": {
@@ -991,6 +1042,7 @@ function convertRfcLinesToHtml(
         break;
       }
     }
+    if (page) parts.push("</div>");
   }
 
   return {
@@ -1008,6 +1060,11 @@ function extractLinesFromRfcMarkupPre(
 ): { lines: string[]; links: LinkStore } {
   const links: LinkStore = { byToken: new Map(), nextId: 0 };
   const chunks: string[] = [];
+  const store = (entry: RfcLink) => {
+    const token = `${TOKEN_START}${links.nextId++}${TOKEN_END}`;
+    links.byToken.set(token, entry);
+    return token;
+  };
 
   const walk = (node: Node): string => {
     if (node.nodeType === 3) return node.nodeValue ?? "";
@@ -1016,7 +1073,10 @@ function extractLinesFromRfcMarkupPre(
     const tag = el.tagName.toLowerCase();
     if (tag === "br") return "\n";
     if (el.classList.contains("grey") || el.classList.contains("noprint")) return "";
-    if (tag === "span" && /^page-\d+$/iu.test(el.getAttribute("id") ?? "")) return "";
+    const anchor = el.getAttribute("id") || el.getAttribute("name") || undefined;
+    if ((tag === "span" || tag === "a") && !el.hasAttribute("href") && anchor && /^page-\d+$/iu.test(anchor)) {
+      return `\n${store({ anchor, label: "" })}\n${Array.from(el.childNodes, walk).join("")}`;
+    }
     if (tag === "span" && /^h([1-6])$/iu.test(el.getAttribute("class") ?? "")) {
       const level = el.getAttribute("class")!.slice(1);
       const clone = el.cloneNode(true) as Element;
@@ -1031,11 +1091,7 @@ function extractLinesFromRfcMarkupPre(
       if (el.classList.contains("selflink")) return el.textContent ?? "";
       const label = el.textContent ?? "";
       const href = resolveRfcHref(el.getAttribute("href") ?? "", baseUri);
-      if (href && label) {
-        const token = `${TOKEN_START}${links.nextId++}${TOKEN_END}`;
-        links.byToken.set(token, { href, label });
-        return token;
-      }
+      if ((href || anchor) && label) return store({ href, anchor, label });
       return label;
     }
     return Array.from(el.childNodes, walk).join("");

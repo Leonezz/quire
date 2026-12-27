@@ -129,7 +129,7 @@ const inline = z.discriminatedUnion("func", [
   z.strictObject({ ...base, func: z.literal("super"), body: inlines }),
   z.strictObject({ ...base, func: z.literal("highlight"), body: inlines }),
   z.strictObject({
-    ...base, func: z.literal("q.span"), body: inlines, value: nonEmpty.optional(),
+    ...base, func: z.literal("q.span"), body: inlines, value: nonEmpty.optional(), localeGroup: id.optional(),
     meaning: z.enum(["insert", "delete", "keyboard", "cite", "quote", "abbreviation", "time", "term",
       "bidi-isolate", "bidi-override", "other"]).optional(),
   }),
@@ -181,7 +181,7 @@ const block = z.discriminatedUnion("func", [
       "acknowledgments", "appendix", "bibliography", "notes", "unknown"]),
   }),
   z.strictObject({
-    ...base, func: z.literal("q.group"), body: blocks, sourceFlow,
+    ...base, func: z.literal("q.group"), body: blocks, sourceFlow, localeGroup: id.optional(),
     purpose: z.enum(["sequence", "gallery", "comparison", "collection", "conversation", "navigation", "algorithm", "other", "unknown"]),
   }),
   z.strictObject({
