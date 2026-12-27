@@ -48,6 +48,7 @@ export function PdfNavigationThumbnail({
         />
       ) : (
         <button
+          aria-current={current ? "page" : undefined}
           aria-label={accessibleLabel}
           className="pdf-canvas-viewer__thumbnail-placeholder"
           onClick={() => onActivate(page)}

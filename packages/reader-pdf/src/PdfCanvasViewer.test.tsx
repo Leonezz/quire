@@ -1231,6 +1231,44 @@ describe("PdfCanvasViewer", () => {
     await act(async () => view.root.unmount());
   });
 
+  it("paints the latest distant jump before neighbors and keeps the sidebar window independent", async () => {
+    type Intersections = (entries: Pick<IntersectionObserverEntry, "target" | "isIntersecting">[]) => void;
+    const observers: Intersections[] = [];
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback: Intersections) { observers.push(callback); }
+      observe() {}
+      disconnect() {}
+    });
+    const ref: React.RefObject<PdfCanvasViewerHandle | null> = { current: null };
+    const view = renderViewer({ ref, url: "research-resource://large.pdf" });
+    await act(async () => view.render());
+    await flushViewer();
+    const thumb = (n: number) =>
+      view.container.querySelector<HTMLElement>(`[data-pdf-thumbnail-page="${n}"]`)!;
+    const intersect = (n: number, isIntersecting: boolean) =>
+      observers.at(-1)!([{ target: thumb(n), isIntersecting }]);
+    await act(async () => intersect(1, true));
+    expect(thumb(1).querySelector(".react-pdf__Thumbnail")).not.toBeNull();
+
+    pdfMockState.deferPageRenders = true;
+    await act(async () => ref.current!.goToPage(6));
+    const stale = pdfMockState.deferredPageRenders.get(6)!;
+    await act(async () => ref.current!.goToPage(10));
+    await act(async () => stale());
+    expect([...pdfMockState.deferredPageRenders.keys()]).toEqual([10]);
+    expect(thumb(10).querySelector("button")?.getAttribute("aria-current")).toBe("page");
+    expect(thumb(1).querySelector(".react-pdf__Thumbnail")).not.toBeNull();
+    await act(async () => pdfMockState.deferredPageRenders.get(10)!());
+    expect([...pdfMockState.deferredPageRenders.keys()].sort((a, b) => a - b)).toEqual([8, 9, 10, 11, 12]);
+    await act(async () => {
+      intersect(1, false);
+      intersect(10, true);
+    });
+    expect(thumb(1).querySelector(".react-pdf__Thumbnail")).toBeNull();
+    expect(thumb(10).querySelector(".react-pdf__Thumbnail")?.getAttribute("aria-current")).toBe("page");
+    await act(async () => view.root.unmount());
+  });
+
   it("keeps all page shells while windowing full pages and thumbnails", async () => {
     const view = renderViewer({
       pageCount: 12,

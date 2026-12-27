@@ -351,6 +351,7 @@ export const PdfCanvasViewer = forwardRef<
   const [pdf, setPdf] = useState<PdfDocumentLike>();
   const [loadedPageCount, setLoadedPageCount] = useState(0);
   const [currentPage, setCurrentPage] = useState(startingState.page);
+  const [priorityPage, setPriorityPage] = useState<number>();
   const [pageNumberDraft, setPageNumberDraft] = useState<string>();
   const [pageOffset, setPageOffset] = useState(startingState.pageOffset);
   const [sidebarOpen, setSidebarOpen] = useState(startingState.sidebarOpen);
@@ -383,15 +384,7 @@ export const PdfCanvasViewer = forwardRef<
   >({});
   const [visibleThumbnailPages, setVisibleThumbnailPages] = useState<
     ReadonlySet<number>
-  >(
-    () =>
-      new Set(
-        Array.from(
-          { length: THUMBNAIL_RENDER_RADIUS * 2 + 1 },
-          (_, index) => startingState.page - THUMBNAIL_RENDER_RADIUS + index,
-        ).filter((page) => page > 0),
-      ),
-  );
+  >(() => new Set());
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<
@@ -473,13 +466,14 @@ export const PdfCanvasViewer = forwardRef<
   const activeSearchResult = searchResults[searchResultIndex];
   const activeSearchPage = activeSearchResult?.page;
 
-  // Full pages render in a window around the current page (plus the active
-  // search hit); the other shells keep their size and show a placeholder.
+  // On a distant jump, let the requested canvas paint before starting four
+  // neighboring pages on the same PDF.js worker. Scrolling keeps its window.
+  const renderRadius = priorityPage === currentPage ? 0 : PAGE_RENDER_RADIUS;
   const pageIsRendered = useCallback(
     (page: number) =>
-      Math.abs(page - currentPage) <= PAGE_RENDER_RADIUS ||
+      Math.abs(page - currentPage) <= renderRadius ||
       activeSearchPage === page,
-    [activeSearchPage, currentPage],
+    [activeSearchPage, currentPage, renderRadius],
   );
 
   const displayRotationForPage = useCallback(
@@ -506,6 +500,15 @@ export const PdfCanvasViewer = forwardRef<
     (page: number, offset: number, regionY?: number) => {
       const next = clampPage(page, loadedPageCount || pageCountHint);
       const nextOffset = clampUnit(offset);
+      const distance = Math.abs(next - readerPositionRef.current.page);
+      if (distance) {
+        setPriorityPage(
+          pendingNavigationRef.current?.page === next &&
+          distance > PAGE_RENDER_RADIUS && !loadedPagesRef.current.has(next)
+            ? next
+            : undefined,
+        );
+      }
       readerPositionRef.current = { page: next, pageOffset: nextOffset, regionY };
       setCurrentPage((previous) => (previous === next ? previous : next));
       setPageOffset((previous) =>
@@ -733,6 +736,7 @@ export const PdfCanvasViewer = forwardRef<
     setPdf(undefined);
     setLoadedPageCount(0);
     setCurrentPage(nextState.page);
+    setPriorityPage(undefined);
     setPageNumberDraft(undefined);
     setPageOffset(nextState.pageOffset);
     setSidebarOpen(nextState.sidebarOpen);
@@ -997,17 +1001,9 @@ export const PdfCanvasViewer = forwardRef<
   );
 
   useEffect(() => {
-    if (!renderedPageCount || !visibleSidebarOpen) return;
-    const nearCurrent = new Set<number>();
-    for (
-      let page = Math.max(1, currentPage - THUMBNAIL_RENDER_RADIUS);
-      page <=
-      Math.min(renderedPageCount, currentPage + THUMBNAIL_RENDER_RADIUS);
-      page += 1
-    )
-      nearCurrent.add(page);
-    setVisibleThumbnailPages(nearCurrent);
-    if (typeof IntersectionObserver === "undefined") return;
+    // The thumbnail list scrolls independently. A jump in the document does
+    // not make nine new thumbnails visible in the sidebar.
+    if (!renderedPageCount || !visibleSidebarOpen || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
       (entries) => {
         setVisibleThumbnailPages((previous) => {
@@ -1018,7 +1014,7 @@ export const PdfCanvasViewer = forwardRef<
             );
             if (!Number.isSafeInteger(page)) continue;
             if (entry.isIntersecting) next.add(page);
-            else if (!nearCurrent.has(page)) next.delete(page);
+            else next.delete(page);
           }
           return next;
         });
@@ -1028,7 +1024,7 @@ export const PdfCanvasViewer = forwardRef<
     for (const element of thumbnailRefs.current.values())
       observer.observe(element);
     return () => observer.disconnect();
-  }, [currentPage, renderedPageCount, visibleSidebarOpen]);
+  }, [renderedPageCount, visibleSidebarOpen]);
 
   const closeSearch = useCallback(() => {
     setSearchOpen(false);
@@ -1094,8 +1090,9 @@ export const PdfCanvasViewer = forwardRef<
     [],
   );
 
-  const releaseZoomSnapshot = useCallback(
+  const finishPageRender = useCallback(
     (page: number, renderedWidth: number) => {
+      setPriorityPage((current) => current === page ? undefined : current);
       setZoomSnapshots((current) =>
         withoutRenderedSnapshot(current, page, renderedWidth),
       );
@@ -1775,7 +1772,11 @@ export const PdfCanvasViewer = forwardRef<
                       onActivate={selectPage}
                       onElement={(element) => assignThumbnailRef(page, element)}
                       page={page}
-                      visible={visibleThumbnailPages.has(page)}
+                      visible={visibleSidebarOpen && (
+                        typeof IntersectionObserver === "undefined"
+                          ? Math.abs(page - currentPage) <= THUMBNAIL_RENDER_RADIUS
+                          : visibleThumbnailPages.has(page)
+                      )}
                     />
                   );
                 })
@@ -1909,12 +1910,9 @@ export const PdfCanvasViewer = forwardRef<
                           // react-pdf calls these from the render that mounted
                           // the canvas, so this `pageWidth` identifies which
                           // commit the render belongs to.
-                          onRenderError={() =>
-                            releaseZoomSnapshot(page, pageWidth)
-                          }
-                          onRenderSuccess={() =>
-                            releaseZoomSnapshot(page, pageWidth)
-                          }
+                          onLoadError={() => finishPageRender(page, pageWidth)}
+                          onRenderError={() => finishPageRender(page, pageWidth)}
+                          onRenderSuccess={() => finishPageRender(page, pageWidth)}
                           pageNumber={page}
                           renderAnnotationLayer
                           renderTextLayer={textLayerEnabled}
