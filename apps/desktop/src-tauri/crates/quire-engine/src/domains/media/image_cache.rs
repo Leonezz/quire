@@ -1,7 +1,7 @@
 use crate::domains::materials::figures::{parse_figure_url, FigureRef, FigureStore};
 use crate::error::{EngineError, EngineResult};
 use crate::infra::ids::{sha256_hex, valid_image_key, IMAGE_SCHEME};
-use crate::infra::net::{assert_public_http_url, is_private_host};
+use crate::infra::net::{apply_system_proxy, assert_public_http_url, is_private_host};
 use crate::infra::time::now_iso;
 use base64::Engine;
 use futures_util::StreamExt;
@@ -18,6 +18,7 @@ use url::Url;
 const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_GIF_BYTES: usize = 32 * 1024 * 1024;
 const MAX_INLINE_IMAGE_URL_CHARS: usize = 3 * 1024 * 1024;
+const IMAGE_TIMEOUT: Duration = Duration::from_secs(15);
 
 static DATA_IMAGE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^data:(image/(?:png|jpeg|gif|webp|avif|svg\+xml));base64,([A-Za-z0-9+/=\s]+)$")
@@ -161,8 +162,9 @@ impl ImageCache {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         let root_path = root.into();
         let figures = FigureStore::new(&root_path);
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(15))
+        let client = apply_system_proxy(reqwest::Client::builder())
+            .connect_timeout(Duration::from_secs(6))
+            .timeout(IMAGE_TIMEOUT)
             .redirect(reqwest::redirect::Policy::limited(10))
             .build()
             .expect("image reqwest client");
@@ -330,21 +332,42 @@ impl ImageCache {
 
     async fn download(&self, url: &Url) -> EngineResult<(String, Vec<u8>)> {
         let referer = format!("{}/", url.origin().ascii_serialization());
-        let response = self
-            .client
-            .get(url.clone())
-            .header(
-                reqwest::header::ACCEPT,
-                "image/avif,image/webp,image/png,image/jpeg,image/gif,image/svg+xml,*/*;q=0.5",
-            )
-            .header(
-                reqwest::header::USER_AGENT,
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15",
-            )
-            .header(reqwest::header::REFERER, referer)
-            .send()
-            .await
-            .map_err(|e| EngineError::msg(e.to_string()))?;
+        let start = std::time::Instant::now();
+        let send = || {
+            self.client
+                .get(url.clone())
+                .timeout(IMAGE_TIMEOUT.saturating_sub(start.elapsed()))
+                .header(
+                    reqwest::header::ACCEPT,
+                    "image/avif,image/webp,image/png,image/jpeg,image/gif,image/svg+xml,*/*;q=0.5",
+                )
+                .header(
+                    reqwest::header::USER_AGENT,
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15",
+                )
+                .header(reqwest::header::REFERER, &referer)
+                .send()
+        };
+        // A transient connection or gateway failure should not leave a hole
+        // in the article. Share the original deadline across both attempts.
+        let first = send().await;
+        let transient = match &first {
+            Err(error) => error.is_connect() || error.is_timeout(),
+            Ok(response) => {
+                matches!(response.status().as_u16(), 502..=504)
+                    && !response
+                        .headers()
+                        .contains_key(reqwest::header::RETRY_AFTER)
+            }
+        };
+        let response = if transient && start.elapsed() + Duration::from_secs(1) < IMAGE_TIMEOUT {
+            drop(first);
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            send().await
+        } else {
+            first
+        }
+        .map_err(|e| EngineError::msg(e.to_string()))?;
 
         if !response.status().is_success() {
             return Err(EngineError::msg(format!(
@@ -439,6 +462,68 @@ mod tests {
                 }
             })
         );
+    }
+
+    #[tokio::test]
+    async fn retries_transient_image_failures_once_and_respects_retry_after() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut cache = ImageCache::new(root.path());
+        cache.client = reqwest::Client::builder()
+            .no_proxy()
+            .resolve("images.example.org", address)
+            .build()
+            .unwrap();
+        let server = tokio::spawn(async move {
+            for (path, response) in [
+                ("figure", "502 Bad Gateway\r\nContent-Length: 0\r\n\r\n"),
+                (
+                    "figure",
+                    "200 OK\r\nContent-Type: image/svg+xml\r\nContent-Length: 6\r\n\r\n<svg/>",
+                ),
+                ("missing", "404 Not Found\r\nContent-Length: 0\r\n\r\n"),
+                (
+                    "later",
+                    "503 Busy\r\nRetry-After: 120\r\nContent-Length: 0\r\n\r\n",
+                ),
+                ("down", "504 Timeout\r\nContent-Length: 0\r\n\r\n"),
+                ("down", "502 Bad Gateway\r\nContent-Length: 0\r\n\r\n"),
+                (
+                    "last",
+                    "200 OK\r\nContent-Type: image/svg+xml\r\nContent-Length: 6\r\n\r\n<svg/>",
+                ),
+            ] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut lines = BufReader::new(&mut stream).lines();
+                let request = lines.next_line().await.unwrap().unwrap();
+                assert_eq!(request, format!("GET /{path} HTTP/1.1"));
+                while let Some(line) = lines.next_line().await.unwrap() {
+                    if line.is_empty() {
+                        break;
+                    }
+                }
+                stream
+                    .write_all(format!("HTTP/1.1 {response}").as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+        let base = format!("http://images.example.org:{}", address.port());
+        for (path, available) in [
+            ("figure", true),
+            ("figure", true),
+            ("missing", false),
+            ("later", false),
+            ("down", false),
+            ("last", true),
+        ] {
+            let url = format!("{base}/{path}");
+            assert_eq!(cache.resolve(&url).await.is_some(), available);
+            assert_eq!(cache.has(&cache.key_of(&url)), available);
+        }
+        server.await.unwrap();
     }
 
     #[tokio::test]
